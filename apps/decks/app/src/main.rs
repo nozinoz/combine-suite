@@ -29,7 +29,6 @@ mod djmode;
 mod dropin;
 mod engine;
 mod fx;
-mod isolator;
 #[cfg(test)]
 mod fx_fit;
 mod grid;
@@ -45,7 +44,6 @@ mod controllers_hercules;
 mod controllers_pio2;
 mod controllers_roland;
 #[allow(dead_code)]
-mod clean_dsp;
 mod dsp_pick;
 #[cfg(test)]
 mod capture;
@@ -79,7 +77,6 @@ mod ui_loop_list;
 mod ui_loops_view;
 mod midi;
 mod mixer;
-mod orig_dsp;
 mod keydetect;
 mod darkbooth;
 mod cheatsheet;
@@ -97,7 +94,7 @@ mod keyhybrid;
 mod loadcost;
 #[cfg(test)]
 mod gridprobe;
-pub use combine_engine::truepeak;
+pub use combine_engine::{clean_dsp, isolator, orig_dsp, truepeak};
 mod pattern;
 mod remix;
 mod outputs;

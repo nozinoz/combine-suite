@@ -2,6 +2,9 @@
 //!
 //! Boundary rule: zero `egui`, `eframe`, `cpal`, `windows-sys`, `ort`, or `cfg(windows)` in product code.
 
+pub mod clean_dsp;
+pub mod isolator;
+pub mod orig_dsp;
 pub mod truepeak;
 
 pub use combine_api::API_VERSION;
