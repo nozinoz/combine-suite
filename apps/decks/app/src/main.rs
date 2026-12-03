@@ -44,7 +44,6 @@ mod controllers_hercules;
 mod controllers_pio2;
 mod controllers_roland;
 #[allow(dead_code)]
-mod dsp_pick;
 #[cfg(test)]
 mod capture;
 #[cfg(test)]
@@ -94,7 +93,7 @@ mod keyhybrid;
 mod loadcost;
 #[cfg(test)]
 mod gridprobe;
-pub use combine_engine::{clean_dsp, isolator, orig_dsp, truepeak};
+pub use combine_engine::{clean_dsp, dsp_pick, isolator, orig_dsp, truepeak};
 mod pattern;
 mod remix;
 mod outputs;
