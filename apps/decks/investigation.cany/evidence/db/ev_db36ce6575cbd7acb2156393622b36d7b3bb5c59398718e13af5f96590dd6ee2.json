@@ -1,0 +1,54 @@
+{
+  "id": "ev_db36ce6575cbd7acb2156393622b36d7b3bb5c59398718e13af5f96590dd6ee2",
+  "subject": {
+    "kind": "pe",
+    "sha256": "004adb3f0cc5112f08a779ca578b9d2815c6ebf8dc883c0b93b45adee1527333",
+    "name": "Traktor Pro 4.exe"
+  },
+  "operation": "native_strings_find",
+  "params": {
+    "case_sensitive": true,
+    "limit": 60,
+    "mode": "regex",
+    "offset": 0,
+    "pattern": "^(Mix Recorder|Record|Cue Vol|Cue Mix|Mixer\\.Cue[A-Za-z.]*|Mixer\\.Monitor[A-Za-z.]*|Audio\\.OutputRouting[A-Za-z.]*|Output Monitor|Output Master|Mono Split|Preview Player|Key)$"
+  },
+  "result": {
+    "matches": [
+      {
+        "address": "0x143218368",
+        "references": [
+          {
+            "from": "0x140c0e11a",
+            "function": "sub_140c04fe0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "Mix Recorder"
+      }
+    ],
+    "total": 1
+  },
+  "summary": "1 strings match \"^(Mix Recorder|Record|Cue Vol|Cue Mix|Mixer\\.Cue[A-Za-z.]*|Mixer\\.Monitor[A-Za-z.]*|Audio\\.OutputRouting[A-Za-z.]*|Output Monitor|Output Master|Mono Split|Preview Player|Key)$\".",
+  "confidence": "observed",
+  "authority": "original-files",
+  "environment": {
+    "clean_room": false,
+    "engine": "builtin",
+    "engine_version": "0.3.0",
+    "host": "windows-x86_64"
+  },
+  "limitations": [
+    {
+      "code": "data_sections_only",
+      "message": "only strings stored in the file are searched (absence is not proof)"
+    }
+  ],
+  "coverage": {
+    "status": "complete",
+    "examined": 1,
+    "total": 1
+  },
+  "locations": [],
+  "links": []
+}

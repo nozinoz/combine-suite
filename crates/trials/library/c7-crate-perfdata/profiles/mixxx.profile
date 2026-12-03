@@ -1,0 +1,11 @@
+id = mixxx
+app = mixxx
+versions = 2.4+ database
+unit = samples_stereo_doubled
+rounding = integer
+slot_base = 0
+hot_cues = unlimited
+loops = unlimited
+timeline = cp1
+confidence = unverified
+test_set = none

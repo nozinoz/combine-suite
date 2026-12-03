@@ -1,0 +1,45 @@
+{
+  "id": "ev_da095dd9664fcc190c1e5a60ed733036caafb1531f56a6a57653e45fae654004",
+  "subject": {
+    "kind": "pe",
+    "sha256": "004adb3f0cc5112f08a779ca578b9d2815c6ebf8dc883c0b93b45adee1527333",
+    "name": "Traktor Pro 4.exe"
+  },
+  "operation": "native_function_pseudocode",
+  "params": {
+    "function": "0x1404de380"
+  },
+  "result": {
+    "engine": "ghidra",
+    "entry": "0x1404de380",
+    "function": "FUN_1404de380",
+    "pseudo_code": "\r\nvoid FUN_1404de380(void)\r\n\r\n{\r\n  double dVar1;\r\n  double _X;\r\n  double dVar2;\r\n  ulonglong uVar3;\r\n  float *pfVar4;\r\n  double dVar5;\r\n  \r\n  dVar2 = DAT_143212070;\r\n  _X = DAT_143179410;\r\n  dVar1 = DAT_1431793d8;\r\n  uVar3 = 1;\r\n  pfVar4 = (float *)&DAT_161dbf644;\r\n  DAT_161dbf640 = 0x35800000;\r\n  do {\r\n    dVar5 = pow(_X,(double)uVar3 * dVar1 - dVar2);\r\n    uVar3 = uVar3 + 1;\r\n    pfVar4[1] = (float)dVar5;\r\n    *pfVar4 = (float)dVar5 - pfVar4[-1];\r\n    pfVar4 = pfVar4 + 2;\r\n  } while (uVar3 < 0x961);\r\n  *(undefined4 *)(uVar3 * 8 + 0x161dbf63c) = 0;\r\n  return;\r\n}\r\n\r\n",
+    "signature": "void FUN_1404de380(void);"
+  },
+  "summary": "Pseudo-C for FUN_1404de380 from the Deep engine (28 lines).",
+  "confidence": "derived",
+  "authority": "original-files",
+  "environment": {
+    "clean_room": false,
+    "engine": "ghidra",
+    "engine_version": "12.1.4",
+    "host": "windows-x86_64"
+  },
+  "limitations": [
+    {
+      "code": "deep_engine",
+      "message": "the pseudo-C comes from the external Deep engine (Ghidra), not the original source"
+    }
+  ],
+  "coverage": {
+    "status": "unknown"
+  },
+  "locations": [
+    {
+      "kind": "address",
+      "value": "0x1404de380"
+    }
+  ],
+  "links": [],
+  "carries_target_content": true
+}

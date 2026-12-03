@@ -1,0 +1,158 @@
+{
+  "id": "ev_0374d1850d5bbca0d5eb41732161dbec28be30dc7587dcd4b91120b55b28f4d5",
+  "subject": {
+    "kind": "pe",
+    "sha256": "004adb3f0cc5112f08a779ca578b9d2815c6ebf8dc883c0b93b45adee1527333",
+    "name": "Traktor Pro 4.exe"
+  },
+  "operation": "native_sections_list",
+  "params": {},
+  "result": {
+    "sections": [
+      {
+        "end": "0x143059bbd",
+        "entropy": 6.664185523986816,
+        "exec": true,
+        "file_offset": 1536,
+        "file_size": 50695101,
+        "kind": "code",
+        "name": ".text",
+        "read": true,
+        "segment": null,
+        "size": 50695101,
+        "start": "0x140001000",
+        "write": false
+      },
+      {
+        "end": "0x14315904d",
+        "entropy": 6.446930408477783,
+        "exec": true,
+        "file_offset": 50696704,
+        "file_size": 1044557,
+        "kind": "code",
+        "name": "IPPCODE",
+        "read": true,
+        "segment": null,
+        "size": 1044557,
+        "start": "0x14305a000",
+        "write": false
+      },
+      {
+        "end": "0x161995058",
+        "entropy": 6.876350402832031,
+        "exec": false,
+        "file_offset": 51741696,
+        "file_size": 511946840,
+        "kind": "rodata",
+        "name": ".rdata",
+        "read": true,
+        "segment": null,
+        "size": 511946840,
+        "start": "0x14315a000",
+        "write": false
+      },
+      {
+        "end": "0x1624ad2c8",
+        "entropy": 5.312830448150635,
+        "exec": false,
+        "file_offset": 563688960,
+        "file_size": 3503104,
+        "kind": "data",
+        "name": ".data",
+        "read": true,
+        "segment": null,
+        "size": 11629256,
+        "start": "0x161996000",
+        "write": true
+      },
+      {
+        "end": "0x1626b6c8c",
+        "entropy": 7.059952735900879,
+        "exec": false,
+        "file_offset": 567192064,
+        "file_size": 2133132,
+        "kind": "rodata",
+        "name": ".pdata",
+        "read": true,
+        "segment": null,
+        "size": 2133132,
+        "start": "0x1624ae000",
+        "write": false
+      },
+      {
+        "end": "0x1626b8337",
+        "entropy": 3.7844510078430176,
+        "exec": false,
+        "file_offset": 569325568,
+        "file_size": 4919,
+        "kind": "data",
+        "name": "IPPDATA",
+        "read": true,
+        "segment": null,
+        "size": 4919,
+        "start": "0x1626b7000",
+        "write": true
+      },
+      {
+        "end": "0x1626edb10",
+        "entropy": 5.821549892425537,
+        "exec": false,
+        "file_offset": 569330688,
+        "file_size": 215824,
+        "kind": "rodata",
+        "name": "_RDATA",
+        "read": true,
+        "segment": null,
+        "size": 215824,
+        "start": "0x1626b9000",
+        "write": false
+      },
+      {
+        "end": "0x162740ed6",
+        "entropy": 7.998097896575928,
+        "exec": false,
+        "file_offset": 569546752,
+        "file_size": 339670,
+        "kind": "rodata",
+        "name": ".qtmimed",
+        "read": true,
+        "segment": null,
+        "size": 339670,
+        "start": "0x1626ee000",
+        "write": false
+      },
+      {
+        "end": "0x16278da24",
+        "entropy": 4.56662130355835,
+        "exec": false,
+        "file_offset": 569886720,
+        "file_size": 313892,
+        "kind": "rodata",
+        "name": ".rsrc",
+        "read": true,
+        "segment": null,
+        "size": 313892,
+        "start": "0x162741000",
+        "write": false
+      }
+    ],
+    "segments": []
+  },
+  "summary": "0 segments and 9 sections.",
+  "confidence": "observed",
+  "authority": "original-files",
+  "environment": {
+    "clean_room": false,
+    "engine": "builtin",
+    "engine_version": "0.3.0",
+    "host": "windows-x86_64"
+  },
+  "limitations": [],
+  "coverage": {
+    "status": "complete",
+    "examined": 9,
+    "total": 9
+  },
+  "locations": [],
+  "links": []
+}

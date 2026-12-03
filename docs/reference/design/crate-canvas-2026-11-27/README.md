@@ -1,0 +1,3 @@
+﻿# Crate design canvas, 27 Nov 2026
+
+Copies of the user's approved Crate mock-ups (source: the private claude.ai canvas 3XbCmuMiHTqnYJ6BV9Km8A). One .dc.html per screen: HTML markup plus a small script with sample data. Read the markup for layout, labels and controls; the data in renderVals() is sample only (no real tracks). Main = main window; EditorFloating + Editor = grid and cue editor with its tabs, Edit audio mode, Spectral, Track info lookup and Format; Setup, Preferences, GetMusic, GigPrep, Export, Organise, Shelves = the other screens. Decisions behind them: ROADMAP rows of 27 Nov and crate-window-brief.md.

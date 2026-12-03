@@ -1,0 +1,4 @@
+# RUN base-b: one deck playing, no Loop Deck (3 min). Load C=a1.
+t=0.3 volume C 0.4
+t=1 log every 5
+t=2 play C

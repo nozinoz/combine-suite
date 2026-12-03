@@ -1,0 +1,75 @@
+# RUN ramp2x8 (guarded candidate build). Question: guard behaviour (levels, hold, slope pauses) and CPU/memory with 16 loops. Two Loop Decks A and B, 8 loops each, +1 loop per 60 s, NO trigger, no other ops.
+# Loaded: C=a1, D=a2 playing (sources C, D, main). Use --soak 24. hvmon closes at 93 C: then the run is over, report how many loops were playing.
+t=0.1 flavor A loop
+t=0.1 flavor B loop
+t=0.3 volume A 1.0
+t=0.3 volume B 1.0
+t=0.3 volume C 0.15
+t=0.3 volume D 0.15
+t=1 log every 5
+t=2 play C
+t=2 play D
+t=10 lane A 1 size 8
+t=10 lane A 1 src C
+t=10 lane A 2 size 8
+t=10 lane A 2 src D
+t=10 lane A 3 size 8
+t=10 lane A 3 src main
+t=10 lane A 4 size 8
+t=10 lane A 4 src C
+t=10 lane A 5 size 8
+t=10 lane A 5 src D
+t=10 lane A 6 size 8
+t=10 lane A 6 src main
+t=10 lane A 7 size 8
+t=10 lane A 7 src C
+t=10 lane A 8 size 8
+t=10 lane A 8 src D
+t=10 lane B 1 size 8
+t=10 lane B 1 src C
+t=10 lane B 2 size 8
+t=10 lane B 2 src D
+t=10 lane B 3 size 8
+t=10 lane B 3 src main
+t=10 lane B 4 size 8
+t=10 lane B 4 src C
+t=10 lane B 5 size 8
+t=10 lane B 5 src D
+t=10 lane B 6 size 8
+t=10 lane B 6 src main
+t=10 lane B 7 size 8
+t=10 lane B 7 src C
+t=10 lane B 8 size 8
+t=10 lane B 8 src D
+t=15 lane A 1 record
+# assert playing 1 from 27 to 74
+t=75 lane B 1 record
+# assert playing 2 from 87 to 134
+t=135 lane A 2 record
+# assert playing 3 from 147 to 194
+t=195 lane B 2 record
+# assert playing 4 from 207 to 254
+t=255 lane A 3 record
+# assert playing 5 from 267 to 314
+t=315 lane B 3 record
+# assert playing 6 from 327 to 374
+t=375 lane A 4 record
+# assert playing 7 from 387 to 434
+t=435 lane B 4 record
+# assert playing 8 from 447 to 494
+t=495 lane A 5 record
+# assert playing 9 from 507 to 554
+t=555 lane B 5 record
+# assert playing 10 from 567 to 614
+t=615 lane A 6 record
+# assert playing 11 from 627 to 674
+t=675 lane B 6 record
+# assert playing 12 from 687 to 734
+t=735 lane A 7 record
+# assert playing 13 from 747 to 794
+t=795 lane B 7 record
+# assert playing 14 from 807 to 854
+t=855 lane A 8 record
+# assert playing 15 from 867 to 914
+t=915 lane B 8 record
+# assert playing 16 from 927 to 1259

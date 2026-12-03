@@ -1,0 +1,231 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Crate setup guide</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+button{font-family:inherit}
+.hv:hover{background:#1F2228}
+</style>
+</helmet>
+<div style="width: 1440px; height: 900px; box-sizing: border-box; display: flex; background: #0E0F12; color: #E8E9EB; font-family: Inter, system-ui, sans-serif; font-size: 13px">
+
+<nav aria-label="Setup steps" style="width: 280px; flex: none; padding: 28px 20px; background: #121418; border-right: 1px solid #262930; display: flex; flex-direction: column; gap: 4px">
+<div style="display: flex; align-items: center; gap: 10px; margin-bottom: 22px">
+<div role="img" aria-label="Crate mark placeholder" style="width: 15px; height: 15px; border: 1px dashed #8A8F98; box-sizing: border-box"></div>
+<span style="font-family: 'Helvetica Neue', Helvetica, Inter, sans-serif; font-weight: 300; font-size: 18px">Crate</span>
+<span style="color: #8A8F98; font-size: 12px">setup</span>
+</div>
+<sc-for list="{{steps}}" as="st" hint-placeholder-count="8">
+<button class="hv" onClick="{{st.pick}}" aria-current="{{st.cur}}" style="display: flex; align-items: center; gap: 10px; height: 40px; padding: 0 10px; background: {{st.bg}}; border: 0; border-radius: 8px; color: {{st.fg}}; text-align: left; font-size: 13px">
+<span style="width: 22px; height: 22px; flex: none; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 11px; background: {{st.dotBg}}; color: {{st.dotFg}}">{{st.mark}}</span>
+{{st.label}}
+</button>
+</sc-for>
+<div style="margin-top: auto; color: #8A8F98; font-size: 11px; line-height: 1.5">Nothing is moved until step 6. Your originals stay where they are until you confirm the clean-up in step 8.</div>
+</nav>
+
+<main style="flex: 1; min-width: 0; padding: 36px 44px; display: flex; flex-direction: column; gap: 18px">
+
+<sc-if value="{{s1}}" hint-placeholder-val="{{true}}">
+<h1 style="margin: 0; font-size: 24px; font-weight: 500">Where is your music now?</h1>
+<p style="margin: 0; color: #B9BDC4; max-width: 760px; line-height: 1.5">Crate looked in the usual places first. Tick everywhere you keep tracks for DJing or production. Add any other drive or folder, including USB, network and cloud folders.</p>
+<div style="display: flex; flex-direction: column; border: 1px solid #262930; border-radius: 10px; overflow: hidden">
+<sc-for list="{{sources}}" as="sc" hint-placeholder-count="9">
+<label style="display: flex; align-items: center; gap: 12px; height: 46px; padding: 0 14px; border-bottom: 1px solid #1C1F24; background: #121418">
+<input type="checkbox" checked="{{sc.on}}" aria-label="Include {{sc.path}}">
+<span style="width: 74px; font-size: 11px; color: {{sc.kindFg}}">{{sc.kind}}</span>
+<span style="flex: 1; font-family: Consolas, monospace; font-size: 12px">{{sc.path}}</span>
+<span style="width: 110px; text-align: right; color: #B9BDC4">{{sc.count}}</span>
+<span style="width: 90px; text-align: right; color: #8A8F98">{{sc.size}}</span>
+<span style="width: 200px; text-align: right; font-size: 11px; color: {{sc.noteFg}}">{{sc.note}}</span>
+</label>
+</sc-for>
+</div>
+<div style="display: flex; gap: 10px">
+<button class="hv" style="height: 36px; padding: 0 14px; background: #1E2127; border: 1px solid #30343C; color: #E8E9EB; border-radius: 8px">Add a folder or drive…</button>
+<button class="hv" style="height: 36px; padding: 0 14px; background: #1E2127; border: 1px solid #30343C; color: #E8E9EB; border-radius: 8px">Deep scan a whole drive…</button>
+</div>
+</sc-if>
+
+<sc-if value="{{s2}}" hint-placeholder-val="{{false}}">
+<h1 style="margin: 0; font-size: 24px; font-weight: 500">What Crate found</h1>
+<p style="margin: 0; color: #B9BDC4">Read only. Nothing has been changed.</p>
+<div style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px">
+<sc-for list="{{stats}}" as="k" hint-placeholder-count="8">
+<div style="padding: 14px 16px; background: #15171B; border: 1px solid #262930; border-radius: 10px">
+<div style="color: #8A8F98; font-size: 12px">{{k.label}}</div>
+<div style="font-size: 26px; font-weight: 500; margin-top: 4px; color: {{k.fg}}">{{k.value}}</div>
+<div style="color: #8A8F98; font-size: 11px; margin-top: 2px">{{k.sub}}</div>
+</div>
+</sc-for>
+</div>
+<div style="padding: 12px 14px; background: #2A2113; border: 1px solid #5A4520; border-radius: 8px; color: #F1D3A0; max-width: 900px">412 files in OneDrive are online-only. Crate needs to download them first (about 3.1 GB). They are listed separately so you can choose.</div>
+</sc-if>
+
+<sc-if value="{{s3}}" hint-placeholder-val="{{false}}">
+<h1 style="margin: 0; font-size: 24px; font-weight: 500">Where should your library live?</h1>
+<p style="margin: 0; color: #B9BDC4; max-width: 760px; line-height: 1.5">One place for all your music, so Crate and Harvesta share one library. It must be on this computer and out of reach of cloud sync.</p>
+<sc-for list="{{locs}}" as="l" hint-placeholder-count="4">
+<label style="display: flex; align-items: center; gap: 14px; padding: 14px 16px; background: {{l.bg}}; border: 1px solid {{l.border}}; border-radius: 10px; max-width: 900px">
+<input type="radio" name="loc" checked="{{l.on}}" disabled="{{l.blocked}}" aria-label="{{l.path}}">
+<div style="flex: 1">
+<div style="font-family: Consolas, monospace; font-size: 13px; color: {{l.fg}}">{{l.path}}</div>
+<div style="font-size: 12px; color: {{l.noteFg}}; margin-top: 3px">{{l.note}}</div>
+</div>
+<span style="color: #8A8F98; font-size: 12px">{{l.free}}</span>
+</label>
+</sc-for>
+</sc-if>
+
+<sc-if value="{{s4}}" hint-placeholder-val="{{false}}">
+<h1 style="margin: 0; font-size: 24px; font-weight: 500">How should the folders look?</h1>
+<p style="margin: 0; color: #B9BDC4">Crate's database does the real sorting, so the folders stay simple.</p>
+<div style="display: flex; gap: 12px">
+<sc-for list="{{templates}}" as="t" hint-placeholder-count="3">
+<button onClick="{{t.pick}}" style="flex: 1; max-width: 300px; padding: 14px; background: {{t.bg}}; border: 1px solid {{t.border}}; border-radius: 10px; color: #E8E9EB; text-align: left">
+<div style="font-weight: 500">{{t.name}}</div>
+<div style="font-family: Consolas, monospace; font-size: 11px; color: #B9BDC4; margin-top: 6px">{{t.pattern}}</div>
+</button>
+</sc-for>
+</div>
+<div style="padding: 14px 16px; background: #0B0C0F; border: 1px solid #262930; border-radius: 10px; font-family: Consolas, monospace; font-size: 12px; line-height: 1.8; color: #B9BDC4; white-space: pre; max-width: 900px">{{preview}}</div>
+</sc-if>
+
+<sc-if value="{{s5}}" hint-placeholder-val="{{false}}">
+<h1 style="margin: 0; font-size: 24px; font-weight: 500">Check the plan</h1>
+<p style="margin: 0; color: #B9BDC4">This is exactly what will happen. Nothing runs until you press Start.</p>
+<div style="border: 1px solid #262930; border-radius: 10px; overflow: hidden; max-width: 1060px">
+<div style="display: grid; grid-template-columns: minmax(0, 1fr) 30px minmax(0, 1fr) 110px; gap: 8px; padding: 8px 14px; background: #15171B; color: #8A8F98; font-size: 12px"><span>From</span><span></span><span>To</span><span>Note</span></div>
+<sc-for list="{{plan}}" as="pl" hint-placeholder-count="7">
+<div style="display: grid; grid-template-columns: minmax(0, 1fr) 30px minmax(0, 1fr) 110px; gap: 8px; padding: 8px 14px; border-top: 1px solid #1C1F24; font-family: Consolas, monospace; font-size: 11px">
+<span style="color: #B9BDC4; overflow: hidden; text-overflow: ellipsis; white-space: nowrap">{{pl.from}}</span><span style="color: #8A8F98">→</span><span style="overflow: hidden; text-overflow: ellipsis; white-space: nowrap">{{pl.to}}</span><span style="font-family: Inter, sans-serif; color: {{pl.noteFg}}">{{pl.note}}</span>
+</div>
+</sc-for>
+</div>
+<div style="display: flex; gap: 24px; color: #B9BDC4"><span>3,311 tracks · 98.4 GB to copy</span><span>Free after: 312 GB</span><span>27 duplicates copied once</span><span>About 1 h 40 min</span></div>
+</sc-if>
+
+<sc-if value="{{s6}}" hint-placeholder-val="{{false}}">
+<h1 style="margin: 0; font-size: 24px; font-weight: 500">Copying and checking</h1>
+<p style="margin: 0; color: #B9BDC4">Runs in the background. It pauses on its own while Harvesta is playing, and carries on after a restart or an unplugged drive.</p>
+<div style="max-width: 900px; padding: 16px; background: #15171B; border: 1px solid #262930; border-radius: 10px; display: flex; flex-direction: column; gap: 10px">
+<div style="display: flex; justify-content: space-between"><span>1,284 of 3,311 tracks</span><span style="color: #8A8F98">38.2 of 98.4 GB · about 58 min left</span></div>
+<div style="height: 8px; background: #262930; border-radius: 4px; overflow: hidden"><div style="width: 39%; height: 8px; background: #4C9AFF"></div></div>
+<div style="display: flex; gap: 18px; font-size: 12px; color: #B9BDC4"><span style="color: #9FE0B4">1,284 verified identical</span><span>0 failed</span><span style="color: #F1D3A0">Waiting for USB "Gig stick" (unplugged)</span></div>
+<div style="display: flex; gap: 8px"><button class="hv" style="height: 32px; padding: 0 12px; background: #1E2127; border: 1px solid #30343C; color: #E8E9EB; border-radius: 6px">Pause</button><button class="hv" style="height: 32px; padding: 0 12px; background: #1E2127; border: 1px solid #30343C; color: #E8E9EB; border-radius: 6px">Show log</button></div>
+</div>
+</sc-if>
+
+<sc-if value="{{s7}}" hint-placeholder-val="{{false}}">
+<h1 style="margin: 0; font-size: 24px; font-weight: 500">Keep your other DJ apps working</h1>
+<p style="margin: 0; color: #B9BDC4; max-width: 760px; line-height: 1.5">Traktor and rekordbox still point at the old locations. Crate can write an updated collection file for each one. It never edits their own files; you import the new one when you're ready.</p>
+<sc-for list="{{apps}}" as="a" hint-placeholder-count="3">
+<div style="display: flex; align-items: center; gap: 14px; max-width: 900px; padding: 14px 16px; background: #15171B; border: 1px solid #262930; border-radius: 10px">
+<span style="font-weight: 500; width: 120px">{{a.name}}</span><span style="flex: 1; color: #B9BDC4">{{a.note}}</span>
+<button class="hv" style="height: 32px; padding: 0 12px; background: #1E2127; border: 1px solid #30343C; color: #E8E9EB; border-radius: 6px">{{a.action}}</button>
+</div>
+</sc-for>
+</sc-if>
+
+<sc-if value="{{s8}}" hint-placeholder-val="{{false}}">
+<h1 style="margin: 0; font-size: 24px; font-weight: 500">Clean up the originals</h1>
+<p style="margin: 0; color: #B9BDC4; max-width: 760px; line-height: 1.5">Only when you're happy with the new library. Originals go to the Recycle Bin, never straight to deletion. Each USB, network or cloud location asks again.</p>
+<div style="display: flex; flex-direction: column; border: 1px solid #262930; border-radius: 10px; overflow: hidden; max-width: 900px">
+<sc-for list="{{cleanup}}" as="c" hint-placeholder-count="5">
+<label style="display: flex; align-items: center; gap: 12px; height: 44px; padding: 0 14px; border-bottom: 1px solid #1C1F24; background: #121418">
+<input type="checkbox" checked="{{c.on}}" aria-label="Clean up {{c.path}}"><span style="flex: 1; font-family: Consolas, monospace; font-size: 12px">{{c.path}}</span><span style="color: #B9BDC4">{{c.count}}</span><span style="width: 210px; text-align: right; font-size: 11px; color: {{c.noteFg}}">{{c.note}}</span>
+</label>
+</sc-for>
+</div>
+<span style="color: #8A8F98; font-size: 12px">Recommended and ticked for you. Untick any you want to keep, or skip and do it later from Library › Clean up originals.</span>
+</sc-if>
+
+<div style="margin-top: auto; display: flex; justify-content: space-between; align-items: center">
+<button onClick="{{back}}" class="hv" style="height: 38px; padding: 0 16px; background: #1E2127; border: 1px solid #30343C; color: #E8E9EB; border-radius: 8px">Back</button>
+<span style="color: #8A8F98; font-size: 12px">Step {{stepNo}} of 8</span>
+<button onClick="{{next}}" style="height: 38px; padding: 0 20px; background: #2F6FDB; border: 0; color: #FFFFFF; border-radius: 8px; font-weight: 500">{{nextLabel}}</button>
+</div>
+</main>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":900}}'>
+class Component extends DCLogic {
+  constructor(p) { super(p); this.state = { step: 0, tpl: 0 }; }
+  renderVals() {
+    const names = ['Where your music is', 'What Crate found', 'Library location', 'Folder layout', 'Check the plan', 'Copy and check', 'Other DJ apps', 'Clean up originals'];
+    const k = this.state.step;
+    const steps = names.map((n, i) => ({ label: n, mark: i < k ? '✓' : String(i + 1), cur: i === k ? 'step' : 'false',
+      bg: i === k ? '#1D2A3D' : 'transparent', fg: i <= k ? '#E8E9EB' : '#8A8F98', dotBg: i < k ? '#1E3A2A' : (i === k ? '#2F6FDB' : '#262930'), dotFg: i < k ? '#9FE0B4' : '#FFFFFF',
+      pick: () => this.setState({ step: i }) }));
+    const src = (kind, path, count, size, note, on, warn) => ({ kind, path, count, size, note, on, kindFg: kind === 'Cloud' ? '#F1D3A0' : '#8A8F98', noteFg: warn ? '#F1D3A0' : '#8A8F98' });
+    const sources = [
+      src('This PC', 'C:\\Users\\you\\Music', '1,820 tracks', '52.1 GB', 'Traktor music folder', true),
+      src('This PC', 'C:\\Users\\you\\Downloads', '214 tracks', '6.8 GB', 'Record pool downloads', true),
+      src('This PC', 'C:\\Users\\you\\Desktop', '31 tracks', '0.9 GB', '', true),
+      src('This PC', 'D:\\Music', '640 tracks', '21.4 GB', 'rekordbox folder', true),
+      src('This PC', 'D:\\Production\\Bounces', '88 files', '4.2 GB', 'WAV bounces', true),
+      src('USB', 'E:\\ (Gig stick)', '402 tracks', '11.0 GB', 'USB drive', true),
+      src('USB', 'F:\\ (Backup 2TB)', '1,960 tracks', '61.7 GB', 'Many duplicates of C:', false),
+      src('Network', '\\\\NAS\\music', '730 tracks', '24.0 GB', 'Network share', false),
+      src('Cloud', 'C:\\Users\\you\\OneDrive\\Music', '412 tracks', '3.1 GB', 'Online-only: needs download', false, true)
+    ];
+    const stats = [
+      { label: 'Tracks found', value: '3,311', sub: 'in 6 places', fg: '#E8E9EB' }, { label: 'Total size', value: '98.4 GB', sub: 'audio only', fg: '#E8E9EB' },
+      { label: 'Duplicates', value: '27', sub: 'copied once: best quality kept', fg: '#F1D3A0' }, { label: 'Unreadable', value: '4', sub: 'damaged or protected', fg: '#F28B82' },
+      { label: 'MP3', value: '2,104', sub: '', fg: '#E8E9EB' }, { label: 'AIFF / WAV', value: '780', sub: '', fg: '#E8E9EB' }, { label: 'FLAC / ALAC', value: '412', sub: '', fg: '#E8E9EB' }, { label: 'Poor tags', value: '96', sub: 'go to Unsorted', fg: '#F1D3A0' }
+    ];
+    const loc = (path, note, free, on, blocked, warn) => ({ path, note, free, on, blocked, bg: on ? '#1D2A3D' : '#15171B', border: on ? '#4C9AFF' : (blocked ? '#3A2422' : '#262930'), fg: blocked ? '#8A8F98' : '#E8E9EB', noteFg: blocked ? '#F28B82' : (warn ? '#F1D3A0' : '#9FE0B4') });
+    const locs = [
+      loc('C:\\CrateLibrary', 'Recommended. On this computer, not synced by any cloud service.', '410 GB free', true, false),
+      loc('D:\\CrateLibrary', 'Internal drive with the most free space. Also safe.', '1.2 TB free', false, false),
+      loc('C:\\Users\\you\\OneDrive\\Documents\\Music\\CrateLibrary', 'Not allowed: OneDrive would copy the library off this computer.', '', false, true),
+      loc('E:\\CrateLibrary (Gig stick)', 'Not recommended: a USB drive can be unplugged.', '18 GB free', false, false, true)
+    ];
+    const tdefs = [
+      { name: 'Artist, then file (recommended)', pattern: 'Music\\Artist\\Artist - Title (Mix).ext' },
+      { name: 'Artist and album', pattern: 'Music\\Artist\\Album\\No - Title.ext' },
+      { name: 'Keep source folders', pattern: 'Music\\<source>\\<original folders>' }
+    ];
+    const templates = tdefs.map((t, i) => ({ ...t, bg: this.state.tpl === i ? '#1D2A3D' : '#15171B', border: this.state.tpl === i ? '#4C9AFF' : '#262930', pick: () => this.setState({ tpl: i }) }));
+    const previews = [
+      'C:\\CrateLibrary\\\n  Music\\\n    Artist 01\\\n      Artist 01 - Sample track 01 (Original Mix).mp3\n      Artist 01 - Sample track 09 (Dub).aiff\n    Artist 02\\\n      Artist 02 - Sample track 02 (Extended).flac\n  Unsorted\\Downloads\\track_0042.mp3\n  Recordings\\   Sounds\\   Data\\',
+      'C:\\CrateLibrary\\\n  Music\\\n    Artist 01\\\n      Sample album\\\n        03 - Sample track 01.mp3\n  Unsorted\\   Recordings\\   Sounds\\   Data\\',
+      'C:\\CrateLibrary\\\n  Music\\\n    Users-you-Music\\House\\Sample track 01.mp3\n    D-Music\\rekordbox\\Sample track 02.flac\n  Recordings\\   Sounds\\   Data\\'
+    ];
+    const pr = (from, to, note, warn) => ({ from, to, note, noteFg: warn ? '#F1D3A0' : '#8A8F98' });
+    const plan = [
+      pr('C:\\Users\\you\\Music\\House\\01 Sample track 01.mp3', 'C:\\CrateLibrary\\Music\\Artist 01\\Artist 01 - Sample track 01 (Original Mix).mp3', 'copy'),
+      pr('D:\\Music\\rekordbox\\Sample track 02.flac', 'C:\\CrateLibrary\\Music\\Artist 02\\Artist 02 - Sample track 02 (Extended).flac', 'copy'),
+      pr('E:\\Sample track 02.mp3', '(same song as above; the FLAC is better)', 'duplicate, not copied', true),
+      pr('C:\\Users\\you\\Downloads\\track_0042.mp3', 'C:\\CrateLibrary\\Unsorted\\Downloads\\track_0042.mp3', 'poor tags', true),
+      pr('D:\\Production\\Bounces\\idea 3.wav', 'C:\\CrateLibrary\\Sounds\\Bounces\\idea 3.wav', 'to Sounds'),
+      pr('C:\\Users\\you\\Music\\Mixes\\2026-11-02 set.wav', 'C:\\CrateLibrary\\Recordings\\2026-11-02 set.wav', 'to Recordings'),
+      pr('C:\\Users\\you\\Music\\broken.mp3', '–', 'unreadable, listed', true)
+    ];
+    const apps = [
+      { name: 'Traktor', note: 'collection.nml has 1,820 tracks at old locations', action: 'Write updated collection…' },
+      { name: 'rekordbox', note: 'XML export found: 640 tracks at old locations', action: 'Write updated XML…' },
+      { name: 'Harvesta', note: 'Shares this library: nothing to do', action: 'Done' }
+    ];
+    const cl = (path, count, note, warn) => ({ path, count, note, on: true, noteFg: warn ? '#F1D3A0' : '#8A8F98' });
+    const cleanup = [cl('C:\\Users\\you\\Music', '1,820', 'to the Recycle Bin'), cl('C:\\Users\\you\\Downloads', '214', 'to the Recycle Bin'), cl('D:\\Music', '640', 'to the Recycle Bin'), cl('E:\\ (Gig stick)', '402', 'USB: asks again, no Recycle Bin', true), cl('\\\\NAS\\music', '730', 'network: asks again', true)];
+    return {
+      steps, sources, stats, locs, templates, plan, apps, cleanup, preview: previews[this.state.tpl],
+      s1: k === 0, s2: k === 1, s3: k === 2, s4: k === 3, s5: k === 4, s6: k === 5, s7: k === 6, s8: k === 7,
+      stepNo: k + 1, nextLabel: k === 4 ? 'Start' : (k === 7 ? 'Finish' : 'Next'),
+      next: () => this.setState({ step: Math.min(7, k + 1) }), back: () => this.setState({ step: Math.max(0, k - 1) })
+    };
+  }
+}
+</script>
+</body>
+</html>

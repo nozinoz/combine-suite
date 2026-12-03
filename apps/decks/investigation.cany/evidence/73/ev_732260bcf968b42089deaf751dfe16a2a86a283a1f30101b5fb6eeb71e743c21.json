@@ -1,0 +1,45 @@
+{
+  "id": "ev_732260bcf968b42089deaf751dfe16a2a86a283a1f30101b5fb6eeb71e743c21",
+  "subject": {
+    "kind": "pe",
+    "sha256": "004adb3f0cc5112f08a779ca578b9d2815c6ebf8dc883c0b93b45adee1527333",
+    "name": "Traktor Pro 4.exe"
+  },
+  "operation": "native_function_pseudocode",
+  "params": {
+    "function": "0x140c68640"
+  },
+  "result": {
+    "engine": "ghidra",
+    "entry": "0x140c68640",
+    "function": "FUN_140c68640",
+    "pseudo_code": "\r\nundefined8 * FUN_140c68640(undefined8 *param_1,undefined8 param_2,longlong param_3)\r\n\r\n{\r\n  undefined4 uVar1;\r\n  undefined4 uVar2;\r\n  undefined4 uVar3;\r\n  undefined8 uVar4;\r\n  undefined8 uVar5;\r\n  longlong lVar6;\r\n  undefined1 *local_res20;\r\n  char *local_e8;\r\n  undefined8 uStack_e0;\r\n  undefined8 local_d8;\r\n  undefined8 local_d0;\r\n  char *local_c0;\r\n  undefined8 uStack_b8;\r\n  undefined8 local_b0;\r\n  undefined8 local_a8;\r\n  undefined1 *local_a0;\r\n  undefined1 local_98 [32];\r\n  undefined1 local_78 [24];\r\n  undefined1 local_60 [40];\r\n  \r\n  FUN_140c675b0(param_1,&DAT_1619b0cb0);\r\n  *param_1 = traktor::viewmodel::SyncModeSettings::vftable;\r\n  local_res20 = local_78;\r\n  uVar4 = FUN_140c75c80(local_78);\r\n  local_a0 = local_98;\r\n  uVar5 = FUN_1404eb200(local_98,&DAT_1619b0cd0);\r\n  local_e8 = (char *)0x0;\r\n  uStack_e0 = 0;\r\n  local_d8 = 0;\r\n  local_d0 = 0;\r\n  local_e8 = (char *)FUN_142a0eb50(0x20);\r\n  uVar3 = s_Transport_SyncMode_1431706a0._12_4_;\r\n  uVar2 = s_Transport_SyncMode_1431706a0._8_4_;\r\n  uVar1 = s_Transport_SyncMode_1431706a0._4_4_;\r\n  local_d8 = 0x12;\r\n  local_d0 = 0x1f;\r\n  *(undefined4 *)local_e8 = s_Transport_SyncMode_1431706a0._0_4_;\r\n  *(undefined4 *)(local_e8 + 4) = uVar1;\r\n  *(undefined4 *)(local_e8 + 8) = uVar2;\r\n  *(undefined4 *)(local_e8 + 0xc) = uVar3;\r\n  *(undefined2 *)(local_e8 + 0x10) = s_Transport_SyncMode_1431706a0._16_2_;\r\n  local_e8[0x12] = '\\0';\r\n  FUN_140c59740(param_1 + 0x54,param_2,&local_e8,uVar5,uVar4);\r\n  local_res20 = local_60;\r\n  uVar5 = FUN_1404eb200(local_60,&DAT_161d10610);\r\n  local_c0 = (char *)0x0;\r\n  uStack_b8 = 0;\r\n  local_b0 = 0;\r\n  local_a8 = 0;\r\n  local_c0 = (char *)FUN_142a0eb50(0x20);\r\n  uVar4 = s_Transport_MasterQualified_143170728._8_8_;\r\n  local_b0 = 0x19;\r\n  local_a8 = 0x1f;\r\n  *(undefined8 *)local_c0 = s_Transport_MasterQualified_143170728._0_8_;\r\n  *(undefined8 *)(local_c0 + 8) = uVar4;\r\n  *(undefined8 *)(local_c0 + 0x10) = s_Transport_MasterQualified_143170728._16_8_;\r\n  local_c0[0x18] = s_Transport_MasterQualified_143170728[0x18];\r\n  local_c0[0x19] = '\\0';\r\n  FUN_140c5dd00(param_1 + 0x151,param_2,&local_c0,uVar5);\r\n  local_res20 = local_98;\r\n  uVar5 = FUN_1404eb200(local_98,&DAT_161d10630);\r\n  local_e8 = (char *)0x0;\r\n  uStack_e0 = 0;\r\n  local_d8 = 0;\r\n  local_d0 = 0;\r\n  local_e8 = (char *)FUN_142a0eb50(0x20);\r\n  uVar4 = s_Transport_OnAirDecksMaster_143170748._8_8_;\r\n  local_d8 = 0x1a;\r\n  local_d0 = 0x1f;\r\n  *(undefined8 *)local_e8 = s_Transport_OnAirDecksMaster_143170748._0_8_;\r\n  *(undefined8 *)(local_e8 + 8) = uVar4;\r\n  *(undefined8 *)(local_e8 + 0x10) = s_Transport_OnAirDecksMaster_143170748._16_8_;\r\n  *(undefined2 *)(local_e8 + 0x18) = s_Transport_OnAirDecksMaster_143170748._24_2_;\r\n  local_e8[0x1a] = '\\0';\r\n  FUN_140c5dd00(param_1 + 0x244,param_2,&local_e8,uVar5);\r\n  if (*(char *)(param_3 + 0x4f) == '\\0') {\r\n    local_res20 = (undefined1 *)((ulonglong)local_res20 & 0xffffffffffffff00);\r\n    lVar6 = (**(code **)(param_1[0x151] + 0x10))(param_1 + 0x151);\r\n    (**(code **)(*(longlong *)(lVar6 + 0x1c0) + 0x18))((longlong *)(lVar6 + 0x1c0),&local_res20);\r\n    local_res20 = (undefined1 *)((ulonglong)local_res20 & 0xffffffffffffff00);\r\n    lVar6 = (**(code **)(param_1[0x151] + 0x10))(param_1 + 0x151);\r\n    (**(code **)(*(longlong *)(lVar6 + 0x290) + 0x18))((longlong *)(lVar6 + 0x290),&local_res20);\r\n    local_res20 = (undefined1 *)((ulonglong)local_res20 & 0xffffffffffffff00);\r\n    lVar6 = (**(code **)(param_1[0x244] + 0x10))(param_1 + 0x244);\r\n    (**(code **)(*(longlong *)(lVar6 + 0x1c0) + 0x18))((longlong *)(lVar6 + 0x1c0),&local_res20);\r\n    local_res20 = (undefined1 *)((ulonglong)local_res20 & 0xffffffffffffff00);\r\n    lVar6 = (**(code **)(param_1[0x244] + 0x10))(param_1 + 0x244);\r\n    (**(code **)(*(longlong *)(lVar6 + 0x290) + 0x18))((longlong *)(lVar6 + 0x290),&local_res20);\r\n  }\r\n  return param_1;\r\n}\r\n\r\n",
+    "signature": "undefined8 * FUN_140c68640(undefined8 *param_1,undefined8 param_2,longlong param_3);"
+  },
+  "summary": "Pseudo-C for FUN_140c68640 from the Deep engine (96 lines).",
+  "confidence": "derived",
+  "authority": "original-files",
+  "environment": {
+    "clean_room": false,
+    "engine": "ghidra",
+    "engine_version": "12.1.4",
+    "host": "windows-x86_64"
+  },
+  "limitations": [
+    {
+      "code": "deep_engine",
+      "message": "the pseudo-C comes from the external Deep engine (Ghidra), not the original source"
+    }
+  ],
+  "coverage": {
+    "status": "unknown"
+  },
+  "locations": [
+    {
+      "kind": "address",
+      "value": "0x140c68640"
+    }
+  ],
+  "links": [],
+  "carries_target_content": true
+}

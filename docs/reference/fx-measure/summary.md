@@ -1,0 +1,66 @@
+# HV-059 parts 2-3: Traktor Pro 4.4.1 FX measured, Harvesta matched
+
+Measured 8 Nov 2026 on the mini PC's Traktor Pro 4.4.1 Demo. Only Traktor's audio output was measured; none of its code was read. The test file was a synthetic WAV (48 kHz, 36 s): a click, then white noise at -15 dBFS RMS (4-8 s), a noise burst (8.00-8.25 s), a 1 kHz tone (12-20 s), a log sweep from 20 Hz to 20 kHz (20-28 s), and kicks on a 120 BPM grid (28-32 s). It played on deck A into FX unit 1 in Single mode. Traktor's master clock stayed at 125 BPM, so all tempo-synced times below are at 125 BPM. The output was captured with WASAPI loopback, with Traktor set to WASAPI Shared mode at 44.1 kHz. The demo's Mix Recorder is disabled ("Recording is disabled"), and Exclusive mode blocks loopback.
+
+## Method
+- Each effect was run at four settings, all at D/W 100 % except the last: `min` (knobs 0/0/0), `mid` (50/50/50), `max` (100/100/100) and `dw50` (D/W 50 %, knobs 50/50/50). Knobs were set with the mouse wheel, 1/16 per notch, and the panel's value readout was saved (`readouts` in each JSON). Beatmasher 2, Bouncer and Turntable FX were switched on 12.5 s into the file, so their buffers held music; Turntable's BRK was held from 14 to 17 s.
+- Delay got nine more passes, each moving one parameter (`delay_extras.json`): FILTER 25/75/100 % with one repeat, FEEDB 25/50/100 % with the filter open, and D/W 25/50/75 % with one unity repeat.
+- Metrics all compare the effect output with the dry pass:
+  - level of the noise and of the tone (dB);
+  - octave-band response from 31.5 Hz to 16 kHz, measured on the noise and on the sweep;
+  - repeats of the burst (cross-correlation);
+  - RT60 (Schroeder fit from -5 to -25 dB) and the tail level 1-3.5 s after the burst;
+  - gating of the tone (period, share of time above -6 dB, depth).
+- Harvesta was measured the same way: the captured dry signal was rendered offline through `FxUnit` (Single mode) at the same settings. `match_errors.csv` lists each error for v0.5 (`before`) and for this branch (`after`).
+- Capture limits: loopback drops a few packets per pass, so absolute timing jitters by a few ms. Levels and responses are unaffected, and times are taken from repeat spacing within a pass. The LFO phase against the music is not controlled, so band responses of the modulation effects carry 2-4 dB of phase scatter.
+
+## Findings (Traktor 4.4.1, as measured)
+- **Stepped knobs run long to short.** Delay RATE goes 4/4 at the minimum, 3/16 in the middle, 1/32 at the maximum. The LFO RATE of Flanger, Phaser and Filter LFO goes 16 bars, 2/4, 1/16. Beatmasher LEN goes 4/4, 1/4, 1/32. Delay T3 and Ramp Delay already had this order; Delay, the LFO effects and Beatmasher were the other way round in v0.5. Measured repeat times and LFO periods agree with the readouts: 1.92 s, 0.36 s and 0.06 s for the Delay, and 0.96 s at 2/4.
+- **D/W law has two shapes.** For delays and reverbs, the dry stays at 0 dB up to the centre and then falls as (2(1-x))^2. The wet rises as 1-(1-x)^2: -7.3 dB at 25 %, -2.7 dB at 50 %, -0.7 dB at 75 %. For the other effects the wet is the same, but the dry falls as (1-x)^2 (Filter at 50 %: dry -12 dB). v0.5 used cos^2/cos^2, which puts both at -6 dB at 50 %. Group mode was not measured and still uses the v0.5 law.
+- **RST** sets D/W to 50 %, switches the effect off, and sets the knobs to the values listed under `readouts.rst`. For example: Delay 50/50/3/16, Reverb 50/90/50, Gater 50/50/1/16, Filter 0/50/100, Beatmasher 0/50/1/4. These match values 2-4 of the user's stored `DEFAULT_PARAM_FX` vectors, which settles the open question in `reference/parity/fx-defaults.md`: reading B. The knob defaults themselves are not changed on this branch.
+- **Delay.** At full D/W the output is the repeat only. With FEEDB 0 there is one repeat at unity; the filter sits in the loop, as a band-pass (2 HP poles, 4 LP poles). Loss per repeat with the filter open: 17.9 dB at FEEDB 25 %, 7.9 dB at 50 %, 0.85 dB at 100 %.
+- **Reverb.** The wet is about 17.5 dB below Harvesta's v0.5 tank. HP is one pole with a shelf floor. RT60 is about 9 s at SIZE 100 %.
+- **Reverb T3.** Its LP and HP knobs work the opposite way from the manual's description (manual 8239-8240): the LP knob fully left damps the top, and the HP knob fully right cuts the lows. RT60 is 0.5 / 3.1 / 7.6 s at SIZE 0 / 50 / 100 %.
+- **Gater.** At SHAPE 50 % the gate is open 49 % of each step; at 100 % the decay is exponential, open about 22 %. NOISE is a gated hiss rising 6 dB per octave: -45 dBFS at 50 %, -21 dBFS at 100 %, where the music is gone.
+- **Filter.** LP fully left is near 10 Hz; at 50 % both cutoffs sit near 300-400 Hz, with a -12 dB peak; HP fully right passes only the top octave. v0.5's high-pass ladder was unstable with resonance (silence plus a whistle near Nyquist).
+- **Tape Delay.** SPEED shows a plain 0-100 value (no step names). The output carries a +10 dB band from 125 Hz to 1 kHz and a low-pass above 4 kHz (tape colour). Matched in part 3 (below).
+- **Autogain:** not measured. The test track was never analysed: analysis on load and import was switched off, and Traktor's Analyze command opens a dialog, which this session's rules forbid. The GAIN readout therefore had no autogain value to show.
+
+## Matched in app/src/fx.rs (mean absolute error over the four settings, v0.5 -> part 2 -> part 3)
+
+| Effect | Band response (dB RMS) | Noise level (dB) | Notes |
+|---|---|---|---|
+| Delay | 8.7 -> 1.3 -> 1.3 | 3.6 -> 1.0 -> 1.0 | rates, loop filter, feedback, D/W law; extras: filter within 0.5-1.0 dB, feedback within 0.02 dB/repeat, D/W within 0.2 dB |
+| Reverb | 12.2 -> 4.0 -> 2.5 | 12.9 -> 0.6 -> 0.4 | part 3: deeper HP shelf, LP on the wet, damping, wet per SIZE; RT60 within 16 % where the fit is valid |
+| Flanger | 2.4 -> 1.4 -> 1.4 | 1.5 -> 0.2 -> 0.2 | rate order, output level, feedback range |
+| Gater | 6.8 -> 1.1 -> 1.1 | 3.4 -> 0.1 -> 0.1 | SHAPE, NOISE hiss and fade |
+| Filter | 29.6 -> 4.0 -> 0.5 | 35.3 -> 8.5 -> 0.2 | part 3: subsonic 2-pole HP at 20 Hz, HP top octave 13 dB down, LP centre |
+| Phaser | 2.7 -> 2.7 -> 2.7 | 1.9 -> 0.2 -> 0.2 | rate order, level, feedback |
+| Delay T3 | 11.0 -> 4.6 -> 0.5 | 6.5 -> 3.0 -> 0.2 | part 3: FILTER re-shaped (see below), feedback, output +1 dB |
+| Filter LFO | 28.2 -> 5.6 -> 1.9 | 13.2 -> 1.3 -> 0.3 | part 3: 2-pole LP, range, Q and pass-band loss; numbers with the LFO phase fitted (see below) |
+| Beatmasher 2 | - | - | LEN order (7 steps; the ends and centre measured), GATE open 21 % fully right |
+| Iceverb | 20.5 -> 6.1 -> 2.4 | 13.8 -> 0.9 -> 0.7 | part 3: two band-passes in series, COLOR map, wet, decay (RT60 3-9 s) |
+| Reverb T3 | 15.7 -> 3.8 -> 2.5 | 6.0 -> 0.2 -> 0.5 | part 3: HP shelf, wet at full SIZE |
+| Ramp Delay | 11.3 -> 4.6 -> 1.1 | 8.1 -> 4.8 -> 0.6 | part 3: Delay T3's FILTER, feedback 0.55, output -2 dB |
+| Tape Delay | 10.4 -> 9.2 -> 2.6 | 3.9 -> 2.6 -> 1.2 | part 3: tape colour (FILT high-pass, SPEED low-pass, +4..8 dB) |
+| Bouncer | level 10.8 -> 3.3 dB, pitch 11.9 -> 0.2 semitones | | part 3: TRANS +-3 octaves, FILTER floor 115 Hz (tracks after the switch-on, see below) |
+| Turntable FX | level 4.3 -> 2.1 dB, pitch 6.6 -> 2.6 semitones | | part 3: brake 5 / 1.25 / 0.15 s, spin-up at least 1.3 s, level held until the stop |
+
+Tests in fx.rs pin the targets: `dry_wet_follows_measured_law`, `delay_times_and_feedback_match_traktor`, `delay_filter_matches_traktor`, `gater_matches_traktor`, `noise_levels_match_traktor`, `lfo_rates_and_mix_law_match_traktor`, and from part 3 `part3_noise_levels_match_traktor` (14 noise levels: Filter, Delay T3, Ramp Delay, Iceverb, Tape Delay, Filter LFO) and `part3_turntable_and_bouncer_match_traktor`.
+
+## Part 3: offline matching from the same captures (HV-059 part 3)
+No new Traktor runs: the part 2 captures were re-rendered through `FxUnit` and fitted by coordinate descent on the band responses (noise and sweep), the noise level and, for the reverbs, the tail. Targets: band response under 2 dB RMS, level within 1 dB.
+- **Filter.** LP fully left keeps -41 dB at 31 Hz but only -57 dB of the noise's power, so there is a subsonic cut as well: a 2-pole high-pass at 20 Hz fits both (-57.1 / -40.2 dB). HP/RES fully right passes only the top band, 26 dB down, with 24 dB per octave below: an analogue-style high-pass above Nyquist. Harvesta's bilinear high-pass cannot pass Nyquist, so the last tenth of the HP knob fades the level by 12.9 dB instead; the top band and the level then match (0.1 dB). The LP map's top moved from 9 to 10 kHz (centre 316 Hz).
+- **Filter LFO.** With RES at 0 the slope is 12 dB per octave (2 poles, not the 4-pole ladder). Fit: 2-pole low-pass sweeping 6.5 octaves down from 12 kHz at full D/RNG, Q 0.5 / 4 / 8 and pass-band gain -0.5 / -4 / -5 dB at RES 0 / 50 / 100 %. The LFO's phase against the music was not controlled in the captures, so the render's beat offset was fitted per pass (`resp` 0.6 / 1.1 / 4.5 / 1.4 at min / mid / max / D/W 50). `match_errors.csv` keeps the unaligned values (the 16-bar LFO at min then sits elsewhere: 12 dB). Max stays at 4.5 dB: with SHAPE and RES at 100 % the resonance at the bottom of the saw lifts 125-250 Hz by 5-7 dB where Traktor stays flat, so its resonance must fall with the cutoff; the four passes do not pin down how.
+- **Iceverb.** Two band-passes in series give the measured 12 dB per octave skirts; COLOR 60 Hz / 680 Hz / 7 kHz, Q 0.5 / 0.8 / 4 over ICING, wet +7 dB in the middle (after the saturation), feedback 0.98 / 0.95 / 0.98 (Traktor's RT60 is 3-9 s at every SIZE). Max stays at 5.1 dB and the level 2.2 dB low: Traktor's ring at ICING 100 % falls 37 dB in the octave above 8 kHz, steeper than any two 2-pole sections without spoiling the other passes; it reads as a self-oscillating, level-dependent filter.
+- **Delay T3 and Ramp Delay.** The FILTER fully left is a steep low-pass (three poles at 100 Hz and a 2-pole at 360 Hz, Q 2.5) with the output 12 dB up (kept out of the loop so the repeats cannot grow); fully right a one-pole high-pass at 13.5 kHz (Traktor rises 6 dB per octave from 31 Hz to 8 kHz). A one-pole low-pass at 15 kHz sits in the loop. Delay T3: FEEDB 0.65 in the middle and 0.7 at the maximum (Traktor's repeats lose about 4.5 dB each at 50 %), output +1 dB. Ramp Delay: feedback 0.55, output -2 dB. Ramp Delay min stays at 2.4 dB: Traktor's low-pass falls 42 dB in the octave above 500 Hz.
+- **Reverb and Reverb T3.** Reverb: HP shelf -35 dB at 100 %, damping 0.25-0.55, a one-pole LP on the wet that the LP knob opens from 8 to 22 kHz, wet x1.2 / 1.2 / 1.6 over SIZE, larger tank at full SIZE. Reverb T3: HP shelf -40 dB, wet x2.2 at full SIZE. Both stay above 2 dB at SIZE 0 (4.4 dB): the comb tank's lowest modes (50-80 Hz) cluster at small sizes and leave a 10 dB hole at 125-250 Hz, where Traktor is smooth. Mixed comb signs were tried and remove the cluster but tilt the lows the wrong way; closing it needs a different tank (for example a feedback delay network), not a parameter fit.
+- **Tape Delay.** Tape colour on the output: a 2-pole high-pass that FILT raises (60 / 150 / 600 Hz), a 2-pole low-pass that SPEED opens (2 / 7 / 16 kHz) and +8 / +7 / +4 dB over SPEED. D/W 50 % stays 3 dB low and the sweep at max differs: Traktor's tape repeats are not correlated with the input (saturation and speed wobble), and at D/W 50 % its wet adds to the dry about 3 dB louder than the measured D/W law predicts.
+- **Bouncer.** Switched on at 12.5 s on the 1 kHz tone. TRANS fully left plays it at 125 Hz, fully right at 7.95 kHz: three octaves each way (v0.5: one). FILTER fully left keeps the 125 Hz repeat at -3.9 dB, so its low-pass floor is 115 Hz (v0.5: 78 Hz). The bounce gating (depth 6.5 dB, open 87 %) matches. Left unmatched: in the middle Traktor's output is 4.3 dB above the input (5 dB over Harvesta's), at D/W 100 % and 50 % alike; with no knob readouts for Bouncer and an in-phase 1 kHz loop, this cannot be told apart from a dry path or a fixed gain.
+- **Turntable FX.** The captures show the brake starting when the effect was switched on (12.6 s) and the spin-up starting at the BRK press (14.1 s); nothing happened at the BRK release (17 s). Harvesta's buttons were not changed (BRK held = brake); the comparison renders BRK from 12.6 to 14.05 s. Brake to a stop: 5 s / 1.25 s / 0.15 s at B.SPD 0 / 50 / 100 % (pitch falling linearly); spin-up as long, but never under 1.3 s; the level holds until the record stops (-0.1 dB at 7 % speed). The remaining 2.1 dB / 2.6 semitones are the 50-150 ms jitter of the button events between passes.
+- **Real-time cost.** No allocation in the process paths. Extra work per sample: Filter one SVF, Delay T3 / Ramp Delay two one-poles and one SVF on the low-pass side, Iceverb one SVF, Tape Delay two SVFs, Reverb one one-pole.
+
+## Files
+- `traktor_<effect>.json`: the Traktor metrics per setting, plus the panel readouts.
+- `match_errors.csv`: Traktor vs Harvesta errors: v0.5 (`before_v0_5`), part 2 (`part2`) and part 3 (`after`). LFO effects without phase alignment.
+- `delay_extras.json`: the single-parameter Delay passes.

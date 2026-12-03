@@ -1,0 +1,45 @@
+{
+  "id": "ev_00878806e401995f8cdb9bbcc67120b12a124ba942166a4b130b06cd0eaae37c",
+  "subject": {
+    "kind": "pe",
+    "sha256": "004adb3f0cc5112f08a779ca578b9d2815c6ebf8dc883c0b93b45adee1527333",
+    "name": "Traktor Pro 4.exe"
+  },
+  "operation": "native_function_pseudocode",
+  "params": {
+    "function": "0x1405d2860"
+  },
+  "result": {
+    "engine": "ghidra",
+    "entry": "0x1405d2860",
+    "function": "FUN_1405d2860",
+    "pseudo_code": "\r\nundefined8 * FUN_1405d2860(undefined8 *param_1,undefined8 param_2)\r\n\r\n{\r\n  undefined8 *puVar1;\r\n  \r\n  *param_1 = 0;\r\n  puVar1 = (undefined8 *)FUN_142a0eb50(0x18);\r\n  if (puVar1 != (undefined8 *)0x0) {\r\n    *(undefined4 *)(puVar1 + 1) = 1;\r\n    *(undefined4 *)((longlong)puVar1 + 0xc) = 1;\r\n    *puVar1 = boost::detail::sp_counted_impl_p<Crossfader>::vftable;\r\n    puVar1[2] = param_2;\r\n  }\r\n  *param_1 = puVar1;\r\n  return param_1;\r\n}\r\n\r\n",
+    "signature": "undefined8 * FUN_1405d2860(undefined8 *param_1,undefined8 param_2);"
+  },
+  "summary": "Pseudo-C for FUN_1405d2860 from the Deep engine (18 lines).",
+  "confidence": "derived",
+  "authority": "original-files",
+  "environment": {
+    "clean_room": false,
+    "engine": "ghidra",
+    "engine_version": "12.1.4",
+    "host": "windows-x86_64"
+  },
+  "limitations": [
+    {
+      "code": "deep_engine",
+      "message": "the pseudo-C comes from the external Deep engine (Ghidra), not the original source"
+    }
+  ],
+  "coverage": {
+    "status": "unknown"
+  },
+  "locations": [
+    {
+      "kind": "address",
+      "value": "0x1405d2860"
+    }
+  ],
+  "links": [],
+  "carries_target_content": true
+}

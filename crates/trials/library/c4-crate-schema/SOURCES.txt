@@ -1,0 +1,5 @@
+V2-C4 Crate schema v1 and migration framework (crate-record.md task T3). Private measurement folder.
+Crates (from crates.io, the official Rust registry, already in the local cargo cache from V2-C1):
+- rusqlite 0.32.1 (MIT) with "bundled" and "backup": the SQLite amalgamation it ships (public domain)
+- libsqlite3-sys 0.30.1 (MIT) and its dependencies (see Cargo.lock)
+No GPL code. No Harvesta code. Synthetic data only.

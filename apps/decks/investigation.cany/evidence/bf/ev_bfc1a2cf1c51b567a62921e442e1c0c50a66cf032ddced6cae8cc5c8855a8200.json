@@ -1,0 +1,511 @@
+{
+  "id": "ev_bfc1a2cf1c51b567a62921e442e1c0c50a66cf032ddced6cae8cc5c8855a8200",
+  "subject": {
+    "kind": "pe",
+    "sha256": "004adb3f0cc5112f08a779ca578b9d2815c6ebf8dc883c0b93b45adee1527333",
+    "name": "Traktor Pro 4.exe"
+  },
+  "operation": "native_strings_find",
+  "params": {
+    "case_sensitive": true,
+    "limit": 150,
+    "mode": "regex",
+    "offset": 0,
+    "pattern": "IDS_[A-Z_]*(TEMPO|PITCH|KEYLOCK|SYNC|CUE|LOOP|EQ)[A-Z_]*"
+  },
+  "result": {
+    "matches": [
+      {
+        "address": "0x143176de8",
+        "references": [
+          {
+            "from": "0x1405a65d3",
+            "function": "sub_1405a60a0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "IDS_MSG_LOOP_TOO_LONG"
+      },
+      {
+        "address": "0x1431da078",
+        "references": [
+          {
+            "from": "0x140a257e4",
+            "function": "sub_140a203e0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "IDS_LOOP_RECORDER_DRYWET"
+      },
+      {
+        "address": "0x1431da098",
+        "references": [
+          {
+            "from": "0x140a2581b",
+            "function": "sub_140a203e0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "IDS_LOOP_RECORDER_SOURCE"
+      },
+      {
+        "address": "0x1431da0b8",
+        "references": [
+          {
+            "from": "0x140a25852",
+            "function": "sub_140a203e0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "IDS_LOOP_RECORDER_SIZE"
+      },
+      {
+        "address": "0x1431da0d0",
+        "references": [
+          {
+            "from": "0x140a25889",
+            "function": "sub_140a203e0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "IDS_LOOP_RECORDER_RECORD"
+      },
+      {
+        "address": "0x1431da0f0",
+        "references": [
+          {
+            "from": "0x140a258c0",
+            "function": "sub_140a203e0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "IDS_LOOP_RECORDER_PLAYSTOP"
+      },
+      {
+        "address": "0x1431da110",
+        "references": [
+          {
+            "from": "0x140a258f7",
+            "function": "sub_140a203e0"
+          },
+          {
+            "from": "0x140a2592e",
+            "function": "sub_140a203e0"
+          },
+          {
+            "from": "0x140a25965",
+            "function": "sub_140a203e0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "IDS_LOOP_RECORDER_DELETEUNDOREDO"
+      },
+      {
+        "address": "0x1431da138",
+        "references": [
+          {
+            "from": "0x140a2599c",
+            "function": "sub_140a203e0"
+          },
+          {
+            "from": "0x140a259d3",
+            "function": "sub_140a203e0"
+          },
+          {
+            "from": "0x140a25a0a",
+            "function": "sub_140a203e0"
+          },
+          {
+            "from": "0x140a25a41",
+            "function": "sub_140a203e0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "IDS_LOOP_RECORDER_PROGRESS"
+      },
+      {
+        "address": "0x1431da250",
+        "references": [
+          {
+            "from": "0x140a25d3c",
+            "function": "sub_140a203e0"
+          },
+          {
+            "from": "0x140a25e38",
+            "function": "sub_140a203e0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "IDS_SAMPLEDECKS_SLOT_KEYLOCK"
+      },
+      {
+        "address": "0x1431da290",
+        "references": [
+          {
+            "from": "0x140a25dba",
+            "function": "sub_140a203e0"
+          },
+          {
+            "from": "0x140a25eb6",
+            "function": "sub_140a203e0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "IDS_SAMPLEDECKS_SLOT_CUE"
+      },
+      {
+        "address": "0x1431da308",
+        "references": [
+          {
+            "from": "0x140a26120",
+            "function": "sub_140a203e0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "IDS_MIXER_CUE"
+      },
+      {
+        "address": "0x1431da510",
+        "references": [
+          {
+            "from": "0x140a26960",
+            "function": "sub_140a203e0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "IDS_ASD_ADVANCED_PITCH"
+      },
+      {
+        "address": "0x1431da690",
+        "references": [
+          {
+            "from": "0x140a26c90",
+            "function": "sub_140a203e0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "IDS_ASD_ADVANCED_SYNC"
+      },
+      {
+        "address": "0x1431da960",
+        "references": [
+          {
+            "from": "0x140a27331",
+            "function": "sub_140a203e0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "IDS_EXTERNAL_SYNC_EXTERNAL_CLOCK_SOURCE_LINK"
+      },
+      {
+        "address": "0x1431da990",
+        "references": [
+          {
+            "from": "0x140a27364",
+            "function": "sub_140a203e0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "IDS_EXTERNAL_SYNC_EXTERNAL_CLOCK_SOURCE_EXT"
+      },
+      {
+        "address": "0x1431da9c0",
+        "references": [
+          {
+            "from": "0x140a27397",
+            "function": "sub_140a203e0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "IDS_EXTERNAL_SYNC_MIDI_CLOCK_SETTINGS"
+      },
+      {
+        "address": "0x1431dac60",
+        "references": [
+          {
+            "from": "0x140a276ec",
+            "function": "sub_140a203e0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "IDS_LOADING_INITIALLY_CUE_TO_LOAD_MARKER"
+      },
+      {
+        "address": "0x1431dacc8",
+        "references": [
+          {
+            "from": "0x140a27752",
+            "function": "sub_140a203e0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "IDS_LOADING_CRUISE_LOOPS_PLAYLIST"
+      },
+      {
+        "address": "0x1431dad60",
+        "references": [
+          {
+            "from": "0x140a277eb",
+            "function": "sub_140a203e0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "IDS_TRANSPORT_TEMPO_RANGE"
+      },
+      {
+        "address": "0x1431dad80",
+        "references": [
+          {
+            "from": "0x140a27826",
+            "function": "sub_140a203e0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "IDS_TRANSPORT_CURRENT_TEMPO_RANGE"
+      },
+      {
+        "address": "0x1431dada8",
+        "references": [
+          {
+            "from": "0x140a27899",
+            "function": "sub_140a203e0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "IDS_TRANSPORT_TEMPO_BEND_SENSITIVITY"
+      },
+      {
+        "address": "0x1431dadd0",
+        "references": [
+          {
+            "from": "0x140a278dc",
+            "function": "sub_140a203e0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "IDS_TRANSPORT_TEMPO_BEND_PROGRESSIVE_SENSITIVITY"
+      },
+      {
+        "address": "0x1431dae08",
+        "references": [
+          {
+            "from": "0x140a2790f",
+            "function": "sub_140a203e0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "IDS_TRANSPORT_TEMPOSYNC"
+      },
+      {
+        "address": "0x1431dae20",
+        "references": [
+          {
+            "from": "0x140a27942",
+            "function": "sub_140a203e0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "IDS_TRANSPORT_BEATSYNC"
+      },
+      {
+        "address": "0x1431dae38",
+        "references": [
+          {
+            "from": "0x140a27975",
+            "function": "sub_140a203e0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "IDS_TRANSPORT_REMIX_DECK_AS_TEMPO_MASTER"
+      },
+      {
+        "address": "0x1431dae68",
+        "references": [
+          {
+            "from": "0x140a279b0",
+            "function": "sub_140a203e0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "IDS_TRANSPORT_ONLY_ON_AIR_DECKS_AS_TEMPO_MASTER"
+      },
+      {
+        "address": "0x1431daee8",
+        "references": [
+          {
+            "from": "0x140a27a49",
+            "function": "sub_140a203e0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "IDS_TRANSPORT_AUTO_DETECT_LOOP_SIZE"
+      },
+      {
+        "address": "0x1431dafa0",
+        "references": [
+          {
+            "from": "0x140a27b78",
+            "function": "sub_140a203e0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "IDS_TRANSPORT_CUE_PLAY_MODE_INSTANT"
+      },
+      {
+        "address": "0x1431dafc8",
+        "references": [
+          {
+            "from": "0x140a27bab",
+            "function": "sub_140a203e0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "IDS_TRANSPORT_CUE_PLAY_MODE_RELEASE"
+      },
+      {
+        "address": "0x1431db068",
+        "references": [
+          {
+            "from": "0x140a27cfa",
+            "function": "sub_140a203e0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "IDS_DECKS_LAYOUT_TEMPO_FADER"
+      },
+      {
+        "address": "0x1431db188",
+        "references": [
+          {
+            "from": "0x140a27f02",
+            "function": "sub_140a203e0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "IDS_DECKS_LAYOUT_CUE_POINT_VISIBILITY"
+      },
+      {
+        "address": "0x1431db490",
+        "references": [
+          {
+            "from": "0x140a28378",
+            "function": "sub_140a203e0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "IDS_MIXER_EQ_TYPE"
+      },
+      {
+        "address": "0x1431db548",
+        "references": [
+          {
+            "from": "0x140a28512",
+            "function": "sub_140a203e0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "IDS_MIXER_MIXER_LAYOUT_EQ"
+      },
+      {
+        "address": "0x1431db6d8",
+        "references": [
+          {
+            "from": "0x140a286ed",
+            "function": "sub_140a203e0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "IDS_MIXER_EXTERNAL_MIXING_ENABLE_EQ_AND_GAIN"
+      },
+      {
+        "address": "0x1431dbca0",
+        "references": [
+          {
+            "from": "0x140a28f44",
+            "function": "sub_140a203e0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "IDS_LOOP_RECORDER_REC_LATENCY"
+      },
+      {
+        "address": "0x1431dbcc0",
+        "references": [
+          {
+            "from": "0x140a28f87",
+            "function": "sub_140a203e0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "IDS_LOOP_RECORDER_LOOP_DECAY"
+      },
+      {
+        "address": "0x1431dc2a0",
+        "references": [
+          {
+            "from": "0x140a297e1",
+            "function": "sub_140a203e0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "IDS_FILE_MANAGEMENT_SAVE_CREATED_LOOPS_AND_SAMPLES_AUTOMATICALLY"
+      },
+      {
+        "address": "0x1431e0820",
+        "references": [
+          {
+            "from": "0x140a6a690",
+            "function": "sub_140a69d70"
+          }
+        ],
+        "section": ".rdata",
+        "text": "IDS_MSG_PROCEED_ITUNES_METADATA_SYNC"
+      },
+      {
+        "address": "0x1431e7280",
+        "references": [
+          {
+            "from": "0x140ac420a",
+            "function": "sub_140ac3980"
+          }
+        ],
+        "section": ".rdata",
+        "text": "IDS_ALWAYS_OVERWRITE_REQUEST"
+      },
+      {
+        "address": "0x1431e72a0",
+        "references": [
+          {
+            "from": "0x140ac41bb",
+            "function": "sub_140ac3980"
+          }
+        ],
+        "section": ".rdata",
+        "text": "IDS_ALWAYS_SKIP_REQUEST"
+      }
+    ],
+    "total": 40
+  },
+  "summary": "40 strings match \"IDS_[A-Z_]*(TEMPO|PITCH|KEYLOCK|SYNC|CUE|LOOP|EQ)[A-Z_]*\".",
+  "confidence": "observed",
+  "authority": "original-files",
+  "environment": {
+    "clean_room": false,
+    "engine": "builtin",
+    "engine_version": "0.3.0",
+    "host": "windows-x86_64"
+  },
+  "limitations": [
+    {
+      "code": "data_sections_only",
+      "message": "only strings stored in the file are searched (absence is not proof)"
+    }
+  ],
+  "coverage": {
+    "status": "complete",
+    "examined": 40,
+    "total": 40
+  },
+  "locations": [],
+  "links": []
+}

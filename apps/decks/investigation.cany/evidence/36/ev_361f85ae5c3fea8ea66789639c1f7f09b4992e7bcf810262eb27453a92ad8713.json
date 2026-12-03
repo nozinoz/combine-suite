@@ -1,0 +1,60 @@
+{
+  "id": "ev_361f85ae5c3fea8ea66789639c1f7f09b4992e7bcf810262eb27453a92ad8713",
+  "subject": {
+    "kind": "pe",
+    "sha256": "004adb3f0cc5112f08a779ca578b9d2815c6ebf8dc883c0b93b45adee1527333",
+    "name": "Traktor Pro 4.exe"
+  },
+  "operation": "native_xrefs_list",
+  "params": {
+    "address": "0x143fefca8",
+    "limit": 20,
+    "offset": 0
+  },
+  "result": {
+    "address": "0x143fefca8",
+    "name": null,
+    "references_from": [
+      {
+        "kind": "pointer",
+        "name": "sub_140d94130",
+        "to": "0x140d94130"
+      }
+    ],
+    "references_to": [
+      {
+        "from": "0x140d956aa",
+        "function": "sub_140d95660",
+        "kind": "data"
+      }
+    ],
+    "total_to": 1
+  },
+  "summary": "0x143fefca8 is referenced from 1 places and refers to 1.",
+  "confidence": "derived",
+  "authority": "original-files",
+  "environment": {
+    "clean_room": false,
+    "engine": "builtin",
+    "engine_version": "0.3.0",
+    "host": "windows-x86_64"
+  },
+  "limitations": [
+    {
+      "code": "static_references",
+      "message": "references made through computed pointers at run time are not seen"
+    }
+  ],
+  "coverage": {
+    "status": "complete",
+    "examined": 1,
+    "total": 1
+  },
+  "locations": [
+    {
+      "kind": "address",
+      "value": "0x143fefca8"
+    }
+  ],
+  "links": []
+}

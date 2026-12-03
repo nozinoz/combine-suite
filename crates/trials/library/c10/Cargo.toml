@@ -1,0 +1,10 @@
+[package]
+name = "serato_c10"
+version = "0.1.0"
+edition = "2021"
+description = "V2-C10: Serato tag codec bench-off: Mixxx's codec (ported) against a clean-room reader. Standalone, outside the repo; never part of a build of Harvesta."
+
+[dependencies]
+
+[profile.release]
+debug = false

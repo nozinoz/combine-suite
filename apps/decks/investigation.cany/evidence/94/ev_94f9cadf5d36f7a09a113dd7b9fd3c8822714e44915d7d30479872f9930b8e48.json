@@ -1,0 +1,45 @@
+{
+  "id": "ev_94f9cadf5d36f7a09a113dd7b9fd3c8822714e44915d7d30479872f9930b8e48",
+  "subject": {
+    "kind": "pe",
+    "sha256": "004adb3f0cc5112f08a779ca578b9d2815c6ebf8dc883c0b93b45adee1527333",
+    "name": "Traktor Pro 4.exe"
+  },
+  "operation": "native_function_pseudocode",
+  "params": {
+    "function": "0x140e287b0"
+  },
+  "result": {
+    "engine": "ghidra",
+    "entry": "0x140e287b0",
+    "function": "FUN_140e287b0",
+    "pseudo_code": "\r\n/* WARNING: Globals starting with '_' overlap smaller symbols at the same address */\r\n\r\nvoid FUN_140e287b0(longlong *param_1,int param_2,float param_3)\r\n\r\n{\r\n  float fVar1;\r\n  float fVar2;\r\n  float fVar3;\r\n  float fVar4;\r\n  float fVar5;\r\n  longlong lVar6;\r\n  longlong lVar7;\r\n  ulonglong uVar8;\r\n  float fVar9;\r\n  float fVar10;\r\n  float fVar11;\r\n  \r\n  if (param_2 == 0) {\r\n    fVar11 = param_3 * DAT_143184bf8;\r\n    lVar6 = 0;\r\n    fVar9 = fVar11;\r\n    if ((DAT_143173fc8 <= fVar11) && (fVar9 = fVar11 - DAT_143173fc8, fVar9 < DAT_143173fc8)) {\r\n      lVar6 = -0x8000000000000000;\r\n    }\r\n    lVar7 = (longlong)fVar9;\r\n    uVar8 = lVar7 + lVar6;\r\n    lVar6 = uVar8 + 1;\r\n    if (0x7e < uVar8) {\r\n      lVar6 = 0x7f;\r\n    }\r\n    fVar11 = fVar11 - (float)uVar8;\r\n    fVar10 = DAT_143172058 - fVar11;\r\n    fVar9 = *(float *)(&DAT_15fed60c0 + lVar7 * 4);\r\n    fVar1 = *(float *)(&DAT_15fed62c0 + lVar7 * 4);\r\n    fVar2 = *(float *)(&DAT_15fed60c0 + lVar6 * 4);\r\n    fVar3 = *(float *)(&DAT_15fed64c0 + lVar7 * 4);\r\n    fVar4 = *(float *)(&DAT_15fed62c0 + lVar6 * 4);\r\n    fVar5 = *(float *)(&DAT_15fed64c0 + lVar6 * 4);\r\n    (**(code **)(*param_1 + 0x80))\r\n              (param_1,4,\r\n               fVar11 * *(float *)(&DAT_15fed5ec0 + lVar7 * 4) +\r\n               fVar10 * *(float *)(&DAT_15fed5ec0 + lVar6 * 4));\r\n    (**(code **)(*param_1 + 0x80))(param_1,3,fVar11 * fVar9 + fVar10 * fVar2);\r\n    (**(code **)(*param_1 + 0x80))(param_1,2,fVar11 * fVar1 + fVar10 * fVar4);\r\n    (**(code **)(*param_1 + 0x80))(param_1,1,fVar11 * fVar3 + fVar10 * fVar5);\r\n    if (((*(float *)(param_1 + 0x3a) < DAT_143172040) && (DAT_143172040 <= param_3)) ||\r\n       ((param_3 < DAT_143172040 && (DAT_143172040 <= *(float *)(param_1 + 0x3a))))) {\r\n      FUN_140e2e540(param_1 + 8);\r\n    }\r\n    *(float *)(param_1 + 0x3a) = param_3;\r\n  }\r\n  else {\r\n    if (param_2 == 1) {\r\n      fVar9 = powf(DAT_14317edc0,param_3 * _DAT_15fed6850);\r\n      FUN_140e2e810(param_1 + 8,fVar9 * DAT_143ff41c0);\r\n      return;\r\n    }\r\n    if (param_2 == 2) {\r\n      FUN_140e2e5f0(param_1 + 8,param_3 * DAT_1431793c4 + DAT_1431793a0);\r\n      return;\r\n    }\r\n    if (param_2 == 3) {\r\n      param_3 = DAT_143172058 - param_3;\r\n      FUN_140e2e7a0(param_1 + 8,param_3 * DAT_14320f0e4 + DAT_1431a6b64);\r\n      FUN_140e2ec50(param_1 + 8,param_3 * DAT_143ff2924 + DAT_143184b48);\r\n      return;\r\n    }\r\n    if (param_2 == 4) {\r\n      FUN_140e2e730(param_1 + 8,param_3);\r\n      return;\r\n    }\r\n  }\r\n  return;\r\n}\r\n\r\n",
+    "signature": "void FUN_140e287b0(longlong *param_1,int param_2,float param_3);"
+  },
+  "summary": "Pseudo-C for FUN_140e287b0 from the Deep engine (76 lines).",
+  "confidence": "derived",
+  "authority": "original-files",
+  "environment": {
+    "clean_room": false,
+    "engine": "ghidra",
+    "engine_version": "12.1.4",
+    "host": "windows-x86_64"
+  },
+  "limitations": [
+    {
+      "code": "deep_engine",
+      "message": "the pseudo-C comes from the external Deep engine (Ghidra), not the original source"
+    }
+  ],
+  "coverage": {
+    "status": "unknown"
+  },
+  "locations": [
+    {
+      "kind": "address",
+      "value": "0x140e287b0"
+    }
+  ],
+  "links": [],
+  "carries_target_content": true
+}

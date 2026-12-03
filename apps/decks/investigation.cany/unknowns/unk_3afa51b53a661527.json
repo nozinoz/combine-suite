@@ -1,0 +1,16 @@
+{
+  "id": "unk_3afa51b53a661527",
+  "revision": 4,
+  "question": "How does the per-channel filter knob behave (low-pass on the left, high-pass on the right, what resonance and cutoff range)?",
+  "severity": "low",
+  "domain": "mixer",
+  "status": "resolved",
+  "probes": [
+    "Follow the display string 'FILTER %d%%' in sub_140b55ac0 to the filter DSP code"
+  ],
+  "evidence_for": [
+    "ev_668e0b2177b182021af19c0d52c955cba2e49b5d213ac9c772110f6977ab0a4d"
+  ],
+  "evidence_against": [],
+  "resolution": "Decompiled ZFilter (function table 0x143ff0ec0, process sub_140d9ff80). It is a 4-pole zero-delay ladder: a low-pass at MIDI note 131+88(2x-1) (15.8 kHz to 98 Hz) left of centre, and a high-pass at note 30+82(2x-1) (46 Hz to 5.3 kHz) right of centre. The cutoff is read from the gain table at 5·note+1381.8816, prewarped with the tan polynomial w+w^3/3+0.1333w^5. Feedback is fixed at 0.252 with make-up gain 1.252, and the wet amount fades in over (x-0.46)·25 / (x-0.5)·25. Only the fc·pi/sr scaling is inferred. Now implemented in orig_dsp.rs."
+}

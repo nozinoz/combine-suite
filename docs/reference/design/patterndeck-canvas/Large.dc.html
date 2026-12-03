@@ -1,0 +1,182 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Pattern Deck, Large</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Ubuntu:wght@400;500&display=swap">
+<style>
+body{margin:0}
+button{font:inherit;cursor:pointer;padding:0}
+</style>
+</helmet>
+<div style="width: 634px; height: 580px; box-sizing: border-box; padding: 6px; background: #181818; font-family: Ubuntu, system-ui, sans-serif; color: #afafaf; display: flex; flex-direction: column; gap: 4px">
+<div style="display: flex; align-items: center; gap: 6px; height: 24px">
+<button style="height: 20px; padding: 0 10px; background: #262626; border: 0; border-radius: 1px; color: #448bf6; font-size: 12px">SYNC</button>
+<button style="height: 20px; padding: 0 10px; background: #262626; border: 0; border-radius: 1px; color: #ffffff; font-size: 12px">MASTER</button>
+<button style="height: 20px; padding: 0 7px; background: #262626; border: 0; border-radius: 1px; color: #ffffff; font-size: 11px; margin-left: 6px">FX1</button>
+<button style="height: 20px; padding: 0 7px; background: #262626; border: 0; border-radius: 1px; color: #ffffff; font-size: 11px">FX2</button>
+<span style="font-size: 11px; color: #afafaf; margin-left: 8px">Beat Sync &#160; 116.0 bpm &#160; bar 3 of 4</span>
+<span style="flex: 1"></span>
+<span style="font-size: 10px; color: #afafaf">Steps</span>
+<button style="width: 24px; height: 18px; background: #262626; border: 0; border-radius: 1px; color: #448bf6; font-size: 10px">16</button>
+<button style="width: 24px; height: 18px; background: #262626; border: 0; border-radius: 1px; color: #ffffff; font-size: 10px">32</button>
+<span style="font-size: 22px; font-weight: 500; color: {{accent}}; margin-left: 6px">A</span>
+</div>
+<div style="flex: 1; min-height: 0; background: #121212; display: flex; flex-direction: column; gap: 5px; padding: 2px 6px 6px">
+<div style="display: flex; align-items: center; gap: 4px; height: 16px">
+<span style="flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 10px; color: {{accent}}">PATTERN DECK A &#160; 808 Kit &#160; pattern 3 playing, pattern 5 at the bar line</span>
+<button style="width: 34px; height: 13px; background: #262626; border: 0; border-radius: 1px; color: #ffffff; font-size: 9.5px">MINI</button>
+<button style="width: 40px; height: 13px; background: #262626; border: 0; border-radius: 1px; color: #ffffff; font-size: 9.5px">SMALL</button>
+<button style="width: 40px; height: 13px; background: #262626; border: 0; border-radius: 1px; color: #448bf6; font-size: 9.5px">LARGE</button>
+</div>
+<div style="display: flex; align-items: center; gap: 3px; height: 22px; font-size: 10px">
+<span>Pattern</span>
+<sc-for list="{{patterns}}" as="p" hint-placeholder-count="8">
+<button style="width: 26px; height: 20px; background: #262626; border: 1px {{p.bs}} {{p.bc}}; border-radius: 1px; color: {{p.c}}; font-size: 10.5px">{{p.n}}</button>
+</sc-for>
+<button style="height: 20px; padding: 0 10px; background: #262626; border: 0; border-radius: 1px; color: #ffffff; font-size: 10.5px; margin-left: 10px">FILL</button>
+<span style="margin-left: 6px">Auto fill</span>
+<button style="width: 26px; height: 20px; background: #262626; border: 0; border-radius: 1px; color: #ffffff; font-size: 10px">OFF</button>
+<button style="width: 20px; height: 20px; background: #262626; border: 0; border-radius: 1px; color: #ffffff; font-size: 10px">2</button>
+<button style="width: 20px; height: 20px; background: #262626; border: 0; border-radius: 1px; color: #448bf6; font-size: 10px">4</button>
+<button style="width: 20px; height: 20px; background: #262626; border: 0; border-radius: 1px; color: #ffffff; font-size: 10px">8</button>
+<button style="width: 24px; height: 20px; background: #262626; border: 0; border-radius: 1px; color: #ffffff; font-size: 10px">16</button>
+<span style="flex: 1"></span>
+<span>Swing</span>
+<svg role="img" aria-label="Swing" width="20" height="20" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.5" fill="#262626" stroke="#448bf6" stroke-width="1.5"></circle><line x1="8" y1="8" x2="8" y2="2.5" stroke="#ffffff" stroke-width="1.6" transform="rotate(-60 8 8)"></line></svg>
+<button aria-label="Record live hits into the pattern" style="width: 38px; height: 20px; background: #262626; border: 0; border-radius: 1px; color: #ffffff; font-size: 10.5px">REC</button>
+</div>
+<div style="display: flex; flex-direction: column; gap: 2px">
+<div style="display: flex; align-items: center; gap: 6px; font-size: 10px">
+<span style="font-size: 12px; color: #e2e2e2">2 &#160; Snare</span>
+<span>steps for the selected sound</span>
+<span style="flex: 1"></span>
+<button style="width: 40px; height: 16px; background: #262626; border: 0; border-radius: 1px; color: #448bf6; font-size: 9.5px">1-16</button>
+<button style="width: 40px; height: 16px; background: #262626; border: 0; border-radius: 1px; color: #ffffff; font-size: 9.5px">17-32</button>
+</div>
+<div style="display: flex">
+<sc-for list="{{big}}" as="c" hint-placeholder-count="16">
+<button aria-label="Step" style="flex: 1; height: {{stepH}}px; margin-left: {{c.ml}}px; background: {{c.bg}}; border: 1px {{c.bs}} {{c.bc}}; border-radius: 2px; color: {{c.tc}}; font-size: 10px; display: flex; flex-direction: column; align-items: center; justify-content: space-between; padding: 4px 0 3px; box-sizing: border-box"><span style="width: 10px; height: 10px; border-radius: 5px; background: {{c.lamp}}; display: block"></span>{{c.n}}</button>
+</sc-for>
+</div>
+</div>
+<div style="display: flex; flex-direction: column; gap: 1px">
+<sc-for list="{{lanes}}" as="item" hint-placeholder-count="8">
+<div style="display: flex; align-items: center; gap: 6px; height: {{rowH}}px; background: {{item.rowBg}}; opacity: {{item.op}}; border-radius: 2px">
+<span style="width: 12px; font-size: 11px; color: {{accent}}">{{item.num}}</span>
+<span style="width: 96px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 11.5px; color: #e2e2e2">{{item.name}}</span>
+<div style="flex: 1; display: flex; align-items: center">
+<sc-for list="{{item.cells}}" as="c" hint-placeholder-count="16">
+<button aria-label="Step" style="flex: 1; height: 14px; margin-left: {{c.ml}}px; background: {{c.bg}}; border: 1px {{c.bs}} {{c.bc}}; border-radius: 1px; box-sizing: border-box"></button>
+</sc-for>
+</div>
+<span style="width: 50px; font-size: 9px; color: #8a8a8a; white-space: nowrap">{{item.choke}}</span>
+<button aria-label="Mute" style="width: 20px; height: 16px; background: #262626; border: 0; border-radius: 1px; color: {{item.mC}}; font-size: 9.5px">M</button>
+<button aria-label="Solo" style="width: 20px; height: 16px; background: #262626; border: 0; border-radius: 1px; color: #ffffff; font-size: 9.5px">S</button>
+<svg role="img" aria-label="Volume" width="16" height="16" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.5" fill="#262626" stroke="#448bf6" stroke-width="1.5"></circle><line x1="8" y1="8" x2="8" y2="2.5" stroke="#ffffff" stroke-width="1.6" transform="rotate({{item.rot}} 8 8)"></line></svg>
+</div>
+</sc-for>
+</div>
+<div style="flex: 1; min-height: 0; display: flex; gap: 10px">
+<div style="width: 296px; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; align-content: start">
+<sc-for list="{{pads}}" as="pad" hint-placeholder-count="8">
+<button style="height: {{padH}}px; background: {{pad.bg}}; border: 1px solid {{pad.bc}}; border-radius: 3px; color: #e2e2e2; font-size: 10.5px; display: flex; flex-direction: column; align-items: flex-start; justify-content: space-between; padding: 4px 5px; box-sizing: border-box; opacity: {{pad.op}}"><span style="color: {{accent}}">{{pad.num}}</span><span style="white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 60px">{{pad.name}}</span></button>
+</sc-for>
+<span style="grid-column: span 4; font-size: 9.5px; color: #8a8a8a">Free play: click a pad or SHIFT + an X1 button. REC writes the hits into the pattern.</span>
+</div>
+<div style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px">
+<div style="display: flex; align-items: center; gap: 6px; font-size: 10px">
+<span style="font-size: 12px; color: #e2e2e2">2 &#160; Snare</span>
+<button style="height: 18px; padding: 0 8px; background: #262626; border: 0; border-radius: 1px; color: #ffffff; font-size: 10px">808 Snare &#160; LIST</button>
+<span style="flex: 1"></span>
+<button style="height: 18px; padding: 0 6px; background: #262626; border: 0; border-radius: 1px; color: {{accent}}; font-size: 10px">FX1</button>
+<button style="height: 18px; padding: 0 6px; background: #262626; border: 0; border-radius: 1px; color: #ffffff; font-size: 10px">FX2</button>
+</div>
+<div style="display: flex; justify-content: space-between">
+<sc-for list="{{dials}}" as="d" hint-placeholder-count="5">
+<span style="display: flex; flex-direction: column; align-items: center; gap: 2px; width: 52px"><svg role="img" aria-label="{{d.label}}" width="{{knob}}" height="{{knob}}" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.5" fill="#262626" stroke="{{d.ring}}" stroke-width="1.5"></circle><line x1="8" y1="8" x2="8" y2="2.5" stroke="#ffffff" stroke-width="1.6" transform="rotate({{d.rot}} 8 8)"></line></svg><span style="font-size: 9px; color: #afafaf">{{d.label}}</span><span style="font-size: 9px; color: #e2e2e2">{{d.val}}</span></span>
+</sc-for>
+</div>
+<div style="position: relative; height: {{waveH}}px; background: #0c0c0c; display: flex; align-items: center; gap: 1px">
+<sc-for list="{{wave}}" as="b" hint-placeholder-count="90">
+<span style="flex: 1; height: {{b.h}}%; background: #bdf164; opacity: {{b.o}}; display: block"></span>
+</sc-for>
+<span style="position: absolute; top: 0; bottom: 0; left: 4%; width: 2px; background: {{accent}}"></span>
+<span style="position: absolute; top: 0; bottom: 0; left: 78%; width: 2px; background: {{accent}}"></span>
+</div>
+</div>
+</div>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"rowH":{"editor":"range","default":24,"min":18,"max":30,"step":1,"unit":"px","section":"Sizes"},"stepH":{"editor":"range","default":54,"min":36,"max":80,"step":1,"unit":"px","section":"Sizes"},"padH":{"editor":"range","default":50,"min":36,"max":70,"step":1,"unit":"px","section":"Sizes"},"knob":{"editor":"range","default":26,"min":18,"max":34,"step":1,"unit":"px","section":"Sizes"},"waveH":{"editor":"range","default":44,"min":24,"max":70,"step":1,"unit":"px","section":"Sizes"},"accent":{"editor":"color","default":"#bf522c","section":"Colour"},"$preview":{"width":634,"height":580}}'>
+class Component extends DCLogic {
+  lanes(selected, accent) {
+    const kit = [
+      { n: 'Kick', on: [0, 4, 8, 12], fill: [14, 15], v: 80 },
+      { n: 'Snare', on: [4, 12], fill: [13, 14, 15], v: 75 },
+      { n: 'Clap', on: [12], fill: [], v: 60 },
+      { n: 'Closed hat', on: [0, 2, 4, 6, 8, 10, 12, 14], fill: [15], v: 55, choke: 'cuts 5' },
+      { n: 'Open hat', on: [6, 14], fill: [], v: 50, choke: 'cut by 4' },
+      { n: 'Low tom', on: [], fill: [10, 11, 13], v: 65 },
+      { n: 'Rim', on: [7], fill: [], v: 45, muted: true },
+      { n: 'Vox stab.wav', on: [3, 11], fill: [], v: 70 }];
+    const now = 8;
+    const tone = ['#262626', '#2e2a26', '#262626', '#2e2a26'];
+    return kit.map((l, i) => {
+      const cells = Array.from({ length: 16 }, (_, s) => {
+        const on = l.on.includes(s), fill = l.fill.includes(s), cur = s === now;
+        const base = tone[Math.floor(s / 4)];
+        return {
+          n: s + 1, ml: s === 0 ? 0 : (s % 4 === 0 ? 8 : 2),
+          bg: on ? (cur ? '#ffffff' : '#bdf164') : (cur ? '#3d3d3d' : base),
+          bs: fill ? 'dashed' : 'solid', bc: fill ? accent : (on ? '#bdf164' : (cur ? '#3d3d3d' : base)),
+          tc: on ? '#121212' : '#afafaf',
+          lamp: cur ? '#ffffff' : (on ? '#3b6d11' : (fill ? accent : '#121212'))
+        };
+      });
+      return {
+        num: i + 1, name: l.n, cells: cells, rot: Math.round(-135 + l.v * 2.7), choke: l.choke || '',
+        op: l.muted ? 0.4 : 1, mC: l.muted ? '#ff5a5a' : '#ffffff', muted: !!l.muted,
+        rowBg: i === selected ? 'rgba(50,50,50,0.6)' : 'transparent'
+      };
+    });
+  }
+  renderVals() {
+    const p = this.props;
+    const accent = p.accent ?? '#bf522c';
+    const lanes = this.lanes(1, accent);
+    const patterns = Array.from({ length: 8 }, (_, i) => ({
+      n: i + 1, c: i === 2 ? '#448bf6' : (i === 4 ? accent : '#ffffff'),
+      bs: i === 4 ? 'dashed' : 'solid', bc: i === 4 ? accent : '#262626'
+    }));
+    const pads = lanes.map((l, i) => ({
+      num: l.num, name: l.name, op: l.muted ? 0.4 : 1,
+      bg: i === 1 ? '#373737' : '#262626', bc: i === 1 ? accent : '#323232'
+    }));
+    const dials = [
+      { label: 'VOL', val: '-3 dB', rot: 60, ring: '#448bf6' },
+      { label: 'TUNE', val: '0', rot: 0, ring: accent },
+      { label: 'DECAY', val: '62 %', rot: 35, ring: accent },
+      { label: 'START', val: '4 %', rot: -120, ring: accent },
+      { label: 'END', val: '78 %', rot: 75, ring: accent }];
+    let s = 11;
+    const wave = Array.from({ length: 90 }, (_, j) => {
+      s = (s * 9301 + 49297) % 233280;
+      const env = Math.exp(-j / 22);
+      return { h: Math.max(4, Math.round((30 + (s / 233280) * 70) * env)), o: j / 90 < 0.04 || j / 90 > 0.78 ? 0.3 : 0.9 };
+    });
+    return {
+      lanes: lanes, big: lanes[1].cells, patterns: patterns, pads: pads, dials: dials, wave: wave,
+      rowH: p.rowH ?? 24, stepH: p.stepH ?? 54, padH: p.padH ?? 50, knob: p.knob ?? 26, waveH: p.waveH ?? 44, accent: accent
+    };
+  }
+}
+</script>
+</body>
+</html>

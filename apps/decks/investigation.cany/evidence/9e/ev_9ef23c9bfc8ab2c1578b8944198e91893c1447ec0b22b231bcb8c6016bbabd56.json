@@ -1,0 +1,45 @@
+{
+  "id": "ev_9ef23c9bfc8ab2c1578b8944198e91893c1447ec0b22b231bcb8c6016bbabd56",
+  "subject": {
+    "kind": "pe",
+    "sha256": "004adb3f0cc5112f08a779ca578b9d2815c6ebf8dc883c0b93b45adee1527333",
+    "name": "Traktor Pro 4.exe"
+  },
+  "operation": "native_function_pseudocode",
+  "params": {
+    "function": "0x140dd43f0"
+  },
+  "result": {
+    "engine": "ghidra",
+    "entry": "0x140dd43f0",
+    "function": "FUN_140dd43f0",
+    "pseudo_code": "\r\nvoid FUN_140dd43f0(char *param_1,longlong param_2,float *param_3,int param_4)\r\n\r\n{\r\n  float *pfVar1;\r\n  int iVar2;\r\n  uint uVar3;\r\n  uint uVar4;\r\n  uint uVar5;\r\n  float fVar6;\r\n  int iVar7;\r\n  int iVar8;\r\n  longlong lVar9;\r\n  float *pfVar10;\r\n  uint uVar11;\r\n  ulonglong uVar12;\r\n  float fVar13;\r\n  float fVar14;\r\n  \r\n  fVar6 = DAT_143ff2628;\r\n  uVar5 = DAT_1431722b0;\r\n  if ((*param_1 != '\\0') && (param_4 != 0)) {\r\n    param_2 = param_2 - (longlong)param_3;\r\n    pfVar1 = (float *)(param_1 + 0x1824);\r\n    do {\r\n      iVar8 = *(int *)(param_1 + 0x1e2c);\r\n      param_4 = param_4 + -1;\r\n      iVar2 = *(int *)(param_1 + 0x1e28);\r\n      *(int *)(param_1 + 0x1e28) = iVar8;\r\n      iVar7 = 0;\r\n      if (iVar8 + 1 < *(int *)(param_1 + 0x18)) {\r\n        iVar7 = iVar8 + 1;\r\n      }\r\n      *(int *)(param_1 + 0x1e2c) = iVar7;\r\n      *(undefined4 *)(param_1 + (longlong)iVar8 * 4 + 0xc1c) =\r\n           *(undefined4 *)(param_2 + (longlong)param_3);\r\n      *(float *)(param_1 + (longlong)*(int *)(param_1 + 0x1e28) * 4 + 0x121c) = *param_3;\r\n      lVar9 = (longlong)*(int *)(param_1 + 0x1e28);\r\n      fVar13 = (float)(*(uint *)(param_1 + lVar9 * 4 + 0x121c) & uVar5);\r\n      fVar14 = (float)(*(uint *)(param_1 + lVar9 * 4 + 0xc1c) & uVar5);\r\n      if (fVar14 <= fVar13) {\r\n        fVar14 = fVar13;\r\n      }\r\n      *(float *)(param_1 + lVar9 * 4 + 0x1c) = fVar14 + fVar6;\r\n      if (*(float *)(param_1 + 0x181c) == 0.0) {\r\n        iVar8 = 0;\r\n        *pfVar1 = 0.0;\r\n        fVar13 = 0.0;\r\n        if (0 < *(int *)(param_1 + 0x18)) {\r\n          fVar14 = 0.0;\r\n          pfVar10 = (float *)(param_1 + 0x1c);\r\n          do {\r\n            fVar13 = *pfVar10;\r\n            if (fVar14 < fVar13) {\r\n              *pfVar1 = fVar13;\r\n              *(int *)(param_1 + 0x1820) = iVar8;\r\n              fVar14 = fVar13;\r\n            }\r\n            iVar8 = iVar8 + 1;\r\n            pfVar10 = pfVar10 + 1;\r\n          } while (iVar8 < *(int *)(param_1 + 0x18));\r\n          fVar13 = *(float *)(param_1 + 0x1824);\r\n        }\r\n        param_1[0x181c] = '\\0';\r\n        param_1[0x181d] = '\\0';\r\n        param_1[0x181e] = -0x80;\r\n        param_1[0x181f] = '?';\r\n      }\r\n      else {\r\n        fVar13 = *pfVar1;\r\n        if (fVar13 <= fVar14) {\r\n          *(undefined4 *)(param_1 + 0x1820) = *(undefined4 *)(param_1 + 0x1e28);\r\n          *pfVar1 = fVar14;\r\n          fVar13 = fVar14;\r\n        }\r\n      }\r\n      if (*(int *)(param_1 + 0x1820) == *(int *)(param_1 + 0x1e2c)) {\r\n        param_1[0x181c] = '\\0';\r\n        param_1[0x181d] = '\\0';\r\n        param_1[0x181e] = '\\0';\r\n        param_1[0x181f] = '\\0';\r\n      }\r\n      fVar14 = *(float *)(param_1 + 4);\r\n      pfVar10 = (float *)(param_1 + 4);\r\n      if (fVar14 < fVar13) {\r\n        pfVar10 = pfVar1;\r\n      }\r\n      fVar13 = *pfVar10;\r\n      if (fVar13 < *(float *)(param_1 + (longlong)iVar2 * 4 + 0x61c)) {\r\n        fVar13 = (*(float *)(param_1 + (longlong)iVar2 * 4 + 0x61c) - fVar14) *\r\n                 *(float *)(param_1 + 0xc) + fVar14;\r\n      }\r\n      *(float *)(param_1 + (longlong)*(int *)(param_1 + 0x1e28) * 4 + 0x61c) = fVar13;\r\n      uVar3 = *(uint *)(param_1 + 0x18);\r\n      uVar11 = *(uint *)(param_1 + 0x1e28);\r\n      fVar14 = fVar6;\r\n      if (0 < (int)uVar3) {\r\n        pfVar10 = (float *)(param_1 + 0x1828);\r\n        uVar12 = (ulonglong)uVar3;\r\n        do {\r\n          fVar13 = *pfVar10;\r\n          pfVar10 = pfVar10 + 1;\r\n          uVar4 = uVar3;\r\n          if (-1 < (int)(uVar11 - 1)) {\r\n            uVar4 = uVar11;\r\n          }\r\n          fVar14 = fVar14 + *(float *)(param_1 + (longlong)(int)uVar11 * 4 + 0x61c) * fVar13;\r\n          uVar11 = uVar4 - 1;\r\n          uVar12 = uVar12 - 1;\r\n        } while (uVar12 != 0);\r\n      }\r\n      *(float *)(param_1 + 0x10) = *(float *)(param_1 + 4) / fVar14;\r\n      *(float *)(param_2 + (longlong)param_3) =\r\n           (*(float *)(param_1 + 4) / fVar14) *\r\n           *(float *)(param_1 + (longlong)*(int *)(param_1 + 0x1e2c) * 4 + 0xc1c);\r\n      *param_3 = *(float *)(param_1 + (longlong)*(int *)(param_1 + 0x1e2c) * 4 + 0x121c) *\r\n                 *(float *)(param_1 + 0x10);\r\n      param_3 = param_3 + 1;\r\n    } while (param_4 != 0);\r\n  }\r\n  return;\r\n}\r\n\r\n",
+    "signature": "void FUN_140dd43f0(char *param_1,longlong param_2,float *param_3,int param_4);"
+  },
+  "summary": "Pseudo-C for FUN_140dd43f0 from the Deep engine (123 lines).",
+  "confidence": "derived",
+  "authority": "original-files",
+  "environment": {
+    "clean_room": false,
+    "engine": "ghidra",
+    "engine_version": "12.1.4",
+    "host": "windows-x86_64"
+  },
+  "limitations": [
+    {
+      "code": "deep_engine",
+      "message": "the pseudo-C comes from the external Deep engine (Ghidra), not the original source"
+    }
+  ],
+  "coverage": {
+    "status": "unknown"
+  },
+  "locations": [
+    {
+      "kind": "address",
+      "value": "0x140dd43f0"
+    }
+  ],
+  "links": [],
+  "carries_target_content": true
+}

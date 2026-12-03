@@ -1,0 +1,406 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Crate main window</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#0E0F12}
+a{color:#7FB2FF}a:hover{color:#A9CBFF}
+button{font-family:inherit}
+.hdr:hover{color:#E8E9EB}
+.trow:hover{background:#1F2228}
+.navi:hover{background:#1F2228}
+</style>
+</helmet>
+<div data-root="1" style="position: relative; min-height: 900px; display: flex; flex-direction: column; background: #0E0F12; color: #E8E9EB; font-family: Inter, system-ui, sans-serif; font-size: 13px">
+
+<div style="height: 36px; display: flex; align-items: center; gap: 10px; padding: 0 12px; background: #15171B; border-bottom: 1px solid #262930">
+<div aria-label="Crate mark placeholder" role="img" style="width: 13px; height: 13px; border: 1px dashed #8A8F98; box-sizing: border-box"></div>
+<span style="font-family: 'Helvetica Neue', Helvetica, Inter, sans-serif; font-weight: 300; font-size: 15px; letter-spacing: 0.2px">Crate</span>
+<nav aria-label="Menu" style="display: flex; gap: 2px; margin-left: 14px">
+<button style="background: none; border: 0; color: #B9BDC4; padding: 6px 10px; border-radius: 6px; font-size: 13px">Library</button>
+<button style="background: none; border: 0; color: #B9BDC4; padding: 6px 10px; border-radius: 6px; font-size: 13px">Import</button>
+<button style="background: none; border: 0; color: #B9BDC4; padding: 6px 10px; border-radius: 6px; font-size: 13px">Edit</button>
+<button style="background: none; border: 0; color: #B9BDC4; padding: 6px 10px; border-radius: 6px; font-size: 13px">View</button>
+<a href="GetMusic.dc.html" style="color: #B9BDC4; padding: 6px 10px; border-radius: 6px; font-size: 13px; text-decoration: none">Get music</a>
+<a href="Organise.dc.html" style="color: #B9BDC4; padding: 6px 10px; border-radius: 6px; font-size: 13px; text-decoration: none">Organise</a>
+<a href="GigPrep.dc.html" style="color: #B9BDC4; padding: 6px 10px; border-radius: 6px; font-size: 13px; text-decoration: none">Gigs</a>
+<a href="Export.dc.html" style="color: #B9BDC4; padding: 6px 10px; border-radius: 6px; font-size: 13px; text-decoration: none">Export</a>
+<a href="Preferences.dc.html" style="color: #B9BDC4; padding: 6px 10px; border-radius: 6px; font-size: 13px; text-decoration: none">Preferences</a>
+</nav>
+<div style="margin-left: auto; display: flex; align-items: center; gap: 8px; color: #A4A8B0; font-size: 12px">
+<span title="Harvesta is playing on this library" style="display: inline-flex; align-items: center; gap: 6px; padding: 3px 8px; background: #3A1E1C; border: 1px solid #6A2E2A; border-radius: 10px; color: #F7B8B2"><span style="width: 7px; height: 7px; border-radius: 50%; background: #F28B82"></span>Harvesta live · heavy jobs paused</span>
+<label style="display: flex; align-items: center; gap: 6px">Device <select aria-label="Device" style="height: 26px; background: #0B0C0F; color: #E8E9EB; border: 1px solid #3A3F48; border-radius: 5px; font: inherit; font-size: 12px"><option>This laptop · C:\CrateLibrary</option><option>Mini PC</option><option>Carbon</option><option>Gig laptop (offline)</option></select></label>
+<a href="Preferences.dc.html" title="Harvesta opens on this same library" style="height: 26px; display: flex; align-items: center; gap: 6px; padding: 0 10px; background: #1E2127; border: 1px solid #30343C; border-radius: 6px; color: #E8E9EB; text-decoration: none"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 4h6v6M20 4l-9 9M18 14v6H4V6h6"></path></svg>Open Harvesta</a>
+</div>
+</div>
+
+<div style="display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 10px 12px; background: #121418; border-bottom: 1px solid #262930">
+<div style="flex: 1 1 420px; min-width: 260px; display: flex; align-items: center; gap: 8px; height: 34px; padding: 0 10px; background: #0E0F12; border: 1px solid #3A3F48; border-radius: 8px">
+<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#A4A8B0" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="M20 20l-4-4"></path></svg>
+<span style="display: inline-flex; align-items: center; gap: 6px; height: 22px; padding: 0 8px; background: #1D3A66; color: #CFE2FF; border-radius: 6px; font-size: 12px">bpm:120-128 <span aria-hidden="true" style="color: #9CC1F5">×</span></span>
+<span style="display: inline-flex; align-items: center; gap: 6px; height: 22px; padding: 0 8px; background: #1D3A66; color: #CFE2FF; border-radius: 6px; font-size: 12px">key:8A <span aria-hidden="true" style="color: #9CC1F5">×</span></span>
+<label for="q" style="position: absolute; left: -9999px">Search the library</label>
+<input id="q" value="deep" style="flex: 1; min-width: 60px; background: none; border: 0; color: #E8E9EB; font: inherit; outline: none">
+<span style="color: #8A8F98; font-size: 12px">{{resultCount}} of 3,311</span>
+</div>
+<div style="display: flex; align-items: center; gap: 6px; margin-left: auto">
+<button aria-label="Column picker" style="width: 34px; height: 34px; display: flex; align-items: center; justify-content: center; background: #1E2127; color: #B9BDC4; border: 1px solid #30343C; border-radius: 8px">
+<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"></path><path d="M9 4v4M15 10v4M7 16v4"></path></svg>
+</button>
+<button onClick="{{togglePanel}}" aria-label="Show or hide the track panel" title="Track panel" style="width: 34px; height: 34px; display: flex; align-items: center; justify-content: center; background: {{panelBtnBg}}; color: #E8E9EB; border: 1px solid #30343C; border-radius: 8px">
+<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"></rect><path d="M15 4v16"></path></svg>
+</button>
+</div>
+</div>
+
+<div style="flex: 1; display: flex; min-height: 0">
+
+<aside aria-label="Library tree" style="width: 248px; flex: none; background: #121418; border-right: 1px solid #262930; display: flex; flex-direction: column">
+<div style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; padding: 10px; border-bottom: 1px solid #262930">
+<button style="height: 30px; background: #24303F; color: #E8E9EB; border: 1px solid #36506F; border-radius: 6px; font-size: 12px">Tracks</button>
+<a href="Shelves.dc.html" style="height: 30px; display: flex; align-items: center; justify-content: center; color: #A4A8B0; border: 1px solid #2A2E35; border-radius: 6px; font-size: 12px; text-decoration: none">Recordings</a>
+<a href="Shelves.dc.html" style="height: 30px; display: flex; align-items: center; justify-content: center; color: #A4A8B0; border: 1px solid #2A2E35; border-radius: 6px; font-size: 12px; text-decoration: none">Sounds</a>
+</div>
+<div style="padding: 8px 6px; display: flex; flex-direction: column; gap: 1px; overflow: auto">
+<div style="padding: 6px 8px; color: #8A8F98; font-size: 11px; letter-spacing: 0.4px">LIBRARY</div>
+<sc-for list="{{nav1}}" as="n" hint-placeholder-count="4">
+<div class="navi" onContextMenu="{{n.menu}}" onClick="{{n.menu}}" style="display: flex; align-items: center; gap: 8px; height: 30px; padding: 0 8px 0 {{n.indent}}; border-radius: 6px; background: {{n.bg}}; color: {{n.fg}}">
+<span style="width: 14px; color: #8A8F98" aria-hidden="true">{{n.glyph}}</span>
+<span style="flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap">{{n.label}}</span>
+<span style="color: #8A8F98; font-size: 11px">{{n.count}}</span>
+</div>
+</sc-for>
+<div style="display: flex; align-items: center; padding: 12px 8px 6px; color: #8A8F98; font-size: 11px; letter-spacing: 0.4px">PLAYLISTS<span style="margin-left: auto; font-size: 11px">from Traktor, read-only</span></div>
+<sc-for list="{{nav2}}" as="n" hint-placeholder-count="8">
+<div class="navi" onContextMenu="{{n.menu}}" onClick="{{n.menu}}" style="display: flex; align-items: center; gap: 8px; height: 30px; padding: 0 8px 0 {{n.indent}}; border-radius: 6px; background: {{n.bg}}; color: {{n.fg}}">
+<span style="width: 14px; color: #8A8F98" aria-hidden="true">{{n.glyph}}</span>
+<span style="flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap">{{n.label}}</span>
+<span style="color: #8A8F98; font-size: 11px">{{n.count}}</span>
+</div>
+</sc-for>
+<div style="padding: 12px 8px 6px; color: #8A8F98; font-size: 11px; letter-spacing: 0.4px">GET MUSIC</div>
+<a href="GetMusic.dc.html" class="navi" style="display: flex; align-items: center; gap: 8px; height: 30px; padding: 0 8px; border-radius: 6px; color: #D6D8DC; text-decoration: none"><span aria-hidden="true" style="width: 14px; color: #8A8F98">⌕</span><span style="flex: 1">Soulseek search</span></a>
+<a href="GetMusic.dc.html" class="navi" style="display: flex; align-items: center; gap: 8px; height: 30px; padding: 0 8px; border-radius: 6px; color: #D6D8DC; text-decoration: none"><span aria-hidden="true" style="width: 14px; color: #8A8F98">☆</span><span style="flex: 1">Want list</span><span style="color: #8A8F98; font-size: 11px">7</span></a>
+<a href="GetMusic.dc.html" class="navi" style="display: flex; align-items: center; gap: 8px; height: 30px; padding: 0 8px; border-radius: 6px; color: #8A8F98; text-decoration: none"><span aria-hidden="true" style="width: 14px">≈</span><span style="flex: 1">Streaming (later)</span></a>
+<div style="padding: 12px 8px 6px; color: #8A8F98; font-size: 11px; letter-spacing: 0.4px">OTHER DEVICES</div>
+<a href="Preferences.dc.html" class="navi" style="display: flex; align-items: center; gap: 8px; height: 30px; padding: 0 8px; border-radius: 6px; color: #D6D8DC; text-decoration: none"><span aria-hidden="true" style="width: 8px; height: 8px; border-radius: 50%; background: #5CC98A"></span><span style="flex: 1">Mini PC</span><span style="color: #8A8F98; font-size: 11px">4,020</span></a>
+<a href="Preferences.dc.html" class="navi" style="display: flex; align-items: center; gap: 8px; height: 30px; padding: 0 8px; border-radius: 6px; color: #D6D8DC; text-decoration: none"><span aria-hidden="true" style="width: 8px; height: 8px; border-radius: 50%; background: #5CC98A"></span><span style="flex: 1">Carbon</span><span style="color: #8A8F98; font-size: 11px">2,870</span></a>
+<a href="Preferences.dc.html" class="navi" style="display: flex; align-items: center; gap: 8px; height: 30px; padding: 0 8px; border-radius: 6px; color: #8A8F98; text-decoration: none"><span aria-hidden="true" style="width: 8px; height: 8px; border-radius: 50%; background: #8A8F98"></span><span style="flex: 1">Gig laptop</span><span style="font-size: 11px">offline</span></a>
+</div>
+</aside>
+
+<main style="flex: 999 1 560px; min-width: 0; display: flex; flex-direction: column; background: #0E0F12">
+<sc-if value="{{dupOpen}}" hint-placeholder-val="{{true}}">
+<div role="alert" style="display: flex; align-items: center; gap: 12px; margin: 10px 14px 0; padding: 10px 12px; background: #2A2113; border: 1px solid #5A4520; border-radius: 8px; color: #F1D3A0; font-size: 12px">
+<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 8h12v12H8zM4 4h12v4M4 4v12h4"></path></svg>
+<span style="flex: 1"><b style="font-weight: 500">Duplicate removed:</b> Sample track 02 was also at E:\Sample track 02.mp3. Crate kept the FLAC (better quality), moved its 2 playlists and 3 cues across, and sent the MP3 to the Recycle Bin.</span>
+<button onClick="{{dupReview}}" style="height: 26px; padding: 0 10px; background: none; border: 1px solid #7A5D2A; color: #F1D3A0; border-radius: 5px; font-size: 12px">Review</button>
+<button onClick="{{dupClose}}" style="height: 26px; padding: 0 10px; background: none; border: 1px solid #7A5D2A; color: #F1D3A0; border-radius: 5px; font-size: 12px">Undo</button>
+<button onClick="{{dupClose}}" aria-label="Dismiss" style="width: 26px; height: 26px; background: none; border: 0; color: #F1D3A0">×</button>
+</div>
+</sc-if>
+<sc-if value="{{dupDetail}}" hint-placeholder-val="{{false}}">
+<div style="margin: 6px 14px 0; border: 1px solid #262930; border-radius: 8px; overflow: hidden; font-size: 12px">
+<div style="display: grid; grid-template-columns: 70px minmax(0, 1fr) 90px 90px 110px; gap: 8px; padding: 6px 12px; background: #15171B; color: #8A8F98"><span></span><span>Copy</span><span>Format</span><span>Cues</span><span>Result</span></div>
+<div style="display: grid; grid-template-columns: 70px minmax(0, 1fr) 90px 90px 110px; gap: 8px; padding: 6px 12px; border-top: 1px solid #1C1F24"><span style="color: #9FE0B4">Kept</span><span style="font-family: Consolas, monospace; font-size: 11px">C:\CrateLibrary\Music\Artist 02\Artist 02 - Sample track 02 (Extended).flac</span><span>FLAC 16-bit</span><span>5 (3 merged)</span><span style="color: #9FE0B4">in library</span></div>
+<div style="display: grid; grid-template-columns: 70px minmax(0, 1fr) 90px 90px 110px; gap: 8px; padding: 6px 12px; border-top: 1px solid #1C1F24"><span style="color: #F1D3A0">Removed</span><span style="font-family: Consolas, monospace; font-size: 11px">E:\Sample track 02.mp3</span><span>MP3 320</span><span>3</span><span style="color: #F1D3A0">Recycle Bin</span></div>
+<div style="padding: 6px 12px; border-top: 1px solid #1C1F24; color: #8A8F98">Same song is found by its sound, not its name. Different versions (radio edit, remix) are never treated as duplicates. Preferences › Library sets whether Crate removes duplicates by itself or asks first.</div>
+</div>
+</sc-if>
+
+<div style="display: flex; align-items: center; gap: 10px; padding: 10px 14px; border-bottom: 1px solid #262930">
+<span style="font-size: 15px; font-weight: 500">All tracks</span>
+<span style="color: #8A8F98">· filtered by search</span>
+<span style="padding: 1px 8px; border-radius: 10px; background: #1D2A3D; color: #CFE2FF; font-size: 12px">{{selLabel}}</span>
+<span style="color: #8A8F98; font-size: 12px">Ctrl-click or Shift-click to select several · right-click for actions</span>
+<span style="margin-left: auto; color: #8A8F98; font-size: 12px">Sorted by {{sortLabel}} · click a header to sort · double-click a cell to edit · ▶ to pre-listen</span>
+</div>
+<div style="overflow-x: auto">
+<table style="width: 100%; min-width: 980px; border-collapse: collapse; table-layout: fixed">
+<thead>
+<tr style="background: #15171B; color: #A4A8B0; text-align: left">
+<th style="width: 16px; padding: 8px 0 8px 12px; border-bottom: 1px solid #262930"></th>
+<th style="width: 34px; padding: 8px; font-weight: 500; font-size: 12px; border-bottom: 1px solid #262930">#</th>
+<sc-for list="{{cols}}" as="c" hint-placeholder-count="9">
+<th style="width: {{c.w}}; padding: 0; border-bottom: 1px solid #262930">
+<button class="hdr" onClick="{{c.sort}}" style="width: 100%; text-align: left; background: none; border: 0; padding: 8px; color: {{c.fg}}; font-weight: 500; font-size: 12px">{{c.label}} {{c.arrow}}</button>
+</th>
+</sc-for>
+<th style="width: 84px; padding: 8px; font-weight: 500; font-size: 12px; border-bottom: 1px solid #262930">Status</th>
+</tr>
+</thead>
+<tbody>
+<sc-for list="{{rows}}" as="r" hint-placeholder-count="16">
+<tr class="trow" onClick="{{r.pick}}" onContextMenu="{{r.menu}}" style="background: {{r.bg}}; cursor: default">
+<td style="padding: 0 0 0 12px; border-bottom: 1px solid #1C1F24"><span style="display: block; width: 4px; height: 18px; border-radius: 2px; background: {{r.color}}"></span></td>
+<td style="padding: 2px 4px; color: #8A8F98; border-bottom: 1px solid #1C1F24; font-variant-numeric: tabular-nums">
+<button onClick="{{r.play}}" aria-label="{{r.playAria}}" title="Pre-listen on headphones" style="width: 26px; height: 24px; padding: 0; background: {{r.playBg}}; border: 0; border-radius: 4px; color: {{r.playFg}}; font-size: 11px">{{r.playGlyph}}</button>
+</td>
+<td onDoubleClick="{{r.ed_title}}" title="Double-click to edit" style="padding: 0 4px; border-bottom: 1px solid #1C1F24; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: {{r.fg}}">
+<sc-if value="{{r.is_title}}" hint-placeholder-val="{{false}}"><input aria-label="Edit title" value="{{r.title}}" style="width: 100%; height: 24px; box-sizing: border-box; padding: 0 4px; background: #0B0C0F; color: #FFFFFF; border: 1px solid #4C9AFF; border-radius: 4px; font: inherit"></sc-if>
+<sc-if value="{{r.not_title}}" hint-placeholder-val="{{true}}"><span style="display: block; padding: 7px 4px; overflow: hidden; text-overflow: ellipsis">{{r.title}}</span></sc-if>
+</td>
+<td onDoubleClick="{{r.ed_artist}}" title="Double-click to edit" style="padding: 0 4px; border-bottom: 1px solid #1C1F24; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: #B9BDC4">
+<sc-if value="{{r.is_artist}}" hint-placeholder-val="{{false}}"><input aria-label="Edit artist" value="{{r.artist}}" style="width: 100%; height: 24px; box-sizing: border-box; padding: 0 4px; background: #0B0C0F; color: #FFFFFF; border: 1px solid #4C9AFF; border-radius: 4px; font: inherit"></sc-if>
+<sc-if value="{{r.not_artist}}" hint-placeholder-val="{{true}}"><span style="display: block; padding: 7px 4px; overflow: hidden; text-overflow: ellipsis">{{r.artist}}</span></sc-if>
+</td>
+<td style="padding: 7px 8px; border-bottom: 1px solid #1C1F24; font-variant-numeric: tabular-nums">{{r.bpm}}</td>
+<td style="padding: 7px 8px; border-bottom: 1px solid #1C1F24"><span style="display: inline-block; min-width: 30px; text-align: center; padding: 1px 4px; border-radius: 4px; background: #1E2A22; color: #9FE0B4; font-size: 12px">{{r.key}}</span></td>
+<td style="padding: 7px 8px; border-bottom: 1px solid #1C1F24; font-variant-numeric: tabular-nums; color: #B9BDC4">{{r.time}}</td>
+<td onDoubleClick="{{r.ed_genre}}" title="Double-click to edit" style="padding: 0 4px; border-bottom: 1px solid #1C1F24; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: #B9BDC4">
+<sc-if value="{{r.is_genre}}" hint-placeholder-val="{{false}}"><input aria-label="Edit genre" value="{{r.genre}}" style="width: 100%; height: 24px; box-sizing: border-box; padding: 0 4px; background: #0B0C0F; color: #FFFFFF; border: 1px solid #4C9AFF; border-radius: 4px; font: inherit"></sc-if>
+<sc-if value="{{r.not_genre}}" hint-placeholder-val="{{true}}"><span style="display: block; padding: 7px 4px; overflow: hidden; text-overflow: ellipsis">{{r.genre}}<sc-if value="{{r.edited}}" hint-placeholder-val="{{false}}"><span title="edited in Crate only" style="display: inline-block; width: 7px; height: 7px; margin-left: 6px; border-radius: 50%; background: #E3A24A; vertical-align: 1px"></span></sc-if></span></sc-if>
+</td>
+<td style="padding: 7px 8px; border-bottom: 1px solid #1C1F24; color: #E3C06A; letter-spacing: 1px; font-size: 12px">{{r.stars}}</td>
+<td style="padding: 7px 8px; border-bottom: 1px solid #1C1F24; color: #8A8F98; font-variant-numeric: tabular-nums">{{r.added}}</td>
+<td onDoubleClick="{{r.ed_comment}}" title="Double-click to edit" style="padding: 0 4px; border-bottom: 1px solid #1C1F24; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: #8A8F98">
+<sc-if value="{{r.is_comment}}" hint-placeholder-val="{{false}}"><input aria-label="Edit comment" value="{{r.comment}}" style="width: 100%; height: 24px; box-sizing: border-box; padding: 0 4px; background: #0B0C0F; color: #FFFFFF; border: 1px solid #4C9AFF; border-radius: 4px; font: inherit"></sc-if>
+<sc-if value="{{r.not_comment}}" hint-placeholder-val="{{true}}"><span style="display: block; padding: 7px 4px; overflow: hidden; text-overflow: ellipsis">{{r.comment}}</span></sc-if>
+</td>
+<td style="padding: 7px 8px; border-bottom: 1px solid #1C1F24; color: #8A8F98; font-size: 11px">{{r.plays}}</td>
+<td style="padding: 7px 8px; border-bottom: 1px solid #1C1F24; font-size: 11px; color: {{r.statusFg}}">{{r.status}}</td>
+</tr>
+</sc-for>
+</tbody>
+</table>
+</div>
+<div style="flex: 1"></div>
+</main>
+
+<sc-if value="{{panelOpen}}" hint-placeholder-val="{{true}}">
+<aside aria-label="Selected track" style="width: 300px; flex: none; background: #121418; border-left: 1px solid #262930; display: flex; flex-direction: column; gap: 14px; padding: 14px">
+<div style="display: flex; align-items: center; justify-content: space-between">
+<span style="color: #8A8F98; font-size: 11px; letter-spacing: 0.4px">SELECTED TRACK</span>
+<button onClick="{{togglePanel}}" aria-label="Hide the track panel" style="width: 28px; height: 28px; background: none; border: 1px solid #2A2E35; color: #A4A8B0; border-radius: 6px">×</button>
+</div>
+<sc-if value="{{panelFilled}}" hint-placeholder-val="{{true}}">
+<div style="display: flex; gap: 12px">
+<div role="img" aria-label="Album art placeholder" style="width: 72px; height: 72px; flex: none; border-radius: 6px; background: #1E2127; border: 1px solid #30343C; display: flex; align-items: center; justify-content: center; color: #6F747D; font-size: 10px">art</div>
+<div style="min-width: 0">
+<div style="font-size: 15px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap">{{sel.title}}</div>
+<div style="color: #B9BDC4; margin-top: 2px">{{sel.artist}}</div>
+<div style="color: #8A8F98; margin-top: 6px; font-size: 12px">{{sel.bpm}} BPM · {{sel.key}} · {{sel.time}}</div>
+</div>
+</div>
+<a href="EditorFloating.dc.html" style="display: flex; align-items: center; justify-content: center; gap: 8px; height: 36px; background: #1E2127; color: #E8E9EB; border: 1px solid #36506F; border-radius: 8px; text-decoration: none; font-size: 13px">
+<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16z"></path></svg>
+Edit grid and cues
+</a>
+<div>
+<div style="color: #8A8F98; font-size: 11px; margin-bottom: 6px">Waveform</div>
+<div role="img" aria-label="Waveform preview" style="height: 64px; display: flex; align-items: center; gap: 1px; padding: 0 4px; background: #0E0F12; border: 1px solid #262930; border-radius: 6px">
+<sc-for list="{{wave}}" as="b" hint-placeholder-count="60">
+<span style="flex: 1; height: {{b.h}}; background: {{b.c}}; border-radius: 1px"></span>
+</sc-for>
+</div>
+</div>
+<div>
+<div style="color: #8A8F98; font-size: 11px; margin-bottom: 6px">Cues and loops (from Traktor)</div>
+<sc-for list="{{cues}}" as="q" hint-placeholder-count="4">
+<div style="display: flex; align-items: center; gap: 8px; height: 28px; border-bottom: 1px solid #1C1F24">
+<span style="width: 18px; height: 18px; border-radius: 4px; background: {{q.c}}; color: #0E0F12; font-size: 11px; font-weight: 600; display: flex; align-items: center; justify-content: center">{{q.n}}</span>
+<span style="flex: 1">{{q.label}}</span>
+<span style="color: #8A8F98; font-variant-numeric: tabular-nums">{{q.at}}</span>
+</div>
+</sc-for>
+</div>
+<div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 12px; font-size: 12px">
+<span style="color: #8A8F98">Genre</span><span>{{sel.genre}}</span>
+<span style="color: #8A8F98">Rating</span><span style="color: #E3C06A">{{sel.stars}}</span>
+<span style="color: #8A8F98">Added</span><span>{{sel.added}}</span>
+<span style="color: #8A8F98">Source</span><span>Traktor 3.11.1</span>
+<span style="color: #8A8F98">File</span><span style="color: #9FE0B4">found, unchanged</span>
+</div>
+<sc-if value="{{sel.edited}}" hint-placeholder-val="{{false}}">
+<div style="display: flex; align-items: center; gap: 8px; padding: 8px 10px; background: #2A2113; border: 1px solid #5A4520; border-radius: 6px; font-size: 12px; color: #F1D3A0">
+<span style="width: 7px; height: 7px; border-radius: 50%; background: #E3A24A"></span>
+Genre edited in Crate only
+<button style="margin-left: auto; height: 26px; padding: 0 8px; background: none; color: #F1D3A0; border: 1px solid #7A5D2A; border-radius: 6px; font-size: 12px">Revert to file</button>
+</div>
+</sc-if>
+</sc-if>
+<sc-if value="{{panelEmpty}}" hint-placeholder-val="{{false}}">
+<div style="height: 72px; border: 1px dashed #3A3F48; border-radius: 6px; display: flex; align-items: center; justify-content: center; color: #8A8F98; font-size: 12px">Art and details</div>
+<div style="height: 64px; border: 1px dashed #3A3F48; border-radius: 6px; display: flex; align-items: center; justify-content: center; color: #8A8F98; font-size: 12px">Waveform</div>
+<div style="height: 140px; border: 1px dashed #3A3F48; border-radius: 6px; display: flex; align-items: center; justify-content: center; color: #8A8F98; font-size: 12px">Cues and loops</div>
+<div style="color: #8A8F98; font-size: 12px; line-height: 1.5">This panel fills in a later build. In the first build it stays empty.</div>
+</sc-if>
+</aside>
+</sc-if>
+<sc-if value="{{panelClosed}}" hint-placeholder-val="{{false}}">
+<button onClick="{{togglePanel}}" aria-label="Show the track panel" style="width: 18px; flex: none; background: #121418; border: 0; border-left: 1px solid #262930; color: #8A8F98">‹</button>
+</sc-if>
+</div>
+
+<footer style="display: flex; flex-wrap: wrap; align-items: center; gap: 14px; padding: 8px 12px; background: #15171B; border-top: 1px solid #262930; font-size: 12px; color: #B9BDC4">
+<span style="display: flex; align-items: center; gap: 8px"><span style="width: 8px; height: 8px; border-radius: 50%; background: #5CC98A"></span>Import done: 3,311 of 3,311 tracks, 0 skipped, 14 marked unverified</span>
+<a href="#">Open the full report</a>
+<div style="width: 180px; height: 6px; background: #262930; border-radius: 3px; overflow: hidden"><div style="width: 100%; height: 6px; background: #5CC98A"></div></div>
+<span style="color: #8A8F98">Backup made before import · 27 Nov 13:02</span>
+<div role="group" aria-label="Pre-listen" style="margin-left: auto; display: flex; align-items: center; gap: 8px">
+<span style="color: #8A8F98">Pre-listen</span>
+<button onClick="{{stopPreview}}" aria-label="{{previewAria}}" style="width: 26px; height: 24px; padding: 0; background: #1E2127; border: 1px solid #30343C; color: #E8E9EB; border-radius: 4px; font-size: 11px">{{previewGlyph}}</button>
+<span style="max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #E8E9EB">{{previewTitle}}</span>
+<div role="img" aria-label="Pre-listen position" style="width: 160px; height: 6px; background: #262930; border-radius: 3px; overflow: hidden"><div style="width: {{previewPos}}; height: 6px; background: #4C9AFF"></div></div>
+<span style="color: #8A8F98; font-variant-numeric: tabular-nums">{{previewTime}}</span>
+<span style="color: #8A8F98">· Headphones (cue)</span>
+</div>
+</footer>
+<sc-if value="{{menuOpen}}" hint-placeholder-val="{{false}}">
+<div onClick="{{closeMenu}}" onContextMenu="{{closeMenu}}" style="position: absolute; inset: 0; z-index: 20"></div>
+<div role="menu" aria-label="{{menuTitle}}" style="position: absolute; left: {{menuX}}; top: {{menuY}}; z-index: 21; width: 290px; padding: 4px; background: #1A1D22; border: 1px solid #3A3F48; border-radius: 8px; font-size: 12px">
+<div style="padding: 4px 8px 6px; color: #8A8F98; font-size: 11px; border-bottom: 1px solid #2A2E35; margin-bottom: 3px">{{menuTitle}}</div>
+<sc-for list="{{menuItems}}" as="m" hint-placeholder-count="12">
+<sc-if value="{{m.sep}}" hint-placeholder-val="{{false}}"><div role="separator" style="height: 1px; margin: 3px 6px; background: #2A2E35"></div></sc-if>
+<sc-if value="{{m.item}}" hint-placeholder-val="{{true}}">
+<button role="menuitem" onClick="{{closeMenu}}" class="navi" style="width: 100%; display: flex; align-items: center; gap: 8px; height: 26px; padding: 0 8px; background: none; border: 0; border-radius: 5px; color: {{m.fg}}; font-size: 12px; text-align: left">
+<span style="flex: 1">{{m.label}}</span><span style="color: #8A8F98; font-size: 11px">{{m.hint}}</span>
+</button>
+</sc-if>
+</sc-for>
+</div>
+</sc-if>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"panel":{"editor":"enum","options":["Hidden (Q4 option A)","Shown empty (Q4 option B)","Filled (later build)"],"default":"Filled (later build)"},"$preview":{"width":1440,"height":900}}'>
+class Component extends DCLogic {
+  openMenu(e, kind, only, label) {
+    let x = 300, y = 200;
+    try { const root = e.currentTarget.closest('[data-root]').getBoundingClientRect(); x = Math.min(e.clientX - root.left, root.width - 300); y = Math.min(e.clientY - root.top, root.height - 700); } catch (err) {}
+    const count = only ? only.length : (this.state.selSet || [this.state.sel]).length;
+    const st = { menu: { kind, x: Math.max(4, x), y: Math.max(4, y), count: kind === 'track' ? count : 1, label: label || '' } };
+    if (only) { st.selSet = only; st.sel = only[0]; }
+    this.setState(st);
+  }
+  constructor(p) { super(p); this.state = { sel: 3, selSet: [3], sortKey: 'n', asc: true, open: null, menu: null }; }
+  renderVals() {
+    const mode = this.props.panel ?? 'Filled (later build)';
+    const hidden = mode.indexOf('Hidden') === 0;
+    const open = this.state.open === null ? !hidden : this.state.open;
+    const empty = mode.indexOf('Shown empty') === 0;
+    const data = [
+      [1,'Sample track 01','Artist 01',122,'8A','6:41','Deep house','★★★★☆','12 Nov','warm-up opener',4,'#4C9AFF',false,'ok'],
+      [2,'Sample track 02','Artist 02',124,'9A','7:12','Deep house','★★★★★','12 Nov','',9,'#4C9AFF',false,'ok'],
+      [3,'Sample track 03','Artist 03',124,'8A','6:05','Deep house','★★★☆☆','10 Nov','vocal at 2:10',2,'#E3A24A',true,'ok'],
+      [4,'Sample track 04','Artist 04',125,'8B','7:58','Tech house','★★★★☆','9 Nov','',6,'#5CC98A',false,'ok'],
+      [5,'Sample track 05','Artist 05',126,'10A','6:22','Deep house','★★★★☆','9 Nov','long intro',3,'#4C9AFF',false,'unverified'],
+      [6,'Sample track 06','Artist 06',126,'9A','8:10','Melodic','★★★☆☆','8 Nov','',1,'#B98CF5',false,'ok'],
+      [7,'Sample track 07','Artist 07',127,'7A','6:48','Melodic','★★★★★','8 Nov','peak',12,'#B98CF5',false,'ok'],
+      [8,'Sample track 08','Artist 08',120,'8A','5:59','Deep house','★★☆☆☆','7 Nov','',0,'#4C9AFF',false,'missing'],
+      [9,'Sample track 09','Artist 09',123,'8A','7:30','Deep house','★★★★☆','6 Nov','',5,'#4C9AFF',true,'ok'],
+      [10,'Sample track 10','Artist 10',128,'9B','6:15','Tech house','★★★☆☆','6 Nov','dub mix',2,'#5CC98A',false,'ok'],
+      [11,'Sample track 11','Artist 11',121,'7A','7:05','Deep house','★★★★☆','5 Nov','',4,'#4C9AFF',false,'ok'],
+      [12,'Sample track 12','Artist 12',125,'8A','6:33','Deep house','★★★☆☆','4 Nov','',1,'#E3A24A',false,'ok'],
+      [13,'Sample track 13','Artist 13',124,'9A','8:44','Melodic','★★★★☆','3 Nov','closer',7,'#B98CF5',false,'ok'],
+      [14,'Sample track 14','Artist 14',122,'8A','6:02','Deep house','★★★☆☆','2 Nov','',2,'#4C9AFF',false,'unverified'],
+      [15,'Sample track 15','Artist 15',126,'10A','7:19','Tech house','★★★★☆','1 Nov','',3,'#5CC98A',false,'ok'],
+      [16,'Sample track 16','Artist 16',127,'9A','6:57','Deep house','★★★★★','31 Oct','',8,'#4C9AFF',false,'ok']
+    ];
+    const keys = { n:0, title:1, artist:2, bpm:3, key:4, time:5, genre:6, stars:7, added:8 };
+    const k = this.state.sortKey, asc = this.state.asc;
+    const sorted = data.slice().sort((a, b) => { const x = a[keys[k]], y = b[keys[k]]; const r = x < y ? -1 : x > y ? 1 : 0; return asc ? r : -r; });
+    const stat = { ok: 'Analysed', unverified: 'Unverified', missing: 'File missing' };
+    const statFg = { ok: '#8A8F98', unverified: '#E3C06A', missing: '#F28B82' };
+    const selSet = this.state.selSet || [this.state.sel];
+    const playingN = this.state.playing ?? null;
+    const ec = this.state.editCell || null;
+    const rows = sorted.map((d) => ({
+      n: d[0], title: d[1], artist: d[2], bpm: d[3], key: d[4], time: d[5], genre: d[6], stars: d[7], added: d[8], comment: d[9],
+      plays: d[10] + ' plays', color: d[11], edited: d[12], status: stat[d[13]], statusFg: statFg[d[13]],
+      bg: selSet.indexOf(d[0]) >= 0 ? '#1D2A3D' : 'transparent', fg: selSet.indexOf(d[0]) >= 0 ? '#FFFFFF' : '#E8E9EB',
+      pick: (e) => {
+        const ctrl = e && (e.ctrlKey || e.metaKey), shift = e && e.shiftKey;
+        if (shift) { const order = sorted.map((x) => x[0]); const a = order.indexOf(this.state.sel), b = order.indexOf(d[0]); const lo = Math.min(a, b), hi = Math.max(a, b); this.setState({ selSet: order.slice(lo, hi + 1) }); }
+        else if (ctrl) { const has = selSet.indexOf(d[0]) >= 0; this.setState({ sel: d[0], selSet: has ? selSet.filter((x) => x !== d[0]) : selSet.concat([d[0]]) }); }
+        else this.setState({ sel: d[0], selSet: [d[0]] });
+      },
+      menu: (e) => { if (e) e.preventDefault(); const keep = selSet.indexOf(d[0]) >= 0; this.openMenu(e, 'track', keep ? null : [d[0]]); },
+      play: () => this.setState({ playing: playingN === d[0] ? null : d[0], sel: d[0] }),
+      playGlyph: playingN === d[0] ? '❚❚' : (d[0] === this.state.sel ? '▶' : String(d[0])),
+      playAria: playingN === d[0] ? 'Stop pre-listen' : 'Pre-listen track ' + d[0],
+      playBg: playingN === d[0] ? '#24303F' : 'transparent', playFg: playingN === d[0] ? '#7FB2FF' : '#8A8F98',
+      is_title: !!ec && ec.n === d[0] && ec.f === 'title', not_title: !(ec && ec.n === d[0] && ec.f === 'title'), ed_title: () => this.setState({ editCell: { n: d[0], f: 'title' }, sel: d[0] }),
+      is_artist: !!ec && ec.n === d[0] && ec.f === 'artist', not_artist: !(ec && ec.n === d[0] && ec.f === 'artist'), ed_artist: () => this.setState({ editCell: { n: d[0], f: 'artist' }, sel: d[0] }),
+      is_genre: !!ec && ec.n === d[0] && ec.f === 'genre', not_genre: !(ec && ec.n === d[0] && ec.f === 'genre'), ed_genre: () => this.setState({ editCell: { n: d[0], f: 'genre' }, sel: d[0] }),
+      is_comment: !!ec && ec.n === d[0] && ec.f === 'comment', not_comment: !(ec && ec.n === d[0] && ec.f === 'comment'), ed_comment: () => this.setState({ editCell: { n: d[0], f: 'comment' }, sel: d[0] })
+    }));
+    const s = data.find((d) => d[0] === this.state.sel) || data[0];
+    const pv = playingN ? data.find((d) => d[0] === playingN) : null;
+
+    const colDefs = [['title','Title','24%'],['artist','Artist','16%'],['bpm','BPM','56px'],['key','Key','56px'],['time','Time','56px'],['genre','Genre','12%'],['stars','Rating','84px'],['added','Added','70px']];
+    const cols = colDefs.map((c) => ({
+      label: c[1], w: c[2], arrow: k === c[0] ? (asc ? '↑' : '↓') : '', fg: k === c[0] ? '#E8E9EB' : '#A4A8B0',
+      sort: () => this.setState({ sortKey: c[0], asc: k === c[0] ? !asc : true })
+    }));
+    cols.push({ label: 'Comment', w: '12%', arrow: '', fg: '#A4A8B0', sort: () => {} });
+    cols.push({ label: 'Plays', w: '64px', arrow: '', fg: '#A4A8B0', sort: () => {} });
+    const sortName = (colDefs.find((c) => c[0] === k) || [0, 'number'])[1];
+    const wave = [];
+    for (let i = 0; i < 90; i++) { const v = 0.35 + 0.6 * Math.abs(Math.sin(i * 0.37 + s[0]) * Math.cos(i * 0.11)); wave.push({ h: Math.round(v * 52) + 'px', c: i < 30 ? '#4C9AFF' : '#7FB2FF' }); }
+    const nv = (label, glyph, count, indent, active, kind) => ({ label, glyph, count, indent: indent + 'px', bg: active ? '#1D2A3D' : 'transparent', fg: active ? '#FFFFFF' : '#D6D8DC', menu: (e) => { if (e && e.type === 'click') return; if (e) e.preventDefault(); this.openMenu(e, kind || 'playlist', null, label); } });
+    const mn = this.state.menu;
+    const I = (label, hint, danger) => ({ item: true, sep: false, label, hint: hint || '', fg: danger ? '#F28B82' : '#E8E9EB' });
+    const S = { item: false, sep: true, label: '', hint: '', fg: '' };
+    let menuItems = [], menuTitle = '';
+    if (mn) {
+      const n = mn.count || 1, many = n > 1;
+      if (mn.kind === 'track') {
+        menuTitle = n + (many ? ' tracks selected' : ' track');
+        menuItems = [I('Open in editor', 'Enter'), I('Pre-listen', 'Space'), I(many ? 'Edit ' + n + ' tracks together…' : 'Edit tags…', 'F2'), I('Add to playlist', '▸'), I('Add to preparation list'), I('Add as next in preparation list'), S,
+          I('Analyse…', 'BPM, key, grid, gain ▸'), I('Lock analysis'), I('Unlock analysis'), I('Restore auto gain'), I('Make stems'), I('Remove stems'), I('Convert format…'), S,
+          I('Import cover…'), I('Remove cover'), I('Copy cues, loops and grid to…'), I('Reset played state'), S,
+          I('Show in playlists'), I('Show in Explorer'), I('Relocate…'), I('Export selected…', '▸'), S,
+          I('Remove from this playlist', 'Del'), I('Remove from library…', '', true)];
+      } else if (mn.kind === 'smart') {
+        menuTitle = 'Smart playlist: ' + mn.label;
+        menuItems = [I('Edit smart playlist…'), I('Duplicate'), I('Save as playlist'), S, I('Analyse all'), I('Make stems for all'), I('Select all', 'Ctrl+A'), S, I('Export…', 'M3U, NML, text ▸'), I('Save as webpage…'), S, I('Delete smart playlist', '', true)];
+      } else if (mn.kind === 'folder') {
+        menuTitle = 'Folder: ' + mn.label;
+        menuItems = [I('Create playlist'), I('Create smart playlist…'), I('Create folder'), I('Import playlist…'), S, I('Rename'), I('Export folder…'), S, I('Delete folder', '', true)];
+      } else if (mn.kind === 'library') {
+        menuTitle = 'Library';
+        menuItems = [I('Add music folders…'), I('Import Traktor collection…'), I('Import another library…', '▸'), S, I('Check consistency', 'missing, changed, not analysed'), I('Analyse all not analysed'), S, I('Export library…', 'export pack ▸'), I('Restore from a backup…'), S, I('Clear library…', 'backup first', true)];
+      } else {
+        menuTitle = 'Playlist: ' + mn.label;
+        menuItems = [I('Create playlist'), I('Create smart playlist…'), I('Create folder'), S, I('Rename'), I('Duplicate'), I('Keep this sort order'), I('Remove duplicates'), I('Clear playlist'), S,
+          I('Analyse all'), I('Make stems for all'), I('Select all', 'Ctrl+A'), I('Use as preparation list'), S,
+          I('Export playlist with files…'), I('Export as…', 'M3U, NML, text ▸'), I('Save as webpage…'), I('Import playlist…'), S, I('Delete playlist', '', true)];
+      }
+    }
+    return {
+      rows, cols, wave,
+      dupOpen: !this.state.dupGone, dupDetail: !!this.state.dupShow && !this.state.dupGone,
+      dupReview: () => this.setState({ dupShow: !this.state.dupShow }), dupClose: () => this.setState({ dupGone: true }),
+      menuOpen: !!mn, menuItems, menuTitle, menuX: mn ? mn.x + 'px' : '0px', menuY: mn ? mn.y + 'px' : '0px',
+      closeMenu: () => this.setState({ menu: null }),
+      selLabel: selSet.length + (selSet.length === 1 ? ' selected' : ' selected'),
+      previewTitle: pv ? pv[1] + ' · ' + pv[2] : 'nothing playing', previewPos: pv ? '22%' : '0%', previewTime: pv ? '1:12 / ' + pv[5] : '–', previewGlyph: pv ? '❚❚' : '▶', previewAria: pv ? 'Stop pre-listen' : 'Pre-listen the selected track',
+      stopPreview: () => this.setState({ playing: pv ? null : this.state.sel }),
+      resultCount: data.length,
+      sortLabel: sortName.toLowerCase() + (asc ? ', ascending' : ', descending'),
+      sel: { title: s[1], artist: s[2], bpm: s[3], key: s[4], time: s[5], genre: s[6], stars: s[7], added: s[8], edited: s[12] },
+      cues: [
+        { n: '1', label: 'Intro', at: '0:00', c: '#4C9AFF' },
+        { n: '2', label: 'First drop', at: '1:04', c: '#5CC98A' },
+        { n: '3', label: 'Breakdown', at: '3:12', c: '#E3A24A' },
+        { n: 'L', label: 'Loop 16 beats', at: '4:48', c: '#B98CF5' }
+      ],
+      nav1: [nv('All tracks','♪','3,311',8,true,'library'), nv('Inbox: new arrivals','↓','12',8,false,'playlist'), nv('Missing files','!','3',8,false,'playlist'), nv('Recently added','◷','48',8,false,'smart')],
+      nav2: [nv('Gigs','▸','',8,false,'folder'), nv('6 Dec warm-up','≡','42',24,false), nv('6 Dec peak','≡','38',24,false), nv('Prep','▸','',8,false,'folder'), nv('Deep 120-124','≡','120',24,false), nv('To check','≡','17',24,false), nv('Smart: 124-128, 4+ stars','⚡','211',8,false,'smart'), nv('Smart: unplayed this year','⚡','640',8,false,'smart')],
+      panelOpen: open, panelClosed: !open, panelFilled: !empty, panelEmpty: empty,
+      panelBtnBg: open ? '#24303F' : '#1E2127',
+      togglePanel: () => this.setState({ open: !open })
+    };
+  }
+}
+</script>
+</body>
+</html>

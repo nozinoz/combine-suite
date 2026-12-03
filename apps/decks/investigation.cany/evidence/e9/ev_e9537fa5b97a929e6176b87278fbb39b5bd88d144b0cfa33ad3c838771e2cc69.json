@@ -1,0 +1,45 @@
+{
+  "id": "ev_e9537fa5b97a929e6176b87278fbb39b5bd88d144b0cfa33ad3c838771e2cc69",
+  "subject": {
+    "kind": "pe",
+    "sha256": "004adb3f0cc5112f08a779ca578b9d2815c6ebf8dc883c0b93b45adee1527333",
+    "name": "Traktor Pro 4.exe"
+  },
+  "operation": "native_function_pseudocode",
+  "params": {
+    "function": "0x140dbce10"
+  },
+  "result": {
+    "engine": "ghidra",
+    "entry": "0x140dbce10",
+    "function": "FUN_140dbce10",
+    "pseudo_code": "\r\n/* WARNING: Globals starting with '_' overlap smaller symbols at the same address */\r\n\r\nvoid FUN_140dbce10(longlong param_1,int param_2,float param_3)\r\n\r\n{\r\n  short sVar1;\r\n  float fVar2;\r\n  \r\n  if (param_2 == 1) {\r\n    if (DAT_143172040 <= param_3) {\r\n      fVar2 = param_3 * _DAT_143ff2b58 + _DAT_143ff2b64;\r\n    }\r\n    else {\r\n      fVar2 = param_3 * _DAT_143ff2b5c + _DAT_143ff2b60;\r\n    }\r\n    sVar1 = (short)(int)fVar2;\r\n    if (sVar1 < 0x960) {\r\n      if (sVar1 < 0) {\r\n        *(undefined4 *)(param_1 + 0x9c) = 0;\r\n        fVar2 = 0.0;\r\n      }\r\n      else {\r\n        fVar2 = (fVar2 - (float)(int)sVar1) * (float)(&DAT_161dbf644)[(longlong)sVar1 * 2] +\r\n                (float)(&DAT_161dbf640)[(longlong)sVar1 * 2];\r\n        *(float *)(param_1 + 0x9c) = fVar2;\r\n      }\r\n    }\r\n    else {\r\n      *(float *)(param_1 + 0x9c) = DAT_161dc4140;\r\n      fVar2 = DAT_161dc4140;\r\n    }\r\n    if (*(float *)(param_1 + 0x8c) != 0.0) {\r\n      *(float *)(param_1 + 0x8c) = fVar2;\r\n      FUN_140dbd1e0(param_1);\r\n      return;\r\n    }\r\n  }\r\n  else if (param_2 == 2) {\r\n    if (DAT_143172040 <= param_3) {\r\n      fVar2 = param_3 * _DAT_143ff2b58 + _DAT_143ff2b64;\r\n    }\r\n    else {\r\n      fVar2 = param_3 * _DAT_143ff2b5c + _DAT_143ff2b60;\r\n    }\r\n    sVar1 = (short)(int)fVar2;\r\n    if (sVar1 < 0x960) {\r\n      if (sVar1 < 0) {\r\n        fVar2 = 0.0;\r\n      }\r\n      else {\r\n        fVar2 = (fVar2 - (float)(int)sVar1) * (float)(&DAT_161dbf644)[(longlong)sVar1 * 2] +\r\n                (float)(&DAT_161dbf640)[(longlong)sVar1 * 2];\r\n      }\r\n    }\r\n    else {\r\n      *(float *)(param_1 + 0xa0) = DAT_161dc4140;\r\n      fVar2 = DAT_161dc4140;\r\n    }\r\n    *(float *)(param_1 + 0xa0) = fVar2 + fVar2;\r\n    if (*(float *)(param_1 + 0x90) != 0.0) {\r\n      *(float *)(param_1 + 0x90) = fVar2 + fVar2;\r\n      FUN_140dbd1e0(param_1);\r\n      return;\r\n    }\r\n  }\r\n  else if (param_2 == 4) {\r\n    if (DAT_143172040 <= param_3) {\r\n      fVar2 = param_3 * _DAT_143ff2b58 + _DAT_143ff2b64;\r\n    }\r\n    else {\r\n      fVar2 = param_3 * _DAT_143ff2b5c + _DAT_143ff2b60;\r\n    }\r\n    sVar1 = (short)(int)fVar2;\r\n    if (sVar1 < 0x960) {\r\n      if (sVar1 < 0) {\r\n        *(undefined4 *)(param_1 + 0xa4) = 0;\r\n        fVar2 = 0.0;\r\n      }\r\n      else {\r\n        fVar2 = (fVar2 - (float)(int)sVar1) * (float)(&DAT_161dbf644)[(longlong)sVar1 * 2] +\r\n                (float)(&DAT_161dbf640)[(longlong)sVar1 * 2];\r\n        *(float *)(param_1 + 0xa4) = fVar2;\r\n      }\r\n    }\r\n    else {\r\n      *(float *)(param_1 + 0xa4) = DAT_161dc4140;\r\n      fVar2 = DAT_161dc4140;\r\n    }\r\n    if (*(float *)(param_1 + 0x94) != 0.0) {\r\n      *(float *)(param_1 + 0x94) = fVar2;\r\n      FUN_140dbd1e0(param_1);\r\n      return;\r\n    }\r\n  }\r\n  return;\r\n}\r\n\r\n",
+    "signature": "void FUN_140dbce10(longlong param_1,int param_2,float param_3);"
+  },
+  "summary": "Pseudo-C for FUN_140dbce10 from the Deep engine (98 lines).",
+  "confidence": "derived",
+  "authority": "original-files",
+  "environment": {
+    "clean_room": false,
+    "engine": "ghidra",
+    "engine_version": "12.1.4",
+    "host": "windows-x86_64"
+  },
+  "limitations": [
+    {
+      "code": "deep_engine",
+      "message": "the pseudo-C comes from the external Deep engine (Ghidra), not the original source"
+    }
+  ],
+  "coverage": {
+    "status": "unknown"
+  },
+  "locations": [
+    {
+      "kind": "address",
+      "value": "0x140dbce10"
+    }
+  ],
+  "links": [],
+  "carries_target_content": true
+}

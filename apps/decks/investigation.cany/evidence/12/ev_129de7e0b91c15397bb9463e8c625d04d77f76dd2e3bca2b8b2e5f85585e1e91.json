@@ -1,0 +1,45 @@
+{
+  "id": "ev_129de7e0b91c15397bb9463e8c625d04d77f76dd2e3bca2b8b2e5f85585e1e91",
+  "subject": {
+    "kind": "pe",
+    "sha256": "004adb3f0cc5112f08a779ca578b9d2815c6ebf8dc883c0b93b45adee1527333",
+    "name": "Traktor Pro 4.exe"
+  },
+  "operation": "native_function_pseudocode",
+  "params": {
+    "function": "0x140424f70"
+  },
+  "result": {
+    "engine": "ghidra",
+    "entry": "0x140424f70",
+    "function": "FUN_140424f70",
+    "pseudo_code": "\r\n/* WARNING: Globals starting with '_' overlap smaller symbols at the same address */\r\n\r\nvoid FUN_140424f70(void)\r\n\r\n{\r\n  undefined8 uVar1;\r\n  char *pcVar2;\r\n  \r\n  pcVar2 = (char *)FUN_142a0eb50(0x20);\r\n  uVar1 = s_WaveformColorMode_143173c68._8_8_;\r\n  _DAT_161cef528 = _DAT_1431721b0;\r\n  DAT_161cef530 = _UNK_1431721b8;\r\n  DAT_161cef518 = pcVar2;\r\n  *(undefined8 *)pcVar2 = s_WaveformColorMode_143173c68._0_8_;\r\n  *(undefined8 *)(pcVar2 + 8) = uVar1;\r\n  pcVar2[0x10] = s_WaveformColorMode_143173c68[0x10];\r\n  pcVar2[0x11] = '\\0';\r\n  atexit(FUN_142fd4f40);\r\n  return;\r\n}\r\n\r\n",
+    "signature": "void FUN_140424f70(void);"
+  },
+  "summary": "Pseudo-C for FUN_140424f70 from the Deep engine (22 lines).",
+  "confidence": "derived",
+  "authority": "original-files",
+  "environment": {
+    "clean_room": false,
+    "engine": "ghidra",
+    "engine_version": "12.1.4",
+    "host": "windows-x86_64"
+  },
+  "limitations": [
+    {
+      "code": "deep_engine",
+      "message": "the pseudo-C comes from the external Deep engine (Ghidra), not the original source"
+    }
+  ],
+  "coverage": {
+    "status": "unknown"
+  },
+  "locations": [
+    {
+      "kind": "address",
+      "value": "0x140424f70"
+    }
+  ],
+  "links": [],
+  "carries_target_content": true
+}

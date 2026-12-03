@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Harvesta: the header at 1000 px with battery and recording dot (HV-289)</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#0E0F12}
+.cr{--bg:#0E0F12;--bar:#15171B;--panel:#121418;--raise:#1E2127;--hover:#1F2228;--line:#262930;--line2:#30343C;--text:#E8E9EB;--text2:#B9BDC4;--muted:#8A8F98;--accent:#4C9AFF;--accentfill:#1D3A66;--accentline:#36506F;--accenttext:#CFE2FF;--sel:#1D2A3D;--ok:#5CC98A;--oktext:#9FE0B4;--warn:#E3C06A;--warnfill:#2A2113;--warnline:#5A4520;--warntext:#F1D3A0;--danger:#F28B82;--dangerfill:#3A1E1C;--dangerline:#6A2E2A;position:relative;width:1920px;height:1080px;overflow:hidden;display:flex;flex-direction:column;background:var(--bg);color:var(--text);font-family:Inter,system-ui,sans-serif;font-size:13px;line-height:1.35}
+.cr *{box-sizing:border-box}
+.cr button{font-family:inherit}
+.btn{height:32px;padding:0 12px;border-radius:8px;border:1px solid var(--line2);background:var(--raise);color:var(--text);font-size:13px;display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
+.btn.p{background:var(--accentfill);border-color:var(--accentline);color:var(--accenttext)}
+.btn.sm{height:26px;padding:0 10px;font-size:12px;border-radius:6px}
+.btn.ic{width:32px;padding:0;justify-content:center;color:var(--text2)}
+.btn.on{background:#24303F;border-color:var(--accentline);color:#fff}
+.lbl{font-size:11px;letter-spacing:.4px;text-transform:uppercase;color:var(--muted)}
+.t1{font-size:20px;font-weight:500}.t2{font-size:15px;font-weight:500}.sub{color:var(--muted);font-size:12px}
+.chip{display:inline-flex;align-items:center;gap:6px;height:22px;padding:0 8px;border-radius:6px;background:var(--accentfill);color:var(--accenttext);font-size:12px}
+.pill{display:inline-flex;align-items:center;gap:6px;height:22px;padding:0 9px;border-radius:11px;font-size:12px;border:1px solid var(--line2);background:var(--raise);color:var(--text2)}
+.pill.warn{background:var(--warnfill);border-color:var(--warnline);color:var(--warntext)}
+.pill.bad{background:var(--dangerfill);border-color:var(--dangerline);color:#F7B8B2}
+.pill.ok{background:#16251C;border-color:#2C5A3E;color:var(--oktext)}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:16px}
+.inp{height:32px;padding:0 10px;border-radius:8px;border:1px solid var(--line2);background:var(--bg);color:var(--text);font:inherit;display:inline-flex;align-items:center;gap:6px}
+.tgl{width:34px;height:18px;border-radius:9px;background:#2A2E35;position:relative;display:inline-block;flex:none}
+.tgl i{position:absolute;top:2px;left:2px;width:14px;height:14px;border-radius:50%;background:var(--muted)}
+.tgl.on{background:var(--accentfill)}.tgl.on i{left:auto;right:2px;background:var(--accenttext)}
+.chk{width:16px;height:16px;border-radius:4px;border:1px solid var(--line2);background:var(--bg);flex:none;display:inline-flex;align-items:center;justify-content:center;font-size:11px;color:var(--accenttext)}
+.chk.on{background:var(--accentfill);border-color:var(--accentline)}
+.row{display:flex;align-items:center;gap:10px;height:34px;border-bottom:1px solid #1C1F24}
+.bar{height:6px;border-radius:3px;background:var(--line);overflow:hidden}.bar i{display:block;height:6px;background:var(--accent)}
+.th{padding:8px;font-weight:500;font-size:12px;color:#A4A8B0;border-bottom:1px solid var(--line);background:var(--bar);text-align:left}
+.td{padding:7px 8px;border-bottom:1px solid #1C1F24;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.seg{display:flex;border:1px solid var(--line2);border-radius:8px;overflow:hidden;height:32px;flex:none}
+.seg span{display:flex;align-items:center;padding:0 12px;background:var(--raise);color:var(--text);border-left:1px solid var(--line2)}
+.seg span:first-child{border-left:0}.seg span.on{background:#24303F;color:#fff}
+.nav{display:flex;align-items:center;gap:8px;height:30px;padding:0 8px;border-radius:6px;color:#D6D8DC}
+.nav.on{background:var(--sel);color:#fff}
+.cr{background:#161616 !important;font-family:Segoe UI,system-ui,sans-serif !important;height:auto !important;overflow:visible !important;color:#e6e6e6}body{background:#161616}</style>
+</helmet>
+<div class="cr"><div style="padding:24px 40px 0;font-family:Segoe UI,system-ui,sans-serif;"><div style="font-size:20px;color:#fff;font-weight:600"><span style="color:#9FE0B4">CURATED (approved 3 Dec):</span> the header at 1000 px with every real element: meter, clock, battery, recording dot, Layout and Rig (HV-289)</div><div style="font-size:12px;color:#9a9a9a;line-height:1.5;margin-top:6px;max-width:1400px">The battery sits in the left group, left of the MIDI, controller, audio and CPU indicators. The Rig box keeps its whole name (157 px), the Layout box shows only the layout (97 px), and the recording dot stays right of the Layout box, as built today. The meter and the clock keep their place. While recording, the elapsed time follows the dot as today (not drawn). In the app the battery is an outline with a fill for the charge, a plug bolt while the charger is connected and a warning mark when low.</div></div><div style="padding:26px 40px 0;display:flex;flex-direction:column;gap:26px"><div style="display:flex;flex-direction:column;gap:8px"><div style="position:relative;width:1000px;height:40px;background:#1e1e1e;border:1px solid #3a3a3a;border-radius:6px;overflow:hidden"><div style="position:absolute;left:0;top:0;width:345px;height:40px;display:flex;align-items:center;gap:10px;padding:0 10px;font-size:12px;color:#cfcfcf;font-family:Segoe UI,system-ui,sans-serif;"><span style="font-size:15px">&#9776;</span><span style="color:#fff">Harvesta</span><span style="color:#9a9a9a">v1.1.2</span><span style="margin-left:auto;color:#777">icons · CPU</span></div><div style="position:absolute;left:352px;top:10px;width:58px;height:20px;display:flex;align-items:center" title="meter"><div style="flex:1;height:10px;background:repeating-linear-gradient(90deg,#555 0 2px,transparent 2px 5px)"></div></div><div style="position:absolute;left:418px;top:7px;width:157px;height:26px;border-radius:5px;background:#3F85F5;color:#fff;display:flex;align-items:center;padding:0 10px;font-size:12px;white-space:nowrap;overflow:hidden;font-family:Segoe UI,system-ui,sans-serif;">Rig: Booth rig copy &#9662;</div><div style="position:absolute;left:583px;top:10px;width:56px;height:20px;display:flex;align-items:center" title="clock"><div style="flex:1;height:10px;background:repeating-linear-gradient(90deg,#555 0 2px,transparent 2px 5px)"></div><div style="width:5px;height:16px;background:#E0902A;margin-left:4px"></div></div><div style="position:absolute;left:648px;top:7px;width:97px;height:26px;border-radius:5px;background:#3a3a3a;color:#e6e6e6;display:flex;align-items:center;padding:0 10px;font-size:12px;white-space:nowrap;overflow:hidden;font-family:Segoe UI,system-ui,sans-serif;">Mixer &#9662;</div><div style="position:absolute;left:748px;top:13px;width:14px;height:14px;border-radius:50%;background:#878787" title="recording dot"></div><div style="position:absolute;left:168px;top:14px;width:21px;height:12px;border:1px solid #c8c8c8;box-sizing:border-box" title="battery"><div style="position:absolute;left:2px;top:2px;width:12px;height:6px;background:#c8c8c8"></div></div><div style="position:absolute;left:189px;top:17px;width:3px;height:5px;background:#c8c8c8"></div><div style="position:absolute;left:765px;top:0;width:235px;height:40px;display:flex;align-items:center;justify-content:flex-end;gap:14px;padding:0 12px;color:#aaa;font-size:14px">&#9636;&nbsp;&#9881;&nbsp;&#9901;&nbsp;&#9432;&nbsp;&#9974;</div></div><div style="position:relative;width:1000px;height:20px"><div style="position:absolute;left:352px;top:46px;width:58px;text-align:center;font-size:10px;color:#9a9a9a;font-family:Segoe UI,system-ui,sans-serif;">meter</div><div style="position:absolute;left:418px;top:46px;width:157px;text-align:center;font-size:10px;color:#9a9a9a;font-family:Segoe UI,system-ui,sans-serif;">Rig 157 px</div><div style="position:absolute;left:583px;top:46px;width:56px;text-align:center;font-size:10px;color:#9a9a9a;font-family:Segoe UI,system-ui,sans-serif;">clock</div><div style="position:absolute;left:648px;top:46px;width:97px;text-align:center;font-size:10px;color:#9a9a9a;font-family:Segoe UI,system-ui,sans-serif;">Layout 97 px</div><div style="position:absolute;left:168px;top:46px;width:24px;text-align:center;font-size:10px;color:#9a9a9a;font-family:Segoe UI,system-ui,sans-serif;">battery</div><div style="position:absolute;left:745px;top:46px;width:20px;text-align:center;font-size:10px;color:#9a9a9a;font-family:Segoe UI,system-ui,sans-serif;">rec</div></div></div><div style="font-family:Segoe UI,system-ui,sans-serif;color:#9a9a9a;font-size:12px;line-height:1.5;max-width:1000px">In the 704 px window the Rig menu stays in the Controller Manager only, as built.</div></div><div style="height:40px"></div></div></x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1920,"height":1080}}'>
+class Component extends DCLogic {
+  renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,45 @@
+{
+  "id": "ev_3f97ec13f7f4053d23e2decbb8dfc786c0421c59359e751c045e31182861f56d",
+  "subject": {
+    "kind": "pe",
+    "sha256": "004adb3f0cc5112f08a779ca578b9d2815c6ebf8dc883c0b93b45adee1527333",
+    "name": "Traktor Pro 4.exe"
+  },
+  "operation": "native_function_pseudocode",
+  "params": {
+    "function": "0x140dbcb70"
+  },
+  "result": {
+    "engine": "ghidra",
+    "entry": "0x140dbcb70",
+    "function": "FUN_140dbcb70",
+    "pseudo_code": "\r\n/* WARNING: Globals starting with '_' overlap smaller symbols at the same address */\r\n\r\nvoid FUN_140dbcb70(longlong param_1,float param_2)\r\n\r\n{\r\n  float fVar1;\r\n  \r\n  fVar1 = (DAT_143172058 / param_2) * _DAT_143ff2b68;\r\n  *(float *)(param_1 + 0xac) = (DAT_143172058 / param_2) * _DAT_143ff2b6c;\r\n  *(float *)(param_1 + 0xa8) = fVar1;\r\n  return;\r\n}\r\n\r\n",
+    "signature": "void FUN_140dbcb70(longlong param_1,float param_2);"
+  },
+  "summary": "Pseudo-C for FUN_140dbcb70 from the Deep engine (14 lines).",
+  "confidence": "derived",
+  "authority": "original-files",
+  "environment": {
+    "clean_room": false,
+    "engine": "ghidra",
+    "engine_version": "12.1.4",
+    "host": "windows-x86_64"
+  },
+  "limitations": [
+    {
+      "code": "deep_engine",
+      "message": "the pseudo-C comes from the external Deep engine (Ghidra), not the original source"
+    }
+  ],
+  "coverage": {
+    "status": "unknown"
+  },
+  "locations": [
+    {
+      "kind": "address",
+      "value": "0x140dbcb70"
+    }
+  ],
+  "links": [],
+  "carries_target_content": true
+}

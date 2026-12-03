@@ -1,0 +1,6 @@
+V2-C5 Crate track identity (crate-record.md task T4). Private measurement folder.
+Crates downloaded 14 Nov 2026 by cargo from crates.io, the official Rust registry:
+- blake3 1.8.7 (CC0-1.0 OR Apache-2.0 OR Apache-2.0 WITH LLVM-exception) - https://crates.io/crates/blake3 - https://github.com/BLAKE3-team/BLAKE3
+- its dependencies: constant_time_eq 0.4.2, arrayref, arrayvec, cfg-if, cpufeatures, cc and others (see Cargo.lock)
+No GPL code. No Harvesta code.
+The timing run read a sample of C:\HvCapture\carbon-music-stage (the users music copy) READ-ONLY: files opened for reading only, size and modified time checked unchanged after; output only in results\ here.

@@ -1,0 +1,46 @@
+{
+  "id": "ev_3638652422b9056307cd6e78b80180a39a413c6508a03ff0787f5af21d24e0ac",
+  "subject": {
+    "kind": "pe",
+    "sha256": "004adb3f0cc5112f08a779ca578b9d2815c6ebf8dc883c0b93b45adee1527333",
+    "name": "Traktor Pro 4.exe"
+  },
+  "operation": "native_data_show",
+  "params": {
+    "address": "0x14316fdc8",
+    "type": "cstring"
+  },
+  "result": {
+    "address": "0x14316fdc8",
+    "name": null,
+    "references_to": 3,
+    "section": ".rdata",
+    "type": "cstring",
+    "value": "Transport.Loops.AutodetectSize"
+  },
+  "summary": "0x14316fdc8 looks like cstring.",
+  "confidence": "observed",
+  "authority": "original-files",
+  "environment": {
+    "clean_room": false,
+    "engine": "builtin",
+    "engine_version": "0.3.0",
+    "host": "windows-x86_64"
+  },
+  "limitations": [
+    {
+      "code": "no_type_recovery",
+      "message": "the clean-room engine doesn't recover declared types; this reads the bytes and infers what they look like"
+    }
+  ],
+  "coverage": {
+    "status": "unknown"
+  },
+  "locations": [
+    {
+      "kind": "address",
+      "value": "0x14316fdc8"
+    }
+  ],
+  "links": []
+}

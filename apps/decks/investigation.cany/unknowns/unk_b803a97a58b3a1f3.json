@@ -1,0 +1,16 @@
+{
+  "id": "unk_b803a97a58b3a1f3",
+  "revision": 1,
+  "question": "Which manual features are still not rebuilt, and how would each be done? Remix Decks and Remix Sets, Stem Decks and stem separation, the Pattern Player, MIDI controllers and MIDI Clock, Ableton Link, broadcasting, streaming services, timecode scratch control and External mixing mode.",
+  "severity": "medium",
+  "domain": "features",
+  "status": "open",
+  "probes": [
+    "Remix Deck: 4 slots x 16 cells, 4 pages, quantize, capture from decks (manual 3212-3505, 6255-6397)",
+    "Pattern Player: synthesized 808-style kit, step grid, ducking (manual 866-903, 2865-2952)",
+    "Stems: needs a separation model or .stem.mp4 files (manual 2991-3209)",
+    "MIDI/Link/broadcast/streaming/timecode need outside hardware, SDKs or services"
+  ],
+  "evidence_for": [],
+  "evidence_against": []
+}

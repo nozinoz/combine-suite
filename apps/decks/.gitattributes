@@ -1,0 +1,29 @@
+# Line endings (19 Nov 2026, agreed with V1+ REQ): LF everywhere, CRLF for Windows batch and registry files.
+* text=auto eol=lf
+*.bat eol=crlf
+*.cmd eol=crlf
+*.reg eol=crlf
+
+# Binary files
+*.wav binary
+*.mp3 binary
+*.flac binary
+*.aiff binary
+*.m4a binary
+*.ogg binary
+*.png binary
+*.jpg binary
+*.ico binary
+*.ai binary
+*.pdf binary
+*.onnx binary
+*.bin binary
+*.zip binary
+*.exe binary
+*.dll binary
+
+# Kept byte for byte: vendored sources and licences, assets, and reference data (tests read some of it with include_str!)
+vendor/** -text
+app/third_party/** -text
+app/assets/** -text
+reference/** -text

@@ -1,0 +1,857 @@
+{
+  "id": "ev_c13f86cb03966bbb277698bd83ad97d66f7491ad0c514578a6aa7cdc6fe544cf",
+  "subject": {
+    "kind": "pe",
+    "sha256": "004adb3f0cc5112f08a779ca578b9d2815c6ebf8dc883c0b93b45adee1527333",
+    "name": "Traktor Pro 4.exe"
+  },
+  "operation": "native_strings_find",
+  "params": {
+    "case_sensitive": false,
+    "limit": 60,
+    "mode": "regex",
+    "offset": 0,
+    "pattern": "(Nuo|Xone|P600|Z ISO|Classic EQ|Fade-In|Fade-Out|Hotcue)"
+  },
+  "result": {
+    "matches": [
+      {
+        "address": "0x143173e10",
+        "references": [],
+        "section": ".rdata",
+        "text": "S4HapticHotcues"
+      },
+      {
+        "address": "0x143174268",
+        "references": [
+          {
+            "from": "0x140563755",
+            "function": "sub_1405636c0"
+          }
+        ],
+        "section": ".rdata",
+        "text": ".haptic.hotcues_"
+      },
+      {
+        "address": "0x143177850",
+        "references": [
+          {
+            "from": "0x140587ff7",
+            "function": "sub_140583e40"
+          }
+        ],
+        "section": ".rdata",
+        "text": "Hotcue1 State"
+      },
+      {
+        "address": "0x143177860",
+        "references": [
+          {
+            "from": "0x1405880a8",
+            "function": "sub_140583e40"
+          }
+        ],
+        "section": ".rdata",
+        "text": "Hotcue2 State"
+      },
+      {
+        "address": "0x143177870",
+        "references": [
+          {
+            "from": "0x140588159",
+            "function": "sub_140583e40"
+          }
+        ],
+        "section": ".rdata",
+        "text": "Hotcue3 State"
+      },
+      {
+        "address": "0x143177880",
+        "references": [
+          {
+            "from": "0x14058820a",
+            "function": "sub_140583e40"
+          }
+        ],
+        "section": ".rdata",
+        "text": "Hotcue4 State"
+      },
+      {
+        "address": "0x143177890",
+        "references": [
+          {
+            "from": "0x1405882bb",
+            "function": "sub_140583e40"
+          }
+        ],
+        "section": ".rdata",
+        "text": "Hotcue5 State"
+      },
+      {
+        "address": "0x1431778a0",
+        "references": [
+          {
+            "from": "0x14058836c",
+            "function": "sub_140583e40"
+          }
+        ],
+        "section": ".rdata",
+        "text": "Hotcue6 State"
+      },
+      {
+        "address": "0x1431778b0",
+        "references": [
+          {
+            "from": "0x14058841d",
+            "function": "sub_140583e40"
+          }
+        ],
+        "section": ".rdata",
+        "text": "Hotcue7 State"
+      },
+      {
+        "address": "0x1431778c0",
+        "references": [
+          {
+            "from": "0x1405884ce",
+            "function": "sub_140583e40"
+          }
+        ],
+        "section": ".rdata",
+        "text": "Hotcue8 State"
+      },
+      {
+        "address": "0x143177b4c",
+        "references": [
+          {
+            "from": "0x14058b6d0",
+            "function": "sub_140583e40"
+          }
+        ],
+        "section": ".rdata",
+        "text": "P600"
+      },
+      {
+        "address": "0x143177b60",
+        "references": [
+          {
+            "from": "0x14058b7ff",
+            "function": "sub_140583e40"
+          }
+        ],
+        "section": ".rdata",
+        "text": "Z ISO"
+      },
+      {
+        "address": "0x143177b68",
+        "references": [
+          {
+            "from": "0x14058b864",
+            "function": "sub_140583e40"
+          },
+          {
+            "from": "0x14058b963",
+            "function": "sub_140583e40"
+          }
+        ],
+        "section": ".rdata",
+        "text": "Xone"
+      },
+      {
+        "address": "0x143177b78",
+        "references": [
+          {
+            "from": "0x14058bb1d",
+            "function": "sub_140583e40"
+          },
+          {
+            "from": "0x14058bbf3",
+            "function": "sub_140583e40"
+          }
+        ],
+        "section": ".rdata",
+        "text": "HotCue %1%"
+      },
+      {
+        "address": "0x14317e740",
+        "references": [
+          {
+            "from": "0x1406015b1",
+            "function": "sub_140601580"
+          }
+        ],
+        "section": ".rdata",
+        "text": "!mapHotCueControl"
+      },
+      {
+        "address": "0x14317e7d8",
+        "references": [
+          {
+            "from": "0x14060269c",
+            "function": "sub_1406025d0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "iNumberOfCaches < CachedAudioStream::CACHE_TYPE_HOTCUE1"
+      },
+      {
+        "address": "0x14317f7e0",
+        "references": [
+          {
+            "from": "0x140610349",
+            "function": "sub_14060fb90"
+          }
+        ],
+        "section": ".rdata",
+        "text": "XONE PX5"
+      },
+      {
+        "address": "0x14317f7f0",
+        "references": [
+          {
+            "from": "0x140610379",
+            "function": "sub_14060fb90"
+          }
+        ],
+        "section": ".rdata",
+        "text": "XONE 23C"
+      },
+      {
+        "address": "0x14317f800",
+        "references": [
+          {
+            "from": "0x1406103a9",
+            "function": "sub_14060fb90"
+          }
+        ],
+        "section": ".rdata",
+        "text": "XONE 43C"
+      },
+      {
+        "address": "0x14317f810",
+        "references": [
+          {
+            "from": "0x1406103d9",
+            "function": "sub_14060fb90"
+          }
+        ],
+        "section": ".rdata",
+        "text": "XONE DB2"
+      },
+      {
+        "address": "0x14317f820",
+        "references": [
+          {
+            "from": "0x140610409",
+            "function": "sub_14060fb90"
+          }
+        ],
+        "section": ".rdata",
+        "text": "XONE DB4"
+      },
+      {
+        "address": "0x14317f830",
+        "references": [
+          {
+            "from": "0x140610439",
+            "function": "sub_14060fb90"
+          },
+          {
+            "from": "0x140610796",
+            "function": "sub_140610570"
+          }
+        ],
+        "section": ".rdata",
+        "text": "XONE 96 "
+      },
+      {
+        "address": "0x14317f840",
+        "references": [
+          {
+            "from": "0x140610469",
+            "function": "sub_14060fb90"
+          },
+          {
+            "from": "0x140610831",
+            "function": "sub_140610570"
+          }
+        ],
+        "section": ".rdata",
+        "text": "XONE 96 "
+      },
+      {
+        "address": "0x14317f938",
+        "references": [
+          {
+            "from": "0x14061075c",
+            "function": "sub_140610570"
+          },
+          {
+            "from": "0x1406107f7",
+            "function": "sub_140610570"
+          }
+        ],
+        "section": ".rdata",
+        "text": "XONE 96 ASIO Dri"
+      },
+      {
+        "address": "0x14318c728",
+        "references": [
+          {
+            "from": "0x1406ab490",
+            "function": "sub_1406a77e0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "cue.map_hotcue"
+      },
+      {
+        "address": "0x14318c738",
+        "references": [
+          {
+            "from": "0x1406ab4f1",
+            "function": "sub_1406a77e0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "cue.select_or_set_hotcue"
+      },
+      {
+        "address": "0x14318c758",
+        "references": [
+          {
+            "from": "0x1406ab552",
+            "function": "sub_1406a77e0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "cue.delete_hotcue"
+      },
+      {
+        "address": "0x14318cb10",
+        "references": [
+          {
+            "from": "0x1406ac590",
+            "function": "sub_1406a77e0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "cue.hotcues.%d."
+      },
+      {
+        "address": "0x143191e0c",
+        "references": [
+          {
+            "from": "0x1406d490f",
+            "function": "sub_1406d32c0"
+          },
+          {
+            "from": "0x14095bbf3",
+            "function": "sub_14095ae00"
+          }
+        ],
+        "section": ".rdata",
+        "text": "hotcue"
+      },
+      {
+        "address": "0x143193000",
+        "references": [
+          {
+            "from": "0x1406d7f54",
+            "function": "sub_1406d5f70"
+          },
+          {
+            "from": "0x1406daed0",
+            "function": "sub_1406d9e00"
+          },
+          {
+            "from": "0x1406dcb38",
+            "function": "sub_1406db960"
+          },
+          {
+            "from": "0x1406e14c1",
+            "function": "sub_1406debc0"
+          },
+          {
+            "from": "0x14095d7c0",
+            "function": "sub_14095c840"
+          },
+          {
+            "from": "0x14095f75d",
+            "function": "sub_14095e430"
+          },
+          {
+            "from": "0x14096200b",
+            "function": "sub_140960640"
+          }
+        ],
+        "section": ".rdata",
+        "text": "right.hotcues"
+      },
+      {
+        "address": "0x143195470",
+        "references": [
+          {
+            "from": "0x1406e2d1f",
+            "function": "sub_1406e1d30"
+          },
+          {
+            "from": "0x1406e6b48",
+            "function": "sub_1406e4e60"
+          },
+          {
+            "from": "0x140963bc4",
+            "function": "sub_140962f40"
+          }
+        ],
+        "section": ".rdata",
+        "text": "left.hotcue"
+      },
+      {
+        "address": "0x1431955d8",
+        "references": [
+          {
+            "from": "0x1406e3a2b",
+            "function": "sub_1406e1d30"
+          },
+          {
+            "from": "0x1406e7ea8",
+            "function": "sub_1406e4e60"
+          },
+          {
+            "from": "0x140964dfb",
+            "function": "sub_140962f40"
+          }
+        ],
+        "section": ".rdata",
+        "text": "right.hotcue"
+      },
+      {
+        "address": "0x143196fb0",
+        "references": [
+          {
+            "from": "0x1406eb8e7",
+            "function": "sub_1406ea970"
+          },
+          {
+            "from": "0x140967277",
+            "function": "sub_1409660b0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "right.hotcues.3"
+      },
+      {
+        "address": "0x143196fc0",
+        "references": [
+          {
+            "from": "0x1406eb93d",
+            "function": "sub_1406ea970"
+          },
+          {
+            "from": "0x1409672de",
+            "function": "sub_1409660b0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "right.hotcues.4"
+      },
+      {
+        "address": "0x14319be08",
+        "references": [
+          {
+            "from": "0x14072510f",
+            "function": "sub_140722890"
+          },
+          {
+            "from": "0x140728ea8",
+            "function": "sub_140727070"
+          },
+          {
+            "from": "0x14072c07b",
+            "function": "sub_14072a520"
+          },
+          {
+            "from": "0x1409413e0",
+            "function": "sub_140940a50"
+          }
+        ],
+        "section": ".rdata",
+        "text": "hotcue_a"
+      },
+      {
+        "address": "0x14319be18",
+        "references": [
+          {
+            "from": "0x140725178",
+            "function": "sub_140722890"
+          },
+          {
+            "from": "0x140728f56",
+            "function": "sub_140727070"
+          },
+          {
+            "from": "0x14072c15b",
+            "function": "sub_14072a520"
+          },
+          {
+            "from": "0x140941447",
+            "function": "sub_140940a50"
+          }
+        ],
+        "section": ".rdata",
+        "text": "hotcue_b"
+      },
+      {
+        "address": "0x14319be28",
+        "references": [
+          {
+            "from": "0x1407251e1",
+            "function": "sub_140722890"
+          },
+          {
+            "from": "0x140729004",
+            "function": "sub_140727070"
+          },
+          {
+            "from": "0x14072c22e",
+            "function": "sub_14072a520"
+          },
+          {
+            "from": "0x1409414ae",
+            "function": "sub_140940a50"
+          }
+        ],
+        "section": ".rdata",
+        "text": "hotcue_c"
+      },
+      {
+        "address": "0x14319be38",
+        "references": [
+          {
+            "from": "0x14072c2d5",
+            "function": "sub_14072a520"
+          }
+        ],
+        "section": ".rdata",
+        "text": "hotcue_call"
+      },
+      {
+        "address": "0x14319be48",
+        "references": [
+          {
+            "from": "0x14072c3b7",
+            "function": "sub_14072a520"
+          }
+        ],
+        "section": ".rdata",
+        "text": "hotcue_rec"
+      },
+      {
+        "address": "0x14319c530",
+        "references": [
+          {
+            "from": "0x14072524c",
+            "function": "sub_140722890"
+          },
+          {
+            "from": "0x1407290b2",
+            "function": "sub_140727070"
+          },
+          {
+            "from": "0x140941515",
+            "function": "sub_140940a50"
+          }
+        ],
+        "section": ".rdata",
+        "text": "hotcue_d"
+      },
+      {
+        "address": "0x14319c540",
+        "references": [
+          {
+            "from": "0x1407252bc",
+            "function": "sub_140722890"
+          },
+          {
+            "from": "0x140729160",
+            "function": "sub_140727070"
+          },
+          {
+            "from": "0x14094157c",
+            "function": "sub_140940a50"
+          }
+        ],
+        "section": ".rdata",
+        "text": "hotcue_e"
+      },
+      {
+        "address": "0x14319c550",
+        "references": [
+          {
+            "from": "0x140725326",
+            "function": "sub_140722890"
+          },
+          {
+            "from": "0x14072920e",
+            "function": "sub_140727070"
+          },
+          {
+            "from": "0x1409415e3",
+            "function": "sub_140940a50"
+          }
+        ],
+        "section": ".rdata",
+        "text": "hotcue_f"
+      },
+      {
+        "address": "0x14319c560",
+        "references": [
+          {
+            "from": "0x140725390",
+            "function": "sub_140722890"
+          },
+          {
+            "from": "0x1407292bc",
+            "function": "sub_140727070"
+          },
+          {
+            "from": "0x14094164a",
+            "function": "sub_140940a50"
+          }
+        ],
+        "section": ".rdata",
+        "text": "hotcue_g"
+      },
+      {
+        "address": "0x14319c570",
+        "references": [
+          {
+            "from": "0x1407253f9",
+            "function": "sub_140722890"
+          },
+          {
+            "from": "0x14072936a",
+            "function": "sub_140727070"
+          },
+          {
+            "from": "0x1409416b1",
+            "function": "sub_140940a50"
+          }
+        ],
+        "section": ".rdata",
+        "text": "hotcue_h"
+      },
+      {
+        "address": "0x14319c580",
+        "references": [
+          {
+            "from": "0x140725462",
+            "function": "sub_140722890"
+          },
+          {
+            "from": "0x140729456",
+            "function": "sub_140727070"
+          },
+          {
+            "from": "0x140941379",
+            "function": "sub_140940a50"
+          }
+        ],
+        "section": ".rdata",
+        "text": "hotcue_delete"
+      },
+      {
+        "address": "0x1431a2ea8",
+        "references": [
+          {
+            "from": "0x140782c48",
+            "function": "sub_140781cf0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "track.cue.hotcues.%d.exists"
+      },
+      {
+        "address": "0x1431a2ec8",
+        "references": [
+          {
+            "from": "0x140782d48",
+            "function": "sub_140781cf0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "track.cue.hotcues.%d.type"
+      },
+      {
+        "address": "0x1431a2ee8",
+        "references": [
+          {
+            "from": "0x140782e15",
+            "function": "sub_140781cf0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "track.cue.hotcues.%d.length"
+      },
+      {
+        "address": "0x1431a2f08",
+        "references": [
+          {
+            "from": "0x140782ee2",
+            "function": "sub_140781cf0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "track.cue.hotcues.%d.start_pos"
+      },
+      {
+        "address": "0x1431a70a0",
+        "references": [
+          {
+            "from": "0x1407993c4",
+            "function": "sub_140798f60"
+          },
+          {
+            "from": "0x1407993e8",
+            "function": "sub_140798f60"
+          }
+        ],
+        "section": ".rdata",
+        "text": "track.cue.hotcues."
+      },
+      {
+        "address": "0x1431a8b98",
+        "references": [
+          {
+            "from": "0x1407b283f",
+            "function": "sub_1407b27d0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "app.traktor.decks.%d.track.cue.hotcues.%d"
+      },
+      {
+        "address": "0x1431a8d28",
+        "references": [
+          {
+            "from": "0x1407b4d10",
+            "function": "sub_1407b3bf0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "Hotcues"
+      },
+      {
+        "address": "0x1431aded0",
+        "references": [],
+        "section": ".rdata",
+        "text": "QQmlListProperty<csi::qml::QtTypedConnectableWithChannel<csi::mapping::adapters::Hotcues>>"
+      },
+      {
+        "address": "0x1431adf30",
+        "references": [],
+        "section": ".rdata",
+        "text": "csi::qml::QtTypedConnectableWithChannel<csi::mapping::adapters::Hotcues>*"
+      },
+      {
+        "address": "0x1431b1650",
+        "references": [
+          {
+            "from": "0x1407e897e",
+            "function": "sub_1407e31e0"
+          },
+          {
+            "from": "0x1407f30f5",
+            "function": "sub_1407f1b70"
+          }
+        ],
+        "section": ".rdata",
+        "text": "Post Fade-Out Marker"
+      },
+      {
+        "address": "0x1431b1698",
+        "references": [
+          {
+            "from": "0x1407e8a43",
+            "function": "sub_1407e31e0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "MC_ID_DECK_MAP_HOTCUE"
+      },
+      {
+        "address": "0x1431b16b0",
+        "references": [
+          {
+            "from": "0x1407e8b0a",
+            "function": "sub_1407e31e0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "Assign Hotcue"
+      },
+      {
+        "address": "0x1431b16c0",
+        "references": [
+          {
+            "from": "0x1407e8b1e",
+            "function": "sub_1407e31e0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "MC_ID_DECK_ASSIGN_HOTCUE"
+      },
+      {
+        "address": "0x1431b16f0",
+        "references": [
+          {
+            "from": "0x1407e8c1d",
+            "function": "sub_1407e31e0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "MC_ID_DECK_DELETE_HOTCUE"
+      },
+      {
+        "address": "0x1431b1710",
+        "references": [
+          {
+            "from": "0x1407e8d08",
+            "function": "sub_1407e31e0"
+          },
+          {
+            "from": "0x1407f92fa",
+            "function": "sub_1407f8b40"
+          }
+        ],
+        "section": ".rdata",
+        "text": "Select/Set+Store Hotcue"
+      }
+    ],
+    "total": 177
+  },
+  "summary": "177 strings match \"(Nuo|Xone|P600|Z ISO|Classic EQ|Fade-In|Fade-Out|Hotcue)\".",
+  "confidence": "observed",
+  "authority": "original-files",
+  "environment": {
+    "clean_room": false,
+    "engine": "builtin",
+    "engine_version": "0.3.0",
+    "host": "windows-x86_64"
+  },
+  "limitations": [
+    {
+      "code": "data_sections_only",
+      "message": "only strings stored in the file are searched (absence is not proof)"
+    }
+  ],
+  "coverage": {
+    "status": "partial",
+    "examined": 60,
+    "total": 177,
+    "next_offset": 60
+  },
+  "locations": [],
+  "links": []
+}

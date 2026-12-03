@@ -1,0 +1,228 @@
+# DeckAssignment: visible strings, word for word (reading order, one per line)
+
+Source: Main.dc.html, canvas 6PeZWTmCrAACwa7ybSBprG, v 1796099396-2128 (3 Dec). The board is the standard. Copy only; nothing here was changed.
+
+## Strings
+
+- HV-286: deck assignment per controller (Harvesta)
+- Candidate, for your curation
+- HV-286
+- Harvesta only. Options for the user; nothing is chosen. Case: two Traktor Kontrol X1 MK1.
+- W1 · In the Status cell: "decks A+C" becomes a link
+- Click it to open the picker under the row.
+- Controller
+- Unit and serial
+- Status
+- Generic Keyboard
+- ·
+- active
+- ✎
+- Traktor Kontrol X1 MK1
+- Unit 1 · K0QMMTS7
+- ✓
+- Ready
+- connected ·
+- decks A+C ▾
+- ✎
+- Traktor Kontrol X1 MK1
+- Unit 2 · MX0P8R02
+- ✓
+- Ready
+- connected ·
+- decks B+D ▾
+- ✎
+- Traktor Kontrol X1 MK1 · which deck each side drives
+- Controller A
+- →
+- Deck A
+- ▾
+- Controller B
+- →
+- Deck B
+- ▾
+- not used by this unit
+- Controller C
+- →
+- Deck C
+- ▾
+- Controller D
+- →
+- Deck D
+- ▾
+- not used by this unit
+- Reset to default
+- Done
+- W2 · Its own Decks column
+- A small drop-down in the table row.
+- Controller
+- Unit and serial
+- Status
+- Decks
+- Generic Keyboard
+- ·
+- active
+- —
+- ✎
+- Traktor Kontrol X1 MK1
+- Unit 1 · K0QMMTS7
+- Ready
+- connected
+- A+C ▾
+- ✎
+- Traktor Kontrol X1 MK1
+- Unit 2 · MX0P8R02
+- Ready
+- connected
+- B+D ▾
+- ✎
+- The picker opens from the drop-down; the Status cell keeps only the connection.
+- W3 · Inside the controller editor
+- A Decks tab next to Mapping and Lights.
+- Controller editor · Traktor Kontrol X1 MK1 · Unit 1
+- Mapping
+- Decks
+- Lights
+- Which Harvesta deck each controller deck drives
+- Controller A
+- →
+- Deck A
+- ▾
+- Controller B
+- →
+- Deck B
+- ▾
+- not used by this unit
+- Controller C
+- →
+- Deck C
+- ▾
+- Controller D
+- →
+- Deck D
+- ▾
+- not used by this unit
+- Reset to default
+- Done
+- Opened from the edit pencil, beside the picture or control list.
+- C1 · Four drop-downs
+- One per controller deck; the default is A→A, B→B, C→C, D→D. Unused decks are dimmed.
+- Traktor Kontrol X1 MK1 · Unit 1: which Harvesta deck each controller deck drives
+- Controller A
+- →
+- Deck A
+- ▾
+- Controller B
+- →
+- Deck B
+- ▾
+- not used by this unit
+- Controller C
+- →
+- Deck C
+- ▾
+- Controller D
+- →
+- Deck D
+- ▾
+- not used by this unit
+- Reset to default
+- Done
+- C2 · A small A–D grid
+- One dot per row. Default shows the diagonal.
+- Unit 1 · each row picks one Harvesta deck
+- Deck A
+- Deck B
+- Deck C
+- Deck D
+- Controller A
+- Controller B
+- Controller C
+- Controller D
+- Reset to default
+- Done
+- C2 · The same grid with a shared deck
+- Two sides on one Harvesta deck is allowed; a note says so.
+- Unit 1 · each row picks one Harvesta deck
+- Deck A
+- Deck B
+- Deck C
+- Deck D
+- Controller A
+- Controller B
+- Controller C
+- Controller D
+- Controller decks A and C both drive Deck A. Both sides move the same deck.
+- Reset to default
+- Done
+- Reading the case
+- Two Traktor Kontrol X1 MK1 units.
+- Unit 1 normally drives decks A and C, Unit 2 decks B and D.
+- The picker lets Unit 2 drive A and C instead, or both units share one deck.
+- Defaults need no change: nothing is drawn as changed until a choice differs.
+- N1 · The new routing in words, with a "changed" mark
+- Status cell reads "decks B→A, D→C ● changed".
+- Controller
+- Unit and serial
+- Status
+- Generic Keyboard
+- ·
+- active
+- ✎
+- Traktor Kontrol X1 MK1
+- Unit 1 · K0QMMTS7
+- ✓
+- Ready
+- connected ·  decks A+C
+- ✎
+- Traktor Kontrol X1 MK1
+- Unit 2 · MX0P8R02
+- ✓
+- Ready
+- connected ·  decks B→A, D→C
+- ● changed
+- ✎
+- N2 · The default stays visible, the change is marked
+- Shows what Unit 2 would normally be.
+- Controller
+- Unit and serial
+- Status
+- Generic Keyboard
+- ·
+- active
+- ✎
+- Traktor Kontrol X1 MK1
+- Unit 1 · K0QMMTS7
+- ✓
+- Ready
+- connected ·  decks A+C
+- ✎
+- Traktor Kontrol X1 MK1
+- Unit 2 · MX0P8R02
+- ✓
+- Ready
+- connected ·  decks
+- A+C
+- (not B+D)
+- ✎
+- N3 · A dot on the pencil, detail on hover
+- The table stays as it was; the editor shows the change.
+- Controller
+- Unit and serial
+- Status
+- Generic Keyboard
+- ·
+- active
+- ✎
+- Traktor Kontrol X1 MK1
+- Unit 1 · K0QMMTS7
+- ✓
+- Ready
+- connected ·  decks A+C
+- ✎
+- Traktor Kontrol X1 MK1
+- Unit 2 · MX0P8R02
+- ✓
+- Ready
+- connected ·  decks B+D
+- ✎
+- ●

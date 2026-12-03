@@ -1,0 +1,538 @@
+{
+  "id": "ev_309fe5f4bfdc64af8f78328d949604925ad113ee6a8ea5fa3aa8fa3ff4028e7e",
+  "subject": {
+    "kind": "pe",
+    "sha256": "004adb3f0cc5112f08a779ca578b9d2815c6ebf8dc883c0b93b45adee1527333",
+    "name": "Traktor Pro 4.exe"
+  },
+  "operation": "native_strings_find",
+  "params": {
+    "case_sensitive": false,
+    "limit": 80,
+    "mode": "regex",
+    "offset": 0,
+    "pattern": "(tempo range|pitch range|%d%%|%1%%|\\+/-|Wide$|Sharpness|Gain \\(dB|dB$)"
+  },
+  "result": {
+    "matches": [
+      {
+        "address": "0x1431773b8",
+        "references": [
+          {
+            "from": "0x140585222",
+            "function": "sub_140583e40"
+          },
+          {
+            "from": "0x14090ad0b",
+            "function": "sub_1409097a0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "Tempo Range"
+      },
+      {
+        "address": "0x1431773c8",
+        "references": [
+          {
+            "from": "0x1405852cf",
+            "function": "sub_140583e40"
+          }
+        ],
+        "section": ".rdata",
+        "text": "Tempo Range Value"
+      },
+      {
+        "address": "0x143177ed4",
+        "references": [
+          {
+            "from": "0x14057cece",
+            "function": "sub_14057ce20"
+          },
+          {
+            "from": "0x14057d14f",
+            "function": "sub_14057d0a0"
+          },
+          {
+            "from": "0x140b75a47",
+            "function": "sub_140b75960"
+          }
+        ],
+        "section": ".rdata",
+        "text": "dB"
+      },
+      {
+        "address": "0x143177ed8",
+        "references": [
+          {
+            "from": "0x14057cef4",
+            "function": "sub_14057ce20"
+          },
+          {
+            "from": "0x14057d175",
+            "function": "sub_14057d0a0"
+          },
+          {
+            "from": "0x140c28dd5",
+            "function": "sub_140c28d20"
+          },
+          {
+            "from": "0x140c29412",
+            "function": "sub_140c29370"
+          }
+        ],
+        "section": ".rdata",
+        "text": "%+.1f dB"
+      },
+      {
+        "address": "0x14317f320",
+        "references": [
+          {
+            "from": "0x140639982",
+            "function": "sub_140639930"
+          },
+          {
+            "from": "0x14063bfaa",
+            "function": "sub_14063be90"
+          }
+        ],
+        "section": ".rdata",
+        "text": "PhonoPreGainIndB"
+      },
+      {
+        "address": "0x1431b3770",
+        "references": [
+          {
+            "from": "0x1407f2121",
+            "function": "sub_1407f1b70"
+          }
+        ],
+        "section": ".rdata",
+        "text": "Tempo Range Selector"
+      },
+      {
+        "address": "0x1431b6498",
+        "references": [
+          {
+            "from": "0x140848186",
+            "function": "sub_140847ef0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "%+4.1f dB"
+      },
+      {
+        "address": "0x1431b9d60",
+        "references": [],
+        "section": ".rdata",
+        "text": "PEAK_DB"
+      },
+      {
+        "address": "0x1431b9d68",
+        "references": [],
+        "section": ".rdata",
+        "text": "PERCEIVED_DB"
+      },
+      {
+        "address": "0x1431b9d78",
+        "references": [],
+        "section": ".rdata",
+        "text": "ANALYZED_DB"
+      },
+      {
+        "address": "0x1431c3f58",
+        "references": [
+          {
+            "from": "0x140463e75",
+            "function": "sub_140463c90"
+          }
+        ],
+        "section": ".rdata",
+        "text": "oadB"
+      },
+      {
+        "address": "0x1431c5310",
+        "references": [
+          {
+            "from": "0x14092457a",
+            "function": "sub_140923640"
+          }
+        ],
+        "section": ".rdata",
+        "text": "Tempo Range 6%"
+      },
+      {
+        "address": "0x1431c5320",
+        "references": [
+          {
+            "from": "0x1409245cc",
+            "function": "sub_140923640"
+          }
+        ],
+        "section": ".rdata",
+        "text": "Tempo Range 10%"
+      },
+      {
+        "address": "0x1431c5330",
+        "references": [
+          {
+            "from": "0x14092461e",
+            "function": "sub_140923640"
+          }
+        ],
+        "section": ".rdata",
+        "text": "Tempo Range 16%"
+      },
+      {
+        "address": "0x1431c5340",
+        "references": [
+          {
+            "from": "0x140924670",
+            "function": "sub_140923640"
+          }
+        ],
+        "section": ".rdata",
+        "text": "Tempo Range Wide"
+      },
+      {
+        "address": "0x1431c7fd0",
+        "references": [],
+        "section": ".rdata",
+        "text": "Display.Tempo Range 6%"
+      },
+      {
+        "address": "0x1431c7fe8",
+        "references": [],
+        "section": ".rdata",
+        "text": "Display.Tempo Range 10%"
+      },
+      {
+        "address": "0x1431c8000",
+        "references": [],
+        "section": ".rdata",
+        "text": "Display.Tempo Range 16%"
+      },
+      {
+        "address": "0x1431c8018",
+        "references": [],
+        "section": ".rdata",
+        "text": "Display.Tempo Range Wide"
+      },
+      {
+        "address": "0x1431c92f8",
+        "references": [
+          {
+            "from": "0x140941af8",
+            "function": "sub_140940a50"
+          }
+        ],
+        "section": ".rdata",
+        "text": "Tempo.Tempo Range"
+      },
+      {
+        "address": "0x1431d60a0",
+        "references": [
+          {
+            "from": "0x140a088e7",
+            "function": "sub_140a08790"
+          }
+        ],
+        "section": ".rdata",
+        "text": "IndB"
+      },
+      {
+        "address": "0x1431db528",
+        "references": [
+          {
+            "from": "0x140a284cf",
+            "function": "sub_140a203e0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "IDS_MIXER_CROSSFADER_SHARPNESS"
+      },
+      {
+        "address": "0x143201bf0",
+        "references": [
+          {
+            "from": "0x140b55c3b",
+            "function": "sub_140b55ac0"
+          },
+          {
+            "from": "0x140b55c57",
+            "function": "sub_140b55ac0"
+          },
+          {
+            "from": "0x140b55c74",
+            "function": "sub_140b55ac0"
+          },
+          {
+            "from": "0x140b55c88",
+            "function": "sub_140b55ac0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "FILTER %d%%"
+      },
+      {
+        "address": "0x143208860",
+        "references": [
+          {
+            "from": "0x140b75aac",
+            "function": "sub_140b75960"
+          }
+        ],
+        "section": ".rdata",
+        "text": "%.1f db"
+      },
+      {
+        "address": "0x1432199d4",
+        "references": [
+          {
+            "from": "0x140c28dc0",
+            "function": "sub_140c28d20"
+          },
+          {
+            "from": "0x140c293db",
+            "function": "sub_140c29370"
+          }
+        ],
+        "section": ".rdata",
+        "text": "0.0 dB"
+      },
+      {
+        "address": "0x1432199e0",
+        "references": [
+          {
+            "from": "0x140c295a5",
+            "function": "sub_140c29370"
+          }
+        ],
+        "section": ".rdata",
+        "text": "%+.0f dB"
+      },
+      {
+        "address": "0x14321ec24",
+        "references": [
+          {
+            "from": "0x1404a65f5",
+            "function": "sub_1404a6480"
+          }
+        ],
+        "section": ".rdata",
+        "text": "dB"
+      },
+      {
+        "address": "0x14322a7b9",
+        "references": [],
+        "section": ".rdata",
+        "text": "volumeZeroDb"
+      },
+      {
+        "address": "0x14322a7c6",
+        "references": [],
+        "section": ".rdata",
+        "text": "faderZeroDb"
+      },
+      {
+        "address": "0x14322a7d2",
+        "references": [],
+        "section": ".rdata",
+        "text": "minusInfDb"
+      },
+      {
+        "address": "0x1432385ff",
+        "references": [],
+        "section": ".rdata",
+        "text": "˵+Db"
+      },
+      {
+        "address": "0x143239f76",
+        "references": [],
+        "section": ".rdata",
+        "text": "6;Db"
+      },
+      {
+        "address": "0x14329edee",
+        "references": [],
+        "section": ".rdata",
+        "text": "!bDb"
+      },
+      {
+        "address": "0x1432b108b",
+        "references": [],
+        "section": ".rdata",
+        "text": "'?Es{MDb"
+      },
+      {
+        "address": "0x143319047",
+        "references": [],
+        "section": ".rdata",
+        "text": "?8dB"
+      },
+      {
+        "address": "0x143325ad8",
+        "references": [
+          {
+            "from": "0x140d1b057",
+            "function": "sub_140d1aeb0"
+          }
+        ],
+        "section": ".rdata",
+        "text": ".PIONEER/rekordbox/exportLibrary.db"
+      },
+      {
+        "address": "0x143325b00",
+        "references": [
+          {
+            "from": "0x140d1b05e",
+            "function": "sub_140d1aeb0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "PIONEER/rekordbox/exportLibrary.db"
+      },
+      {
+        "address": "0x143325db0",
+        "references": [
+          {
+            "from": "0x140d208e6",
+            "function": "sub_140d206d0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "e, myTagMasterDB"
+      },
+      {
+        "address": "0x1436e9ce1",
+        "references": [],
+        "section": ".rdata",
+        "text": "ΰ<db"
+      },
+      {
+        "address": "0x1437831dd",
+        "references": [],
+        "section": ".rdata",
+        "text": "xv>db"
+      },
+      {
+        "address": "0x1438ce905",
+        "references": [],
+        "section": ".rdata",
+        "text": "/O8Db"
+      },
+      {
+        "address": "0x143972d45",
+        "references": [],
+        "section": ".rdata",
+        "text": "F@>DB"
+      },
+      {
+        "address": "0x1439af5db",
+        "references": [],
+        "section": ".rdata",
+        "text": "=vDb"
+      },
+      {
+        "address": "0x143d4ce15",
+        "references": [],
+        "section": ".rdata",
+        "text": "2|8DB"
+      },
+      {
+        "address": "0x143d663ee",
+        "references": [],
+        "section": ".rdata",
+        "text": "\t;Db"
+      },
+      {
+        "address": "0x143e9480d",
+        "references": [],
+        "section": ".rdata",
+        "text": "<ӻ@jԼ Db"
+      },
+      {
+        "address": "0x143f12c48",
+        "references": [],
+        "section": ".rdata",
+        "text": "x6;dB"
+      },
+      {
+        "address": "0x143ff2140",
+        "references": [],
+        "section": ".rdata",
+        "text": "FEEDB"
+      },
+      {
+        "address": "0x14407d1d5",
+        "references": [],
+        "section": ".rdata",
+        "text": "2|8DB"
+      },
+      {
+        "address": "0x1440967ae",
+        "references": [],
+        "section": ".rdata",
+        "text": "\t;Db"
+      },
+      {
+        "address": "0x1441c4bcd",
+        "references": [],
+        "section": ".rdata",
+        "text": "<ӻ@jԼ Db"
+      },
+      {
+        "address": "0x144242fa8",
+        "references": [],
+        "section": ".rdata",
+        "text": "x6;dB"
+      },
+      {
+        "address": "0x1446ddc61",
+        "references": [],
+        "section": ".rdata",
+        "text": "ΰ<db"
+      },
+      {
+        "address": "0x14477715d",
+        "references": [],
+        "section": ".rdata",
+        "text": "xv>db"
+      },
+      {
+        "address": "0x1448c2885",
+        "references": [],
+        "section": ".rdata",
+        "text": "/O8Db"
+      },
+      {
+        "address": "0x144966cc5",
+        "references": [],
+        "section": ".rdata",
+        "text": "F@>DB"
+      }
+    ],
+    "total": 56
+  },
+  "summary": "56 strings match \"(tempo range|pitch range|%d%%|%1%%|\\+/-|Wide$|Sharpness|Gain \\(dB|dB$)\".",
+  "confidence": "observed",
+  "authority": "original-files",
+  "environment": {
+    "clean_room": false,
+    "engine": "builtin",
+    "engine_version": "0.3.0",
+    "host": "windows-x86_64"
+  },
+  "limitations": [
+    {
+      "code": "data_sections_only",
+      "message": "only strings stored in the file are searched (absence is not proof)"
+    }
+  ],
+  "coverage": {
+    "status": "complete",
+    "examined": 56,
+    "total": 56
+  },
+  "locations": [],
+  "links": []
+}

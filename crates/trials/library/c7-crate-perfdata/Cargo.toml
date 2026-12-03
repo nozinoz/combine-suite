@@ -1,0 +1,15 @@
+[package]
+name = "crate_perfdata"
+version = "0.1.0"
+edition = "2021"
+description = "V2-C7: Crate shared performance data (crate-record.md task T7): cues, grid, origins, raw blobs, the cp1 time origin, conversion between origins, MP3 offset profiles, the offset tool core (V2-082)"
+
+[dependencies]
+crate_schema = { path = "../c4-crate-schema" }
+crate_identity = { path = "../c5-crate-identity" }
+rusqlite = { version = "0.32", features = ["bundled", "backup"] }
+blake3 = "1.5"
+symphonia = { version = "0.6.1", features = ["mp3", "flac", "wav", "pcm"] }
+
+[profile.release]
+debug = false

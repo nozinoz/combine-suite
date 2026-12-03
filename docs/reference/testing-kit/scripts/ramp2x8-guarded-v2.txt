@@ -1,0 +1,113 @@
+# RUN ramp2x8 (guarded candidate build). Question: guard behaviour (levels, hold, slope pauses) and CPU/memory with 16 loops. Two Loop Decks A and B, 8 loops each, +1 loop per 60 s, NO trigger, no other ops.
+# Loaded: C=a1, D=a2 playing (sources C, D, main). Use --soak 24. hvmon closes at 93 C: then the run is over, report how many loops were playing.
+# assert playing 1 from 27 to 74
+# assert playing 2 from 87 to 134
+# assert playing 3 from 147 to 194
+# assert playing 4 from 207 to 254
+# assert playing 5 from 267 to 314
+# assert playing 6 from 327 to 374
+# assert playing 7 from 387 to 434
+# assert playing 8 from 447 to 494
+# assert playing 9 from 507 to 554
+# assert playing 10 from 567 to 614
+# assert playing 11 from 627 to 674
+# assert playing 12 from 687 to 734
+# assert playing 13 from 747 to 794
+# assert playing 14 from 807 to 854
+# assert playing 15 from 867 to 914
+# assert playing 16 from 927 to 1070
+# source decks restarted every 120 s (a1 is 152 s, a2 187 s): the loops record from PLAYING sources all the way (the 25 Nov control had silent sources after minute 4)
+t=0.1 flavor A loop
+t=0.1 flavor B loop
+t=0.3 volume A 1.0
+t=0.3 volume B 1.0
+t=0.3 volume C 0.15
+t=0.3 volume D 0.15
+t=1 log every 5
+t=2 play C
+t=2 play D
+t=10 lane A 1 size 8
+t=10 lane A 1 src C
+t=10 lane A 2 size 8
+t=10 lane A 2 src D
+t=10 lane A 3 size 8
+t=10 lane A 3 src main
+t=10 lane A 4 size 8
+t=10 lane A 4 src C
+t=10 lane A 5 size 8
+t=10 lane A 5 src D
+t=10 lane A 6 size 8
+t=10 lane A 6 src main
+t=10 lane A 7 size 8
+t=10 lane A 7 src C
+t=10 lane A 8 size 8
+t=10 lane A 8 src D
+t=10 lane B 1 size 8
+t=10 lane B 1 src C
+t=10 lane B 2 size 8
+t=10 lane B 2 src D
+t=10 lane B 3 size 8
+t=10 lane B 3 src main
+t=10 lane B 4 size 8
+t=10 lane B 4 src C
+t=10 lane B 5 size 8
+t=10 lane B 5 src D
+t=10 lane B 6 size 8
+t=10 lane B 6 src main
+t=10 lane B 7 size 8
+t=10 lane B 7 src C
+t=10 lane B 8 size 8
+t=10 lane B 8 src D
+t=15 lane A 1 record
+t=45 jump C 5
+t=45 play C
+t=75 lane B 1 record
+t=100 jump D 5
+t=100 play D
+t=135 lane A 2 record
+t=165 jump C 5
+t=165 play C
+t=195 lane B 2 record
+t=220 jump D 5
+t=220 play D
+t=255 lane A 3 record
+t=285 jump C 5
+t=285 play C
+t=315 lane B 3 record
+t=340 jump D 5
+t=340 play D
+t=375 lane A 4 record
+t=405 jump C 5
+t=405 play C
+t=435 lane B 4 record
+t=460 jump D 5
+t=460 play D
+t=495 lane A 5 record
+t=525 jump C 5
+t=525 play C
+t=555 lane B 5 record
+t=580 jump D 5
+t=580 play D
+t=615 lane A 6 record
+t=645 jump C 5
+t=645 play C
+t=675 lane B 6 record
+t=700 jump D 5
+t=700 play D
+t=735 lane A 7 record
+t=765 jump C 5
+t=765 play C
+t=795 lane B 7 record
+t=820 jump D 5
+t=820 play D
+t=855 lane A 8 record
+t=885 jump C 5
+t=885 play C
+t=915 lane B 8 record
+t=940 jump D 5
+t=940 play D
+t=1005 jump C 5
+t=1005 play C
+t=1060 jump D 5
+t=1060 play D
+t=1070 end

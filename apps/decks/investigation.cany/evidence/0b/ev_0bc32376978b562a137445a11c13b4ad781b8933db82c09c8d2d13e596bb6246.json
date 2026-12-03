@@ -1,0 +1,45 @@
+{
+  "id": "ev_0bc32376978b562a137445a11c13b4ad781b8933db82c09c8d2d13e596bb6246",
+  "subject": {
+    "kind": "pe",
+    "sha256": "004adb3f0cc5112f08a779ca578b9d2815c6ebf8dc883c0b93b45adee1527333",
+    "name": "Traktor Pro 4.exe"
+  },
+  "operation": "native_function_pseudocode",
+  "params": {
+    "function": "0x140d95660"
+  },
+  "result": {
+    "engine": "ghidra",
+    "entry": "0x140d95660",
+    "function": "FUN_140d95660",
+    "pseudo_code": "\r\nundefined8 * FUN_140d95660(void)\r\n\r\n{\r\n  undefined8 *puVar1;\r\n  \r\n  puVar1 = (undefined8 *)FUN_142a0eb50(0x1ed0);\r\n  if (puVar1 != (undefined8 *)0x0) {\r\n    puVar1[2] = 0;\r\n    puVar1[3] = 0;\r\n    *(undefined4 *)(puVar1 + 4) = 0;\r\n    *(undefined8 *)((longlong)puVar1 + 0x24) = 0;\r\n    *(undefined8 *)((longlong)puVar1 + 0x2c) = 0;\r\n    *(undefined4 *)((longlong)puVar1 + 0x34) = 0;\r\n    *puVar1 = NI::FX4::FX4EffectImpl<NI::FXCORE::Limiter>::vftable;\r\n    FUN_140dd43a0(puVar1 + 8);\r\n    *(undefined1 *)(puVar1 + 0x3ce) = 0;\r\n    *puVar1 = NI::FX4::Limiter::vftable;\r\n    puVar1[0x3d0] = NI::FX4::Limiter::vftable;\r\n    puVar1[0x3d8] = 0;\r\n    return puVar1;\r\n  }\r\n  return (undefined8 *)0x0;\r\n}\r\n\r\n",
+    "signature": "undefined8 * FUN_140d95660(void);"
+  },
+  "summary": "Pseudo-C for FUN_140d95660 from the Deep engine (25 lines).",
+  "confidence": "derived",
+  "authority": "original-files",
+  "environment": {
+    "clean_room": false,
+    "engine": "ghidra",
+    "engine_version": "12.1.4",
+    "host": "windows-x86_64"
+  },
+  "limitations": [
+    {
+      "code": "deep_engine",
+      "message": "the pseudo-C comes from the external Deep engine (Ghidra), not the original source"
+    }
+  ],
+  "coverage": {
+    "status": "unknown"
+  },
+  "locations": [
+    {
+      "kind": "address",
+      "value": "0x140d95660"
+    }
+  ],
+  "links": [],
+  "carries_target_content": true
+}

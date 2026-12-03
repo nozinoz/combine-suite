@@ -1,0 +1,45 @@
+{
+  "id": "ev_729a9eac12e34252e57cac03d1e97f26c9fe447c14e2bda2f46ae07f485aaf88",
+  "subject": {
+    "kind": "pe",
+    "sha256": "004adb3f0cc5112f08a779ca578b9d2815c6ebf8dc883c0b93b45adee1527333",
+    "name": "Traktor Pro 4.exe"
+  },
+  "operation": "native_function_pseudocode",
+  "params": {
+    "function": "0x140e0a2f0"
+  },
+  "result": {
+    "engine": "ghidra",
+    "entry": "0x140e0a2f0",
+    "function": "FUN_140e0a2f0",
+    "pseudo_code": "\r\nvoid FUN_140e0a2f0(longlong param_1)\r\n\r\n{\r\n  *(undefined2 *)(param_1 + 0x40) = 0;\r\n  *(undefined8 *)(param_1 + 0x44) = 0;\r\n  *(undefined8 *)(param_1 + 0x4c) = 0;\r\n  *(undefined2 *)(param_1 + 99) = 0;\r\n  *(undefined8 *)(param_1 + 0x10) = 0;\r\n  *(undefined8 *)(param_1 + 0x18) = 0;\r\n  *(undefined8 *)(param_1 + 0x20) = 0;\r\n  *(undefined8 *)(param_1 + 0x28) = 0;\r\n  *(undefined8 *)(param_1 + 0x30) = 0;\r\n  *(undefined8 *)(param_1 + 0x38) = 0;\r\n  *(undefined8 *)(param_1 + 0x68) = 0;\r\n  *(undefined8 *)(param_1 + 0x150) = 0;\r\n  *(undefined8 *)(param_1 + 0xa0) = 0;\r\n  *(undefined8 *)(param_1 + 0xa8) = 0;\r\n  *(undefined8 *)(param_1 + 0xb0) = 0;\r\n  *(undefined8 *)(param_1 + 0xb8) = 0;\r\n  *(undefined8 *)(param_1 + 0xc0) = 0;\r\n  *(undefined8 *)(param_1 + 200) = 0;\r\n  *(undefined8 *)(param_1 + 0xd0) = 0;\r\n  *(undefined8 *)(param_1 + 0xd8) = 0;\r\n  *(undefined8 *)(param_1 + 0x110) = 0;\r\n  *(undefined8 *)(param_1 + 0x118) = 0;\r\n  *(undefined8 *)(param_1 + 0x120) = 0;\r\n  *(undefined8 *)(param_1 + 0x128) = 0;\r\n  *(undefined8 *)(param_1 + 0x130) = 0;\r\n  *(undefined8 *)(param_1 + 0x138) = 0;\r\n  *(undefined8 *)(param_1 + 0x140) = 0;\r\n  *(undefined8 *)(param_1 + 0x148) = 0;\r\n  *(undefined2 *)(param_1 + 0x60) = 0;\r\n  *(undefined1 *)(param_1 + 0x62) = 0;\r\n  return;\r\n}\r\n\r\n",
+    "signature": "void FUN_140e0a2f0(longlong param_1);"
+  },
+  "summary": "Pseudo-C for FUN_140e0a2f0 from the Deep engine (37 lines).",
+  "confidence": "derived",
+  "authority": "original-files",
+  "environment": {
+    "clean_room": false,
+    "engine": "ghidra",
+    "engine_version": "12.1.4",
+    "host": "windows-x86_64"
+  },
+  "limitations": [
+    {
+      "code": "deep_engine",
+      "message": "the pseudo-C comes from the external Deep engine (Ghidra), not the original source"
+    }
+  ],
+  "coverage": {
+    "status": "unknown"
+  },
+  "locations": [
+    {
+      "kind": "address",
+      "value": "0x140e0a2f0"
+    }
+  ],
+  "links": [],
+  "carries_target_content": true
+}

@@ -1,0 +1,8 @@
+t=1 jump A 50
+t=2 cue A
+t=3 jump A 9999
+t=4 playkey A
+t=6 cue A
+t=7 jump A 9999
+t=8 playkey A
+t=9 cue A

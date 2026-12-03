@@ -1,0 +1,10 @@
+## killed inside a long write transaction (3 s of updates, never committed)
+updated 140000
+wal after kill: 52146872
+check open_ms=36.8 quick_check=ok quick_check_ms=954 records=100000 half_written_rows=0
+## killed mid-run 5 times while committing 50-row batches (auto checkpoint on)
+check open_ms=8.5 quick_check=ok quick_check_ms=954 records=100000 half_written_rows=0
+check open_ms=8.6 quick_check=ok quick_check_ms=1005 records=100000 half_written_rows=0
+check open_ms=9.9 quick_check=ok quick_check_ms=973 records=100000 half_written_rows=0
+check open_ms=11.5 quick_check=ok quick_check_ms=925 records=100000 half_written_rows=0
+check open_ms=11.5 quick_check=ok quick_check_ms=956 records=100000 half_written_rows=0

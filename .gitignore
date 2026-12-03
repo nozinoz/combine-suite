@@ -1,0 +1,31 @@
+# Build outputs & binaries
+/target/
+**/target/
+*.exe
+*.dll
+*.pdb
+*.lib
+*.exp
+*.msi
+*.zip
+
+# Audio & music files (music files never live in git)
+*.wav
+*.flac
+*.mp3
+*.aiff
+*.ogg
+*.m4a
+_Serato_/
+
+# Models & large runtime blobs
+*.onnx
+*.npy
+*.bin
+
+# Tooling / local scratch
+.claude/
+tmp/
+*.log
+.DS_Store
+Thumbs.db

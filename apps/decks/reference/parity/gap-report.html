@@ -1,0 +1,185 @@
+<title>Harvesta Parity Gaps</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<style>
+/* Layout: one reading column like a mixer channel strip; tiers stack top (blocking) to bottom (polish). */
+:root {
+  --bg: #f3f4f6; --panel: #ffffff; --fg: #1d2230; --muted: #5b6275; --line: #d9dce4;
+  --accent: #c7781a; --accent-soft: #f6e7d3;
+  --done: #2f7d4f; --partial: #c7781a; --missing: #b5392f;
+  --display: "Barlow Condensed", "Arial Narrow", sans-serif;
+  --body: "IBM Plex Sans", "Segoe UI", system-ui, sans-serif;
+  --mono: "IBM Plex Mono", Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --bg: #15181f; --panel: #1d212b; --fg: #e6e8ee; --muted: #9aa1b3; --line: #2e3442;
+  --accent: #e9a04a; --accent-soft: #3a2c1a; --done: #5fbf85; --partial: #e9a04a; --missing: #e86b5f; color-scheme: dark } }
+:root[data-theme="dark"] {
+  --bg: #15181f; --panel: #1d212b; --fg: #e6e8ee; --muted: #9aa1b3; --line: #2e3442;
+  --accent: #e9a04a; --accent-soft: #3a2c1a; --done: #5fbf85; --partial: #e9a04a; --missing: #e86b5f; color-scheme: dark }
+body { background: var(--bg); color: var(--fg); font: 15px/1.6 var(--body); }
+.wrap { max-width: 860px; margin: 0 auto; padding-block: 40px 64px; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); display: flex; flex-direction: column; gap: 36px; }
+h1, h2, h3 { font-family: var(--display); font-weight: 600; text-wrap: balance; margin: 0; letter-spacing: .01em; }
+h1 { font-size: 2.6rem; line-height: 1.05; }
+h2 { font-size: 1.6rem; }
+h3 { font-size: 1.15rem; font-weight: 600; }
+p { margin: 0; max-width: 68ch; }
+.eyebrow { font: 500 .75rem var(--mono); letter-spacing: .12em; text-transform: uppercase; color: var(--accent); }
+.lede { color: var(--muted); }
+section { display: flex; flex-direction: column; gap: 14px; }
+.meter { display: flex; height: 18px; border-radius: 3px; overflow: hidden; border: 1px solid var(--line); }
+.meter span { display: block; height: 100%; }
+.legend { display: flex; flex-wrap: wrap; gap: 8px 22px; font: .85rem var(--mono); color: var(--muted); font-variant-numeric: tabular-nums; }
+.legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 6px; vertical-align: -1px; }
+.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; }
+.stat { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 12px 14px; }
+.stat b { display: block; font: 600 1.7rem var(--display); font-variant-numeric: tabular-nums; }
+.stat span { color: var(--muted); font-size: .85rem; }
+.tier { background: var(--panel); border: 1px solid var(--line); border-left: 4px solid var(--sev); border-radius: 6px; padding: 18px 20px; display: flex; flex-direction: column; gap: 12px; }
+.tier.t1 { --sev: var(--missing); } .tier.t2 { --sev: var(--partial); } .tier.t3 { --sev: var(--muted); }
+.tier header { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px 16px; align-items: baseline; }
+.tier header p { color: var(--muted); font-size: .9rem; }
+ol.gaps { margin: 0; padding: 0; list-style: none; counter-reset: g var(--start, 0); display: flex; flex-direction: column; gap: 10px; }
+ol.gaps li { counter-increment: g; display: grid; grid-template-columns: 2.2em 1fr auto; gap: 4px 10px; align-items: baseline; }
+ol.gaps li::before { content: counter(g); font: 500 .9rem var(--mono); color: var(--muted); font-variant-numeric: tabular-nums; }
+ol.gaps li > div { min-width: 0; }
+ol.gaps li strong { font-weight: 600; }
+ol.gaps li small { display: block; color: var(--muted); font-size: .85rem; }
+.phase { font: 500 .72rem var(--mono); letter-spacing: .06em; text-transform: uppercase; background: var(--accent-soft); color: var(--fg); padding: 2px 7px; border-radius: 3px; white-space: nowrap; }
+.areas { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; font-size: .9rem; }
+th, td { text-align: left; padding: 6px 10px 6px 0; border-bottom: 1px solid var(--line); }
+th { font: 500 .75rem var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+td.n { font-family: var(--mono); font-variant-numeric: tabular-nums; width: 4em; }
+td.bar span { display: block; height: 8px; background: var(--accent); border-radius: 2px; }
+.decide { background: var(--accent-soft); border-radius: 6px; padding: 18px 20px; display: flex; flex-direction: column; gap: 12px; }
+.opts { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px; }
+.opt { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 14px 16px; display: flex; flex-direction: column; gap: 6px; }
+.opt ul, .check { margin: 0; padding-left: 1.1em; }
+.opt li, .check li { margin: 2px 0; }
+.tag { font: 500 .72rem var(--mono); text-transform: uppercase; letter-spacing: .08em; color: var(--accent); }
+code { font: .85em var(--mono); background: var(--panel); border: 1px solid var(--line); border-radius: 3px; padding: 0 4px; overflow-wrap: anywhere; }
+.files { color: var(--muted); font-size: .88rem; }
+</style>
+
+<div class="wrap">
+  <header style="display:flex;flex-direction:column;gap:10px">
+    <div class="eyebrow">Phase 1 · Parity review · 4 Nov 2026</div>
+    <h1>Harvesta Pro vs Traktor Pro 4</h1>
+    <p class="lede">The whole Traktor Pro 4 manual and the Kontrol X1 MK1 manual, checked feature by feature against Harvesta's source. Each feature is marked as needed for the target set or not. The target set: 3 hours on a Xone:DB2 in External Mixer mode, with two X1 MK1s.</p>
+  </header>
+
+  <section>
+    <h2>Where it stands</h2>
+    <div class="stats">
+      <div class="stat"><b>986</b><span>features reviewed from the Traktor manual</span></div>
+      <div class="stat"><b>46</b><span>X1 MK1 controls across 7 layers</span></div>
+      <div class="stat"><b>287</b><span>features needed for the DB2 + 2×X1 set</span></div>
+      <div class="stat"><b>0</b><span>X1 controls Harvesta can respond to today</span></div>
+    </div>
+    <h3 style="margin-top:6px">The 287 set-critical features</h3>
+    <div class="meter" role="img" aria-label="152 done, 84 partial, 51 missing">
+      <span style="width:53.0%;background:var(--done)"></span>
+      <span style="width:29.3%;background:var(--partial)"></span>
+      <span style="width:17.7%;background:var(--missing)"></span>
+    </div>
+    <div class="legend">
+      <span><i style="background:var(--done)"></i>152 done (53%)</span>
+      <span><i style="background:var(--partial)"></i>84 partial (29%)</span>
+      <span><i style="background:var(--missing)"></i>51 missing (18%)</span>
+    </div>
+    <p>Most of the deck basics are built: transport, hot cues, loops, the browser, playlists, history and the recorder. What's missing is almost all one thing, getting Harvesta's decks out to the DB2 and under the X1s' control. Until that exists the set can't start, so the review ranks those gaps first.</p>
+  </section>
+
+  <section class="areas">
+    <h2>Where the 135 set-critical gaps sit</h2>
+    <table>
+      <thead><tr><th>Area</th><th>Gaps</th><th style="width:45%"></th></tr></thead>
+      <tbody>
+        <tr><td>MIDI commands (no controller can reach them)</td><td class="n">41</td><td class="bar"><span style="width:100%"></span></td></tr>
+        <tr><td>Effects (mapping, routing, sound)</td><td class="n">26</td><td class="bar"><span style="width:63%"></span></td></tr>
+        <tr><td>Controller Manager (ports, types, LEDs, learn)</td><td class="n">21</td><td class="bar"><span style="width:51%"></span></td></tr>
+        <tr><td>Preferences (audio, routing, recorder)</td><td class="n">20</td><td class="bar"><span style="width:49%"></span></td></tr>
+        <tr><td>Setup (external mixer, outputs)</td><td class="n">12</td><td class="bar"><span style="width:29%"></span></td></tr>
+        <tr><td>Everything else (cues, loops, collection, grid, deck)</td><td class="n">15</td><td class="bar"><span style="width:37%"></span></td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <section>
+    <h2>Ranked gaps</h2>
+    <div class="tier t1">
+      <header><h3>Blocking: the set can't start</h3><p>Fix all five before any hardware test</p></header>
+      <ol class="gaps" style="--start:0">
+        <li><div><strong>External Mixer mode and per-deck outputs</strong><small>Harvesta renders one summed mix. Decks A–D must each go to their own stereo pair on the DB2.</small></div><span class="phase">Phase 3</span></li>
+        <li><div><strong>Bypass the internal mixer, keep FX on the decks</strong><small>In External mode, Harvesta's faders, EQ and crossfader must stop shaping the sound. The FX units must move from the internal mixer to the deck outputs.</small></div><span class="phase">Phase 3</span></li>
+        <li><div><strong>Open the DB2 as one multichannel device</strong><small>cpal opens WASAPI at the default channel count and has no ASIO. Next to try: WASAPI Exclusive with all channels, the way your Traktor is set up.</small></div><span class="phase">Phase 3</span></li>
+        <li><div><strong>Any controller input at all</strong><small>There is no MIDI or USB controller code. Two identical X1s must stay separate, and LEDs need output. This needs your decision below.</small></div><span class="phase">Phase 4</span></li>
+        <li><div><strong>Audio dropouts and device loss</strong><small>The screen holds the engine lock for every frame, and the audio callback plays silence when it can't get it. A device error is only printed, with no reconnect.</small></div><span class="phase">Phase 2</span></li>
+      </ol>
+    </div>
+
+    <div class="tier t2">
+      <header><h3>The set runs, but functions are lost</h3><p>Needed for "no lost functionality"</p></header>
+      <ol class="gaps" style="--start:5">
+        <li><div><strong>FX units controllable from the X1</strong><small>Unit on, dry/wet, knobs 1–3, buttons 1–3 and effect select are mouse-only today, with no command to bind.</small></div><span class="phase">Phase 4</span></li>
+        <li><div><strong>X1 deck behaviours</strong><small>Delete hotcue, 1-beat jump, loop move, OUT starting an auto loop, IN waiting for OUT, LOOP push ending a loop, browser tree up/down, and SHIFT per unit.</small></div><span class="phase">Phase 4–5</span></li>
+        <li><div><strong>Your Traktor library, complete</strong><small>NML import brings in only title, artist and file location. Hotcues, loops, beatgrids, BPM, key and gain are dropped.</small></div><span class="phase">Phase 5</span></li>
+        <li><div><strong>Crash safety</strong><small>History is written only on a clean exit, and the collection never autosaves. A crash at hour two loses the set list and any cue or grid edits.</small></div><span class="phase">Phase 2</span></li>
+        <li><div><strong>Beat Sync that holds for 3 hours</strong><small>BPM is searched in 0.05 steps and rounded. You've already seen drift. The fix is finer BPM detection plus ongoing phase correction.</small></div><span class="phase">Phase 2</span></li>
+        <li><div><strong>Key Lock sound quality</strong><small>A simple two-head grain shifter, likely to sound rough on larger tempo changes. To be replaced with a proper time-stretch library.</small></div><span class="phase">Phase 2</span></li>
+        <li><div><strong>Record the DB2's mix</strong><small>The recorder can only capture Harvesta's internal mix. There's no external input source, so your EQ, faders and DB2 FX would be missing from the recording.</small></div><span class="phase">Phase 3</span></li>
+        <li><div><strong>Output protection in External mode</strong><small>No limiter, headroom or autogain on the deck outputs, so a loud deck would hard-clip.</small></div><span class="phase">Phase 3</span></li>
+      </ol>
+    </div>
+
+    <div class="tier t3">
+      <header><h3>Works, but feels or sounds different</h3><p>Closing the last gap to "near 100%"</p></header>
+      <ol class="gaps" style="--start:13">
+        <li><div><strong>Effect sound</strong><small>The control names and step tables match the manual. But the sound of all 31 effects and their knob defaults are estimates, and the three reverbs share one generic algorithm. Each would be measured against Traktor by recording both.</small></div><span class="phase">Phase 5</span></li>
+        <li><div><strong>Latency and buffer controls; BPM range Auto mode</strong><small>The buffer size is fixed by the sound card, the latency figure is calculated rather than read from the driver, and the analysis BPM range offers fixed presets only.</small></div><span class="phase">Phase 3–5</span></li>
+        <li><div><strong>Beat and grid accuracy on real music</strong><small>So far tested only on the built-in demo grooves. To be compared against Traktor's grids on your own tracks.</small></div><span class="phase">Phase 5</span></li>
+      </ol>
+    </div>
+  </section>
+
+  <section class="decide">
+    <div class="eyebrow">Decided 4 Nov: B · Direct USB</div>
+    <h2>How Harvesta talks to the X1 MK1s</h2>
+    <p><strong>You chose direct USB.</strong> Most of the protocol is already known from the open-source Linux driver for the X1: 40 buttons, 4 encoders, 8 knobs and 31 dimmable LEDs. Tonight's capture fills in which bit belongs to which control. Design and capture steps: <code>reference/parity/x1mk1-usb.md</code>.</p>
+    <p>With Traktor, the X1 MK1 doesn't send MIDI. It speaks NI's own USB protocol through NI's X1 driver, and Traktor tells your two units apart by serial number. Harvesta has two ways in:</p>
+    <div class="opts">
+      <div class="opt">
+        <span class="tag">Recommended first</span>
+        <h3>A · MIDI mode</h3>
+        <ul>
+          <li>The X1 switches to MIDI mode (SHIFT + HOTCUE), driven by NI's driver and Controller Editor. Controller Editor 2.8.2 is already installed.</li>
+          <li>Harvesta reads ordinary MIDI. This is the fastest route to a working set and needs no protocol work.</li>
+          <li>Trade-off: Controller Editor must run alongside Harvesta, and the LEDs follow whatever the MIDI template allows.</li>
+        </ul>
+      </div>
+      <div class="opt">
+        <span class="tag">Later, if wanted</span>
+        <h3>B · Direct USB, like Traktor</h3>
+        <ul>
+          <li>Harvesta talks to the X1 itself: plug in and play, with full LED control and no extra app.</li>
+          <li>Needs a capture of how the X1 reports knobs, buttons and LEDs. The review lists 17 open questions only the hardware can answer.</li>
+          <li>Trade-off: much more work, and its reliability over a 3-hour set has to be proven.</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <h2>Tonight, when you're home</h2>
+    <ol class="check">
+      <li>Stop Craft Anything, so only one builder edits the code.</li>
+      <li>Install the Allen &amp; Heath Xone:DB2 driver and the Traktor Kontrol X1 (MK1) driver.</li>
+      <li>Connect the DB2 and both X1s. In Traktor, set Mixing Mode to External, route Decks A–D to the DB2's USB channels, and check both X1s respond.</li>
+      <li>Tell me how you play: two decks or four, and which X1 controls which decks (Traktor's defaults are A+B on the first unit and C+D on the second).</li>
+    </ol>
+  </section>
+
+  <p class="files">Full data: <code>reference/parity/features.json</code> (986 rows; each has the manual section, status, the code it refers to, and how it will be tested) and <code>reference/parity/x1mk1-map.json</code> (every X1 control and layer).</p>
+</div>

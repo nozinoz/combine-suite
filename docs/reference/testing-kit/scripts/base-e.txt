@@ -1,0 +1,33 @@
+# RUN base-e (baseline, 3 min): 8 loops playing for the whole reading window; fixed, no trigger.
+t=0.1 flavor A loop
+t=0.3 volume A 1.0
+t=0.3 volume C 0.4
+t=0.3 volume D 0.4
+t=1 log every 5
+t=2 play C
+t=2 play D
+t=10 lane A 1 size 8
+t=10 lane A 1 src C
+t=10 lane A 2 size 8
+t=10 lane A 2 src D
+t=10 lane A 3 size 8
+t=10 lane A 3 src main
+t=10 lane A 4 size 8
+t=10 lane A 4 src C
+t=10 lane A 5 size 8
+t=10 lane A 5 src D
+t=10 lane A 6 size 8
+t=10 lane A 6 src main
+t=10 lane A 7 size 8
+t=10 lane A 7 src C
+t=10 lane A 8 size 8
+t=10 lane A 8 src D
+t=15 lane A 1 record
+t=23 lane A 2 record
+t=31 lane A 3 record
+t=39 lane A 4 record
+t=47 lane A 5 record
+t=55 lane A 6 record
+t=63 lane A 7 record
+t=71 lane A 8 record
+# assert playing 8 from 83 to 190

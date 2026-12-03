@@ -1,0 +1,42 @@
+{
+  "id": "ev_03fe70191e72ce6e9a473e84b880fcb44d6e845fe6ed2021d3176ead416dce0d",
+  "subject": {
+    "kind": "pe",
+    "sha256": "004adb3f0cc5112f08a779ca578b9d2815c6ebf8dc883c0b93b45adee1527333",
+    "name": "Traktor Pro 4.exe"
+  },
+  "operation": "native_bytes_show",
+  "params": {
+    "address": "0x143177360",
+    "length": 160
+  },
+  "result": {
+    "address": "0x143177360",
+    "ascii": "rs......Audio Recorder Gain.....Monitor Volume..Monitor Mix.....X-Fader.X-Fader Curve...Tempo Range.....Tempo Range Value.......Deck In Use.....Tempo BPM.......",
+    "file_offset": 51861344,
+    "hex": "7273000000000000417564696f205265636f72646572204761696e00000000004d6f6e69746f7220566f6c756d6500004d6f6e69746f72204d69780000000000582d466164657200582d466164657220437572766500000054656d706f2052616e6765000000000054656d706f2052616e67652056616c7565000000000000004465636b20496e20557365000000000054656d706f2042504d00000000000000",
+    "length": 160
+  },
+  "summary": "160 bytes at 0x143177360.",
+  "confidence": "observed",
+  "authority": "original-files",
+  "environment": {
+    "clean_room": false,
+    "engine": "builtin",
+    "engine_version": "0.3.0",
+    "host": "windows-x86_64"
+  },
+  "limitations": [],
+  "coverage": {
+    "status": "complete",
+    "examined": 160,
+    "total": 160
+  },
+  "locations": [
+    {
+      "kind": "address",
+      "value": "0x143177360"
+    }
+  ],
+  "links": []
+}

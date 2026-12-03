@@ -1,0 +1,18 @@
+{
+  "id": "unk_50327c8b37307f45",
+  "revision": 1,
+  "question": "What exact formula turns a moment's frequency content into the desktop Spectrum waveform colour (and what do Ultraviolet, Infrared and X-Ray look like)?",
+  "severity": "medium",
+  "domain": "look",
+  "status": "open",
+  "probes": [
+    "Follow QWaveformRenderer (function table 0x14320e278) into the code that fills the per-corner colours of the waveform triangles",
+    "Decompile DeckWaveDisplayForm/DeckWaveDisplayBase (desktop deck waveform) and WaveDisplayColorMode@PreferenceDialogPage",
+    "Screenshots of the original in each of the four colour modes"
+  ],
+  "evidence_for": [
+    "ev_3a8bc5fa23527f379c951fa39ef4568969445589a33ca7d874c4a9dae9a5ccf8",
+    "ev_5f77525f154eab2bd3b8ade0efc5133d8a90eab42ef6c4b04a9aaa5ddc5a606d"
+  ],
+  "evidence_against": []
+}

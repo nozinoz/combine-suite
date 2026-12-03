@@ -1,0 +1,8 @@
+# RUN cov2. Question: same for covered deck D with Large on deck B. Loaded: C=a1 (plays, master), D=a2 (stopped). Deck B is the Loop Deck.
+# Driver: LARGE on B at t=45-60 (find its button in a first frame); script play D at t=180; SMALL at t=200; frame of D.
+t=0.1 flavor B loop
+t=0.3 volume B 1.0
+t=0.3 volume C 0.4
+t=0.3 volume D 0.4
+t=1 play C
+t=180 play D

@@ -1,0 +1,76 @@
+HV-168 DEV1 evidence (branch v1.0.1-cue-investigation, worktree Harvesta-101, uncommitted tests: engine.rs cue_stab_tests, rt.rs cue_stab_link_tests)
+
+## BeatSync, master = other deck, quant on
+press     +0 ms from master beat: starts    +0.00 ms from cue, playing=true, first-block peak 0.812
+press    +20 ms from master beat: starts   +21.43 ms from cue, playing=true, first-block peak 0.717
+press    -20 ms from master beat: starts   -21.43 ms from cue, playing=true, first-block peak 0.053
+press    +60 ms from master beat: starts   +64.29 ms from cue, playing=true, first-block peak 0.571
+press    -60 ms from master beat: starts   -64.29 ms from cue, playing=true, first-block peak 0.057
+press   +120 ms from master beat: starts  +128.57 ms from cue, playing=true, first-block peak 0.129
+press   -120 ms from master beat: starts  -128.57 ms from cue, playing=true, first-block peak 0.114
+press   +250 ms from master beat: starts  +267.86 ms from cue, playing=true, first-block peak 0.357
+press   -250 ms from master beat: starts  +267.86 ms from cue, playing=true, first-block peak 0.523
+## BeatSync, master = Master Clock, quant on
+press     +0 ms from master beat: starts    +0.00 ms from cue, playing=true, first-block peak 0.380
+press    +20 ms from master beat: starts   +21.43 ms from cue, playing=true, first-block peak 0.430
+press    -20 ms from master beat: starts   -21.43 ms from cue, playing=true, first-block peak 0.065
+press    +60 ms from master beat: starts   +64.29 ms from cue, playing=true, first-block peak 0.290
+press    -60 ms from master beat: starts   -64.29 ms from cue, playing=true, first-block peak 0.070
+press   +120 ms from master beat: starts  +128.57 ms from cue, playing=true, first-block peak 0.242
+press   -120 ms from master beat: starts  -128.57 ms from cue, playing=true, first-block peak 0.069
+press   +250 ms from master beat: starts  +267.86 ms from cue, playing=true, first-block peak 0.358
+press   -250 ms from master beat: starts  +267.86 ms from cue, playing=true, first-block peak 0.358
+## BeatSync, master = other deck, quant off
+press     +0 ms from master beat: starts    +0.00 ms from cue, playing=true, first-block peak 0.812
+press    +20 ms from master beat: starts   +21.43 ms from cue, playing=true, first-block peak 0.717
+press    -20 ms from master beat: starts   -21.43 ms from cue, playing=true, first-block peak 0.053
+press    +60 ms from master beat: starts   +64.29 ms from cue, playing=true, first-block peak 0.571
+press    -60 ms from master beat: starts   -64.29 ms from cue, playing=true, first-block peak 0.057
+press   +120 ms from master beat: starts  +128.57 ms from cue, playing=true, first-block peak 0.129
+press   -120 ms from master beat: starts  -128.57 ms from cue, playing=true, first-block peak 0.114
+press   +250 ms from master beat: starts  +267.86 ms from cue, playing=true, first-block peak 0.357
+press   -250 ms from master beat: starts  +267.86 ms from cue, playing=true, first-block peak 0.523
+## TempoSync, master = other deck
+press     +0 ms from master beat: starts    +0.00 ms from cue, playing=true, first-block peak 0.812
+press    +20 ms from master beat: starts   +21.43 ms from cue, playing=true, first-block peak 0.717
+press    -20 ms from master beat: starts   -21.43 ms from cue, playing=true, first-block peak 0.053
+press    +60 ms from master beat: starts   +64.29 ms from cue, playing=true, first-block peak 0.571
+press    -60 ms from master beat: starts   -64.29 ms from cue, playing=true, first-block peak 0.057
+press   +120 ms from master beat: starts  +128.57 ms from cue, playing=true, first-block peak 0.129
+press   -120 ms from master beat: starts  -128.57 ms from cue, playing=true, first-block peak 0.114
+press   +250 ms from master beat: starts  +267.86 ms from cue, playing=true, first-block peak 0.357
+press   -250 ms from master beat: starts  +267.86 ms from cue, playing=true, first-block peak 0.523
+## Sync off
+press     +0 ms from master beat: starts    +0.00 ms from cue, playing=true, first-block peak 0.876
+press    +20 ms from master beat: starts    +0.00 ms from cue, playing=true, first-block peak 0.762
+press    -20 ms from master beat: starts    +0.00 ms from cue, playing=true, first-block peak 0.389
+press    +60 ms from master beat: starts    +0.00 ms from cue, playing=true, first-block peak 0.614
+press    -60 ms from master beat: starts    +0.00 ms from cue, playing=true, first-block peak 0.401
+press   +120 ms from master beat: starts    +0.00 ms from cue, playing=true, first-block peak 0.502
+press   -120 ms from master beat: starts    +0.00 ms from cue, playing=true, first-block peak 0.452
+press   +250 ms from master beat: starts    +0.00 ms from cue, playing=true, first-block peak 0.529
+press   -250 ms from master beat: starts    +0.00 ms from cue, playing=true, first-block peak 0.426
+## hot-cue stab (BeatSync, other deck master)
+press     +0 ms: starts    +0.00 ms from cue, playing=true, peak 0.812
+press    +20 ms: starts   +21.43 ms from cue, playing=true, peak 0.717
+press    -20 ms: starts   -21.43 ms from cue, playing=true, peak 0.053
+press    +60 ms: starts   +64.29 ms from cue, playing=true, peak 0.571
+press    -60 ms: starts   -64.29 ms from cue, playing=true, peak 0.057
+press   +120 ms: starts  +128.57 ms from cue, playing=true, peak 0.129
+press   -120 ms: starts  -128.57 ms from cue, playing=true, peak 0.114
+press   +250 ms: starts  +267.86 ms from cue, playing=true, peak 0.357
+press   -250 ms: starts  +267.86 ms from cue, playing=true, peak 0.523
+## press+release in one drain: peak 0.0661, playing false, pos == cue: true
+## second press while held: cue moved +0.0 ms, playing true
+## QUANT pending CUP jump: waiting=true; after CUE: qjump=false, playing=false
+
+## single stab, no sync: share of 60 press phases (across 16.7 ms) that gave NO sound, by stab length
+UI frame  16.7 ms: 5ms: 67%  10ms: 43%  15ms: 12%  20ms:  0%  30ms:  0%  40ms:  0%  60ms:  0%  90ms:  0%  
+UI frame   8.3 ms: 5ms: 50%  10ms: 15%  15ms:  3%  20ms:  0%  30ms:  0%  40ms:  0%  60ms:  0%  90ms:  0%  
+UI frame  33.3 ms: 5ms: 82%  10ms: 70%  15ms: 58%  20ms: 45%  30ms: 17%  40ms:  0%  60ms:  0%  90ms:  0%  
+## 64 stabs, 1/4-beat spacing at 128 BPM, 40 ms long, sync off: heard 64/64, missed []
+## 64 stabs, 1/4-beat spacing at 128 BPM, 60 ms long, sync off: heard 64/64, missed []
+## 64 stabs, 1/4-beat spacing at 128 BPM, 40 ms long, sync on (deck A master): heard 64/64, missed []
+## 64 stabs, 1/4-beat spacing at 128 BPM, 60 ms long, sync on (deck A master): heard 64/64, missed []
+## 64 stabs, 1/4-beat spacing at 128 BPM, 40 ms long, hotcue, sync off: heard 64/64, missed []
+## 64 stabs, 1/4-beat spacing at 128 BPM, 60 ms long, hotcue, sync off: heard 64/64, missed []

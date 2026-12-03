@@ -1,0 +1,1106 @@
+{
+  "id": "ev_a9704019e9210f98978f42a1f1022173f8a6d17377f957b227a8077d9685b46a",
+  "subject": {
+    "kind": "pe",
+    "sha256": "004adb3f0cc5112f08a779ca578b9d2815c6ebf8dc883c0b93b45adee1527333",
+    "name": "Traktor Pro 4.exe"
+  },
+  "operation": "native_strings_find",
+  "params": {
+    "case_sensitive": false,
+    "limit": 120,
+    "mode": "regex",
+    "offset": 0,
+    "pattern": "(xfader|x-fader|cross ?fade|smooth|sharp|EqType|Eq\\.Type|EQ\\.Type|Mixer\\.EQ|Mixer\\.Filter|FilterRes|Filter\\.Res|Kill)"
+  },
+  "result": {
+    "matches": [
+      {
+        "address": "0x14316e630",
+        "references": [
+          {
+            "from": "0x1405044ba",
+            "function": "sub_140500630"
+          }
+        ],
+        "section": ".rdata",
+        "text": "X-Fader Assign Left"
+      },
+      {
+        "address": "0x14316e648",
+        "references": [
+          {
+            "from": "0x140504545",
+            "function": "sub_140500630"
+          }
+        ],
+        "section": ".rdata",
+        "text": "X-Fader Assign Right"
+      },
+      {
+        "address": "0x14316fe30",
+        "references": [
+          {
+            "from": "0x140536d58",
+            "function": "sub_1405367f0"
+          },
+          {
+            "from": "0x140c0aacb",
+            "function": "sub_140c04fe0"
+          },
+          {
+            "from": "0x140c0ab20",
+            "function": "sub_140c04fe0"
+          },
+          {
+            "from": "0x140c5fb07",
+            "function": "sub_140c5fa40"
+          }
+        ],
+        "section": ".rdata",
+        "text": "Mixer.CrossfadeT"
+      },
+      {
+        "address": "0x1431773a0",
+        "references": [
+          {
+            "from": "0x1405850c7",
+            "function": "sub_140583e40"
+          }
+        ],
+        "section": ".rdata",
+        "text": "X-Fader"
+      },
+      {
+        "address": "0x1431773a8",
+        "references": [
+          {
+            "from": "0x14058512e",
+            "function": "sub_140583e40"
+          }
+        ],
+        "section": ".rdata",
+        "text": "X-Fader Curve"
+      },
+      {
+        "address": "0x143177988",
+        "references": [
+          {
+            "from": "0x14058956f",
+            "function": "sub_140583e40"
+          }
+        ],
+        "section": ".rdata",
+        "text": "Deck Scratch Pitch Smooth"
+      },
+      {
+        "address": "0x14318d060",
+        "references": [
+          {
+            "from": "0x1406b02ab",
+            "function": "sub_1406a77e0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "xfader.adjust"
+      },
+      {
+        "address": "0x14318d070",
+        "references": [
+          {
+            "from": "0x1406b0305",
+            "function": "sub_1406a77e0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "xfader.curve"
+      },
+      {
+        "address": "0x14318d080",
+        "references": [
+          {
+            "from": "0x1406b035f",
+            "function": "sub_1406a77e0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "xfader.auto_fade.left"
+      },
+      {
+        "address": "0x14318d098",
+        "references": [
+          {
+            "from": "0x1406b03b9",
+            "function": "sub_1406a77e0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "xfader.auto_fade.right"
+      },
+      {
+        "address": "0x14318d1c8",
+        "references": [
+          {
+            "from": "0x1406b0a31",
+            "function": "sub_1406a77e0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "eq.kill_high"
+      },
+      {
+        "address": "0x14318d1d8",
+        "references": [
+          {
+            "from": "0x1406b0a8e",
+            "function": "sub_1406a77e0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "eq.kill_mid"
+      },
+      {
+        "address": "0x14318d1e8",
+        "references": [
+          {
+            "from": "0x1406b0aeb",
+            "function": "sub_1406a77e0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "eq.kill_mid_low"
+      },
+      {
+        "address": "0x14318d1f8",
+        "references": [
+          {
+            "from": "0x1406b0b48",
+            "function": "sub_1406a77e0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "eq.kill_low"
+      },
+      {
+        "address": "0x14318d230",
+        "references": [
+          {
+            "from": "0x1406b0d76",
+            "function": "sub_1406a77e0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "xfader_assign.left"
+      },
+      {
+        "address": "0x14318d248",
+        "references": [
+          {
+            "from": "0x1406b0dd3",
+            "function": "sub_1406a77e0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "xfader_assign.right"
+      },
+      {
+        "address": "0x143194318",
+        "references": [
+          {
+            "from": "0x1406deae3",
+            "function": "sub_1406dda00"
+          },
+          {
+            "from": "0x1406e4760",
+            "function": "sub_1406e1d30"
+          },
+          {
+            "from": "0x1406e8f4d",
+            "function": "sub_1406e4e60"
+          },
+          {
+            "from": "0x1406ee7a1",
+            "function": "sub_1406edc60"
+          },
+          {
+            "from": "0x140965fe4",
+            "function": "sub_140962f40"
+          }
+        ],
+        "section": ".rdata",
+        "text": "mixer.xfader.adjust"
+      },
+      {
+        "address": "0x143194980",
+        "references": [
+          {
+            "from": "0x1406dec39",
+            "function": "sub_1406debc0"
+          },
+          {
+            "from": "0x140962549",
+            "function": "sub_140960640"
+          }
+        ],
+        "section": ".rdata",
+        "text": "mixer.xfader.pos"
+      },
+      {
+        "address": "0x1431949c0",
+        "references": [
+          {
+            "from": "0x1406df052",
+            "function": "sub_1406debc0"
+          },
+          {
+            "from": "0x1406e83c0",
+            "function": "sub_1406e4e60"
+          }
+        ],
+        "section": ".rdata",
+        "text": "mixer.channels.1.xfader_assign"
+      },
+      {
+        "address": "0x1431949e0",
+        "references": [
+          {
+            "from": "0x1406df0eb",
+            "function": "sub_1406debc0"
+          },
+          {
+            "from": "0x1406e86f9",
+            "function": "sub_1406e4e60"
+          }
+        ],
+        "section": ".rdata",
+        "text": "mixer.channels.2.xfader_assign"
+      },
+      {
+        "address": "0x143194a00",
+        "references": [
+          {
+            "from": "0x1406df184",
+            "function": "sub_1406debc0"
+          },
+          {
+            "from": "0x1406e8a32",
+            "function": "sub_1406e4e60"
+          }
+        ],
+        "section": ".rdata",
+        "text": "mixer.channels.3.xfader_assign"
+      },
+      {
+        "address": "0x143194a20",
+        "references": [
+          {
+            "from": "0x1406df21d",
+            "function": "sub_1406debc0"
+          },
+          {
+            "from": "0x1406e8d6b",
+            "function": "sub_1406e4e60"
+          }
+        ],
+        "section": ".rdata",
+        "text": "mixer.channels.4.xfader_assign"
+      },
+      {
+        "address": "0x143194a50",
+        "references": [
+          {
+            "from": "0x1406df353",
+            "function": "sub_1406debc0"
+          },
+          {
+            "from": "0x1406e8f7a",
+            "function": "sub_1406e4e60"
+          },
+          {
+            "from": "0x1406ee7f1",
+            "function": "sub_1406edc60"
+          },
+          {
+            "from": "0x140966022",
+            "function": "sub_140962f40"
+          }
+        ],
+        "section": ".rdata",
+        "text": "mixer.xfader.curve"
+      },
+      {
+        "address": "0x143195918",
+        "references": [
+          {
+            "from": "0x1406e4a12",
+            "function": "sub_1406e1d30"
+          },
+          {
+            "from": "0x1406e92d7",
+            "function": "sub_1406e4e60"
+          },
+          {
+            "from": "0x1409fe0ec",
+            "function": "sub_1409fba70"
+          },
+          {
+            "from": "0x140b871e6",
+            "function": "sub_140b86b20"
+          }
+        ],
+        "section": ".rdata",
+        "text": "Crossfader"
+      },
+      {
+        "address": "0x143197920",
+        "references": [
+          {
+            "from": "0x1406ecfa6",
+            "function": "sub_1406ec070"
+          },
+          {
+            "from": "0x1409683e8",
+            "function": "sub_1409675c0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "center.crossfader"
+      },
+      {
+        "address": "0x1431b2780",
+        "references": [
+          {
+            "from": "0x1407ebe37",
+            "function": "sub_1407e31e0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "Eq Low Kill"
+      },
+      {
+        "address": "0x1431b2790",
+        "references": [
+          {
+            "from": "0x1407ebe4b",
+            "function": "sub_1407e31e0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "MC_ID_FX_EQ_LOW_KILL"
+      },
+      {
+        "address": "0x1431b27a8",
+        "references": [
+          {
+            "from": "0x1407ebec4",
+            "function": "sub_1407e31e0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "Eq MidLow Kill"
+      },
+      {
+        "address": "0x1431b27b8",
+        "references": [
+          {
+            "from": "0x1407ebed8",
+            "function": "sub_1407e31e0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "MC_ID_FX_EQ_MID_LOW_KILL"
+      },
+      {
+        "address": "0x1431b27d8",
+        "references": [
+          {
+            "from": "0x1407ebf51",
+            "function": "sub_1407e31e0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "Eq Mid Kill"
+      },
+      {
+        "address": "0x1431b27e8",
+        "references": [
+          {
+            "from": "0x1407ebf65",
+            "function": "sub_1407e31e0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "MC_ID_FX_EQ_MID_KILL"
+      },
+      {
+        "address": "0x1431b2800",
+        "references": [
+          {
+            "from": "0x1407ebfde",
+            "function": "sub_1407e31e0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "Eq High Kill"
+      },
+      {
+        "address": "0x1431b2810",
+        "references": [
+          {
+            "from": "0x1407ebff2",
+            "function": "sub_1407e31e0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "MC_ID_FX_EQ_HIGH_KILL"
+      },
+      {
+        "address": "0x1431b4330",
+        "references": [
+          {
+            "from": "0x1407f5e14",
+            "function": "sub_1407f5630"
+          }
+        ],
+        "section": ".rdata",
+        "text": "MidLow Kill"
+      },
+      {
+        "address": "0x1431b4350",
+        "references": [
+          {
+            "from": "0x1407f5e9e",
+            "function": "sub_1407f5630"
+          }
+        ],
+        "section": ".rdata",
+        "text": "Low Kill"
+      },
+      {
+        "address": "0x1431b4360",
+        "references": [
+          {
+            "from": "0x1407f5ef2",
+            "function": "sub_1407f5630"
+          }
+        ],
+        "section": ".rdata",
+        "text": ".X-Fader"
+      },
+      {
+        "address": "0x1431c36a8",
+        "references": [
+          {
+            "from": "0x1408e2626",
+            "function": "sub_1408e1110"
+          }
+        ],
+        "section": ".rdata",
+        "text": "XFader Curve"
+      },
+      {
+        "address": "0x1431c36c0",
+        "references": [
+          {
+            "from": "0x1408e2a32",
+            "function": "sub_1408e1110"
+          },
+          {
+            "from": "0x140918a71",
+            "function": "sub_140916680"
+          },
+          {
+            "from": "0x1409953ca",
+            "function": "sub_1409912c0"
+          },
+          {
+            "from": "0x14099ae05",
+            "function": "sub_140997aa0"
+          },
+          {
+            "from": "0x1409af3b0",
+            "function": "sub_1409aa490"
+          },
+          {
+            "from": "0x1409b9698",
+            "function": "sub_1409b4740"
+          }
+        ],
+        "section": ".rdata",
+        "text": "XFader"
+      },
+      {
+        "address": "0x1431c36e8",
+        "references": [
+          {
+            "from": "0x1408e2ed6",
+            "function": "sub_1408e1110"
+          }
+        ],
+        "section": ".rdata",
+        "text": "XFader.Right start"
+      },
+      {
+        "address": "0x1431c3700",
+        "references": [
+          {
+            "from": "0x1408e2f17",
+            "function": "sub_1408e1110"
+          }
+        ],
+        "section": ".rdata",
+        "text": "XFader.Left start"
+      },
+      {
+        "address": "0x1431c3948",
+        "references": [
+          {
+            "from": "0x1408e7d70",
+            "function": "sub_1408e1110"
+          },
+          {
+            "from": "0x1408e7f95",
+            "function": "sub_1408e1110"
+          }
+        ],
+        "section": ".rdata",
+        "text": "XFader.Assign D"
+      },
+      {
+        "address": "0x1431c3958",
+        "references": [
+          {
+            "from": "0x1408e7db1",
+            "function": "sub_1408e1110"
+          },
+          {
+            "from": "0x1408e7fd6",
+            "function": "sub_1408e1110"
+          }
+        ],
+        "section": ".rdata",
+        "text": "XFader.Assign C"
+      },
+      {
+        "address": "0x1431c3968",
+        "references": [
+          {
+            "from": "0x1408e7df2",
+            "function": "sub_1408e1110"
+          },
+          {
+            "from": "0x1408e8017",
+            "function": "sub_1408e1110"
+          }
+        ],
+        "section": ".rdata",
+        "text": "XFader.Assign B"
+      },
+      {
+        "address": "0x1431c3978",
+        "references": [
+          {
+            "from": "0x1408e7e33",
+            "function": "sub_1408e1110"
+          },
+          {
+            "from": "0x1408e8058",
+            "function": "sub_1408e1110"
+          }
+        ],
+        "section": ".rdata",
+        "text": "XFader.Assign A"
+      },
+      {
+        "address": "0x1431caf78",
+        "references": [
+          {
+            "from": "0x14095ded8",
+            "function": "sub_14095c840"
+          },
+          {
+            "from": "0x1409605b6",
+            "function": "sub_14095e430"
+          },
+          {
+            "from": "0x140962536",
+            "function": "sub_140960640"
+          }
+        ],
+        "section": ".rdata",
+        "text": "Mixer.Xfader"
+      },
+      {
+        "address": "0x1431cb8e0",
+        "references": [
+          {
+            "from": "0x140965fd1",
+            "function": "sub_140962f40"
+          }
+        ],
+        "section": ".rdata",
+        "text": "Mixer.Crossfader.Position"
+      },
+      {
+        "address": "0x1431cb900",
+        "references": [
+          {
+            "from": "0x14096600f",
+            "function": "sub_140962f40"
+          }
+        ],
+        "section": ".rdata",
+        "text": "Mixer.Crossfader.Curve"
+      },
+      {
+        "address": "0x1431cd288",
+        "references": [
+          {
+            "from": "0x1409683c2",
+            "function": "sub_1409675c0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "Center.Crossfader"
+      },
+      {
+        "address": "0x1431d5fe0",
+        "references": [
+          {
+            "from": "0x1409fd68a",
+            "function": "sub_1409fba70"
+          }
+        ],
+        "section": ".rdata",
+        "text": "Crossfader Curve"
+      },
+      {
+        "address": "0x1431d9a90",
+        "references": [
+          {
+            "from": "0x140a24db5",
+            "function": "sub_140a203e0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "IDS_T4_CHANNEL_EQ_4BAND_KILL_HI"
+      },
+      {
+        "address": "0x1431d9ab0",
+        "references": [
+          {
+            "from": "0x140a24df9",
+            "function": "sub_140a203e0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "IDS_T4_CHANNEL_EQ_4BAND_KILL_MID_HI"
+      },
+      {
+        "address": "0x1431d9ad8",
+        "references": [
+          {
+            "from": "0x140a24e3d",
+            "function": "sub_140a203e0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "IDS_T4_CHANNEL_EQ_4BAND_KILL_MID_LOW"
+      },
+      {
+        "address": "0x1431d9b00",
+        "references": [
+          {
+            "from": "0x140a24e81",
+            "function": "sub_140a203e0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "IDS_T4_CHANNEL_EQ_4BAND_KILL_LOW"
+      },
+      {
+        "address": "0x1431d9ce8",
+        "references": [
+          {
+            "from": "0x140a252b8",
+            "function": "sub_140a203e0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "IDS_T4_CHANNEL_CROSSFADER_CROSSFADER_FADER"
+      },
+      {
+        "address": "0x1431d9d18",
+        "references": [
+          {
+            "from": "0x140a252ef",
+            "function": "sub_140a203e0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "IDS_T4_CHANNEL_CROSSFADER_AUTO_FADE_LEFT"
+      },
+      {
+        "address": "0x1431d9d48",
+        "references": [
+          {
+            "from": "0x140a25326",
+            "function": "sub_140a203e0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "IDS_T4_CHANNEL_CROSSFADER_AUTO_FADE_RIGHT"
+      },
+      {
+        "address": "0x1431d9d78",
+        "references": [
+          {
+            "from": "0x140a2535d",
+            "function": "sub_140a203e0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "IDS_T4_CHANNEL_CROSSFADER_A_LEFT_SWITCH"
+      },
+      {
+        "address": "0x1431d9da0",
+        "references": [
+          {
+            "from": "0x140a25394",
+            "function": "sub_140a203e0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "IDS_T4_CHANNEL_CROSSFADER_B_LEFT_SWITCH"
+      },
+      {
+        "address": "0x1431d9dc8",
+        "references": [
+          {
+            "from": "0x140a253cb",
+            "function": "sub_140a203e0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "IDS_T4_CHANNEL_CROSSFADER_C_LEFT_SWITCH"
+      },
+      {
+        "address": "0x1431d9df0",
+        "references": [
+          {
+            "from": "0x140a25402",
+            "function": "sub_140a203e0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "IDS_T4_CHANNEL_CROSSFADER_D_LEFT_SWITCH"
+      },
+      {
+        "address": "0x1431d9e18",
+        "references": [
+          {
+            "from": "0x140a25439",
+            "function": "sub_140a203e0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "IDS_T4_CHANNEL_CROSSFADER_A_RIGHT_SWITCH"
+      },
+      {
+        "address": "0x1431d9e48",
+        "references": [
+          {
+            "from": "0x140a25470",
+            "function": "sub_140a203e0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "IDS_T4_CHANNEL_CROSSFADER_B_RIGHT_SWITCH"
+      },
+      {
+        "address": "0x1431d9e78",
+        "references": [
+          {
+            "from": "0x140a254a7",
+            "function": "sub_140a203e0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "IDS_T4_CHANNEL_CROSSFADER_C_RIGHT_SWITCH"
+      },
+      {
+        "address": "0x1431d9ea8",
+        "references": [
+          {
+            "from": "0x140a254de",
+            "function": "sub_140a203e0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "IDS_T4_CHANNEL_CROSSFADER_D_RIGHT_SWITCH"
+      },
+      {
+        "address": "0x1431d9f10",
+        "references": [
+          {
+            "from": "0x140a25583",
+            "function": "sub_140a203e0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "IDS_CROSSFADER_AUXVOLUME"
+      },
+      {
+        "address": "0x1431db508",
+        "references": [
+          {
+            "from": "0x140a2848c",
+            "function": "sub_140a203e0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "IDS_MIXER_AUTO_CROSSFADE_TIME"
+      },
+      {
+        "address": "0x1431db528",
+        "references": [
+          {
+            "from": "0x140a284cf",
+            "function": "sub_140a203e0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "IDS_MIXER_CROSSFADER_SHARPNESS"
+      },
+      {
+        "address": "0x1431db588",
+        "references": [
+          {
+            "from": "0x140a28578",
+            "function": "sub_140a203e0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "IDS_MIXER_MIXER_LAYOUT_CROSSFADER"
+      },
+      {
+        "address": "0x1431efea8",
+        "references": [],
+        "section": ".rdata",
+        "text": "IDS_MSG_CALIBRATE_S2_XFADER_RIGHT"
+      },
+      {
+        "address": "0x1431efed0",
+        "references": [],
+        "section": ".rdata",
+        "text": "IDS_MSG_CALIBRATE_S2_XFADER_LEFT"
+      },
+      {
+        "address": "0x1431f0318",
+        "references": [],
+        "section": ".rdata",
+        "text": "IDS_MSG_CALIBRATE_S4_XFADER_RIGHT"
+      },
+      {
+        "address": "0x1431f0340",
+        "references": [],
+        "section": ".rdata",
+        "text": "IDS_MSG_CALIBRATE_S4_XFADER_LEFT"
+      },
+      {
+        "address": "0x1431f2008",
+        "references": [],
+        "section": ".rdata",
+        "text": "IDS_MSG_CALIBRATE_Z1_XFADER_RIGHT"
+      },
+      {
+        "address": "0x1431f2030",
+        "references": [],
+        "section": ".rdata",
+        "text": "IDS_MSG_CALIBRATE_Z1_XFADER_LEFT"
+      },
+      {
+        "address": "0x1431f26d0",
+        "references": [],
+        "section": ".rdata",
+        "text": "IDS_MSG_CALIBRATE_Z2_XFADER_RIGHT"
+      },
+      {
+        "address": "0x1431f26f8",
+        "references": [],
+        "section": ".rdata",
+        "text": "IDS_MSG_CALIBRATE_Z2_XFADER_LEFT"
+      },
+      {
+        "address": "0x1431f8970",
+        "references": [
+          {
+            "from": "0x140ade64c",
+            "function": "sub_140ade2c0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "Enable Crossfade"
+      },
+      {
+        "address": "0x1431f8b10",
+        "references": [
+          {
+            "from": "0x140adecb7",
+            "function": "sub_140ade2c0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "mapping.settings.crossfader_enabled"
+      },
+      {
+        "address": "0x1431fdec8",
+        "references": [
+          {
+            "from": "0x140b2dd71",
+            "function": "sub_140b2d150"
+          },
+          {
+            "from": "0x140b3ac64",
+            "function": "sub_140b3ac10"
+          },
+          {
+            "from": "0x140b3acb0",
+            "function": "sub_140b3ac10"
+          }
+        ],
+        "section": ".rdata",
+        "text": "D:\\jws\\af6777\\sources\\Base\\GUI\\Forms\\CrossFaderForm.cpp"
+      },
+      {
+        "address": "0x14321dd24",
+        "references": [],
+        "section": ".rdata",
+        "text": "Smooth"
+      },
+      {
+        "address": "0x14321ec48",
+        "references": [
+          {
+            "from": "0x1404a33e5",
+            "function": "sub_1404a33c0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "Auto Crossfade T"
+      },
+      {
+        "address": "0x1432af9fe",
+        "references": [],
+        "section": ".rdata",
+        "text": "// Copyright (C) 2020 The Qt Company Ltd.\r\n// SPDX-License-Identifier: LicenseRef-Qt-Commercial OR LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only\r\n\r\nimport QtQuick\r\nimport Qt5Compat.GraphicalEffects.private\r\n\r\n/*!\r\n    \\qmltype ColorOverlay\r\n    \\inqmlmodule Qt5Compat.GraphicalEffects\r\n    \\since QtGraphicalEffects 1.0\r\n    \\inherits QtQuick2::Item\r\n    \\ingroup qtgraphicaleffects-color\r\n    \\brief Alters the colors of the source item by applying an overlay color.\r\n\r\n    The effect is similar to what happens when a colorized glass is put on top\r\n    of a grayscale image. The color for the overlay is given in the RGBA format.\r\n\r\n    \\table\r\n    \\header\r\n        \\li Source\r\n        \\li Effect applied\r\n    \\row\r\n        \\li \\image Original_butterfly.png\r\n        \\li \\image ColorOverlay_butterfly.png\r\n    \\endtable\r\n\r\n    \\section1 Example\r\n\r\n    The following example shows how to apply the effect.\r\n    \\snippet ColorOverlay-example.qml example\r\n\r\n*/\r\nItem {\r\n    id: rootItem\r\n\r\n    /*!\r\n        This property defines the source item that provides the source pixels\r\n        for the effect.\r\n\r\n        \\note It is not supported to let the effect include itself, for\r\n        instance by setting source to the effect's parent.\r\n    */\r\n    property variant source\r\n\r\n    /*!\r\n        This property defines the color value which is used to colorize the\r\n        source.\r\n\r\n        By default, the property is set to \\c \"transparent\".\r\n\r\n        \\table\r\n        \\header\r\n        \\li Output examples with different color values\r\n        \\li\r\n        \\li\r\n        \\row\r\n            \\li \\image ColorOverlay_color1.png\r\n            \\li \\image ColorOverlay_color2.png\r\n            \\li \\image ColorOverlay_color3.png\r\n        \\row\r\n            \\li \\b { color: #80ff0000 }\r\n            \\li \\b { color: #8000ff00 }\r\n            \\li \\b { color: #800000ff }\r\n        \\endtable\r\n\r\n    */\r\n    property color color: \"transparent\"\r\n\r\n    /*!\r\n        This property allows the effect output pixels to be cached in order to\r\n        improve the rendering performance.\r\n\r\n        Every time the source or effect properties are changed, the pixels in\r\n        the cache must be updated. Memory consumption is increased, because an\r\n        extra buffer of memory is required for storing the effect output.\r\n\r\n        It is recommended to disable the cache when the source or the effect\r\n        properties are animated.\r\n\r\n        By default, the property is set to \\c false.\r\n\r\n    */\r\n    property bool cached: false\r\n\r\n    SourceProxy {\r\n        id: sourceProxy\r\n        input: rootItem.source\r\n        interpolation: input && input.smooth ? SourceProxy.LinearInterpolation : SourceProxy.NearestInterpolation\r\n    }\r\n\r\n    ShaderEffectSource {\r\n        id: cacheItem\r\n        anchors.fill: parent\r\n        visible: rootItem.cached\r\n        smooth: true\r\n        sourceItem: shaderItem\r\n        live: true\r\n        hideSource: visible\r\n    }\r\n\r\n    ShaderEffect {\r\n        id: shaderItem\r\n        property variant source: sourceProxy.output\r\n        property color color: rootItem.color\r\n\r\n        anchors.fill: parent\r\n\r\n        fragmentShader: \"qrc:/qt-project.org/imports/Qt5Compat/GraphicalEffects/shaders_ng/coloroverlay.frag.qsb\"\r\n    }\r\n}\r\n"
+      },
+      {
+        "address": "0x1432b599e",
+        "references": [],
+        "section": ".rdata",
+        "text": "// Copyright (C) 2020 The Qt Company Ltd.\r\n// SPDX-License-Identifier: LicenseRef-Qt-Commercial OR LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only\r\n\r\nimport QtQuick\r\nimport Qt5Compat.GraphicalEffects.private\r\n\r\n/*!\r\n    \\qmltype Desaturate\r\n    \\inqmlmodule Qt5Compat.GraphicalEffects\r\n    \\since QtGraphicalEffects 1.0\r\n    \\inherits QtQuick2::Item\r\n    \\ingroup qtgraphicaleffects-color\r\n    \\brief Reduces the saturation of the colors.\r\n\r\n   Desaturated pixel values are calculated as averages of the original RGB\r\n   component values of the source item.\r\n\r\n    \\table\r\n    \\header\r\n        \\li Source\r\n        \\li Effect applied\r\n    \\row\r\n        \\li \\image Original_bug.png\r\n        \\li \\image Desaturate_bug.png\r\n    \\endtable\r\n\r\n    \\section1 Example\r\n\r\n    The following example shows how to apply the effect.\r\n    \\snippet Desaturate-example.qml example\r\n\r\n*/\r\nItem {\r\n    id: rootItem\r\n\r\n    /*!\r\n        This property defines the source item that provides the source pixels to\r\n        the effect.\r\n\r\n        \\note It is not supported to let the effect include itself, for\r\n        instance by setting source to the effect's parent.\r\n    */\r\n    property variant source\r\n\r\n    /*!\r\n        This property defines how much the source colors are desaturated.\r\n\r\n        The value ranges from 0.0 (no change) to 1.0 (desaturated). By default,\r\n        the property is set to \\c 0.0 (no change).\r\n\r\n        \\table\r\n        \\header\r\n        \\li Output examples with different desaturation values\r\n        \\li\r\n        \\li\r\n        \\row\r\n            \\li \\image Desaturate_desaturation1.png\r\n            \\li \\image Desaturate_desaturation2.png\r\n            \\li \\image Desaturate_desaturation3.png\r\n        \\row\r\n            \\li \\b { desaturation: 0.0 }\r\n            \\li \\b { desaturation: 0.5 }\r\n            \\li \\b { desaturation: 1.0 }\r\n        \\endtable\r\n    */\r\n    property real desaturation: 0.0\r\n\r\n    /*!\r\n        This property allows the effect output pixels to be cached in order to\r\n        improve the rendering performance.\r\n\r\n        Every time the source or effect properties are changed, the pixels in\r\n        the cache must be updated. Memory consumption is increased, because an\r\n        extra buffer of memory is required for storing the effect output.\r\n\r\n        It is recommended to disable the cache when the source or the effect\r\n        properties are animated.\r\n\r\n        By default, the property is set to \\c false.\r\n\r\n    */\r\n    property bool cached: false\r\n\r\n    SourceProxy {\r\n        id: sourceProxy\r\n        input: rootItem.source\r\n        interpolation: input && input.smooth ? SourceProxy.LinearInterpolation : SourceProxy.NearestInterpolation\r\n    }\r\n\r\n    ShaderEffectSource {\r\n        id: cacheItem\r\n        anchors.fill: parent\r\n        visible: rootItem.cached\r\n        smooth: true\r\n        sourceItem: shaderItem\r\n        live: true\r\n        hideSource: visible\r\n    }\r\n\r\n    ShaderEffect {\r\n        id: shaderItem\r\n        property variant source: sourceProxy.output\r\n        property real desaturation: rootItem.desaturation\r\n\r\n        anchors.fill: parent\r\n\r\n        fragmentShader: \"qrc:/qt-project.org/imports/Qt5Compat/GraphicalEffects/shaders_ng/desaturate.frag.qsb\"\r\n    }\r\n}\r\n"
+      },
+      {
+        "address": "0x1432b663e",
+        "references": [],
+        "section": ".rdata",
+        "text": "// Copyright (C) 2020 The Qt Company Ltd.\r\n// SPDX-License-Identifier: LicenseRef-Qt-Commercial OR LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only\r\nimport QtQuick\r\nimport Qt5Compat.GraphicalEffects.private\r\n\r\n/*!\r\n    \\qmltype GammaAdjust\r\n    \\inqmlmodule Qt5Compat.GraphicalEffects\r\n    \\since QtGraphicalEffects 1.0\r\n    \\inherits QtQuick2::Item\r\n    \\ingroup qtgraphicaleffects-color\r\n    \\brief Alters the luminance of the source item.\r\n\r\n    GammaAdjust is applied to each pixel according to the curve which is\r\n    pre-defined as a power-law expression, where the property gamma is used as the\r\n    reciprocal scaling exponent. Refer to the property documentation of \\l{GammaAdjust::gamma}{gamma}\r\n    for more details.\r\n\r\n    \\table\r\n    \\header\r\n        \\li Source\r\n        \\li Effect applied\r\n    \\row\r\n        \\li \\image Original_bug.png\r\n        \\li \\image GammaAdjust_bug.png\r\n    \\endtable\r\n\r\n    \\section1 Example\r\n\r\n    The following example shows how to apply the effect.\r\n    \\snippet GammaAdjust-example.qml example\r\n\r\n*/\r\nItem {\r\n    id: rootItem\r\n\r\n    /*!\r\n        This property defines the source item for which the luminance is going to be\r\n        adjusted.\r\n\r\n        \\note It is not supported to let the effect include itself, for\r\n        instance by setting source to the effect's parent.\r\n    */\r\n    property variant source\r\n\r\n    /*!\r\n        This property defines the change factor for how the luminance of each pixel\r\n        is altered according to the equation:\r\n\r\n        \\code\r\nluminance = pow(original_luminance, 1.0 / gamma); // The luminance is assumed to be between 0.0 and 1.0\r\n        \\endcode\r\n\r\n        Setting the gamma values under 1.0 makes the image darker, the values\r\n        above 1.0 lighten it.\r\n\r\n        The value ranges from 0.0 (darkest) to inf (lightest). By default, the\r\n        property is set to \\c 1.0 (no change).\r\n\r\n        \\table\r\n        \\header\r\n        \\li Output examples with different gamma values\r\n        \\li\r\n        \\li\r\n        \\row\r\n            \\li \\image GammaAdjust_gamma1.png\r\n            \\li \\image GammaAdjust_gamma2.png\r\n            \\li \\image GammaAdjust_gamma3.png\r\n        \\row\r\n            \\li \\b { gamma: 0.5 }\r\n            \\li \\b { gamma: 1.0 }\r\n            \\li \\b { gamma: 2.0 }\r\n        \\endtable\r\n\r\n        \\table\r\n        \\header\r\n            \\li Pixel luminance curves of the above images.\r\n            \\li\r\n            \\li\r\n        \\row\r\n            \\li \\image GammaAdjust_gamma1_graph.png\r\n            \\li \\image GammaAdjust_gamma2_graph.png\r\n            \\li \\image GammaAdjust_gamma3_graph.png\r\n        \\row\r\n            \\li Red curve: default gamma (1.0)\r\n            \\li\r\n            \\li\r\n        \\row\r\n            \\li Yellow curve: effect applied\r\n            \\li\r\n            \\li\r\n        \\row\r\n            \\li X-axis: pixel original luminance\r\n            \\li\r\n            \\li\r\n        \\row\r\n            \\li Y-axis: pixel luminance with effect applied\r\n            \\li\r\n            \\li\r\n        \\endtable\r\n\r\n    */\r\n    property real gamma: 1.0\r\n\r\n    /*!\r\n        This property allows the effect output pixels to be cached in order to\r\n        improve the rendering performance.\r\n\r\n        Every time the source or effect properties are changed, the pixels in\r\n        the cache must be updated. Memory consumption is increased, because an\r\n        extra buffer of memory is required for storing the effect output.\r\n\r\n        It is recommended to disable the cache when the source or the effect\r\n        properties are animated.\r\n\r\n        By default, the property is set to \\c false.\r\n    */\r\n    property bool cached: false\r\n\r\n    SourceProxy {\r\n        id: sourceProxy\r\n        input: rootItem.source\r\n        interpolation: input && input.smooth ? SourceProxy.LinearInterpolation : SourceProxy.NearestInterpolation\r\n    }\r\n\r\n    ShaderEffectSource {\r\n        id: cacheItem\r\n        anchors.fill: parent\r\n        visible: rootItem.cached\r\n        smooth: true\r\n        sourceItem: shaderItem\r\n        live: true\r\n        hideSource: visible\r\n    }\r\n\r\n    ShaderEffect {\r\n        id: shader"
+      },
+      {
+        "address": "0x1432b7760",
+        "references": [],
+        "section": ".rdata",
+        "text": "// Copyright (C) 2020 The Qt Company Ltd.\r\n// SPDX-License-Identifier: LicenseRef-Qt-Commercial OR LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only\r\n\r\nimport QtQuick\r\nimport Qt5Compat.GraphicalEffects.private\r\n\r\n/*!\r\n    \\qmltype OpacityMask\r\n    \\inqmlmodule Qt5Compat.GraphicalEffects\r\n    \\since QtGraphicalEffects 1.0\r\n    \\inherits QtQuick2::Item\r\n    \\ingroup qtgraphicaleffects-mask\r\n    \\brief Masks the source item with another item.\r\n\r\n    \\table\r\n    \\header\r\n        \\li Source\r\n        \\li MaskSource\r\n        \\li Effect applied\r\n    \\row\r\n        \\li \\image Original_bug.png\r\n        \\li \\image OpacityMask_mask.png\r\n        \\li \\image OpacityMask_bug.png\r\n    \\endtable\r\n\r\n    \\section1 Example\r\n\r\n    The following example shows how to apply the effect.\r\n    \\snippet OpacityMask-example.qml example\r\n\r\n*/\r\nItem {\r\n    id: rootItem\r\n\r\n    /*!\r\n        This property defines the source item that is going to be masked.\r\n\r\n        \\note It is not supported to let the effect include itself, for\r\n        instance by setting source to the effect's parent.\r\n    */\r\n    property variant source\r\n\r\n    /*!\r\n        This property defines the item that is going to be used as the mask. The\r\n        mask item gets rendered into an intermediate pixel buffer and the alpha\r\n        values from the result are used to determine the source item's pixels\r\n        visibility in the display.\r\n\r\n        \\table\r\n        \\header\r\n            \\li Original\r\n            \\li Mask\r\n            \\li Effect applied\r\n        \\row\r\n            \\li \\image Original_bug.png\r\n            \\li \\image OpacityMask_mask.png\r\n            \\li \\image OpacityMask_bug.png\r\n        \\endtable\r\n    */\r\n    property variant maskSource\r\n\r\n    /*!\r\n        This property allows the effect output pixels to be cached in order to\r\n        improve the rendering performance.\r\n\r\n        Every time the source or effect properties are changed, the pixels in\r\n        the cache must be updated. Memory consumption is increased, because an\r\n        extra buffer of memory is required for storing the effect output.\r\n\r\n        It is recommended to disable the cache when the source or the effect\r\n        properties are animated.\r\n\r\n        By default, the property is set to \\c false.\r\n\r\n        \\note It is not supported to let the effect include itself, for\r\n        instance by setting maskSource to the effect's parent.\r\n    */\r\n    property bool cached: false\r\n\r\n    /*!\r\n        This property controls how the alpha values of the sourceMask will behave.\r\n\r\n        If this property is \\c false, the resulting opacity is the source alpha\r\n        multiplied with the mask alpha, \\c{As * Am}.\r\n\r\n        If this property is \\c true, the resulting opacity is the source alpha\r\n        multiplied with the inverse of the mask alpha, \\c{As * (1 - Am)}.\r\n\r\n        The default is \\c false.\r\n\r\n        \\since 5.7\r\n    */\r\n    property bool invert: false\r\n\r\n    SourceProxy {\r\n        id: sourceProxy\r\n        input: rootItem.source\r\n    }\r\n\r\n    SourceProxy {\r\n        id: maskSourceProxy\r\n        input: rootItem.maskSource\r\n    }\r\n\r\n    ShaderEffectSource {\r\n        id: cacheItem\r\n        anchors.fill: parent\r\n        visible: rootItem.cached\r\n        smooth: true\r\n        sourceItem: shaderItem\r\n        live: true\r\n        hideSource: visible\r\n    }\r\n\r\n    ShaderEffect {\r\n        id: shaderItem\r\n        property variant source: sourceProxy.output\r\n        property variant maskSource: maskSourceProxy.output\r\n\r\n        anchors.fill: parent\r\n\r\n        fragmentShader: invert ? \"qrc:/qt-project.org/imports/Qt5Compat/GraphicalEffects/shaders_ng/opacitymask_invert.frag.qsb\" : \"qrc:/qt-project.org/imports/Qt5Compat/GraphicalEffects/shaders_ng/opacitymask.frag.qsb\"\r\n    }\r\n}\r\n"
+      },
+      {
+        "address": "0x1432ce490",
+        "references": [],
+        "section": ".rdata",
+        "text": "// Copyright (C) 2017 Jolla Ltd, author: <gunnar.sletta@jollamobile.com>\r\n// SPDX-License-Identifier: LicenseRef-Qt-Commercial OR LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only\r\n\r\nimport QtQuick\r\nimport Qt5Compat.GraphicalEffects.private\r\nimport Qt5Compat.GraphicalEffects\r\n\r\nItem {\r\n    id: root\r\n\r\n    property variant source\r\n    property real radius: Math.floor(samples / 2)\r\n    property int samples: 9\r\n    property color color: \"black\"\r\n    property real horizontalOffset: 0\r\n    property real verticalOffset: 0\r\n    property real spread: 0.0\r\n    property bool cached: false\r\n    property bool transparentBorder: true\r\n\r\n    GaussianBlur {\r\n        id: blur\r\n        width: parent.width\r\n        height: parent.height\r\n        x: Math.round(horizontalOffset)\r\n        y: Math.round(verticalOffset)\r\n        source: root.source\r\n        radius: root.radius * Screen.devicePixelRatio\r\n        samples: root.samples * Screen.devicePixelRatio\r\n        _thickness: root.spread\r\n        transparentBorder: root.transparentBorder\r\n\r\n\r\n        _color: root.color;\r\n        _alphaOnly: true\r\n        // ignoreDevicePixelRatio: root.ignoreDevicePixelRatio\r\n\r\n        ShaderEffect {\r\n            x: blur._outputRect.x - parent.x\r\n            y: blur._outputRect.y - parent.y\r\n            width: transparentBorder ? blur._outputRect.width : blur.width\r\n            height: transparentBorder ? blur._outputRect.height : blur.height\r\n            property variant source: blur._output;\r\n        }\r\n\r\n    }\r\n\r\n    ShaderEffectSource {\r\n        id: cacheItem\r\n        x: -blur._kernelRadius + horizontalOffset\r\n        y: -blur._kernelRadius + verticalOffset\r\n        width: blur.width + 2 * blur._kernelRadius\r\n        height: blur.height + 2 * blur._kernelRadius\r\n        visible: root.cached\r\n        smooth: true\r\n        sourceRect: Qt.rect(-blur._kernelRadius, -blur._kernelRadius, width, height);\r\n        sourceItem: blur\r\n        hideSource: visible\r\n    }\r\n\r\n\r\n}\r\n"
+      },
+      {
+        "address": "0x1432cec40",
+        "references": [],
+        "section": ".rdata",
+        "text": "// Copyright (C) 2017 The Qt Company Ltd.\r\n// SPDX-License-Identifier: LicenseRef-Qt-Commercial OR LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only\r\n\r\nimport QtQuick\r\nimport Qt5Compat.GraphicalEffects.private\r\n\r\nItem {\r\n    id: rootItem\r\n    property variant source\r\n    property real radius: 0.0\r\n    property int maximumRadius: 0\r\n    property real spread: 0.0\r\n    property color color: \"white\"\r\n    property bool cached: false\r\n    property bool transparentBorder: false\r\n\r\n    SourceProxy {\r\n        id: sourceProxy\r\n        input: rootItem.source\r\n        sourceRect: rootItem.transparentBorder ? Qt.rect(-1, -1, parent.width + 2.0, parent.height + 2.0) : Qt.rect(0, 0, 0, 0)\r\n    }\r\n\r\n    ShaderEffectSource {\r\n        id: cacheItem\r\n        anchors.fill: shaderItem\r\n        visible: rootItem.cached\r\n        smooth: true\r\n        sourceItem: shaderItem\r\n        live: true\r\n        hideSource: visible\r\n    }\r\n\r\n    GaussianDirectionalBlur {\r\n        id: shaderItem\r\n        x: transparentBorder ? -maximumRadius - 1 : 0\r\n        y: transparentBorder ? -maximumRadius - 1 : 0\r\n        width: horizontalBlur.width\r\n        height: horizontalBlur.height\r\n        horizontalStep: 0.0\r\n        verticalStep: 1.0 / parent.height\r\n        source: horizontalBlur\r\n        radius: rootItem.radius\r\n        maximumRadius: rootItem.maximumRadius\r\n        transparentBorder: rootItem.transparentBorder\r\n        enableColor: true\r\n        color: rootItem.color\r\n        spread: rootItem.spread\r\n    }\r\n\r\n    GaussianDirectionalBlur {\r\n        id: horizontalBlur\r\n        width: transparentBorder ? parent.width + 2 * maximumRadius + 2 : parent.width\r\n        height: transparentBorder ? parent.height + 2 * maximumRadius + 2  : parent.height\r\n        horizontalStep: 1.0 / parent.width\r\n        verticalStep: 0.0\r\n        source: sourceProxy.output\r\n        radius: rootItem.radius\r\n        maximumRadius: rootItem.maximumRadius\r\n        transparentBorder: rootItem.transparentBorder\r\n        visible: false\r\n    }\r\n}\r\n"
+      },
+      {
+        "address": "0x1432e7f5c",
+        "references": [],
+        "section": ".rdata",
+        "text": "// Copyright (C) 2017 The Qt Company Ltd.\r\n// SPDX-License-Identifier: LicenseRef-Qt-Commercial OR LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only\r\n\r\nimport QtQuick\r\nimport QtQuick.Templates as T\r\nimport QtQuick.Controls.impl\r\nimport QtQuick.Controls.Fusion\r\nimport QtQuick.Controls.Fusion.impl\r\n\r\nT.SwipeDelegate {\r\n    id: control\r\n\r\n    implicitWidth: Math.max(implicitBackgroundWidth + leftInset + rightInset,\r\n                            implicitContentWidth + leftPadding + rightPadding)\r\n    implicitHeight: Math.max(implicitBackgroundHeight + topInset + bottomInset,\r\n                             implicitContentHeight + topPadding + bottomPadding,\r\n                             implicitIndicatorHeight + topPadding + bottomPadding)\r\n\r\n    padding: 6\r\n    spacing: 6\r\n\r\n    icon.width: 16\r\n    icon.height: 16\r\n\r\n    swipe.transition: Transition { SmoothedAnimation { velocity: 3; easing.type: Easing.InOutCubic } }\r\n\r\n    contentItem: IconLabel {\r\n        spacing: control.spacing\r\n        mirrored: control.mirrored\r\n        display: control.display\r\n        alignment: control.display === IconLabel.IconOnly || control.display === IconLabel.TextUnderIcon ? Qt.AlignCenter : Qt.AlignLeft\r\n\r\n        icon: control.icon\r\n        text: control.text\r\n        font: control.font\r\n        color: control.highlighted ? Fusion.highlightedText(control.palette) : control.palette.text\r\n    }\r\n\r\n    background: Rectangle {\r\n        implicitWidth: 100\r\n        implicitHeight: 20\r\n        color: control.down ? Fusion.buttonColor(control.palette, false, true, true)\r\n                            : control.highlighted ? Fusion.highlight(control.palette) : control.palette.base\r\n    }\r\n}\r\n"
+      },
+      {
+        "address": "0x1432fc9da",
+        "references": [],
+        "section": ".rdata",
+        "text": "_// Copyright (C) 2017 The Qt Company Ltd.\r\n// SPDX-License-Identifier: LicenseRef-Qt-Commercial OR LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only\r\n\r\nimport QtQuick\r\nimport QtQuick.Controls.impl\r\nimport QtQuick.Templates as T\r\n\r\nT.Drawer {\r\n    id: control\r\n\r\n    parent: T.Overlay.overlay\r\n\r\n    implicitWidth: Math.max(implicitBackgroundWidth + leftInset + rightInset,\r\n                            contentWidth + leftPadding + rightPadding)\r\n    implicitHeight: Math.max(implicitBackgroundHeight + topInset + bottomInset,\r\n                             contentHeight + topPadding + bottomPadding)\r\n\r\n    topPadding: control.edge === Qt.BottomEdge\r\n    leftPadding: control.edge === Qt.RightEdge\r\n    rightPadding: control.edge === Qt.LeftEdge\r\n    bottomPadding: control.edge === Qt.TopEdge\r\n\r\n    enter: Transition { SmoothedAnimation { velocity: 5 } }\r\n    exit: Transition { SmoothedAnimation { velocity: 5 } }\r\n\r\n    background: Rectangle {\r\n        color: control.palette.window\r\n        Rectangle {\r\n            readonly property bool horizontal: control.edge === Qt.LeftEdge || control.edge === Qt.RightEdge\r\n            width: horizontal ? 1 : parent.width\r\n            height: horizontal ? parent.height : 1\r\n            color: control.palette.dark\r\n            x: control.edge === Qt.LeftEdge ? parent.width - 1 : 0\r\n            y: control.edge === Qt.TopEdge ? parent.height - 1 : 0\r\n        }\r\n    }\r\n\r\n    T.Overlay.modal: Rectangle {\r\n        color: Color.transparent(control.palette.shadow, 0.5)\r\n    }\r\n\r\n    T.Overlay.modeless: Rectangle {\r\n        color: Color.transparent(control.palette.shadow, 0.12)\r\n    }\r\n}\r\n"
+      },
+      {
+        "address": "0x1432ffe21",
+        "references": [],
+        "section": ".rdata",
+        "text": "// Copyright (C) 2017 The Qt Company Ltd.\r\n// SPDX-License-Identifier: LicenseRef-Qt-Commercial OR LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only\r\n\r\nimport QtQuick\r\nimport QtQuick.Templates as T\r\nimport QtQuick.Controls.impl\r\n\r\nT.SwitchDelegate {\r\n    id: control\r\n\r\n    implicitWidth: Math.max(implicitBackgroundWidth + leftInset + rightInset,\r\n                            implicitContentWidth + leftPadding + rightPadding)\r\n    implicitHeight: Math.max(implicitBackgroundHeight + topInset + bottomInset,\r\n                             implicitContentHeight + topPadding + bottomPadding,\r\n                             implicitIndicatorHeight + topPadding + bottomPadding)\r\n\r\n    padding: 12\r\n    spacing: 12\r\n\r\n    icon.width: 24\r\n    icon.height: 24\r\n    icon.color: control.palette.text\r\n\r\n    indicator: PaddedRectangle {\r\n        implicitWidth: 56\r\n        implicitHeight: 28\r\n\r\n        x: control.text ? (control.mirrored ? control.leftPadding : control.width - width - control.rightPadding) : control.leftPadding + (control.availableWidth - width) / 2\r\n        y: control.topPadding + (control.availableHeight - height) / 2\r\n\r\n        radius: 8\r\n        leftPadding: 0\r\n        rightPadding: 0\r\n        padding: (height - 16) / 2\r\n        color: control.checked ? control.palette.dark : control.palette.midlight\r\n\r\n        Rectangle {\r\n            x: Math.max(0, Math.min(parent.width - width, control.visualPosition * parent.width - (width / 2)))\r\n            y: (parent.height - height) / 2\r\n            width: 28\r\n            height: 28\r\n            radius: 16\r\n            color: control.down ? control.palette.light : control.palette.window\r\n            border.width: control.visualFocus ? 2 : 1\r\n            border.color: control.visualFocus ? control.palette.highlight : control.enabled ? control.palette.mid : control.palette.midlight\r\n\r\n            Behavior on x {\r\n                enabled: !control.down\r\n                SmoothedAnimation { velocity: 200 }\r\n            }\r\n        }\r\n    }\r\n\r\n    contentItem: IconLabel {\r\n        leftPadding: control.mirrored ? control.indicator.width + control.spacing : 0\r\n        rightPadding: !control.mirrored ? control.indicator.width + control.spacing : 0\r\n\r\n        spacing: control.spacing\r\n        mirrored: control.mirrored\r\n        display: control.display\r\n        alignment: control.display === IconLabel.IconOnly || control.display === IconLabel.TextUnderIcon ? Qt.AlignCenter : Qt.AlignLeft\r\n\r\n        icon: control.icon\r\n        text: control.text\r\n        font: control.font\r\n        color: control.palette.text\r\n    }\r\n\r\n    background: Rectangle {\r\n        implicitWidth: 100\r\n        implicitHeight: 40\r\n        visible: control.down || control.highlighted\r\n        color: control.down ? control.palette.midlight : control.palette.light\r\n    }\r\n}\r\n"
+      },
+      {
+        "address": "0x143302d32",
+        "references": [],
+        "section": ".rdata",
+        "text": "8// Copyright (C) 2017 The Qt Company Ltd.\r\n// SPDX-License-Identifier: LicenseRef-Qt-Commercial OR LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only\r\n\r\nimport QtQuick\r\nimport QtQuick.Controls.impl\r\nimport QtQuick.Templates as T\r\n\r\nT.SwipeDelegate {\r\n    id: control\r\n\r\n    implicitWidth: Math.max(implicitBackgroundWidth + leftInset + rightInset,\r\n                            implicitContentWidth + leftPadding + rightPadding)\r\n    implicitHeight: Math.max(implicitBackgroundHeight + topInset + bottomInset,\r\n                             implicitContentHeight + topPadding + bottomPadding,\r\n                             implicitIndicatorHeight + topPadding + bottomPadding)\r\n\r\n    padding: 12\r\n    spacing: 12\r\n\r\n    icon.width: 24\r\n    icon.height: 24\r\n    icon.color: control.palette.text\r\n\r\n    swipe.transition: Transition { SmoothedAnimation { velocity: 3; easing.type: Easing.InOutCubic } }\r\n\r\n    contentItem: IconLabel {\r\n        spacing: control.spacing\r\n        mirrored: control.mirrored\r\n        display: control.display\r\n        alignment: control.display === IconLabel.IconOnly || control.display === IconLabel.TextUnderIcon ? Qt.AlignCenter : Qt.AlignLeft\r\n\r\n        icon: control.icon\r\n        text: control.text\r\n        font: control.font\r\n        color: control.palette.text\r\n    }\r\n\r\n    background: Rectangle {\r\n        implicitWidth: 100\r\n        implicitHeight: 40\r\n        color: Color.blend(control.down ? control.palette.midlight : control.palette.light,\r\n                                          control.palette.highlight, control.visualFocus ? 0.15 : 0.0)\r\n    }\r\n}\r\n"
+      },
+      {
+        "address": "0x14330832d",
+        "references": [],
+        "section": ".rdata",
+        "text": "// Copyright (C) 2017 The Qt Company Ltd.\r\n// SPDX-License-Identifier: LicenseRef-Qt-Commercial OR LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only\r\n\r\nimport QtQuick\r\nimport QtQuick.Templates as T\r\nimport QtQuick.Controls.impl\r\n\r\nT.Switch {\r\n    id: control\r\n\r\n    implicitWidth: Math.max(implicitBackgroundWidth + leftInset + rightInset,\r\n                            implicitContentWidth + leftPadding + rightPadding)\r\n    implicitHeight: Math.max(implicitBackgroundHeight + topInset + bottomInset,\r\n                             implicitContentHeight + topPadding + bottomPadding,\r\n                             implicitIndicatorHeight + topPadding + bottomPadding)\r\n\r\n    padding: 6\r\n    spacing: 6\r\n\r\n    indicator: PaddedRectangle {\r\n        implicitWidth: 56\r\n        implicitHeight: 28\r\n\r\n        x: control.text ? (control.mirrored ? control.width - width - control.rightPadding : control.leftPadding) : control.leftPadding + (control.availableWidth - width) / 2\r\n        y: control.topPadding + (control.availableHeight - height) / 2\r\n\r\n        radius: 8\r\n        leftPadding: 0\r\n        rightPadding: 0\r\n        padding: (height - 16) / 2\r\n        color: control.checked ? control.palette.dark : control.palette.midlight\r\n\r\n        Rectangle {\r\n            x: Math.max(0, Math.min(parent.width - width, control.visualPosition * parent.width - (width / 2)))\r\n            y: (parent.height - height) / 2\r\n            width: 28\r\n            height: 28\r\n            radius: 16\r\n            color: control.down ? control.palette.light : control.palette.window\r\n            border.width: control.visualFocus ? 2 : 1\r\n            border.color: control.visualFocus ? control.palette.highlight : control.enabled ? control.palette.mid : control.palette.midlight\r\n\r\n            Behavior on x {\r\n                enabled: !control.down\r\n                SmoothedAnimation { velocity: 200 }\r\n            }\r\n        }\r\n    }\r\n\r\n    contentItem: CheckLabel {\r\n        leftPadding: control.indicator && !control.mirrored ? control.indicator.width + control.spacing : 0\r\n        rightPadding: control.indicator && control.mirrored ? control.indicator.width + control.spacing : 0\r\n\r\n        text: control.text\r\n        font: control.font\r\n        color: control.palette.windowText\r\n    }\r\n}\r\n"
+      },
+      {
+        "address": "0x143ff3198",
+        "references": [],
+        "section": ".rdata",
+        "text": "SHARP"
+      },
+      {
+        "address": "0x143ff31b0",
+        "references": [
+          {
+            "from": "0x140dc8310",
+            "function": "sub_140dc8290"
+          }
+        ],
+        "section": ".rdata",
+        "text": "SHARPNES"
+      },
+      {
+        "address": "0x143ff3b8c",
+        "references": [],
+        "section": ".rdata",
+        "text": "KILL"
+      }
+    ],
+    "total": 95
+  },
+  "summary": "95 strings match \"(xfader|x-fader|cross ?fade|smooth|sharp|EqType|Eq\\.Type|EQ\\.Type|Mixer\\.EQ|Mixer\\.Filter|FilterRes|Filter\\.Res|Kill)\".",
+  "confidence": "observed",
+  "authority": "original-files",
+  "environment": {
+    "clean_room": false,
+    "engine": "builtin",
+    "engine_version": "0.3.0",
+    "host": "windows-x86_64"
+  },
+  "limitations": [
+    {
+      "code": "data_sections_only",
+      "message": "only strings stored in the file are searched (absence is not proof)"
+    }
+  ],
+  "coverage": {
+    "status": "complete",
+    "examined": 95,
+    "total": 95
+  },
+  "locations": [],
+  "links": []
+}

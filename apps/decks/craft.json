@@ -1,0 +1,5593 @@
+{
+  "version": 2,
+  "name": "Harvesta Pro",
+  "request": "DJ Software",
+  "target": {
+    "kind": "local",
+    "path": "C:\\Program Files\\Native Instruments\\Traktor Pro 4\\Traktor Pro 4.exe"
+  },
+  "stack": "Rust + egui (eframe)",
+  "status": "ready",
+  "note": "Ready: about 93% like the original, 47 of 47 claims hold. 3 questions about the original are still open.",
+  "created_ms": 1793683574276,
+  "updated_ms": 1793741168380,
+  "checks": [
+    {
+      "round": 1,
+      "check": "build",
+      "passed": true,
+      "similarity": null,
+      "note": "Build succeeded.",
+      "artifacts": [],
+      "at_ms": 1793689802866
+    },
+    {
+      "round": 1,
+      "check": "app-screenshot",
+      "passed": true,
+      "similarity": null,
+      "note": "The program starts and draws (1280×800).",
+      "artifacts": [
+        "checks\\round-1\\screenshot.png"
+      ],
+      "at_ms": 1793689810240
+    },
+    {
+      "round": 1,
+      "check": "mechanics",
+      "passed": true,
+      "similarity": null,
+      "note": "app/mechanics.json has 35 values (20 with a source, 15 estimated).",
+      "artifacts": [],
+      "at_ms": 1793689810241,
+      "claims": [
+        {
+          "title": "hot cues per deck (8) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "default tempo range (8) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "wide tempo range (100) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "tempo bend sensitivity (100) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "gain knob maximum (12.04) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "auto crossfade time (3) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "played threshold (10) is used in the code",
+          "passed": true
+        }
+      ]
+    },
+    {
+      "round": 2,
+      "check": "build",
+      "passed": true,
+      "similarity": null,
+      "note": "Build succeeded.",
+      "artifacts": [],
+      "at_ms": 1793693310078
+    },
+    {
+      "round": 2,
+      "check": "app-screenshot",
+      "passed": true,
+      "similarity": 56.26914101375624,
+      "note": "The program starts and draws (1280×800). It looks about 56% like reference/picture-14.jpg.",
+      "artifacts": [
+        "checks\\round-2\\screenshot.png"
+      ],
+      "at_ms": 1793693319770,
+      "good_enough": 90.0
+    },
+    {
+      "round": 2,
+      "check": "mechanics",
+      "passed": true,
+      "similarity": null,
+      "note": "app/mechanics.json has 62 values (51 with a source, 11 estimated).",
+      "artifacts": [],
+      "at_ms": 1793693319773,
+      "claims": [
+        {
+          "title": "hot cues per deck (8) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "decks (4) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "default loop size (4) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "default tempo range (8) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "wide tempo range (100) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "tempo bend sensitivity (100) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "gain knob maximum (12.04) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ cut (-24) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "gain table steps per octave (60) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "gain table offset (20) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ index slope below centre (239.17882) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ index offset below centre (1080.41064) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ index slope above centre (119.58941) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ index offset above centre (1140.20532) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ stage 1 coefficient constant (3298.575) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ stage 2 coefficient constant (6597.15) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ glide (128) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter resonance feedback (0.252) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter make-up gain (1.252) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter low-pass top note (131) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter low-pass note span (88) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter high-pass bottom note (30) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter high-pass note span (82) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter note to table index offset (1381.8816) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter fade-in rate (25) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "auto crossfade time (3) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "played threshold (10) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "preferences categories (23) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "FX units (2) is used in the code",
+          "passed": true
+        }
+      ]
+    },
+    {
+      "round": 3,
+      "check": "build",
+      "passed": true,
+      "similarity": null,
+      "note": "Build succeeded.",
+      "artifacts": [],
+      "at_ms": 1793693979379
+    },
+    {
+      "round": 3,
+      "check": "app-screenshot",
+      "passed": true,
+      "similarity": 89.40222359587607,
+      "note": "The program starts and draws (1280×800). It looks about 89% like reference/picture-19.jpg.",
+      "artifacts": [
+        "checks\\round-3\\screenshot.png"
+      ],
+      "at_ms": 1793693988054,
+      "good_enough": 95.0
+    },
+    {
+      "round": 3,
+      "check": "mechanics",
+      "passed": true,
+      "similarity": null,
+      "note": "app/mechanics.json has 63 values (52 with a source, 11 estimated).",
+      "artifacts": [],
+      "at_ms": 1793693988056,
+      "claims": [
+        {
+          "title": "hot cues per deck (8) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "decks (4) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "default loop size (4) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "default tempo range (8) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "wide tempo range (100) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "tempo bend sensitivity (100) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "gain knob maximum (12.04) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ cut (-24) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "gain table steps per octave (60) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "gain table offset (20) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ index slope below centre (239.17882) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ index offset below centre (1080.41064) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ index slope above centre (119.58941) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ index offset above centre (1140.20532) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ stage 1 coefficient constant (3298.575) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ stage 2 coefficient constant (6597.15) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ glide (128) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter resonance feedback (0.252) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter make-up gain (1.252) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter low-pass top note (131) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter low-pass note span (88) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter high-pass bottom note (30) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter high-pass note span (82) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter note to table index offset (1381.8816) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter fade-in rate (25) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "auto crossfade time (3) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "played threshold (10) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "preferences categories (23) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "FX units (2) is used in the code",
+          "passed": true
+        }
+      ]
+    },
+    {
+      "round": 4,
+      "check": "build",
+      "passed": true,
+      "similarity": null,
+      "note": "Build succeeded.",
+      "artifacts": [],
+      "at_ms": 1793694148209
+    },
+    {
+      "round": 4,
+      "check": "app-screenshot",
+      "passed": true,
+      "similarity": 89.92213915589369,
+      "note": "The program starts and draws (1280×800). It looks about 90% like reference/picture-19.jpg.",
+      "artifacts": [
+        "checks\\round-4\\screenshot.png"
+      ],
+      "at_ms": 1793694157010,
+      "good_enough": 95.0
+    },
+    {
+      "round": 4,
+      "check": "mechanics",
+      "passed": true,
+      "similarity": null,
+      "note": "app/mechanics.json has 63 values (52 with a source, 11 estimated).",
+      "artifacts": [],
+      "at_ms": 1793694157013,
+      "claims": [
+        {
+          "title": "hot cues per deck (8) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "decks (4) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "default loop size (4) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "default tempo range (8) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "wide tempo range (100) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "tempo bend sensitivity (100) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "gain knob maximum (12.04) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ cut (-24) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "gain table steps per octave (60) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "gain table offset (20) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ index slope below centre (239.17882) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ index offset below centre (1080.41064) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ index slope above centre (119.58941) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ index offset above centre (1140.20532) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ stage 1 coefficient constant (3298.575) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ stage 2 coefficient constant (6597.15) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ glide (128) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter resonance feedback (0.252) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter make-up gain (1.252) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter low-pass top note (131) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter low-pass note span (88) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter high-pass bottom note (30) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter high-pass note span (82) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter note to table index offset (1381.8816) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter fade-in rate (25) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "auto crossfade time (3) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "played threshold (10) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "preferences categories (23) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "FX units (2) is used in the code",
+          "passed": true
+        }
+      ]
+    },
+    {
+      "round": 5,
+      "check": "build",
+      "passed": true,
+      "similarity": null,
+      "note": "Build succeeded.",
+      "artifacts": [],
+      "at_ms": 1793694512031
+    },
+    {
+      "round": 5,
+      "check": "app-screenshot",
+      "passed": true,
+      "similarity": 91.4262696388812,
+      "note": "The program starts and draws (1280×990). It looks about 91% like reference/picture-19.jpg.",
+      "artifacts": [
+        "checks\\round-5\\screenshot.png"
+      ],
+      "at_ms": 1793694520074,
+      "good_enough": 98.0
+    },
+    {
+      "round": 5,
+      "check": "mechanics",
+      "passed": true,
+      "similarity": null,
+      "note": "app/mechanics.json has 65 values (54 with a source, 11 estimated).",
+      "artifacts": [],
+      "at_ms": 1793694520076,
+      "claims": [
+        {
+          "title": "hot cues per deck (8) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "decks (4) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "default loop size (4) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "default tempo range (8) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "wide tempo range (100) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "tempo bend sensitivity (100) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "gain knob maximum (12.04) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ cut (-24) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "gain table steps per octave (60) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "gain table offset (20) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ index slope below centre (239.17882) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ index offset below centre (1080.41064) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ index slope above centre (119.58941) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ index offset above centre (1140.20532) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ stage 1 coefficient constant (3298.575) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ stage 2 coefficient constant (6597.15) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ glide (128) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter resonance feedback (0.252) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter make-up gain (1.252) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter low-pass top note (131) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter low-pass note span (88) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter high-pass bottom note (30) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter high-pass note span (82) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter note to table index offset (1381.8816) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter fade-in rate (25) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "auto crossfade time (3) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "played threshold (10) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "preferences categories (23) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "FX units (2) is used in the code",
+          "passed": true
+        }
+      ]
+    },
+    {
+      "round": 6,
+      "check": "build",
+      "passed": true,
+      "similarity": null,
+      "note": "Build succeeded.",
+      "artifacts": [],
+      "at_ms": 1793694740734
+    },
+    {
+      "round": 6,
+      "check": "app-screenshot",
+      "passed": true,
+      "similarity": 91.4262696388812,
+      "note": "The program starts and draws (1280×990). It looks about 91% like reference/picture-19.jpg.",
+      "artifacts": [
+        "checks\\round-6\\screenshot.png"
+      ],
+      "at_ms": 1793694748801,
+      "good_enough": 98.0
+    },
+    {
+      "round": 6,
+      "check": "mechanics",
+      "passed": true,
+      "similarity": null,
+      "note": "app/mechanics.json has 65 values (54 with a source, 11 estimated).",
+      "artifacts": [],
+      "at_ms": 1793694748804,
+      "claims": [
+        {
+          "title": "hot cues per deck (8) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "decks (4) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "default loop size (4) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "default tempo range (8) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "wide tempo range (100) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "tempo bend sensitivity (100) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "gain knob maximum (12.04) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ cut (-24) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "gain table steps per octave (60) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "gain table offset (20) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ index slope below centre (239.17882) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ index offset below centre (1080.41064) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ index slope above centre (119.58941) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ index offset above centre (1140.20532) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ stage 1 coefficient constant (3298.575) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ stage 2 coefficient constant (6597.15) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ glide (128) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter resonance feedback (0.252) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter make-up gain (1.252) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter low-pass top note (131) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter low-pass note span (88) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter high-pass bottom note (30) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter high-pass note span (82) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter note to table index offset (1381.8816) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter fade-in rate (25) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "auto crossfade time (3) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "played threshold (10) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "preferences categories (23) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "FX units (2) is used in the code",
+          "passed": true
+        }
+      ]
+    },
+    {
+      "round": 7,
+      "check": "build",
+      "passed": true,
+      "similarity": null,
+      "note": "Build succeeded.",
+      "artifacts": [],
+      "at_ms": 1793694841013
+    },
+    {
+      "round": 7,
+      "check": "app-screenshot",
+      "passed": true,
+      "similarity": 91.6618216456505,
+      "note": "The program starts and draws (1280×990). It looks about 92% like reference/picture-19.jpg.",
+      "artifacts": [
+        "checks\\round-7\\screenshot.png"
+      ],
+      "at_ms": 1793694850124,
+      "good_enough": 98.0
+    },
+    {
+      "round": 7,
+      "check": "mechanics",
+      "passed": true,
+      "similarity": null,
+      "note": "app/mechanics.json has 65 values (54 with a source, 11 estimated).",
+      "artifacts": [],
+      "at_ms": 1793694850127,
+      "claims": [
+        {
+          "title": "hot cues per deck (8) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "decks (4) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "default loop size (4) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "default tempo range (8) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "wide tempo range (100) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "tempo bend sensitivity (100) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "gain knob maximum (12.04) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ cut (-24) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "gain table steps per octave (60) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "gain table offset (20) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ index slope below centre (239.17882) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ index offset below centre (1080.41064) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ index slope above centre (119.58941) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ index offset above centre (1140.20532) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ stage 1 coefficient constant (3298.575) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ stage 2 coefficient constant (6597.15) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ glide (128) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter resonance feedback (0.252) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter make-up gain (1.252) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter low-pass top note (131) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter low-pass note span (88) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter high-pass bottom note (30) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter high-pass note span (82) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter note to table index offset (1381.8816) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter fade-in rate (25) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "auto crossfade time (3) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "played threshold (10) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "preferences categories (23) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "FX units (2) is used in the code",
+          "passed": true
+        }
+      ]
+    },
+    {
+      "round": 8,
+      "check": "build",
+      "passed": true,
+      "similarity": null,
+      "note": "Build succeeded.",
+      "artifacts": [],
+      "at_ms": 1793695068162
+    },
+    {
+      "round": 8,
+      "check": "app-screenshot",
+      "passed": true,
+      "similarity": 91.74426731014064,
+      "note": "The program starts and draws (1280×990). It looks about 92% like reference/picture-19.jpg.",
+      "artifacts": [
+        "checks\\round-8\\screenshot.png"
+      ],
+      "at_ms": 1793695076225,
+      "good_enough": 98.0
+    },
+    {
+      "round": 8,
+      "check": "mechanics",
+      "passed": true,
+      "similarity": null,
+      "note": "app/mechanics.json has 65 values (54 with a source, 11 estimated).",
+      "artifacts": [],
+      "at_ms": 1793695076228,
+      "claims": [
+        {
+          "title": "hot cues per deck (8) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "decks (4) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "default loop size (4) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "default tempo range (8) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "wide tempo range (100) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "tempo bend sensitivity (100) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "gain knob maximum (12.04) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ cut (-24) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "gain table steps per octave (60) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "gain table offset (20) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ index slope below centre (239.17882) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ index offset below centre (1080.41064) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ index slope above centre (119.58941) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ index offset above centre (1140.20532) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ stage 1 coefficient constant (3298.575) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ stage 2 coefficient constant (6597.15) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ glide (128) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter resonance feedback (0.252) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter make-up gain (1.252) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter low-pass top note (131) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter low-pass note span (88) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter high-pass bottom note (30) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter high-pass note span (82) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter note to table index offset (1381.8816) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter fade-in rate (25) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "auto crossfade time (3) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "played threshold (10) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "preferences categories (23) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "FX units (2) is used in the code",
+          "passed": true
+        }
+      ]
+    },
+    {
+      "round": 9,
+      "check": "build",
+      "passed": true,
+      "similarity": null,
+      "note": "Build succeeded.",
+      "artifacts": [],
+      "at_ms": 1793696963873
+    },
+    {
+      "round": 9,
+      "check": "app-screenshot",
+      "passed": true,
+      "similarity": 91.74426731014064,
+      "note": "The program starts and draws (1280×990). It looks about 92% like reference/picture-19.jpg.",
+      "artifacts": [
+        "checks\\round-9\\screenshot.png"
+      ],
+      "at_ms": 1793696972858,
+      "good_enough": 98.0
+    },
+    {
+      "round": 9,
+      "check": "mechanics",
+      "passed": true,
+      "similarity": null,
+      "note": "app/mechanics.json has 78 values (65 with a source, 13 estimated).",
+      "artifacts": [],
+      "at_ms": 1793696972861,
+      "claims": [
+        {
+          "title": "hot cues per deck (8) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "decks (4) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "default loop size (4) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "default tempo range (8) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "wide tempo range (100) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "tempo bend sensitivity (100) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "gain knob maximum (12.04) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ cut (-24) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "gain table steps per octave (60) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "gain table offset (20) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ index slope below centre (239.17882) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ index offset below centre (1080.41064) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ index slope above centre (119.58941) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ index offset above centre (1140.20532) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ stage 1 coefficient constant (3298.575) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ stage 2 coefficient constant (6597.15) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ glide (128) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter resonance feedback (0.252) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter make-up gain (1.252) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter low-pass top note (131) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter low-pass note span (88) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter high-pass bottom note (30) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter high-pass note span (82) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter note to table index offset (1381.8816) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter fade-in rate (25) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "auto crossfade time (3) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "played threshold (10) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "loop autodetect size setting (10) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "preferences categories (23) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "FX units (2) is used in the code",
+          "passed": true
+        }
+      ]
+    },
+    {
+      "round": 10,
+      "check": "build",
+      "passed": true,
+      "similarity": null,
+      "note": "Build succeeded.",
+      "artifacts": [],
+      "at_ms": 1793697542207
+    },
+    {
+      "round": 10,
+      "check": "app-screenshot",
+      "passed": true,
+      "similarity": 89.62759583048019,
+      "note": "The program starts and draws (1280×990). It looks about 90% like reference/picture-3.jpg.",
+      "artifacts": [
+        "checks\\round-10\\screenshot.png"
+      ],
+      "at_ms": 1793697550535,
+      "good_enough": 98.0
+    },
+    {
+      "round": 10,
+      "check": "mechanics",
+      "passed": true,
+      "similarity": null,
+      "note": "app/mechanics.json has 78 values (65 with a source, 13 estimated).",
+      "artifacts": [],
+      "at_ms": 1793697550538,
+      "claims": [
+        {
+          "title": "hot cues per deck (8) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "decks (4) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "default loop size (4) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "default tempo range (8) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "wide tempo range (100) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "tempo bend sensitivity (100) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "gain knob maximum (12.04) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ cut (-24) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "gain table steps per octave (60) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "gain table offset (20) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ index slope below centre (239.17882) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ index offset below centre (1080.41064) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ index slope above centre (119.58941) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ index offset above centre (1140.20532) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ stage 1 coefficient constant (3298.575) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ stage 2 coefficient constant (6597.15) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ glide (128) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter resonance feedback (0.252) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter make-up gain (1.252) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter low-pass top note (131) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter low-pass note span (88) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter high-pass bottom note (30) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter high-pass note span (82) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter note to table index offset (1381.8816) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter fade-in rate (25) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "auto crossfade time (3) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "played threshold (10) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "loop autodetect size setting (10) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "preferences categories (23) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "FX units (2) is used in the code",
+          "passed": true
+        }
+      ]
+    },
+    {
+      "round": 11,
+      "check": "build",
+      "passed": true,
+      "similarity": null,
+      "note": "Build succeeded.",
+      "artifacts": [],
+      "at_ms": 1793697820428
+    },
+    {
+      "round": 11,
+      "check": "app-screenshot",
+      "passed": true,
+      "similarity": 91.61537534503512,
+      "note": "The program starts and draws (1280×990). It looks about 92% like reference/picture-3.jpg.",
+      "artifacts": [
+        "checks\\round-11\\screenshot.png"
+      ],
+      "at_ms": 1793697828252,
+      "good_enough": 98.0
+    },
+    {
+      "round": 11,
+      "check": "mechanics",
+      "passed": true,
+      "similarity": null,
+      "note": "app/mechanics.json has 78 values (65 with a source, 13 estimated).",
+      "artifacts": [],
+      "at_ms": 1793697828254,
+      "claims": [
+        {
+          "title": "hot cues per deck (8) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "decks (4) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "default loop size (4) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "default tempo range (8) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "wide tempo range (100) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "tempo bend sensitivity (100) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "gain knob maximum (12.04) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ cut (-24) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "gain table steps per octave (60) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "gain table offset (20) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ index slope below centre (239.17882) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ index offset below centre (1080.41064) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ index slope above centre (119.58941) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ index offset above centre (1140.20532) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ stage 1 coefficient constant (3298.575) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ stage 2 coefficient constant (6597.15) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ glide (128) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter resonance feedback (0.252) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter make-up gain (1.252) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter low-pass top note (131) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter low-pass note span (88) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter high-pass bottom note (30) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter high-pass note span (82) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter note to table index offset (1381.8816) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter fade-in rate (25) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "auto crossfade time (3) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "played threshold (10) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "loop autodetect size setting (10) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "preferences categories (23) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "FX units (2) is used in the code",
+          "passed": true
+        }
+      ]
+    },
+    {
+      "round": 12,
+      "check": "build",
+      "passed": true,
+      "similarity": null,
+      "note": "Build succeeded.",
+      "artifacts": [],
+      "at_ms": 1793698083935
+    },
+    {
+      "round": 12,
+      "check": "app-screenshot",
+      "passed": true,
+      "similarity": 92.22991908276802,
+      "note": "The program starts and draws (1280×990). It looks about 92% like reference/picture-3.jpg.",
+      "artifacts": [
+        "checks\\round-12\\screenshot.png"
+      ],
+      "at_ms": 1793698091994,
+      "good_enough": 98.0
+    },
+    {
+      "round": 12,
+      "check": "mechanics",
+      "passed": true,
+      "similarity": null,
+      "note": "app/mechanics.json has 78 values (65 with a source, 13 estimated).",
+      "artifacts": [],
+      "at_ms": 1793698091997,
+      "claims": [
+        {
+          "title": "hot cues per deck (8) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "decks (4) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "default loop size (4) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "default tempo range (8) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "wide tempo range (100) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "tempo bend sensitivity (100) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "gain knob maximum (12.04) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ cut (-24) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "gain table steps per octave (60) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "gain table offset (20) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ index slope below centre (239.17882) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ index offset below centre (1080.41064) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ index slope above centre (119.58941) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ index offset above centre (1140.20532) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ stage 1 coefficient constant (3298.575) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ stage 2 coefficient constant (6597.15) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ glide (128) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter resonance feedback (0.252) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter make-up gain (1.252) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter low-pass top note (131) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter low-pass note span (88) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter high-pass bottom note (30) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter high-pass note span (82) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter note to table index offset (1381.8816) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter fade-in rate (25) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "auto crossfade time (3) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "played threshold (10) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "loop autodetect size setting (10) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "preferences categories (23) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "FX units (2) is used in the code",
+          "passed": true
+        }
+      ]
+    },
+    {
+      "round": 13,
+      "check": "build",
+      "passed": true,
+      "similarity": null,
+      "note": "Build succeeded.",
+      "artifacts": [],
+      "at_ms": 1793698327536
+    },
+    {
+      "round": 13,
+      "check": "app-screenshot",
+      "passed": true,
+      "similarity": 92.55974898064704,
+      "note": "The program starts and draws (1280×990). It looks about 93% like reference/picture-3.jpg.",
+      "artifacts": [
+        "checks\\round-13\\screenshot.png"
+      ],
+      "at_ms": 1793698335839,
+      "good_enough": 98.0
+    },
+    {
+      "round": 13,
+      "check": "mechanics",
+      "passed": true,
+      "similarity": null,
+      "note": "app/mechanics.json has 78 values (65 with a source, 13 estimated).",
+      "artifacts": [],
+      "at_ms": 1793698335842,
+      "claims": [
+        {
+          "title": "hot cues per deck (8) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "decks (4) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "default loop size (4) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "default tempo range (8) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "wide tempo range (100) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "tempo bend sensitivity (100) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "gain knob maximum (12.04) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ cut (-24) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "gain table steps per octave (60) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "gain table offset (20) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ index slope below centre (239.17882) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ index offset below centre (1080.41064) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ index slope above centre (119.58941) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ index offset above centre (1140.20532) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ stage 1 coefficient constant (3298.575) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ stage 2 coefficient constant (6597.15) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ glide (128) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter resonance feedback (0.252) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter make-up gain (1.252) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter low-pass top note (131) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter low-pass note span (88) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter high-pass bottom note (30) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter high-pass note span (82) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter note to table index offset (1381.8816) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter fade-in rate (25) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "auto crossfade time (3) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "played threshold (10) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "loop autodetect size setting (10) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "preferences categories (23) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "FX units (2) is used in the code",
+          "passed": true
+        }
+      ]
+    },
+    {
+      "round": 14,
+      "check": "build",
+      "passed": true,
+      "similarity": null,
+      "note": "Build succeeded.",
+      "artifacts": [],
+      "at_ms": 1793698530562
+    },
+    {
+      "round": 14,
+      "check": "app-screenshot",
+      "passed": true,
+      "similarity": 92.93820135206876,
+      "note": "The program starts and draws (1280×990). It looks about 93% like reference/picture-3.jpg.",
+      "artifacts": [
+        "checks\\round-14\\screenshot.png"
+      ],
+      "at_ms": 1793698538408,
+      "good_enough": 98.0
+    },
+    {
+      "round": 14,
+      "check": "mechanics",
+      "passed": true,
+      "similarity": null,
+      "note": "app/mechanics.json has 78 values (65 with a source, 13 estimated).",
+      "artifacts": [],
+      "at_ms": 1793698538411,
+      "claims": [
+        {
+          "title": "hot cues per deck (8) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "decks (4) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "default loop size (4) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "default tempo range (8) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "wide tempo range (100) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "tempo bend sensitivity (100) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "gain knob maximum (12.04) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ cut (-24) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "gain table steps per octave (60) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "gain table offset (20) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ index slope below centre (239.17882) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ index offset below centre (1080.41064) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ index slope above centre (119.58941) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ index offset above centre (1140.20532) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ stage 1 coefficient constant (3298.575) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ stage 2 coefficient constant (6597.15) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ glide (128) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter resonance feedback (0.252) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter make-up gain (1.252) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter low-pass top note (131) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter low-pass note span (88) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter high-pass bottom note (30) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter high-pass note span (82) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter note to table index offset (1381.8816) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter fade-in rate (25) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "auto crossfade time (3) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "played threshold (10) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "loop autodetect size setting (10) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "preferences categories (23) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "FX units (2) is used in the code",
+          "passed": true
+        }
+      ]
+    },
+    {
+      "round": 15,
+      "check": "build",
+      "passed": true,
+      "similarity": null,
+      "note": "Build succeeded.",
+      "artifacts": [],
+      "at_ms": 1793698779858
+    },
+    {
+      "round": 15,
+      "check": "app-screenshot",
+      "passed": true,
+      "similarity": 92.96925602168317,
+      "note": "The program starts and draws (1280×990). It looks about 93% like reference/picture-3.jpg.",
+      "artifacts": [
+        "checks\\round-15\\screenshot.png"
+      ],
+      "at_ms": 1793698787725,
+      "good_enough": 98.0
+    },
+    {
+      "round": 15,
+      "check": "mechanics",
+      "passed": true,
+      "similarity": null,
+      "note": "app/mechanics.json has 78 values (65 with a source, 13 estimated).",
+      "artifacts": [],
+      "at_ms": 1793698787729,
+      "claims": [
+        {
+          "title": "hot cues per deck (8) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "decks (4) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "default loop size (4) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "default tempo range (8) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "wide tempo range (100) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "tempo bend sensitivity (100) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "gain knob maximum (12.04) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ cut (-24) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "gain table steps per octave (60) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "gain table offset (20) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ index slope below centre (239.17882) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ index offset below centre (1080.41064) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ index slope above centre (119.58941) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ index offset above centre (1140.20532) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ stage 1 coefficient constant (3298.575) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ stage 2 coefficient constant (6597.15) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ glide (128) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter resonance feedback (0.252) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter make-up gain (1.252) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter low-pass top note (131) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter low-pass note span (88) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter high-pass bottom note (30) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter high-pass note span (82) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter note to table index offset (1381.8816) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter fade-in rate (25) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "auto crossfade time (3) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "played threshold (10) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "loop autodetect size setting (10) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "preferences categories (23) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "FX units (2) is used in the code",
+          "passed": true
+        }
+      ]
+    },
+    {
+      "round": 16,
+      "check": "build",
+      "passed": false,
+      "similarity": null,
+      "note": "Build failed: error[E0433]: cannot find `tags` in the crate root\nerror[E0433]: cannot find `tags` in the crate root\nerror[E0433]: cannot find `tags` in the crate root\nerror[E0425]: cannot find function `load_playlist` in module `library`\nerror[E0425]: cannot find function `load_analysis` in module `library`\nerror[E0425]: cannot find function `save_analysis` in module `library`\nerror[E0425]: cannot find function `save_analysis` in module `library`\nerror[E0425]: cannot find function `save_folder` in module `library`\nerror[E0425]: cannot find function `save_playlist` in module `library`\nerror[E0425]: cannot find function `save_playlist` in module `library`\nerror[E0425]: cannot find function `save_playlist` in module `library`\nerror[E0061]: this function takes 3 arguments but 2 arguments were supplied",
+      "artifacts": [],
+      "at_ms": 1793704916541
+    },
+    {
+      "round": 17,
+      "check": "build",
+      "passed": true,
+      "similarity": null,
+      "note": "Build succeeded.",
+      "artifacts": [],
+      "at_ms": 1793705556286
+    },
+    {
+      "round": 17,
+      "check": "app-screenshot",
+      "passed": true,
+      "similarity": 92.96925602168317,
+      "note": "The program starts and draws (1280×990). It looks about 93% like reference/picture-3.jpg.",
+      "artifacts": [
+        "checks\\round-17\\screenshot.png"
+      ],
+      "at_ms": 1793705564801,
+      "good_enough": 98.0
+    },
+    {
+      "round": 17,
+      "check": "mechanics",
+      "passed": true,
+      "similarity": null,
+      "note": "app/mechanics.json has 78 values (65 with a source, 13 estimated).",
+      "artifacts": [],
+      "at_ms": 1793705564804,
+      "claims": [
+        {
+          "title": "hot cues per deck (8) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "decks (4) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "default loop size (4) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "default tempo range (8) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "wide tempo range (100) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "tempo bend sensitivity (100) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "gain knob maximum (12.04) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ cut (-24) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "gain table steps per octave (60) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "gain table offset (20) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ index slope below centre (239.17882) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ index offset below centre (1080.41064) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ index slope above centre (119.58941) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ index offset above centre (1140.20532) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ stage 1 coefficient constant (3298.575) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ stage 2 coefficient constant (6597.15) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ glide (128) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter resonance feedback (0.252) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter make-up gain (1.252) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter low-pass top note (131) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter low-pass note span (88) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter high-pass bottom note (30) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter high-pass note span (82) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter note to table index offset (1381.8816) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter fade-in rate (25) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "auto crossfade time (3) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "played threshold (10) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "loop autodetect size setting (10) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "preferences categories (23) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "FX units (2) is used in the code",
+          "passed": true
+        }
+      ]
+    },
+    {
+      "round": 18,
+      "check": "build",
+      "passed": true,
+      "similarity": null,
+      "note": "Build succeeded.",
+      "artifacts": [],
+      "at_ms": 1793715822241
+    },
+    {
+      "round": 18,
+      "check": "app-screenshot",
+      "passed": true,
+      "similarity": 92.92038990251784,
+      "note": "The program starts and draws (1280×990). It looks about 93% like reference/picture-3.jpg.",
+      "artifacts": [
+        "checks\\round-18\\screenshot.png"
+      ],
+      "at_ms": 1793715830033,
+      "good_enough": 98.0
+    },
+    {
+      "round": 18,
+      "check": "mechanics",
+      "passed": true,
+      "similarity": null,
+      "note": "app/mechanics.json has 263 values (201 with a source, 87 estimated).",
+      "artifacts": [],
+      "at_ms": 1793715830040,
+      "claims": [
+        {
+          "title": "hot cues per deck (8) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "decks (4) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "default loop size (4) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "default tempo range (8) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "wide tempo range (100) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "tempo bend sensitivity (100) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "gain knob maximum (12.04) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ cut (-24) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "gain table steps per octave (60) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "gain table offset (20) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ index slope below centre (239.17882) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ index offset below centre (1080.41064) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ index slope above centre (119.58941) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ index offset above centre (1140.20532) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ stage 1 coefficient constant (3298.575) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ stage 2 coefficient constant (6597.15) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ glide (128) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter resonance feedback (0.252) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter make-up gain (1.252) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter low-pass top note (131) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter low-pass note span (88) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter high-pass bottom note (30) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter high-pass note span (82) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter note to table index offset (1381.8816) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter fade-in rate (25) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "auto crossfade time (3) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "played threshold (10) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "loop autodetect size setting (10) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "preferences categories (23) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "browser list row height (16) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "smartlist filters (31) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "FX units (4) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "FX units active by default (2) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Beatmasher 2 sample length (1) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Ramp Delay FB+ (90) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Peak Filter maximum peak (4) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Loops Auto-Detect Size (10) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Grid Edit Contrast (60) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Default Zoom (-0.75) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "PlayMarker Position (50) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Track End Warning (30) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "headroom default (-3) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "recording split size default and max (2048) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "audio buffer latency default (512) is used in the code",
+          "passed": true
+        }
+      ]
+    },
+    {
+      "round": 19,
+      "check": "build",
+      "passed": true,
+      "similarity": null,
+      "note": "Build succeeded.",
+      "artifacts": [],
+      "at_ms": 1793715968796
+    },
+    {
+      "round": 19,
+      "check": "app-screenshot",
+      "passed": true,
+      "similarity": 92.92038990251784,
+      "note": "The program starts and draws (1280×990). It looks about 93% like reference/picture-3.jpg.",
+      "artifacts": [
+        "checks\\round-19\\screenshot.png"
+      ],
+      "at_ms": 1793715976671,
+      "good_enough": 98.0
+    },
+    {
+      "round": 19,
+      "check": "mechanics",
+      "passed": true,
+      "similarity": null,
+      "note": "app/mechanics.json has 263 values (201 with a source, 87 estimated).",
+      "artifacts": [],
+      "at_ms": 1793715976677,
+      "claims": [
+        {
+          "title": "hot cues per deck (8) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "decks (4) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "default loop size (4) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "default tempo range (8) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "wide tempo range (100) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "tempo bend sensitivity (100) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "gain knob maximum (12.04) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ cut (-24) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "gain table steps per octave (60) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "gain table offset (20) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ index slope below centre (239.17882) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ index offset below centre (1080.41064) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ index slope above centre (119.58941) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ index offset above centre (1140.20532) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ stage 1 coefficient constant (3298.575) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ stage 2 coefficient constant (6597.15) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ glide (128) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter resonance feedback (0.252) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter make-up gain (1.252) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter low-pass top note (131) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter low-pass note span (88) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter high-pass bottom note (30) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter high-pass note span (82) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter note to table index offset (1381.8816) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter fade-in rate (25) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "auto crossfade time (3) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "played threshold (10) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "loop autodetect size setting (10) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "preferences categories (23) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "browser list row height (16) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "smartlist filters (31) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "FX units (4) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "FX units active by default (2) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Beatmasher 2 sample length (1) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Ramp Delay FB+ (90) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Peak Filter maximum peak (4) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Loops Auto-Detect Size (10) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Grid Edit Contrast (60) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Default Zoom (-0.75) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "PlayMarker Position (50) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Track End Warning (30) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "headroom default (-3) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "recording split size default and max (2048) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "audio buffer latency default (512) is used in the code",
+          "passed": true
+        }
+      ]
+    },
+    {
+      "round": 20,
+      "check": "build",
+      "passed": true,
+      "similarity": null,
+      "note": "Build succeeded.",
+      "artifacts": [],
+      "at_ms": 1793716124188
+    },
+    {
+      "round": 20,
+      "check": "app-screenshot",
+      "passed": true,
+      "similarity": 92.85169972092513,
+      "note": "The program starts and draws (1280×990). It looks about 93% like reference/picture-3.jpg.",
+      "artifacts": [
+        "checks\\round-20\\screenshot.png"
+      ],
+      "at_ms": 1793716132552,
+      "good_enough": 98.0
+    },
+    {
+      "round": 20,
+      "check": "mechanics",
+      "passed": true,
+      "similarity": null,
+      "note": "app/mechanics.json has 263 values (201 with a source, 87 estimated).",
+      "artifacts": [],
+      "at_ms": 1793716132558,
+      "claims": [
+        {
+          "title": "hot cues per deck (8) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "decks (4) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "default loop size (4) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "default tempo range (8) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "wide tempo range (100) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "tempo bend sensitivity (100) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "gain knob maximum (12.04) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ cut (-24) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "gain table steps per octave (60) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "gain table offset (20) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ index slope below centre (239.17882) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ index offset below centre (1080.41064) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ index slope above centre (119.58941) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ index offset above centre (1140.20532) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ stage 1 coefficient constant (3298.575) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ stage 2 coefficient constant (6597.15) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ glide (128) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter resonance feedback (0.252) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter make-up gain (1.252) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter low-pass top note (131) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter low-pass note span (88) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter high-pass bottom note (30) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter high-pass note span (82) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter note to table index offset (1381.8816) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter fade-in rate (25) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "auto crossfade time (3) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "played threshold (10) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "loop autodetect size setting (10) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "preferences categories (23) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "browser list row height (16) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "smartlist filters (31) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "FX units (4) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "FX units active by default (2) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Beatmasher 2 sample length (1) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Ramp Delay FB+ (90) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Peak Filter maximum peak (4) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Loops Auto-Detect Size (10) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Grid Edit Contrast (60) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Default Zoom (-0.75) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "PlayMarker Position (50) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Track End Warning (30) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "headroom default (-3) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "recording split size default and max (2048) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "audio buffer latency default (512) is used in the code",
+          "passed": true
+        }
+      ]
+    },
+    {
+      "round": 21,
+      "check": "build",
+      "passed": true,
+      "similarity": null,
+      "note": "Build succeeded.",
+      "artifacts": [],
+      "at_ms": 1793716272995
+    },
+    {
+      "round": 21,
+      "check": "app-screenshot",
+      "passed": true,
+      "similarity": 92.85106541827608,
+      "note": "The program starts and draws (1280×990). It looks about 93% like reference/picture-3.jpg.",
+      "artifacts": [
+        "checks\\round-21\\screenshot.png"
+      ],
+      "at_ms": 1793716280817,
+      "good_enough": 98.0
+    },
+    {
+      "round": 21,
+      "check": "mechanics",
+      "passed": true,
+      "similarity": null,
+      "note": "app/mechanics.json has 263 values (201 with a source, 87 estimated).",
+      "artifacts": [],
+      "at_ms": 1793716280823,
+      "claims": [
+        {
+          "title": "hot cues per deck (8) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "decks (4) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "default loop size (4) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "default tempo range (8) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "wide tempo range (100) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "tempo bend sensitivity (100) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "gain knob maximum (12.04) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ cut (-24) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "gain table steps per octave (60) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "gain table offset (20) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ index slope below centre (239.17882) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ index offset below centre (1080.41064) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ index slope above centre (119.58941) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ index offset above centre (1140.20532) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ stage 1 coefficient constant (3298.575) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ stage 2 coefficient constant (6597.15) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ glide (128) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter resonance feedback (0.252) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter make-up gain (1.252) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter low-pass top note (131) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter low-pass note span (88) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter high-pass bottom note (30) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter high-pass note span (82) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter note to table index offset (1381.8816) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter fade-in rate (25) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "auto crossfade time (3) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "played threshold (10) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "loop autodetect size setting (10) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "preferences categories (23) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "browser list row height (16) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "smartlist filters (31) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "FX units (4) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "FX units active by default (2) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Beatmasher 2 sample length (1) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Ramp Delay FB+ (90) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Peak Filter maximum peak (4) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Loops Auto-Detect Size (10) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Grid Edit Contrast (60) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Default Zoom (-0.75) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "PlayMarker Position (50) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Track End Warning (30) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "headroom default (-3) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "recording split size default and max (2048) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "audio buffer latency default (512) is used in the code",
+          "passed": true
+        }
+      ]
+    },
+    {
+      "round": 22,
+      "check": "build",
+      "passed": true,
+      "similarity": null,
+      "note": "Build succeeded.",
+      "artifacts": [],
+      "at_ms": 1793739944822
+    },
+    {
+      "round": 22,
+      "check": "app-screenshot",
+      "passed": true,
+      "similarity": 92.93914335067417,
+      "note": "The program starts and draws (1280×990). It looks about 93% like reference/picture-3.jpg.",
+      "artifacts": [
+        "checks\\round-22\\screenshot.png"
+      ],
+      "at_ms": 1793739952641,
+      "good_enough": 98.0
+    },
+    {
+      "round": 22,
+      "check": "mechanics",
+      "passed": true,
+      "similarity": null,
+      "note": "app/mechanics.json has 267 values (206 with a source, 86 estimated).",
+      "artifacts": [],
+      "at_ms": 1793739952648,
+      "claims": [
+        {
+          "title": "hot cues per deck (8) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "decks (4) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "default loop size (4) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "default tempo range (8) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "wide tempo range (100) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "tempo bend sensitivity (100) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "gain knob maximum (12.04) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ cut (-24) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "gain table steps per octave (60) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "gain table offset (20) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ index slope below centre (239.17882) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ index offset below centre (1080.41064) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ index slope above centre (119.58941) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ index offset above centre (1140.20532) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ stage 1 coefficient constant (3298.575) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ stage 2 coefficient constant (6597.15) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ glide (128) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter resonance feedback (0.252) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter make-up gain (1.252) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter low-pass top note (131) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter low-pass note span (88) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter high-pass bottom note (30) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter high-pass note span (82) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter note to table index offset (1381.8816) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter fade-in rate (25) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "auto crossfade time (3) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "played threshold (10) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "loop autodetect size setting (10) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "preferences categories (23) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "browser list row height (16) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "smartlist filters (31) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "FX units (4) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "FX units active by default (2) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Beatmasher 2 sample length (1) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Ramp Delay FB+ (90) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Peak Filter maximum peak (4) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Loops Auto-Detect Size (10) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Grid Edit Contrast (60) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Default Zoom (-0.75) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "PlayMarker Position (50) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Track End Warning (30) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "headroom default (-3) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic limiter threshold (1) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic limiter release (0.2) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic limiter look-ahead (0.0007) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "recording split size default and max (2048) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "audio buffer latency default (512) is used in the code",
+          "passed": true
+        }
+      ]
+    },
+    {
+      "round": 23,
+      "check": "build",
+      "passed": true,
+      "similarity": null,
+      "note": "Build succeeded.",
+      "artifacts": [],
+      "at_ms": 1793740133757
+    },
+    {
+      "round": 23,
+      "check": "app-screenshot",
+      "passed": true,
+      "similarity": 92.93914335067417,
+      "note": "The program starts and draws (1280×990). It looks about 93% like reference/picture-3.jpg.",
+      "artifacts": [
+        "checks\\round-23\\screenshot.png"
+      ],
+      "at_ms": 1793740143198,
+      "good_enough": 98.0
+    },
+    {
+      "round": 23,
+      "check": "mechanics",
+      "passed": true,
+      "similarity": null,
+      "note": "app/mechanics.json has 267 values (206 with a source, 86 estimated).",
+      "artifacts": [],
+      "at_ms": 1793740143205,
+      "claims": [
+        {
+          "title": "hot cues per deck (8) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "decks (4) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "default loop size (4) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "default tempo range (8) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "wide tempo range (100) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "tempo bend sensitivity (100) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "gain knob maximum (12.04) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ cut (-24) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "gain table steps per octave (60) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "gain table offset (20) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ index slope below centre (239.17882) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ index offset below centre (1080.41064) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ index slope above centre (119.58941) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ index offset above centre (1140.20532) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ stage 1 coefficient constant (3298.575) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ stage 2 coefficient constant (6597.15) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ glide (128) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter resonance feedback (0.252) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter make-up gain (1.252) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter low-pass top note (131) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter low-pass note span (88) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter high-pass bottom note (30) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter high-pass note span (82) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter note to table index offset (1381.8816) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter fade-in rate (25) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "auto crossfade time (3) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "played threshold (10) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "loop autodetect size setting (10) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "preferences categories (23) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "browser list row height (16) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "smartlist filters (31) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "FX units (4) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "FX units active by default (2) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Beatmasher 2 sample length (1) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Ramp Delay FB+ (90) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Peak Filter maximum peak (4) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Loops Auto-Detect Size (10) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Grid Edit Contrast (60) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Default Zoom (-0.75) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "PlayMarker Position (50) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Track End Warning (30) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "headroom default (-3) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic limiter threshold (1) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic limiter release (0.2) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic limiter look-ahead (0.0007) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "recording split size default and max (2048) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "audio buffer latency default (512) is used in the code",
+          "passed": true
+        }
+      ]
+    },
+    {
+      "round": 24,
+      "check": "build",
+      "passed": true,
+      "similarity": null,
+      "note": "Build succeeded.",
+      "artifacts": [],
+      "at_ms": 1793740252552
+    },
+    {
+      "round": 24,
+      "check": "app-screenshot",
+      "passed": true,
+      "similarity": 92.95259230204024,
+      "note": "The program starts and draws (1280×990). It looks about 93% like reference/picture-3.jpg.",
+      "artifacts": [
+        "checks\\round-24\\screenshot.png"
+      ],
+      "at_ms": 1793740261773,
+      "good_enough": 98.0
+    },
+    {
+      "round": 24,
+      "check": "mechanics",
+      "passed": true,
+      "similarity": null,
+      "note": "app/mechanics.json has 267 values (206 with a source, 86 estimated).",
+      "artifacts": [],
+      "at_ms": 1793740261780,
+      "claims": [
+        {
+          "title": "hot cues per deck (8) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "decks (4) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "default loop size (4) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "default tempo range (8) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "wide tempo range (100) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "tempo bend sensitivity (100) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "gain knob maximum (12.04) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ cut (-24) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "gain table steps per octave (60) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "gain table offset (20) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ index slope below centre (239.17882) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ index offset below centre (1080.41064) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ index slope above centre (119.58941) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ index offset above centre (1140.20532) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ stage 1 coefficient constant (3298.575) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ stage 2 coefficient constant (6597.15) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ glide (128) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter resonance feedback (0.252) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter make-up gain (1.252) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter low-pass top note (131) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter low-pass note span (88) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter high-pass bottom note (30) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter high-pass note span (82) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter note to table index offset (1381.8816) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter fade-in rate (25) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "auto crossfade time (3) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "played threshold (10) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "loop autodetect size setting (10) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "preferences categories (23) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "browser list row height (16) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "smartlist filters (31) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "FX units (4) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "FX units active by default (2) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Beatmasher 2 sample length (1) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Ramp Delay FB+ (90) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Peak Filter maximum peak (4) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Loops Auto-Detect Size (10) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Grid Edit Contrast (60) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Default Zoom (-0.75) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "PlayMarker Position (50) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Track End Warning (30) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "headroom default (-3) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic limiter threshold (1) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic limiter release (0.2) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic limiter look-ahead (0.0007) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "recording split size default and max (2048) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "audio buffer latency default (512) is used in the code",
+          "passed": true
+        }
+      ]
+    },
+    {
+      "round": 25,
+      "check": "build",
+      "passed": true,
+      "similarity": null,
+      "note": "Build succeeded.",
+      "artifacts": [],
+      "at_ms": 1793740513770
+    },
+    {
+      "round": 25,
+      "check": "app-screenshot",
+      "passed": true,
+      "similarity": 93.04164687948209,
+      "note": "The program starts and draws (1280×990). It looks about 93% like reference/picture-3.jpg.",
+      "artifacts": [
+        "checks\\round-25\\screenshot.png"
+      ],
+      "at_ms": 1793740521619,
+      "good_enough": 98.0
+    },
+    {
+      "round": 25,
+      "check": "mechanics",
+      "passed": true,
+      "similarity": null,
+      "note": "app/mechanics.json has 268 values (207 with a source, 86 estimated).",
+      "artifacts": [],
+      "at_ms": 1793740521625,
+      "claims": [
+        {
+          "title": "hot cues per deck (8) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "decks (4) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "default loop size (4) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "default tempo range (8) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "wide tempo range (100) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "tempo bend sensitivity (100) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "gain knob maximum (12.04) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ cut (-24) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "gain table steps per octave (60) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "gain table offset (20) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ index slope below centre (239.17882) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ index offset below centre (1080.41064) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ index slope above centre (119.58941) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ index offset above centre (1140.20532) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ stage 1 coefficient constant (3298.575) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ stage 2 coefficient constant (6597.15) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ glide (128) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter resonance feedback (0.252) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter make-up gain (1.252) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter low-pass top note (131) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter low-pass note span (88) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter high-pass bottom note (30) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter high-pass note span (82) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter note to table index offset (1381.8816) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter fade-in rate (25) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "auto crossfade time (3) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "played threshold (10) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "loop autodetect size setting (10) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "preferences categories (23) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "browser list row height (16) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "smartlist filters (31) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "FX units (4) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "FX units active by default (2) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Beatmasher 2 sample length (1) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Ramp Delay FB+ (90) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Peak Filter maximum peak (4) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Loops Auto-Detect Size (10) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Grid Edit Contrast (60) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Default Zoom (-0.75) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "PlayMarker Position (50) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Track End Warning (30) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "headroom default (-3) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic limiter threshold (1) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic limiter release (0.2) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic limiter look-ahead (0.0007) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "recording split size default and max (2048) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "audio buffer latency default (512) is used in the code",
+          "passed": true
+        }
+      ]
+    },
+    {
+      "round": 26,
+      "check": "build",
+      "passed": true,
+      "similarity": null,
+      "note": "Build succeeded.",
+      "artifacts": [],
+      "at_ms": 1793740783950
+    },
+    {
+      "round": 26,
+      "check": "app-screenshot",
+      "passed": true,
+      "similarity": 93.04164687948209,
+      "note": "The program starts and draws (1280×990). It looks about 93% like reference/picture-3.jpg.",
+      "artifacts": [
+        "checks\\round-26\\screenshot.png"
+      ],
+      "at_ms": 1793740792065,
+      "good_enough": 98.0
+    },
+    {
+      "round": 26,
+      "check": "mechanics",
+      "passed": true,
+      "similarity": null,
+      "note": "app/mechanics.json has 268 values (207 with a source, 86 estimated).",
+      "artifacts": [],
+      "at_ms": 1793740792071,
+      "claims": [
+        {
+          "title": "hot cues per deck (8) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "decks (4) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "default loop size (4) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "default tempo range (8) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "wide tempo range (100) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "tempo bend sensitivity (100) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "gain knob maximum (12.04) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ cut (-24) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "gain table steps per octave (60) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "gain table offset (20) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ index slope below centre (239.17882) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ index offset below centre (1080.41064) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ index slope above centre (119.58941) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ index offset above centre (1140.20532) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ stage 1 coefficient constant (3298.575) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ stage 2 coefficient constant (6597.15) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ glide (128) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter resonance feedback (0.252) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter make-up gain (1.252) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter low-pass top note (131) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter low-pass note span (88) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter high-pass bottom note (30) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter high-pass note span (82) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter note to table index offset (1381.8816) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter fade-in rate (25) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "auto crossfade time (3) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "played threshold (10) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "loop autodetect size setting (10) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "preferences categories (23) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "browser list row height (16) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "smartlist filters (31) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "FX units (4) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "FX units active by default (2) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Beatmasher 2 sample length (1) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Ramp Delay FB+ (90) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Peak Filter maximum peak (4) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Loops Auto-Detect Size (10) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Grid Edit Contrast (60) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Default Zoom (-0.75) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "PlayMarker Position (50) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Track End Warning (30) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "headroom default (-3) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic limiter threshold (1) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic limiter release (0.2) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic limiter look-ahead (0.0007) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "recording split size default and max (2048) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "audio buffer latency default (512) is used in the code",
+          "passed": true
+        }
+      ]
+    },
+    {
+      "round": 27,
+      "check": "build",
+      "passed": true,
+      "similarity": null,
+      "note": "Build succeeded.",
+      "artifacts": [],
+      "at_ms": 1793741027298
+    },
+    {
+      "round": 27,
+      "check": "app-screenshot",
+      "passed": true,
+      "similarity": 93.04164687948209,
+      "note": "The program starts and draws (1280×990). It looks about 93% like reference/picture-3.jpg.",
+      "artifacts": [
+        "checks\\round-27\\screenshot.png"
+      ],
+      "at_ms": 1793741036392,
+      "good_enough": 98.0
+    },
+    {
+      "round": 27,
+      "check": "mechanics",
+      "passed": true,
+      "similarity": null,
+      "note": "app/mechanics.json has 268 values (207 with a source, 86 estimated).",
+      "artifacts": [],
+      "at_ms": 1793741036398,
+      "claims": [
+        {
+          "title": "hot cues per deck (8) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "decks (4) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "default loop size (4) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "default tempo range (8) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "wide tempo range (100) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "tempo bend sensitivity (100) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "gain knob maximum (12.04) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ cut (-24) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "gain table steps per octave (60) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "gain table offset (20) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ index slope below centre (239.17882) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ index offset below centre (1080.41064) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ index slope above centre (119.58941) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ index offset above centre (1140.20532) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ stage 1 coefficient constant (3298.575) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ stage 2 coefficient constant (6597.15) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ glide (128) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter resonance feedback (0.252) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter make-up gain (1.252) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter low-pass top note (131) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter low-pass note span (88) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter high-pass bottom note (30) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter high-pass note span (82) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter note to table index offset (1381.8816) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter fade-in rate (25) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "auto crossfade time (3) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "played threshold (10) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "loop autodetect size setting (10) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "preferences categories (23) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "browser list row height (16) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "smartlist filters (31) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "FX units (4) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "FX units active by default (2) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Beatmasher 2 sample length (1) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Ramp Delay FB+ (90) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Peak Filter maximum peak (4) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Loops Auto-Detect Size (10) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Grid Edit Contrast (60) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Default Zoom (-0.75) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "PlayMarker Position (50) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Track End Warning (30) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "headroom default (-3) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic limiter threshold (1) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic limiter release (0.2) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic limiter look-ahead (0.0007) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "recording split size default and max (2048) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "audio buffer latency default (512) is used in the code",
+          "passed": true
+        }
+      ]
+    },
+    {
+      "round": 28,
+      "check": "build",
+      "passed": true,
+      "similarity": null,
+      "note": "Build succeeded.",
+      "artifacts": [],
+      "at_ms": 1793741069643
+    },
+    {
+      "round": 28,
+      "check": "app-screenshot",
+      "passed": true,
+      "similarity": 93.04164687948209,
+      "note": "The program starts and draws (1280×990). It looks about 93% like reference/picture-3.jpg.",
+      "artifacts": [
+        "checks\\round-28\\screenshot.png"
+      ],
+      "at_ms": 1793741078684,
+      "good_enough": 98.0
+    },
+    {
+      "round": 28,
+      "check": "mechanics",
+      "passed": true,
+      "similarity": null,
+      "note": "app/mechanics.json has 268 values (207 with a source, 86 estimated).",
+      "artifacts": [],
+      "at_ms": 1793741078691,
+      "claims": [
+        {
+          "title": "hot cues per deck (8) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "decks (4) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "default loop size (4) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "default tempo range (8) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "wide tempo range (100) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "tempo bend sensitivity (100) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "gain knob maximum (12.04) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ cut (-24) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "gain table steps per octave (60) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "gain table offset (20) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ index slope below centre (239.17882) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ index offset below centre (1080.41064) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ index slope above centre (119.58941) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ index offset above centre (1140.20532) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ stage 1 coefficient constant (3298.575) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ stage 2 coefficient constant (6597.15) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ glide (128) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter resonance feedback (0.252) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter make-up gain (1.252) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter low-pass top note (131) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter low-pass note span (88) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter high-pass bottom note (30) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter high-pass note span (82) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter note to table index offset (1381.8816) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter fade-in rate (25) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "auto crossfade time (3) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "played threshold (10) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "loop autodetect size setting (10) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "preferences categories (23) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "browser list row height (16) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "smartlist filters (31) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "FX units (4) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "FX units active by default (2) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Beatmasher 2 sample length (1) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Ramp Delay FB+ (90) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Peak Filter maximum peak (4) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Loops Auto-Detect Size (10) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Grid Edit Contrast (60) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Default Zoom (-0.75) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "PlayMarker Position (50) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Track End Warning (30) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "headroom default (-3) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic limiter threshold (1) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic limiter release (0.2) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic limiter look-ahead (0.0007) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "recording split size default and max (2048) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "audio buffer latency default (512) is used in the code",
+          "passed": true
+        }
+      ]
+    },
+    {
+      "round": 29,
+      "check": "build",
+      "passed": true,
+      "similarity": null,
+      "note": "Build succeeded.",
+      "artifacts": [],
+      "at_ms": 1793741094356
+    },
+    {
+      "round": 29,
+      "check": "app-screenshot",
+      "passed": true,
+      "similarity": 93.04164687948209,
+      "note": "The program starts and draws (1280×990). It looks about 93% like reference/picture-3.jpg.",
+      "artifacts": [
+        "checks\\round-29\\screenshot.png"
+      ],
+      "at_ms": 1793741103314,
+      "good_enough": 98.0
+    },
+    {
+      "round": 29,
+      "check": "mechanics",
+      "passed": true,
+      "similarity": null,
+      "note": "app/mechanics.json has 268 values (207 with a source, 86 estimated).",
+      "artifacts": [],
+      "at_ms": 1793741103323,
+      "claims": [
+        {
+          "title": "hot cues per deck (8) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "decks (4) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "default loop size (4) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "default tempo range (8) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "wide tempo range (100) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "tempo bend sensitivity (100) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "gain knob maximum (12.04) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ cut (-24) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "gain table steps per octave (60) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "gain table offset (20) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ index slope below centre (239.17882) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ index offset below centre (1080.41064) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ index slope above centre (119.58941) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ index offset above centre (1140.20532) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ stage 1 coefficient constant (3298.575) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ stage 2 coefficient constant (6597.15) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ glide (128) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter resonance feedback (0.252) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter make-up gain (1.252) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter low-pass top note (131) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter low-pass note span (88) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter high-pass bottom note (30) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter high-pass note span (82) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter note to table index offset (1381.8816) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter fade-in rate (25) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "auto crossfade time (3) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "played threshold (10) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "loop autodetect size setting (10) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "preferences categories (23) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "browser list row height (16) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "smartlist filters (31) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "FX units (4) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "FX units active by default (2) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Beatmasher 2 sample length (1) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Ramp Delay FB+ (90) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Peak Filter maximum peak (4) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Loops Auto-Detect Size (10) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Grid Edit Contrast (60) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Default Zoom (-0.75) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "PlayMarker Position (50) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Track End Warning (30) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "headroom default (-3) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic limiter threshold (1) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic limiter release (0.2) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic limiter look-ahead (0.0007) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "recording split size default and max (2048) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "audio buffer latency default (512) is used in the code",
+          "passed": true
+        }
+      ]
+    },
+    {
+      "round": 30,
+      "check": "build",
+      "passed": true,
+      "similarity": null,
+      "note": "Build succeeded.",
+      "artifacts": [],
+      "at_ms": 1793741118096
+    },
+    {
+      "round": 30,
+      "check": "app-screenshot",
+      "passed": true,
+      "similarity": 93.04164687948209,
+      "note": "The program starts and draws (1280×990). It looks about 93% like reference/picture-3.jpg.",
+      "artifacts": [
+        "checks\\round-30\\screenshot.png"
+      ],
+      "at_ms": 1793741127013,
+      "good_enough": 98.0
+    },
+    {
+      "round": 30,
+      "check": "mechanics",
+      "passed": true,
+      "similarity": null,
+      "note": "app/mechanics.json has 268 values (207 with a source, 86 estimated).",
+      "artifacts": [],
+      "at_ms": 1793741127022,
+      "claims": [
+        {
+          "title": "hot cues per deck (8) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "decks (4) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "default loop size (4) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "default tempo range (8) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "wide tempo range (100) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "tempo bend sensitivity (100) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "gain knob maximum (12.04) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ cut (-24) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "gain table steps per octave (60) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "gain table offset (20) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ index slope below centre (239.17882) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ index offset below centre (1080.41064) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ index slope above centre (119.58941) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ index offset above centre (1140.20532) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ stage 1 coefficient constant (3298.575) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ stage 2 coefficient constant (6597.15) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ glide (128) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter resonance feedback (0.252) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter make-up gain (1.252) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter low-pass top note (131) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter low-pass note span (88) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter high-pass bottom note (30) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter high-pass note span (82) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter note to table index offset (1381.8816) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter fade-in rate (25) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "auto crossfade time (3) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "played threshold (10) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "loop autodetect size setting (10) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "preferences categories (23) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "browser list row height (16) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "smartlist filters (31) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "FX units (4) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "FX units active by default (2) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Beatmasher 2 sample length (1) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Ramp Delay FB+ (90) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Peak Filter maximum peak (4) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Loops Auto-Detect Size (10) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Grid Edit Contrast (60) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Default Zoom (-0.75) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "PlayMarker Position (50) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Track End Warning (30) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "headroom default (-3) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic limiter threshold (1) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic limiter release (0.2) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic limiter look-ahead (0.0007) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "recording split size default and max (2048) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "audio buffer latency default (512) is used in the code",
+          "passed": true
+        }
+      ]
+    },
+    {
+      "round": 31,
+      "check": "build",
+      "passed": true,
+      "similarity": null,
+      "note": "Build succeeded.",
+      "artifacts": [],
+      "at_ms": 1793741141648
+    },
+    {
+      "round": 31,
+      "check": "app-screenshot",
+      "passed": true,
+      "similarity": 93.04164687948209,
+      "note": "The program starts and draws (1280×990). It looks about 93% like reference/picture-3.jpg.",
+      "artifacts": [
+        "checks\\round-31\\screenshot.png"
+      ],
+      "at_ms": 1793741150475,
+      "good_enough": 98.0
+    },
+    {
+      "round": 31,
+      "check": "mechanics",
+      "passed": true,
+      "similarity": null,
+      "note": "app/mechanics.json has 268 values (207 with a source, 86 estimated).",
+      "artifacts": [],
+      "at_ms": 1793741150481,
+      "claims": [
+        {
+          "title": "hot cues per deck (8) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "decks (4) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "default loop size (4) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "default tempo range (8) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "wide tempo range (100) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "tempo bend sensitivity (100) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "gain knob maximum (12.04) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ cut (-24) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "gain table steps per octave (60) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "gain table offset (20) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ index slope below centre (239.17882) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ index offset below centre (1080.41064) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ index slope above centre (119.58941) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ index offset above centre (1140.20532) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ stage 1 coefficient constant (3298.575) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ stage 2 coefficient constant (6597.15) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ glide (128) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter resonance feedback (0.252) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter make-up gain (1.252) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter low-pass top note (131) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter low-pass note span (88) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter high-pass bottom note (30) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter high-pass note span (82) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter note to table index offset (1381.8816) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter fade-in rate (25) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "auto crossfade time (3) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "played threshold (10) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "loop autodetect size setting (10) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "preferences categories (23) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "browser list row height (16) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "smartlist filters (31) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "FX units (4) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "FX units active by default (2) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Beatmasher 2 sample length (1) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Ramp Delay FB+ (90) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Peak Filter maximum peak (4) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Loops Auto-Detect Size (10) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Grid Edit Contrast (60) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Default Zoom (-0.75) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "PlayMarker Position (50) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Track End Warning (30) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "headroom default (-3) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic limiter threshold (1) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic limiter release (0.2) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic limiter look-ahead (0.0007) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "recording split size default and max (2048) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "audio buffer latency default (512) is used in the code",
+          "passed": true
+        }
+      ]
+    },
+    {
+      "round": 32,
+      "check": "build",
+      "passed": true,
+      "similarity": null,
+      "note": "Build succeeded.",
+      "artifacts": [],
+      "at_ms": 1793741159484
+    },
+    {
+      "round": 32,
+      "check": "app-screenshot",
+      "passed": true,
+      "similarity": 93.04164687948209,
+      "note": "The program starts and draws (1280×990). It looks about 93% like reference/picture-3.jpg.",
+      "artifacts": [
+        "checks\\round-32\\screenshot.png"
+      ],
+      "at_ms": 1793741168352,
+      "good_enough": 98.0
+    },
+    {
+      "round": 32,
+      "check": "mechanics",
+      "passed": true,
+      "similarity": null,
+      "note": "app/mechanics.json has 268 values (207 with a source, 86 estimated).",
+      "artifacts": [],
+      "at_ms": 1793741168359,
+      "claims": [
+        {
+          "title": "hot cues per deck (8) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "decks (4) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "default loop size (4) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "default tempo range (8) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "wide tempo range (100) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "tempo bend sensitivity (100) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "gain knob maximum (12.04) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ cut (-24) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "gain table steps per octave (60) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "gain table offset (20) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ index slope below centre (239.17882) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ index offset below centre (1080.41064) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ index slope above centre (119.58941) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ index offset above centre (1140.20532) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ stage 1 coefficient constant (3298.575) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ stage 2 coefficient constant (6597.15) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic EQ glide (128) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter resonance feedback (0.252) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter make-up gain (1.252) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter low-pass top note (131) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter low-pass note span (88) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter high-pass bottom note (30) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter high-pass note span (82) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter note to table index offset (1381.8816) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "filter fade-in rate (25) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "auto crossfade time (3) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "played threshold (10) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "loop autodetect size setting (10) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "preferences categories (23) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "browser list row height (16) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "smartlist filters (31) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "FX units (4) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "FX units active by default (2) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Beatmasher 2 sample length (1) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Ramp Delay FB+ (90) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Peak Filter maximum peak (4) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Loops Auto-Detect Size (10) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Grid Edit Contrast (60) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Default Zoom (-0.75) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "PlayMarker Position (50) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Track End Warning (30) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "headroom default (-3) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic limiter threshold (1) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic limiter release (0.2) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "Classic limiter look-ahead (0.0007) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "recording split size default and max (2048) is used in the code",
+          "passed": true
+        },
+        {
+          "title": "audio buffer latency default (512) is used in the code",
+          "passed": true
+        }
+      ]
+    }
+  ],
+  "agent_session": "410509ad-7753-4fa7-9518-1f885a8fd219",
+  "allowed_actions": [],
+  "last_reply": "Again I changed nothing and ran no build or rebuild_check. The person's plan says to stop this builder so the lead Claude session can work in app/ without a second writer. The last checked state stands: the build and all 69 tests passed, and the screen scored 93% against the 98% target. Please stop these automatic check rounds, or give me one narrow job and confirm the lead session isn't editing app/ while I do it.",
+  "asset_budget_usd": 5.0,
+  "generate_assets": false
+}

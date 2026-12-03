@@ -1,0 +1,45 @@
+{
+  "id": "ev_6c7a679cfc3a753b6a6f5132eb770193ef55f452f15f6f9e041f60c4e60426fe",
+  "subject": {
+    "kind": "pe",
+    "sha256": "004adb3f0cc5112f08a779ca578b9d2815c6ebf8dc883c0b93b45adee1527333",
+    "name": "Traktor Pro 4.exe"
+  },
+  "operation": "native_function_pseudocode",
+  "params": {
+    "function": "0x140dd4660"
+  },
+  "result": {
+    "engine": "ghidra",
+    "entry": "0x140dd4660",
+    "function": "FUN_140dd4660",
+    "pseudo_code": "\r\n/* WARNING: Removing unreachable block (ram,0x000140dd46fd) */\r\n/* WARNING: Removing unreachable block (ram,0x000140dd4706) */\r\n/* WARNING: Removing unreachable block (ram,0x000140dd470a) */\r\n/* WARNING: Removing unreachable block (ram,0x000140dd470c) */\r\n/* WARNING: Removing unreachable block (ram,0x000140dd46c1) */\r\n/* WARNING: Removing unreachable block (ram,0x000140dd46ca) */\r\n/* WARNING: Removing unreachable block (ram,0x000140dd46ce) */\r\n/* WARNING: Removing unreachable block (ram,0x000140dd46d0) */\r\n/* WARNING: Removing unreachable block (ram,0x000140dd4753) */\r\n/* WARNING: Removing unreachable block (ram,0x000140dd475c) */\r\n/* WARNING: Removing unreachable block (ram,0x000140dd4760) */\r\n/* WARNING: Removing unreachable block (ram,0x000140dd4762) */\r\n\r\nvoid FUN_140dd4660(longlong param_1,float param_2)\r\n\r\n{\r\n  void *_Dst;\r\n  uint uVar1;\r\n  ulonglong uVar2;\r\n  float *pfVar3;\r\n  ulonglong uVar4;\r\n  float fVar5;\r\n  float fVar6;\r\n  float fVar7;\r\n  float fVar8;\r\n  \r\n  uVar2 = 0;\r\n  *(undefined4 *)(param_1 + 0x1e28) = 0;\r\n  *(undefined4 *)(param_1 + 0x1e2c) = 1;\r\n  memset((void *)(param_1 + 0x1c),0,0x600);\r\n  memset((void *)(param_1 + 0x61c),0,0x600);\r\n  for (_Dst = (void *)(param_1 + 0xc1c); _Dst != (void *)(param_1 + 0x181c);\r\n      _Dst = (void *)((longlong)_Dst + 0x600)) {\r\n    memset(_Dst,0,0x600);\r\n  }\r\n  fVar5 = expf(DAT_1431720c8 / ((float)((longlong)param_2 & 0xffffffff) * *(float *)(param_1 + 8)));\r\n  *(float *)(param_1 + 0xc) = fVar5;\r\n  uVar1 = (uint)(param_2 * *(float *)(param_1 + 0x14));\r\n  *(uint *)(param_1 + 0x18) = uVar1;\r\n  fVar5 = DAT_143172058;\r\n  uVar4 = (ulonglong)(int)uVar1;\r\n  if ((int)uVar1 < 0) {\r\n    fVar6 = (float)(uVar4 >> 1 | (ulonglong)(uVar1 & 1));\r\n    fVar6 = fVar6 + fVar6;\r\n  }\r\n  else {\r\n    fVar6 = (float)(longlong)uVar4;\r\n  }\r\n  fVar6 = DAT_143172058 / fVar6;\r\n  fVar8 = fVar6 * DAT_1431a6b78;\r\n  if (uVar4 != 0) {\r\n    pfVar3 = (float *)(param_1 + 0x1828);\r\n    do {\r\n      fVar7 = cosf((float)uVar2 * fVar8);\r\n      uVar2 = uVar2 + 1;\r\n      *pfVar3 = (fVar5 - fVar7) * fVar6;\r\n      pfVar3 = pfVar3 + 1;\r\n    } while (uVar2 < uVar4);\r\n  }\r\n  *(undefined4 *)(param_1 + 0x181c) = 0;\r\n  *(undefined8 *)(param_1 + 0x1820) = 1;\r\n  return;\r\n}\r\n\r\n",
+    "signature": "void FUN_140dd4660(longlong param_1,float param_2);"
+  },
+  "summary": "Pseudo-C for FUN_140dd4660 from the Deep engine (65 lines).",
+  "confidence": "derived",
+  "authority": "original-files",
+  "environment": {
+    "clean_room": false,
+    "engine": "ghidra",
+    "engine_version": "12.1.4",
+    "host": "windows-x86_64"
+  },
+  "limitations": [
+    {
+      "code": "deep_engine",
+      "message": "the pseudo-C comes from the external Deep engine (Ghidra), not the original source"
+    }
+  ],
+  "coverage": {
+    "status": "unknown"
+  },
+  "locations": [
+    {
+      "kind": "address",
+      "value": "0x140dd4660"
+    }
+  ],
+  "links": [],
+  "carries_target_content": true
+}

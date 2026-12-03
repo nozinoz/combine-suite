@@ -1,0 +1,46 @@
+{
+  "id": "ev_548614c433b47b1a19c967529d9ab6d258b8ff837da98934eaa9655729db3b8d",
+  "subject": {
+    "kind": "pe",
+    "sha256": "004adb3f0cc5112f08a779ca578b9d2815c6ebf8dc883c0b93b45adee1527333",
+    "name": "Traktor Pro 4.exe"
+  },
+  "operation": "native_data_show",
+  "params": {
+    "address": "0x1431793d8",
+    "type": "f64"
+  },
+  "result": {
+    "address": "0x1431793d8",
+    "name": null,
+    "references_to": 19,
+    "section": ".rdata",
+    "type": "f64",
+    "value": "0.016666666666666666"
+  },
+  "summary": "0x1431793d8 looks like f64.",
+  "confidence": "observed",
+  "authority": "original-files",
+  "environment": {
+    "clean_room": false,
+    "engine": "builtin",
+    "engine_version": "0.3.0",
+    "host": "windows-x86_64"
+  },
+  "limitations": [
+    {
+      "code": "no_type_recovery",
+      "message": "the clean-room engine doesn't recover declared types; this reads the bytes and infers what they look like"
+    }
+  ],
+  "coverage": {
+    "status": "unknown"
+  },
+  "locations": [
+    {
+      "kind": "address",
+      "value": "0x1431793d8"
+    }
+  ],
+  "links": []
+}

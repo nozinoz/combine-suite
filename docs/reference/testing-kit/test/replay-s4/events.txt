@@ -1,0 +1,5 @@
+23:48:07 hvmon start; StartMax 61, CloseAt 93, HardAt 96, ignore first 90 s; replay=True; power plan: Power Scheme GUID: 381b4222-f694-41f0-9685-ff5bb260df2e (Balanced)
+23:48:07 replay: start temp 61 C (last cooling row), app rows follow
+23:48:07 replay: app considered started now
+23:48:08 95 C reached after the start-up window: PLAIN CLOSE (replay: not sent) at row time 22:56:51
+23:48:08 hvmon end; peak 95 C

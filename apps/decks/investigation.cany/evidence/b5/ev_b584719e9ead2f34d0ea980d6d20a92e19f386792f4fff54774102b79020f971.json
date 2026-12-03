@@ -1,0 +1,42 @@
+{
+  "id": "ev_b584719e9ead2f34d0ea980d6d20a92e19f386792f4fff54774102b79020f971",
+  "subject": {
+    "kind": "pe",
+    "sha256": "004adb3f0cc5112f08a779ca578b9d2815c6ebf8dc883c0b93b45adee1527333",
+    "name": "Traktor Pro 4.exe"
+  },
+  "operation": "native_bytes_show",
+  "params": {
+    "address": "0x14321ec80",
+    "length": 256
+  },
+  "result": {
+    "address": "0x14321ec80",
+    "ascii": "Tempo Bend Progressive Sensitivity......Other settings..Auto detect Loop size...Play count threshold....Bars per phrase.Mouse control Mode..Vinyl...100%........Sync Mode.......Remix Decks can be Tempo Master.Only On Air Decks can be Tempo Master...Deck Hea",
+    "file_offset": 52547712,
+    "hex": "54656d706f2042656e642050726f67726573736976652053656e73697469766974790000000000004f746865722073657474696e677300004175746f20646574656374204c6f6f702073697a65000000506c617920636f756e74207468726573686f6c6400000000426172732070657220706872617365004d6f75736520636f6e74726f6c204d6f6465000056696e796c00000031303025000000000000000053796e63204d6f64650000000000000052656d6978204465636b732063616e2062652054656d706f204d6173746572004f6e6c79204f6e20416972204465636b732063616e2062652054656d706f204d61737465720000004465636b20486561",
+    "length": 256
+  },
+  "summary": "256 bytes at 0x14321ec80.",
+  "confidence": "observed",
+  "authority": "original-files",
+  "environment": {
+    "clean_room": false,
+    "engine": "builtin",
+    "engine_version": "0.3.0",
+    "host": "windows-x86_64"
+  },
+  "limitations": [],
+  "coverage": {
+    "status": "complete",
+    "examined": 256,
+    "total": 256
+  },
+  "locations": [
+    {
+      "kind": "address",
+      "value": "0x14321ec80"
+    }
+  ],
+  "links": []
+}

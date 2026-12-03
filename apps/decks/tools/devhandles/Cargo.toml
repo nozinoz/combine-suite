@@ -1,0 +1,12 @@
+[package]
+name = "devhandles"
+version = "0.1.0"
+edition = "2021"
+description = "Counts open handles to a device's kernel objects, per process (HV-034: handle-leak check across DB2 reopens)"
+publish = false
+
+# No dependencies: std only, raw ntdll/kernel32 externs (see src/win.rs).
+[dependencies]
+
+# Standalone: not part of the app/ workspace.
+[workspace]

@@ -1,0 +1,2 @@
+cold open_ms=1.38 count_ms=1.86 first_page_ms=2.06 records=100000
+cold open_ms=1.38 count_ms=1.87 first_page_ms=2.05 records=100000

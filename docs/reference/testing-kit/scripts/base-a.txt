@@ -1,0 +1,3 @@
+# RUN base-a: app open, nothing loaded, nothing playing (3 min).
+# CLOCK: script t is frame time, not wall time (see RUN-ORDER.md); only the start is script-timed here.
+t=1 log every 5

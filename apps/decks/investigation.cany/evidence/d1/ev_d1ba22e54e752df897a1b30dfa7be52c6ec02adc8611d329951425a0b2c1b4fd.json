@@ -1,0 +1,49 @@
+{
+  "id": "ev_d1ba22e54e752df897a1b30dfa7be52c6ec02adc8611d329951425a0b2c1b4fd",
+  "subject": {
+    "kind": "pe",
+    "sha256": "004adb3f0cc5112f08a779ca578b9d2815c6ebf8dc883c0b93b45adee1527333",
+    "name": "Traktor Pro 4.exe"
+  },
+  "operation": "native_strings_find",
+  "params": {
+    "case_sensitive": false,
+    "limit": 30,
+    "mode": "literal",
+    "offset": 0,
+    "pattern": "EQ Type"
+  },
+  "result": {
+    "matches": [
+      {
+        "address": "0x14321e940",
+        "references": [],
+        "section": ".rdata",
+        "text": "EQ Type"
+      }
+    ],
+    "total": 1
+  },
+  "summary": "1 strings match \"EQ Type\".",
+  "confidence": "observed",
+  "authority": "original-files",
+  "environment": {
+    "clean_room": false,
+    "engine": "builtin",
+    "engine_version": "0.3.0",
+    "host": "windows-x86_64"
+  },
+  "limitations": [
+    {
+      "code": "data_sections_only",
+      "message": "only strings stored in the file are searched (absence is not proof)"
+    }
+  ],
+  "coverage": {
+    "status": "complete",
+    "examined": 1,
+    "total": 1
+  },
+  "locations": [],
+  "links": []
+}

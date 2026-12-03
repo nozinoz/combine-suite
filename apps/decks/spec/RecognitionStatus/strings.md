@@ -1,0 +1,174 @@
+# RecognitionStatus: visible strings, word for word (reading order, one per line)
+
+Source: Main.dc.html, canvas XsoBasZ16SFH6hRuTv1cKv, v 1796007078-caaa (3 Dec). The board is the standard. Copy only; nothing here was changed.
+
+## Strings
+
+- HV-283: controller recognition in the Your controllers table (Harvesta)
+- Candidate, for your curation
+- HV-283
+- HV-282
+- Harvesta only. Options for the user; nothing is chosen.
+- S1 · Status: connection first, then the class in plain words
+- Words are the engine's own labels.
+- Controller
+- Unit and serial
+- Status
+- Driver version
+- Generic Keyboard
+- ·
+- active
+- not needed
+- ✎
+- Traktor Kontrol X1 MK1
+- Unit 1 · SN KOQMMTS7
+- connected · decks A+C
+- recognised · ready-made mapping
+- —
+- ✎
+- Numark Mixtrack Pro FX
+- USB MIDI · no serial
+- connected
+- recognised · ready-made mapping
+- Get driver ↗
+- ✎
+- Reloop Mixon 4
+- USB MIDI · no serial
+- connected
+- recognised · set up by learning
+- Get driver ↗
+- ✎
+- Mystery Pad
+- USB MIDI · no serial
+- connected
+- not recognised
+- —
+- ✎
+- S2 · Status: a badge for the class, connection below
+- Ready, Set up by learning, Not recognised.
+- Controller
+- Unit and serial
+- Status
+- Driver version
+- Generic Keyboard
+- ·
+- active
+- not needed
+- ✎
+- Traktor Kontrol X1 MK1
+- Unit 1 · SN KOQMMTS7
+- ✓ Ready
+- connected · decks A+C
+- —
+- ✎
+- Numark Mixtrack Pro FX
+- USB MIDI · no serial
+- ✓ Ready
+- connected
+- Get driver ↗
+- ✎
+- Reloop Mixon 4
+- USB MIDI · no serial
+- ◐ Set up by learning
+- connected
+- Get driver ↗
+- ✎
+- Mystery Pad
+- USB MIDI · no serial
+- Not recognised
+- connected
+- —
+- ✎
+- S3 · Status: a dot and a short word
+- Plain marks that differ in shape as well as colour. Hover would show the full label.
+- Controller
+- Unit and serial
+- Status
+- Driver version
+- Generic Keyboard
+- ·
+- active
+- not needed
+- ✎
+- Traktor Kontrol X1 MK1
+- Unit 1 · SN KOQMMTS7
+- ●
+- Ready
+- connected · decks A+C
+- —
+- ✎
+- Numark Mixtrack Pro FX
+- USB MIDI · no serial
+- ●
+- Ready
+- connected
+- Get driver ↗
+- ✎
+- Reloop Mixon 4
+- USB MIDI · no serial
+- ◐
+- Set up by learning
+- connected
+- Get driver ↗
+- ✎
+- Mystery Pad
+- USB MIDI · no serial
+- ○
+- Not recognised
+- connected
+- —
+- ✎
+- What an Unrecognised row (and a Supported row) offers
+- Shown on the Mystery Pad row. Pencil stays on rows with a ready-made mapping.
+- U1 · A "Learn…" button where the pencil is
+- Controller
+- Unit and serial
+- Status
+- Driver version
+- Mystery Pad
+- USB MIDI · no serial
+- connected
+- not recognised
+- —
+- Learn…
+- U2 · A text link inside the Status cell
+- Controller
+- Unit and serial
+- Status
+- Driver version
+- Mystery Pad
+- USB MIDI · no serial
+- connected
+- not recognised
+- Set up by learning…
+- —
+- ✎
+- U3 · The row opens a short note with the offer
+- Controller
+- Unit and serial
+- Status
+- Driver version
+- Mystery Pad
+- USB MIDI · no serial
+- connected
+- not recognised
+- —
+- ✎
+- Harvesta does not know this controller yet. You can still use it: set it up by learning.
+- Set up by learning…
+- Not now
+- Base: Preferences > Controller Manager, 1.1.2
+- C:\HvCapture\dev1-shots\hv281-table-b-centred-704x540.png
+- What the engine gives each connected controller (a6a835cc)
+- Ready
+- known device with a ready-made mapping, or driven directly: "recognised · ready-made mapping"
+- Supported
+- on the curated list, no mapping yet; set up by learning: "recognised · set up by learning"
+- Unrecognised
+- on neither list; shown as such, never guessed: "not recognised"
+- Also known
+- maker, model, the maker's driver page, and whether the maker's driver is needed
+- How it scans
+- port names only; nothing is sent to the controller; one look on demand and at a device change
+- Drawn here
+- The driver link in the Driver version cell is the user's HV-282 choice (A2, "Get driver ↗"). Rows 3-5 are example rows. The Learn flow itself is the existing add-controller path; its words are not redrawn. The Keyboard row has no class, so it keeps "active".

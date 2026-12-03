@@ -1,0 +1,169 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Crate gig preparation</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+button{font-family:inherit}
+.hv:hover{background:#1F2228}
+</style>
+</helmet>
+<div style="width: 1440px; height: 900px; box-sizing: border-box; display: flex; flex-direction: column; background: #0E0F12; color: #E8E9EB; font-family: Inter, system-ui, sans-serif; font-size: 13px">
+<div style="height: 44px; display: flex; align-items: center; gap: 12px; padding: 0 16px; background: #15171B; border-bottom: 1px solid #262930">
+<span style="font-weight: 500">Gig: Sample wedding and party, 6 Dec</span>
+<span style="color: #8A8F98; font-size: 12px">12:00 to 03:00 · 15 hours · 4 time slots · 9 track lists · 212 tracks</span>
+<button class="hv" style="margin-left: auto; height: 28px; padding: 0 10px; background: #1E2127; border: 1px solid #30343C; color: #E8E9EB; border-radius: 6px; font-size: 12px">+ Time slot</button>
+<a href="Main.dc.html" style="color: #7FB2FF; font-size: 12px">Back to the library</a>
+</div>
+
+<section aria-label="The day" style="padding: 10px 16px 6px">
+<div role="img" aria-label="Timeline of the event from 12:00 to 03:00 with four time slots, planned moments and an energy line" style="position: relative; height: 70px; display: flex; gap: 2px">
+<sc-for list="{{slots}}" as="s" hint-placeholder-count="4">
+<button onClick="{{s.pick}}" style="flex: {{s.hours}}; position: relative; display: flex; flex-direction: column; align-items: flex-start; justify-content: flex-end; padding: 6px 8px; background: {{s.band}}; border: 1px solid {{s.border}}; border-radius: 6px; color: #E8E9EB; text-align: left">
+<span style="font-size: 12px; font-weight: 500">{{s.name}}</span><span style="font-size: 10px; color: #B9BDC4">{{s.time}}</span>
+</button>
+</sc-for>
+<sc-for list="{{moments}}" as="m" hint-placeholder-count="7">
+<span style="position: absolute; left: {{m.left}}; top: 0; height: 30px; border-left: 2px solid {{m.c}}"></span>
+<span style="position: absolute; left: {{m.left}}; top: 2px; transform: translateX(4px); font-size: 10px; color: {{m.c}}; white-space: nowrap">{{m.time}} {{m.label}}</span>
+</sc-for>
+<svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true" style="position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none"><path d="M0 80 L 20 70 L 40 62 L 66 45 L 80 18 L 92 22 L 100 55" fill="none" stroke="#E3A24A" stroke-width="1" stroke-dasharray="3 2" vector-effect="non-scaling-stroke"></path></svg>
+</div>
+<div style="display: flex; gap: 14px; margin-top: 4px; font-size: 11px; color: #8A8F98"><span style="display: flex; align-items: center; gap: 4px"><span style="width: 14px; height: 0; border-top: 2px dashed #E3A24A"></span>planned energy</span><span>Click a slot to see its track lists below</span></div>
+</section>
+
+<div style="flex: 1; display: flex; min-height: 0">
+<main style="flex: 1; min-width: 0; padding: 6px 16px 14px; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; min-height: 0">
+<sc-for list="{{slots}}" as="s" hint-placeholder-count="4">
+<section aria-label="{{s.name}} slot" style="display: flex; flex-direction: column; gap: 8px; min-height: 0; padding: 10px; background: #121418; border: 1px solid {{s.border}}; border-top: 3px solid {{s.c}}; border-radius: 0 0 8px 8px">
+<div style="display: flex; align-items: baseline; gap: 6px"><span style="font-weight: 500">{{s.name}}</span><span style="color: #8A8F98; font-size: 11px">{{s.time}}</span><span style="margin-left: auto; font-size: 11px; color: {{s.fillFg}}">{{s.fill}}</span></div>
+<div style="display: flex; flex-wrap: wrap; gap: 4px">
+<sc-for list="{{s.genres}}" as="g" hint-placeholder-count="3">
+<span style="padding: 1px 7px; border-radius: 9px; background: #1A1D22; border: 1px solid #2A2E35; font-size: 10px; color: #D6D8DC">{{g}}</span>
+</sc-for>
+</div>
+<div style="display: flex; align-items: center; gap: 6px; font-size: 10px; color: #8A8F98">Energy <span style="flex: 1; height: 5px; background: #262930; border-radius: 3px; overflow: hidden"><span style="display: block; width: {{s.energy}}; height: 5px; background: {{s.c}}"></span></span>{{s.energyLabel}} · {{s.bpm}}</div>
+<div style="display: flex; flex-direction: column; gap: 3px; padding: 6px 8px; background: #0E0F12; border-radius: 6px">
+<sc-for list="{{s.events}}" as="e" hint-placeholder-count="2">
+<span style="font-size: 11px; color: #D6D8DC"><span style="color: {{s.c}}; font-variant-numeric: tabular-nums">{{e.at}}</span> {{e.what}}</span>
+</sc-for>
+</div>
+<div style="flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column; gap: 6px">
+<sc-for list="{{s.lists}}" as="l" hint-placeholder-count="3">
+<div style="border: 1px solid #262930; border-radius: 6px; background: #15171B">
+<button onClick="{{l.pick}}" aria-expanded="{{l.open}}" class="hv" style="width: 100%; display: flex; align-items: center; gap: 6px; padding: 7px 8px; background: none; border: 0; color: #E8E9EB; text-align: left">
+<span style="color: #8A8F98; font-size: 10px; width: 10px">{{l.arrow}}</span>
+<span style="flex: 1; min-width: 0"><span style="display: block; font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap">{{l.name}}</span><span style="display: block; font-size: 10px; color: #8A8F98">{{l.at}} · {{l.n}} tracks · {{l.len}}</span></span>
+<span style="font-size: 10px; color: {{l.okFg}}">{{l.ok}}</span>
+</button>
+<div style="display: flex; gap: 4px; padding: 0 8px 6px">
+<button onClick="{{l.rules}}" style="height: 22px; padding: 0 8px; background: {{l.rulesBg}}; border: 1px solid #36506F; color: #CFE2FF; border-radius: 4px; font-size: 10px">Fill from rules</button>
+</div>
+<sc-if value="{{l.rulesOpen}}" hint-placeholder-val="{{false}}">
+<div style="margin: 0 8px 8px; padding: 8px; background: #0E0F12; border: 1px solid #36506F; border-radius: 6px; display: flex; flex-direction: column; gap: 5px; font-size: 11px">
+<span style="color: #8A8F98">Rules, taken from the {{l.slotName}} slot · change any</span>
+<sc-for list="{{l.ruleRows}}" as="r" hint-placeholder-count="5">
+<label style="display: flex; align-items: center; gap: 6px"><input type="checkbox" checked><span style="width: 62px; color: #8A8F98">{{r.k}}</span><span style="flex: 1; color: #D6D8DC">{{r.v}}</span></label>
+</sc-for>
+<span style="color: #9FE0B4">{{l.matchNote}}</span>
+<div style="display: flex; gap: 4px"><button style="flex: 1; height: 24px; background: #2F6FDB; border: 0; color: #FFFFFF; border-radius: 4px; font-size: 11px">Fill and freeze</button><button onClick="{{l.rules}}" style="height: 24px; padding: 0 8px; background: #1E2127; border: 1px solid #30343C; color: #E8E9EB; border-radius: 4px; font-size: 11px">Cancel</button></div>
+<span style="color: #8A8F98; font-size: 10px">Becomes a fixed list you can reorder; the rules are kept so you can refill it later</span>
+</div>
+</sc-if>
+<sc-if value="{{l.open}}" hint-placeholder-val="{{false}}">
+<div style="border-top: 1px solid #1C1F24">
+<sc-for list="{{l.tracks}}" as="t" hint-placeholder-count="5">
+<div style="display: flex; gap: 6px; padding: 4px 8px; font-size: 11px; border-bottom: 1px solid #1A1C20"><span style="color: #8A8F98; width: 34px; font-variant-numeric: tabular-nums">{{t.at}}</span><span style="flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap">{{t.t}}</span><span style="color: #9FE0B4">{{t.key}}</span><span style="color: #8A8F98">{{t.bpm}}</span></div>
+</sc-for>
+<div style="padding: 4px 8px; font-size: 10px; color: #8A8F98">{{l.more}}</div>
+</div>
+</sc-if>
+</div>
+</sc-for>
+<div style="display: flex; gap: 4px"><button class="hv" style="flex: 1; height: 28px; background: none; border: 1px dashed #3A3F48; color: #8A8F98; border-radius: 6px; font-size: 11px">+ Track list</button><button class="hv" style="flex: 1; height: 28px; background: none; border: 1px dashed #36506F; color: #CFE2FF; border-radius: 6px; font-size: 11px">+ From rules</button></div>
+</div>
+</section>
+</sc-for>
+</main>
+
+<aside aria-label="Gig check and gig copy" style="width: 300px; flex: none; border-left: 1px solid #262930; background: #121418; padding: 12px; display: flex; flex-direction: column; gap: 8px">
+<div style="display: flex; align-items: center"><span style="font-weight: 500">Gig check</span><span style="margin-left: auto; font-size: 12px; color: #F1D3A0">4 to fix</span></div>
+<sc-for list="{{checks}}" as="c" hint-placeholder-count="8">
+<div style="display: flex; align-items: flex-start; gap: 8px; font-size: 12px">
+<span style="width: 14px; flex: none; color: {{c.fg}}">{{c.mark}}</span>
+<span style="flex: 1"><span style="display: block">{{c.label}}</span><span style="display: block; color: #8A8F98; font-size: 11px">{{c.sub}}</span></span>
+<sc-if value="{{c.fix}}" hint-placeholder-val="{{false}}"><button class="hv" style="height: 22px; padding: 0 7px; background: #1E2127; border: 1px solid #30343C; color: #E8E9EB; border-radius: 5px; font-size: 11px">Fix</button></sc-if>
+</div>
+</sc-for>
+<div style="border-top: 1px solid #262930; padding-top: 10px; display: flex; flex-direction: column; gap: 6px">
+<span style="font-weight: 500">Gig library copy</span>
+<span style="color: #B9BDC4; font-size: 12px; line-height: 1.4">All 9 track lists and their tracks, frozen for the gig laptop.</span>
+<div style="display: grid; grid-template-columns: 80px minmax(0, 1fr); gap: 4px; font-size: 12px"><span style="color: #8A8F98">Tracks</span><span>212 + 40 spares · 7.9 GB</span><span style="color: #8A8F98">Includes</span><span>cues, grids, stems for 52</span><span style="color: #8A8F98">Send to</span><span>Gig laptop over your network <span style="color: #8A8F98">· USB stick if it isn't found</span></span></div>
+<button style="height: 32px; background: #2F6FDB; border: 0; color: #FFFFFF; border-radius: 6px; font-weight: 500">Make gig copy</button>
+</div>
+</aside>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":900}}'>
+class Component extends DCLogic {
+  constructor(p) { super(p); this.state = { slot: 3, open: 'Night/Peak time' }; }
+  renderVals() {
+    const T = (at, t, key, bpm) => ({ at, t, key, bpm });
+    const sd = [
+      { name: 'Midday', time: '12:00-15:00', hours: 3, c: '#5CC98A', genres: ['Jazz', 'Soul', 'Acoustic'], e: 25, el: 'low', bpm: '80-105 BPM', fill: '3 h 05 of 3 h', ok: true,
+        events: [{ at: '12:00', what: 'Guests arrive, drinks' }, { at: '13:30', what: 'Lunch and speeches (quiet)' }],
+        lists: [{ name: 'Arrival', at: '12:00', n: 22, len: '1 h 25', tracks: [T('12:00', 'Artist 40 - Sample track 40', '5A', 92), T('12:04', 'Artist 41 - Sample track 41', '6A', 96), T('12:09', 'Artist 42 - Sample track 42', '6B', 98)] }, { name: 'Lunch (background)', at: '13:25', n: 26, len: '1 h 40', tracks: [T('13:25', 'Artist 43 - Sample track 43', '4A', 84), T('13:31', 'Artist 44 - Sample track 44', '5A', 88)] }] },
+      { name: 'Afternoon', time: '15:00-18:00', hours: 3, c: '#4C9AFF', genres: ['Disco', 'Funk', 'Pop'], e: 45, el: 'medium', bpm: '105-118 BPM', fill: '2 h 40 of 3 h', ok: false,
+        events: [{ at: '16:00', what: 'First dance' }, { at: '16:30', what: 'Cake' }],
+        lists: [{ name: 'Garden party', at: '15:00', n: 24, len: '1 h 30', tracks: [T('15:00', 'Artist 45 - Sample track 45', '8B', 110), T('15:05', 'Artist 46 - Sample track 46', '9B', 112)] }, { name: 'First dance (1 track)', at: '16:00', n: 1, len: '4 min', tracks: [T('16:00', 'Artist 47 - Sample track 47', '2B', 72)] }, { name: 'After the dance', at: '16:05', n: 18, len: '1 h 06', tracks: [T('16:05', 'Artist 48 - Sample track 48', '9B', 114)] }] },
+      { name: 'Evening', time: '18:00-22:00', hours: 4, c: '#B98CF5', genres: ['House', 'Nu-disco', '90s'], e: 65, el: 'building', bpm: '118-124 BPM', fill: '4 h 02 of 4 h', ok: true,
+        events: [{ at: '19:00', what: 'Dinner ends' }, { at: '21:00', what: 'Party starts' }],
+        lists: [{ name: 'Dinner wind-down', at: '18:00', n: 20, len: '1 h 15', tracks: [T('18:00', 'Artist 49 - Sample track 49', '7A', 116)] }, { name: '90s singalongs', at: '19:15', n: 30, len: '1 h 50', tracks: [T('19:15', 'Artist 50 - Sample track 50', '8B', 120)] }] },
+      { name: 'Night', time: '22:00-03:00', hours: 5, c: '#F28B82', genres: ['Deep house', 'Tech house', 'Melodic'], e: 90, el: 'peak', bpm: '122-128 BPM', fill: '4 h 34 of 5 h', ok: false,
+        events: [{ at: '00:00', what: 'Midnight surprise' }, { at: '02:45', what: 'Last song request' }],
+        lists: [{ name: 'Warm-up', at: '22:00', n: 24, len: '1 h 40', tracks: [T('22:00', 'Artist 01 - Sample track 01', '8A', 122), T('22:06', 'Artist 11 - Sample track 11', '8A', 122), T('22:12', 'Artist 02 - Sample track 02', '9A', 123)] },
+          { name: 'Peak time', at: '23:40', n: 26, len: '1 h 54', tracks: [T('23:40', 'Artist 05 - Sample track 05', '10A', 126), T('23:46', 'Artist 07 - Sample track 07', '7A', 127), T('23:53', 'Artist 16 - Sample track 16', '8B', 127), T('00:00', 'Midnight surprise: Artist 51 - Sample track 51', '9A', 128), T('00:05', 'Artist 13 - Sample track 13', '9A', 124)] },
+          { name: 'Closing', at: '01:34', n: 21, len: '1 h 00', tracks: [T('01:34', 'Artist 15 - Sample track 15', '10A', 126), T('02:45', 'Last request (open)', '', '')] }] }
+    ];
+    const total = 15;
+    const slots = sd.map((s, i) => ({
+      ...s, energy: s.e + '%', energyLabel: s.el, fillFg: s.ok ? '#9FE0B4' : '#F1D3A0',
+      band: this.state.slot === i ? s.c + '33' : '#15171B', border: this.state.slot === i ? s.c : '#262930',
+      pick: () => this.setState({ slot: i }),
+      lists: s.lists.map((l) => { const key = s.name + '/' + l.name; const open = this.state.open === key; const ro = this.state.rules === key; return { ...l, open, arrow: open ? '▾' : '▸', more: l.n > l.tracks.length ? '+ ' + (l.n - l.tracks.length) + ' more' : '', ok: l.n > 1 ? '✓' : '', okFg: '#9FE0B4', pick: () => this.setState({ open: open ? null : key }),
+        rulesOpen: ro, rulesBg: ro ? '#24303F' : '#1A1D22', rules: () => this.setState({ rules: ro ? null : key }), slotName: s.name,
+        ruleRows: [{ k: 'Genres', v: s.genres.join(', ') }, { k: 'BPM', v: s.bpm }, { k: 'Energy', v: s.el + ' (' + s.e + '%)' }, { k: 'Length', v: l.len + ' to fill' }, { k: 'Skip', v: 'played here before · in another list of this gig' }],
+        matchNote: (60 + l.n * 3) + ' tracks match · Crate picks ' + l.n + ' that flow by key and BPM' }; })
+    }));
+    const hr = (h) => ((h - 12 + (h < 12 ? 24 : 0)) / total * 100) + '%';
+    const moments = [
+      { left: hr(13.5), time: '13:30', label: 'Speeches', c: '#5CC98A' }, { left: hr(16), time: '16:00', label: 'First dance', c: '#4C9AFF' },
+      { left: hr(16.5), time: '', label: 'Cake', c: '#4C9AFF' }, { left: hr(21), time: '21:00', label: 'Party', c: '#B98CF5' },
+      { left: hr(0), time: '00:00', label: 'Surprise', c: '#F28B82' }, { left: hr(2.75), time: '02:45', label: 'Last song', c: '#F28B82' }
+    ];
+    const C = (mark, label, sub, kind, fix) => ({ mark, label, sub, fix, fg: kind === 'ok' ? '#9FE0B4' : (kind === 'warn' ? '#F1D3A0' : '#F28B82') });
+    const checks = [
+      C('!', 'Afternoon is 20 min short', '2 h 40 planned for a 3 h slot', 'warn', true),
+      C('!', 'Night is 26 min short', 'add to Closing or spares', 'warn', true),
+      C('✕', 'Sample track 08 is missing', 'in Night / Warm-up', 'bad', true),
+      C('!', 'BPM jump at 16:05', 'First dance 72 to 114 BPM', 'warn', true),
+      C('✓', 'Each slot matches its genres', 'Night: 2 tracks tagged Pop, check', 'ok', false),
+      C('✓', 'No track used twice', 'across all 9 lists', 'ok', false),
+      C('✓', 'All analysed, real quality', '', 'ok', false),
+      C('✓', 'Moments have their tracks', 'first dance, cake, midnight', 'ok', false)
+    ];
+    return { slots, moments, checks };
+  }
+}
+</script>
+</body>
+</html>

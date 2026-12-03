@@ -1,0 +1,8 @@
+[package]
+name = "combine-wave"
+version = "0.1.0"
+edition = "2021"
+description = "Decode a song and build its waveform overview the way Harvesta does; shared by Harvesta and Crate"
+
+[dependencies]
+symphonia = { version = "0.6.1", features = ["all"] }

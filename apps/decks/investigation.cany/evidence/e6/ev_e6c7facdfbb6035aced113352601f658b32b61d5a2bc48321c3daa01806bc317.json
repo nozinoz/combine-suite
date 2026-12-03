@@ -1,0 +1,45 @@
+{
+  "id": "ev_e6c7facdfbb6035aced113352601f658b32b61d5a2bc48321c3daa01806bc317",
+  "subject": {
+    "kind": "pe",
+    "sha256": "004adb3f0cc5112f08a779ca578b9d2815c6ebf8dc883c0b93b45adee1527333",
+    "name": "Traktor Pro 4.exe"
+  },
+  "operation": "native_function_pseudocode",
+  "params": {
+    "function": "0x140dbcbb0"
+  },
+  "result": {
+    "engine": "ghidra",
+    "entry": "0x140dbcbb0",
+    "function": "FUN_140dbcbb0",
+    "pseudo_code": "\r\nvoid FUN_140dbcbb0(longlong param_1,longlong *param_2)\r\n\r\n{\r\n  float fVar1;\r\n  float fVar2;\r\n  longlong lVar3;\r\n  longlong lVar4;\r\n  float fVar5;\r\n  int iVar6;\r\n  longlong lVar7;\r\n  float fVar8;\r\n  float fVar9;\r\n  float fVar10;\r\n  \r\n  fVar5 = DAT_143184b28;\r\n  iVar6 = 0;\r\n  if (0 < (int)param_2[2]) {\r\n    lVar7 = 0;\r\n    do {\r\n      lVar3 = param_2[1];\r\n      lVar4 = *param_2;\r\n      if (0 < *(int *)(param_1 + 0x98)) {\r\n        *(int *)(param_1 + 0x98) = *(int *)(param_1 + 0x98) + -1;\r\n        *(float *)(param_1 + 0x68) = *(float *)(param_1 + 0x80) + *(float *)(param_1 + 0x68);\r\n        *(float *)(param_1 + 0x6c) = *(float *)(param_1 + 0x84) + *(float *)(param_1 + 0x6c);\r\n        *(float *)(param_1 + 0x70) = *(float *)(param_1 + 0x88) + *(float *)(param_1 + 0x70);\r\n      }\r\n      fVar10 = *(float *)(param_1 + 0x44);\r\n      fVar1 = *(float *)(param_1 + 0x48);\r\n      fVar2 = *(float *)(param_1 + 0x4c);\r\n      fVar9 = *(float *)(lVar7 + lVar4) - (fVar10 + fVar10 + fVar1);\r\n      fVar8 = *(float *)(param_1 + 0xa8) * fVar9 + fVar10;\r\n      *(float *)(param_1 + 0x44) = fVar8;\r\n      *(float *)(param_1 + 0x48) = fVar8 * *(float *)(param_1 + 0xa8) + fVar5 + fVar1;\r\n      fVar8 = (*(float *)(param_1 + 0x70) * fVar9 + fVar10 * *(float *)(param_1 + 0x6c) +\r\n              fVar1 * *(float *)(param_1 + 0x68)) - (fVar2 + fVar2 + *(float *)(param_1 + 0x50));\r\n      *(float *)(lVar7 + lVar4) =\r\n           *(float *)(param_1 + 0x70) * fVar8 + fVar2 * *(float *)(param_1 + 0x6c) +\r\n           *(float *)(param_1 + 0x50) * *(float *)(param_1 + 0x68);\r\n      fVar10 = *(float *)(param_1 + 0x54);\r\n      fVar1 = *(float *)(param_1 + 0x58);\r\n      fVar2 = *(float *)(param_1 + 0x5c);\r\n      fVar8 = *(float *)(param_1 + 0xac) * fVar8 + *(float *)(param_1 + 0x4c);\r\n      *(float *)(param_1 + 0x4c) = fVar8;\r\n      *(float *)(param_1 + 0x50) =\r\n           fVar8 * *(float *)(param_1 + 0xac) + fVar5 + *(float *)(param_1 + 0x50);\r\n      fVar9 = *(float *)(lVar7 + lVar3) - (fVar10 + fVar10 + fVar1);\r\n      fVar8 = *(float *)(param_1 + 0xa8) * fVar9 + fVar10;\r\n      *(float *)(param_1 + 0x54) = fVar8;\r\n      *(float *)(param_1 + 0x58) = fVar8 * *(float *)(param_1 + 0xa8) + fVar5 + fVar1;\r\n      fVar10 = (*(float *)(param_1 + 0x70) * fVar9 + fVar10 * *(float *)(param_1 + 0x6c) +\r\n               fVar1 * *(float *)(param_1 + 0x68)) - (fVar2 + fVar2 + *(float *)(param_1 + 0x60));\r\n      *(float *)(lVar7 + lVar3) =\r\n           *(float *)(param_1 + 0x70) * fVar10 + fVar2 * *(float *)(param_1 + 0x6c) +\r\n           *(float *)(param_1 + 0x60) * *(float *)(param_1 + 0x68);\r\n      iVar6 = iVar6 + 1;\r\n      lVar7 = lVar7 + 4;\r\n      fVar10 = *(float *)(param_1 + 0xac) * fVar10 + *(float *)(param_1 + 0x5c);\r\n      *(float *)(param_1 + 0x5c) = fVar10;\r\n      *(float *)(param_1 + 0x60) =\r\n           fVar10 * *(float *)(param_1 + 0xac) + fVar5 + *(float *)(param_1 + 0x60);\r\n    } while (iVar6 < (int)param_2[2]);\r\n  }\r\n  return;\r\n}\r\n\r\n",
+    "signature": "void FUN_140dbcbb0(longlong param_1,longlong *param_2);"
+  },
+  "summary": "Pseudo-C for FUN_140dbcbb0 from the Deep engine (67 lines).",
+  "confidence": "derived",
+  "authority": "original-files",
+  "environment": {
+    "clean_room": false,
+    "engine": "ghidra",
+    "engine_version": "12.1.4",
+    "host": "windows-x86_64"
+  },
+  "limitations": [
+    {
+      "code": "deep_engine",
+      "message": "the pseudo-C comes from the external Deep engine (Ghidra), not the original source"
+    }
+  ],
+  "coverage": {
+    "status": "unknown"
+  },
+  "locations": [
+    {
+      "kind": "address",
+      "value": "0x140dbcbb0"
+    }
+  ],
+  "links": [],
+  "carries_target_content": true
+}

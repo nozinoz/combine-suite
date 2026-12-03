@@ -1,0 +1,65 @@
+# HV-099: 20 cue and loop sets on a synced deck (B follows A), plus 4 QUANT hotcue jumps and
+# 4 beat jumps. Each press logs a `grid` line: where it landed (frame, beat) and how many samples
+# it is off the nearest grid beat (0.000 expected with SNAP on; a QUANT jump logs the frame it
+# waits for). Run with two songs that have grids:
+#   harvesta.exe --soak 3 --load A=<song>,B=<song> --script hv099-grid-sets.txt
+t=0 snap on
+t=0 quant on
+t=0.5 play A
+t=0.5 master A
+t=1 sync B on
+t=1 play B
+t=3 log every 1
+t=4.00 hotcue B 1 clear
+t=4.01 hotcue B 1
+t=5.43 loop B auto 7
+t=6.30 loop B off
+t=7.17 loop B in
+t=8.29 loop B out
+t=8.90 loop B off
+t=9.61 hotcue B 2 clear
+t=9.62 hotcue B 2
+t=10.88 hotcue A 8 clear
+t=10.89 hotcue A 8
+t=12.05 hotcue B 1
+t=13.40 beatjump B -4
+t=14.00 hotcue B 3 clear
+t=14.01 hotcue B 3
+t=15.43 loop B auto 7
+t=16.30 loop B off
+t=17.17 loop B in
+t=18.29 loop B out
+t=18.90 loop B off
+t=19.61 hotcue B 4 clear
+t=19.62 hotcue B 4
+t=20.88 hotcue A 8 clear
+t=20.89 hotcue A 8
+t=22.05 hotcue B 3
+t=23.40 beatjump B -4
+t=24.13 hotcue B 5 clear
+t=24.14 hotcue B 5
+t=25.56 loop B auto 7
+t=26.43 loop B off
+t=27.30 loop B in
+t=28.42 loop B out
+t=29.03 loop B off
+t=29.74 hotcue B 6 clear
+t=29.75 hotcue B 6
+t=31.01 hotcue A 8 clear
+t=31.02 hotcue A 8
+t=32.18 hotcue B 5
+t=33.53 beatjump B -4
+t=34.39 hotcue B 7 clear
+t=34.40 hotcue B 7
+t=35.82 loop B auto 7
+t=36.69 loop B off
+t=37.56 loop B in
+t=38.68 loop B out
+t=39.29 loop B off
+t=40.00 hotcue B 8 clear
+t=40.01 hotcue B 8
+t=41.27 hotcue A 8 clear
+t=41.28 hotcue A 8
+t=42.44 hotcue B 7
+t=43.79 beatjump B -4
+t=47.78 end

@@ -1,0 +1,9 @@
+[package]
+name = "combine-query"
+version = "0.1.0"
+edition = "2021"
+description = "V2-C6: Crate search grammar and smart-playlist compiler (V2-010, V2-011, crate-record.md 3.10)"
+
+[dependencies]
+rusqlite = { version = "0.32", features = ["bundled", "functions"] }
+

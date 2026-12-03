@@ -1,0 +1,569 @@
+# HV-065 visual regions. Compared by app/src/visual_tests.rs (cargo test visual).
+# Traktor captures are 3840x2120 including the 23 px title bar, so a Harvesta render is 3840x2097 (HV-064).
+# Keys per region: id, note, layout, size "WxH", decks, deck_size, external, no_mixer (the
+# --screenshot options); reference (path under reference/), ref_rect / render_rect = [x, y, w, h]
+# (Traktor y = Harvesta y + 23 for the 05-layouts captures); tolerance (per channel 0..255);
+# max_diff_share (0..1); mask_text (Harvesta's text boxes grown by text_pad px are counted apart,
+# limit text_max_share if set); mask_rects (relative to the region); known_share (a recorded
+# failure: passes while no worse; never loosen tolerance instead); golden_tolerance and
+# golden_max_share for the comparison with reference/visual/golden/<id>.png (accepted renders:
+# HARVESTA_ACCEPT_BASELINE=<id|all>).
+
+
+[[region]]
+id = "essential-deckA-transport"
+note = "Deck A transport row (play, CUE CUP FLX REV)"
+layout = "Essential"
+size = "3840x2097"
+decks = 2
+external = true
+reference = "visual/traktor-4.4.1/05-layouts/essential.png"
+ref_rect = [0, 308, 400, 48]
+render_rect = [0, 285, 400, 48]
+tolerance = 8
+max_diff_share = 0.02
+mask_text = true
+text_pad = 3
+
+[[region]]
+id = "essential-deckA-right-column"
+note = "Deck A right column: tempo fader, bend, loop box"
+layout = "Essential"
+size = "3840x2097"
+decks = 2
+external = true
+reference = "visual/traktor-4.4.1/05-layouts/essential.png"
+ref_rect = [1850, 99, 70, 260]
+render_rect = [1850, 76, 70, 260]
+tolerance = 8
+max_diff_share = 0.02
+mask_text = true
+text_pad = 3
+# Classes that cannot match (parity-2026-11-07c.md): the waveform strip and its +/=/- labels
+# (a demo track, not Traktor's), the deck letter (orange when the deck has focus, grey in the
+# capture) and the 1 px line under the deck header (the user's HV-024 pick).
+mask_rects = [[0, 22, 26, 170], [28, 0, 28, 10], [0, 18, 70, 1]]
+
+[[region]]
+id = "essential-browser-tree"
+note = "Browser tree column; rows differ (data)"
+layout = "Essential"
+size = "3840x2097"
+decks = 2
+external = true
+reference = "visual/traktor-4.4.1/05-layouts/essential.png"
+ref_rect = [0, 359, 250, 480]
+render_rect = [0, 336, 250, 480]
+tolerance = 8
+max_diff_share = 0.02
+mask_text = true
+text_pad = 3
+# Rows below the first are data (Traktor's demo tree has other nodes open than Harvesta's), so
+# they are masked, and so is the row-1 expand triangle (Harvesta renders the node open): those pixels are a class that cannot match (parity-2026-11-07c.md).
+mask_rects = [[0, 66, 250, 414], [8, 38, 18, 26]]
+
+[[region]]
+id = "essential-status-bar"
+note = "Status bar under the list"
+layout = "Essential"
+size = "3840x2097"
+decks = 2
+external = true
+reference = "visual/traktor-4.4.1/05-layouts/essential.png"
+ref_rect = [250, 2070, 1400, 49]
+render_rect = [250, 2047, 1400, 49]
+tolerance = 8
+max_diff_share = 0.02
+mask_text = true
+text_pad = 3
+
+[[region]]
+id = "essential-header-right"
+note = "Header bar, layout menu and icons"
+layout = "Essential"
+size = "3840x2097"
+decks = 2
+external = true
+reference = "visual/traktor-4.4.1/05-layouts/essential.png"
+ref_rect = [3456, 45, 384, 34]
+render_rect = [3456, 22, 384, 34]
+tolerance = 8
+max_diff_share = 0.02
+mask_text = true
+text_pad = 3
+# Classes that cannot match (parity-2026-11-07c.md): the Native Instruments logo (branding; the slot
+# stays empty) and the text, which is measured by the mask.
+mask_rects = [[340, 4, 28, 26]]
+
+# HV-065 part 4 (8 Nov 2026): Mixer and Extended regions. Only Traktor captures already in the
+# repo were used. Browser and Preparation have no capture at this scale (see parity-2026-11-08.md).
+[[region]]
+id = "mixer-channels"
+note = "Mixer layout: full mixer column (channels A/B, snap/quant box)"
+layout = "Mixer"
+size = "3840x2097"
+decks = 2
+reference = "visual/traktor-4.4.1/05-layouts/mixer.png"
+ref_rect = [1805, 77, 250, 380]
+render_rect = [1805, 54, 250, 380]
+tolerance = 8
+max_diff_share = 0.02
+# Mixer layout redrawn from the capture (HV-064, parity-2026-11-08.md): 9.06 % -> 0.67 %
+mask_text = true
+text_pad = 3
+# Classes that cannot match (parity-2026-11-08.md), all state of the capture and not layout: the lit part of the two channel
+# meters (audio was playing, Harvesta's decks are empty), the GAIN (auto-gain on, blue) and FLTR (filter off, grey) dots of both
+# channels, the MASTER button (the capture runs the Master Clock as tempo master, Harvesta's default master is deck A) and the
+# MAIN knob (arc and pointer show another level).
+mask_rects = [[53, 126, 8, 126], [169, 126, 8, 126], [36, 126, 14, 12], [224, 126, 14, 12], [36, 180, 14, 14], [224, 180, 14, 14], [114, 55, 60, 22], [188, 5, 40, 40]]
+
+[[region]]
+id = "mixer-crossfader-row"
+note = "Mixer layout: crossfader row under the decks"
+layout = "Mixer"
+size = "3840x2097"
+decks = 2
+reference = "visual/traktor-4.4.1/05-layouts/mixer.png"
+ref_rect = [1700, 440, 350, 40]
+render_rect = [1700, 417, 350, 40]
+tolerance = 8
+max_diff_share = 0.02
+mask_text = true
+text_pad = 3
+
+[[region]]
+id = "extended-slim-channels"
+note = "Extended layout, 4 decks, no mixer column: slim channels A-D in the centre"
+layout = "Extended"
+size = "3840x2097"
+decks = 4
+reference = "visual/traktor-4.4.1/02-main-4decks-loaded.png"
+ref_rect = [1850, 170, 140, 520]
+render_rect = [1850, 147, 140, 520]
+tolerance = 8
+max_diff_share = 0.02
+# Slim channels redrawn from the capture (HV-064, parity-2026-11-08.md): 8.56 % -> 1.15 %
+mask_text = true
+text_pad = 3
+# Classes that cannot match (parity-2026-11-08.md): the GAIN and FLTR state dots of the four channels. The capture has tracks
+# loaded (auto-gain on: GAIN dot blue) and the channel filter off (grey); Harvesta's empty decks show the dots the other way
+# round. State, not drawing, so the 8 dots (12 px boxes) are left out.
+mask_rects = [[57, 34, 12, 12], [117, 34, 12, 12], [57, 88, 12, 12], [117, 88, 12, 12], [57, 360, 12, 12], [117, 360, 12, 12], [57, 414, 12, 12], [117, 414, 12, 12]]
+
+[[region]]
+id = "extended-header-left"
+note = "Extended layout: loop recorder bar at the top left"
+layout = "Extended"
+size = "3840x2097"
+decks = 4
+external = true
+no_mixer = true
+reference = "visual/traktor-4.4.1/02-main-4decks-loaded.png"
+ref_rect = [0, 76, 400, 90]
+render_rect = [0, 53, 400, 90]
+tolerance = 8
+max_diff_share = 0.02
+# Loop recorder panel redrawn from the capture (HV-064, parity-2026-11-08.md): 55.6 % -> 0.35 %
+mask_text = true
+text_pad = 3
+# Class that cannot match: x 0-81 is the capture's brown window-edge glow (a brown tint that fades over the
+# first 150 px at every height; the 05-layouts captures have none), behind the selector buttons, the
+# DRY/WET knob and the panel title. A property of that one capture, not of the layout.
+# Rows 0-1 are the 2 px black line under the header: tinted #090504-#0c0604 by the same glow in the capture
+# (Harvesta draws it black; the tint is 1-2 over the tolerance), so they are masked too.
+mask_rects = [[0, 0, 82, 90], [0, 0, 400, 2]]
+
+# HV-066: regions from the fresh 3840x2120 captures with all four decks empty (parity-2026-11-08b.md).
+[[region]]
+id = "extended-deckA-transport-empty"
+empty_decks = true
+note = "Extended layout, empty decks: deck A transport row, loop size buttons and hotcue row"
+layout = "Extended"
+size = "3840x2097"
+decks = 4
+reference = "visual/traktor-4.4.1/05-layouts/extended-empty.png"
+ref_rect = [0, 395, 900, 95]
+render_rect = [0, 372, 900, 95]
+tolerance = 8
+max_diff_share = 0.02
+mask_text = true
+text_pad = 3
+
+[[region]]
+id = "mixer-deckA-transport-empty"
+note = "Mixer layout, empty decks: deck A transport row and loop size buttons"
+layout = "Mixer"
+size = "3840x2097"
+decks = 2
+reference = "visual/traktor-4.4.1/05-layouts/mixer-empty.png"
+ref_rect = [0, 395, 900, 45]
+render_rect = [0, 372, 900, 45]
+tolerance = 8
+max_diff_share = 0.02
+mask_text = true
+text_pad = 3
+
+[[region]]
+id = "browser-tree-empty"
+note = "Browser layout: browser tree column; rows differ (data)"
+layout = "Browser"
+size = "3840x2097"
+tolerance = 8
+reference = "visual/traktor-4.4.1/05-layouts/browser-empty.png"
+ref_rect = [0, 155, 250, 480]
+render_rect = [0, 132, 250, 480]
+max_diff_share = 0.02
+mask_text = true
+text_pad = 3
+mask_rects = [[0, 76, 250, 404], [8, 38, 18, 26]]
+
+[[region]]
+id = "browser-list-rows"
+note = "Browser layout: track list rows 3 and 4 (40 px pitch, stripe colours, right edge of the list); text and Traktor's label text masked, HV-057"
+layout = "Browser"
+size = "3840x2097"
+tolerance = 8
+reference = "visual/traktor-4.4.1/05-layouts/browser-empty.png"
+ref_rect = [1200, 308, 520, 80]
+render_rect = [1200, 285, 520, 80]
+max_diff_share = 0.002
+mask_text = true
+text_pad = 3
+mask_rects = [[190, 0, 200, 80]]
+
+[[region]]
+id = "preparation-deck-header-empty"
+empty_decks = true
+note = "Preparation layout, empty deck: cover slot, SYNC and MASTER buttons"
+layout = "Preparation"
+size = "3840x2097"
+reference = "visual/traktor-4.4.1/05-layouts/preparation-empty.png"
+ref_rect = [0, 88, 300, 95]
+render_rect = [0, 65, 300, 95]
+tolerance = 8
+max_diff_share = 0.02
+mask_text = true
+text_pad = 3
+# Masked: Harvesta-only look kept by the user (HV-024, an explicit requirement wins over parity): the 1 px #3a3a3a divider under the header (crop row 65) and the #121212 waveform background below the SYNC row (rows 85+); Traktor's empty deck shows the plain panel colour there.
+mask_rects = [[0, 65, 300, 1], [0, 85, 300, 10]]
+
+# HV-070: the scrolling waveform of deck A (right of the playhead). MEASUREMENT ONLY: the capture
+# plays Traktor's demo track "A Wee Dub", Harvesta's headless deck plays its own demo track, so the
+# waveform content differs and a pixel-for-pixel match is impossible; the region is recorded with a
+# known_share (the share measured when it was added) and cannot fail unless it gets worse. What
+# the region can check is the look: see the test deck_waveform_body_is_solid in visual_tests.rs.
+# The golden of this region pins Harvesta's own drawing.
+[[region]]
+id = "essential-deckA-waveform"
+note = "Essential layout: deck A scrolling waveform right of the playhead (measurement; other track)"
+layout = "Essential"
+size = "3840x2097"
+decks = 2
+external = true
+reference = "visual/traktor-4.4.1/05-layouts/essential.png"
+ref_rect = [945, 142, 900, 112]
+render_rect = [945, 119, 900, 112]
+tolerance = 8
+max_diff_share = 0.02
+mask_text = true
+text_pad = 3
+known_share = 0.32699
+
+# HV-076: deck section regions (deck A) for "the deck sections are not the right colours and look different".
+# Only Traktor captures already in the repo; see reference/visual/deck-sections-audit.md for the colour measurements.
+# Crop numbers: Traktor y = Harvesta y + 23 (title bar). known_share = the share measured when the region was added.
+
+[[region]]
+id = "extended-deckA-header-empty"
+empty_decks = true
+note = "Extended, empty deck: cover slot and area above the SYNC row (the 1 px line under it is the HV-024 pick)"
+layout = "Extended"
+size = "3840x2097"
+decks = 4
+reference = "visual/traktor-4.4.1/05-layouts/extended-empty.png"
+ref_rect = [0, 161, 1800, 74]
+render_rect = [0, 138, 1800, 74]
+tolerance = 8
+max_diff_share = 0.02
+mask_text = true
+text_pad = 3
+
+[[region]]
+id = "extended-deckA-sync-row-empty"
+empty_decks = true
+note = "Extended, empty deck: SYNC / MASTER row with the phase and tick marks"
+layout = "Extended"
+size = "3840x2097"
+decks = 4
+reference = "visual/traktor-4.4.1/05-layouts/extended-empty.png"
+ref_rect = [0, 237, 1800, 21]
+render_rect = [0, 214, 1800, 21]
+tolerance = 8
+max_diff_share = 0.02
+mask_text = true
+text_pad = 3
+
+[[region]]
+id = "extended-deckA-waveform-empty"
+empty_decks = true
+note = "Extended, empty deck: empty waveform area, playhead and beat markers"
+layout = "Extended"
+size = "3840x2097"
+decks = 4
+reference = "visual/traktor-4.4.1/05-layouts/extended-empty.png"
+ref_rect = [0, 258, 1800, 92]
+render_rect = [0, 235, 1800, 92]
+tolerance = 8
+max_diff_share = 0.02
+mask_text = true
+text_pad = 3
+
+[[region]]
+id = "extended-deckA-overview-empty"
+empty_decks = true
+note = "Extended, empty deck: overview stripe frame, skip-to-start and the key/note button"
+layout = "Extended"
+size = "3840x2097"
+decks = 4
+reference = "visual/traktor-4.4.1/05-layouts/extended-empty.png"
+ref_rect = [0, 350, 1800, 36]
+render_rect = [0, 327, 1800, 36]
+tolerance = 8
+max_diff_share = 0.02
+mask_text = true
+text_pad = 3
+
+[[region]]
+id = "extended-deckA-tempo-empty"
+empty_decks = true
+note = "Extended, empty deck: deck letter, tempo fader column and the + = - marks"
+layout = "Extended"
+size = "3840x2097"
+decks = 4
+reference = "visual/traktor-4.4.1/05-layouts/extended-empty.png"
+ref_rect = [1800, 161, 60, 325]
+render_rect = [1800, 138, 60, 325]
+tolerance = 8
+max_diff_share = 0.02
+mask_text = true
+text_pad = 3
+known_share = 0.02015
+
+[[region]]
+id = "extended-deckA-adv-grid"
+empty_decks = true
+note = "Extended: Advanced Panel GRID page (Traktor's deck has a track loaded: BPM, cues and states differ, text masked)"
+layout = "Extended"
+size = "3840x2097"
+decks = 4
+adv_page = "GRID"
+reference = "visual/traktor-4.4.1/01-deck/adv-grid.png"
+ref_rect = [0, 52, 1846, 52]
+render_rect = [0, 413, 1846, 52]
+tolerance = 8
+max_diff_share = 0.02
+mask_text = true
+text_pad = 3
+known_share = 0.11652
+
+[[region]]
+id = "extended-deckA-adv-move"
+empty_decks = true
+note = "Extended: Advanced Panel MOVE page (Traktor's deck has a track loaded: BPM, cues and states differ, text masked)"
+layout = "Extended"
+size = "3840x2097"
+decks = 4
+adv_page = "MOVE"
+reference = "visual/traktor-4.4.1/01-deck/adv-move.png"
+ref_rect = [0, 52, 1846, 52]
+render_rect = [0, 413, 1846, 52]
+tolerance = 8
+max_diff_share = 0.02
+mask_text = true
+text_pad = 3
+
+[[region]]
+id = "essential-deckA-header"
+note = "Essential: deck A header row, title / time / BPM / letter (other track: text masked)"
+layout = "Essential"
+size = "3840x2097"
+decks = 2
+external = true
+reference = "visual/traktor-4.4.1/05-layouts/essential.png"
+ref_rect = [0, 79, 1860, 37]
+render_rect = [0, 56, 1860, 37]
+tolerance = 8
+max_diff_share = 0.02
+mask_text = true
+text_pad = 3
+
+[[region]]
+id = "essential-deckA-sync-row"
+note = "Essential: SYNC / MASTER row (MASTER is lit in Harvesta, the capture's master is another deck: masked)"
+layout = "Essential"
+size = "3840x2097"
+decks = 2
+external = true
+reference = "visual/traktor-4.4.1/05-layouts/essential.png"
+ref_rect = [0, 117, 1860, 20]
+render_rect = [0, 94, 1860, 20]
+tolerance = 8
+max_diff_share = 0.02
+mask_text = true
+text_pad = 3
+mask_rects = [[78, 0, 64, 20], [0, 0, 1860, 1]]
+
+[[region]]
+id = "essential-deckA-overview-frame"
+note = "Essential: overview stripe frame and its buttons (the waveform inside is another track: masked)"
+layout = "Essential"
+size = "3840x2097"
+decks = 2
+external = true
+reference = "visual/traktor-4.4.1/05-layouts/essential.png"
+ref_rect = [0, 257, 1860, 46]
+render_rect = [0, 234, 1860, 46]
+tolerance = 8
+max_diff_share = 0.02
+mask_text = true
+text_pad = 3
+mask_rects = [[42, 2, 1750, 42]]
+known_share = 0.10379
+
+[[region]]
+id = "preparation-deckA-waveform-empty"
+empty_decks = true
+note = "Preparation, empty deck: empty waveform area"
+layout = "Preparation"
+size = "3840x2097"
+reference = "visual/traktor-4.4.1/05-layouts/preparation-empty.png"
+ref_rect = [0, 173, 1880, 95]
+render_rect = [0, 150, 1880, 95]
+tolerance = 8
+max_diff_share = 0.02
+mask_text = true
+text_pad = 3
+
+[[region]]
+id = "preparation-deckA-overview-empty"
+empty_decks = true
+note = "Preparation, empty deck: overview stripe frame"
+layout = "Preparation"
+size = "3840x2097"
+reference = "visual/traktor-4.4.1/05-layouts/preparation-empty.png"
+ref_rect = [0, 268, 1880, 34]
+render_rect = [0, 245, 1880, 34]
+tolerance = 8
+max_diff_share = 0.02
+mask_text = true
+text_pad = 3
+
+[[region]]
+id = "preparation-deckA-transport-empty"
+empty_decks = true
+note = "Preparation, empty deck: transport buttons at the right end of the row"
+layout = "Preparation"
+size = "3840x2097"
+reference = "visual/traktor-4.4.1/05-layouts/preparation-empty.png"
+ref_rect = [1500, 313, 380, 38]
+render_rect = [1500, 290, 380, 38]
+tolerance = 8
+max_diff_share = 0.02
+mask_text = true
+text_pad = 3
+
+# HV-076 text-unmasked regions: the same rectangles as the masked ones above, with the text left in,
+# so label colour, weight and position are covered (the 8-level tolerance still applies).
+# Accepted user differences (HV-024, user confirmed 2026-11-08): the waveform background is #121212
+# (Traktor #181818) and the 1 px #3a3a3a line under the deck header has no counterpart in Traktor.
+# The waveform regions pass because the 6-level step is under the tolerance; the line is masked where it
+# falls inside a region (essential-deckA-sync-row row 0, preparation-deck-header-empty row 65).
+
+[[region]]
+id = "extended-deckA-transport-empty-text"
+empty_decks = true
+note = "Extended, empty deck: transport row, loop sizes and hotcue row with the text (CUE CUP FLX REV 1/32 .. 32 IN OUT, hotcue numbers)"
+layout = "Extended"
+size = "3840x2097"
+decks = 4
+reference = "visual/traktor-4.4.1/05-layouts/extended-empty.png"
+ref_rect = [0, 395, 900, 95]
+render_rect = [0, 372, 900, 95]
+tolerance = 8
+max_diff_share = 0.02
+known_share = 0.02974
+
+[[region]]
+id = "preparation-deckA-transport-empty-text"
+empty_decks = true
+note = "Preparation, empty deck: transport buttons with the text"
+layout = "Preparation"
+size = "3840x2097"
+reference = "visual/traktor-4.4.1/05-layouts/preparation-empty.png"
+ref_rect = [1500, 313, 380, 38]
+render_rect = [1500, 290, 380, 38]
+tolerance = 8
+max_diff_share = 0.02
+known_share = 0.06904
+
+[[region]]
+id = "extended-deckA-sync-row-empty-text"
+empty_decks = true
+note = "Extended, empty deck: SYNC / MASTER row with the text"
+layout = "Extended"
+size = "3840x2097"
+decks = 4
+reference = "visual/traktor-4.4.1/05-layouts/extended-empty.png"
+ref_rect = [0, 237, 1800, 21]
+render_rect = [0, 214, 1800, 21]
+tolerance = 8
+max_diff_share = 0.02
+
+[[region]]
+id = "extended-deckA-tempo-empty-text"
+empty_decks = true
+note = "Extended, empty deck: deck letter, tempo fader column and MOVE / CUE / GRID with the text"
+layout = "Extended"
+size = "3840x2097"
+decks = 4
+reference = "visual/traktor-4.4.1/05-layouts/extended-empty.png"
+ref_rect = [1800, 161, 60, 325]
+render_rect = [1800, 138, 60, 325]
+tolerance = 8
+max_diff_share = 0.02
+known_share = 0.05585
+
+[[region]]
+id = "extended-deckA-adv-move-text"
+empty_decks = true
+note = "Extended: Advanced Panel MOVE page with the text (Traktor's deck has a track loaded)"
+layout = "Extended"
+size = "3840x2097"
+decks = 4
+adv_page = "MOVE"
+reference = "visual/traktor-4.4.1/01-deck/adv-move.png"
+ref_rect = [0, 52, 1846, 52]
+render_rect = [0, 413, 1846, 52]
+tolerance = 8
+max_diff_share = 0.02
+
+# Loaded deck (p3 captures: 3856x2127 windows, client area at +8,+8 of the 3840x2120 layout captures; the
+# file is the synthetic C:\HvCapture\Test Tone 124 BPM.wav, deck A at 73.1 s). Skipped when the file is missing.
+known_share = 0.04085
+
+[[region]]
+id = "extended-deckA-header-loaded"
+empty_decks = true
+load = "C:/HvCapture/Test Tone 124 BPM.wav"
+load_pos_ms = 73100
+note = "Extended, Test Tone loaded: header row with title, remaining / total time, BPM and pitch (text left in)"
+layout = "Extended"
+size = "3840x2097"
+decks = 4
+reference = "visual/traktor-4.4.1/p3/extended-deckA-hotcues.png"
+ref_rect = [8, 169, 1860, 74]
+render_rect = [0, 138, 1860, 74]
+tolerance = 8
+max_diff_share = 0.02
+known_share = 0.02662
+

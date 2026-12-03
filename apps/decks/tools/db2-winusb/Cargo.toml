@@ -1,0 +1,14 @@
+[package]
+name = "db2-winusb"
+version = "0.1.0"
+edition = "2021"
+description = "HV-036 P1: WinUSB streaming harness for the Xone:DB2 (probe, pause sweep, deep rings, in-place recovery)"
+publish = false
+
+# No dependencies: std only. WinUSB, SetupAPI and AVRT are loaded at run time with
+# LoadLibraryW/GetProcAddress, so nothing beyond kernel32 is linked and the unit tests
+# (which use the fake device) build on any machine.
+[dependencies]
+
+# Standalone: not part of the app/ workspace.
+[workspace]

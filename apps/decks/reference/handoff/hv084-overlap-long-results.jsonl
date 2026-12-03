@@ -1,0 +1,5 @@
+{"overlap": "0.25", "median": [9.618, 6.279, 4.537, 7.896], "mean_of_medians": 7.083, "seconds": 99.5, "audio_s": 336}
+{"overlap": "0.2", "median": [9.376, 6.262, 4.814, 7.988], "mean_of_medians": 7.11, "seconds": 91.1, "audio_s": 336}
+{"overlap": "0.15", "median": [9.396, 6.5, 4.63, 8.027], "mean_of_medians": 7.138, "seconds": 91.3, "audio_s": 336}
+{"overlap": "0.1", "median": [9.361, 6.304, 4.429, 7.839], "mean_of_medians": 6.983, "seconds": 82.9, "audio_s": 336}
+{"overlap": "0.0", "median": [8.98, 6.183, 4.319, 7.801], "mean_of_medians": 6.821, "seconds": 74.4, "audio_s": 336}

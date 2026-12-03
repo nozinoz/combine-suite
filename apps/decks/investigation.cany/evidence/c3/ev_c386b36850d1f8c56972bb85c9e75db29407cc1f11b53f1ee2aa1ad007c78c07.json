@@ -1,0 +1,773 @@
+{
+  "id": "ev_c386b36850d1f8c56972bb85c9e75db29407cc1f11b53f1ee2aa1ad007c78c07",
+  "subject": {
+    "kind": "pe",
+    "sha256": "004adb3f0cc5112f08a779ca578b9d2815c6ebf8dc883c0b93b45adee1527333",
+    "name": "Traktor Pro 4.exe"
+  },
+  "operation": "native_strings_find",
+  "params": {
+    "case_sensitive": false,
+    "limit": 80,
+    "mode": "regex",
+    "offset": 0,
+    "pattern": "\\\\(Audio|Mixer|DSP|Engine|Eq|EQ|Filter|Crossfad)[A-Za-z0-9_\\\\]*\\.(cpp|h)$"
+  },
+  "result": {
+    "matches": [
+      {
+        "address": "0x143176ca8",
+        "references": [
+          {
+            "from": "0x140598c18",
+            "function": "sub_140598ac0"
+          },
+          {
+            "from": "0x140598c6f",
+            "function": "sub_140598ac0"
+          },
+          {
+            "from": "0x140598d3c",
+            "function": "sub_140598ac0"
+          },
+          {
+            "from": "0x140598d93",
+            "function": "sub_140598ac0"
+          },
+          {
+            "from": "0x14059d432",
+            "function": "sub_14059d400"
+          },
+          {
+            "from": "0x14059e03e",
+            "function": "sub_14059e010"
+          },
+          {
+            "from": "0x14059f6d6",
+            "function": "sub_14059f6c0"
+          },
+          {
+            "from": "0x1405a60fd",
+            "function": "sub_1405a60a0"
+          },
+          {
+            "from": "0x1405a6469",
+            "function": "sub_1405a60a0"
+          },
+          {
+            "from": "0x1405a6acc",
+            "function": "sub_1405a60a0"
+          },
+          {
+            "from": "0x1405a7098",
+            "function": "sub_1405a7050"
+          },
+          {
+            "from": "0x1405a76d0",
+            "function": "sub_1405a7640"
+          },
+          {
+            "from": "0x1405ad6ef",
+            "function": "sub_1405ad684"
+          }
+        ],
+        "section": ".rdata",
+        "text": "D:\\jws\\af6777\\sources\\Base\\Audio\\MixerDeck.cpp"
+      },
+      {
+        "address": "0x143177140",
+        "references": [
+          {
+            "from": "0x1405b99e5",
+            "function": "sub_1405b96a0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "D:\\jws\\af6777\\sources\\Base\\Audio\\TraktorAudio.cpp"
+      },
+      {
+        "address": "0x143179f20",
+        "references": [
+          {
+            "from": "0x1405bff43",
+            "function": "sub_1405bfec0"
+          },
+          {
+            "from": "0x1405bff73",
+            "function": "sub_1405bfec0"
+          },
+          {
+            "from": "0x1405ceab7",
+            "function": "sub_1405ce9f0"
+          },
+          {
+            "from": "0x1405d0f78",
+            "function": "sub_1405d0ef0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "D:\\jws\\af6777\\sources\\Base\\Audio\\Decks\\MixerDeckChannel.cpp"
+      },
+      {
+        "address": "0x14317a050",
+        "references": [
+          {
+            "from": "0x1405cc2d8",
+            "function": "sub_1405cc260"
+          }
+        ],
+        "section": ".rdata",
+        "text": "D:\\jws\\af6777\\sources\\Base\\Audio\\Decks\\Slicer.cpp"
+      },
+      {
+        "address": "0x14317a0c0",
+        "references": [
+          {
+            "from": "0x1405c9a8f",
+            "function": "sub_1405c9a70"
+          },
+          {
+            "from": "0x1405c9b5f",
+            "function": "sub_1405c9b40"
+          },
+          {
+            "from": "0x1405c9d8f",
+            "function": "sub_1405c9d70"
+          },
+          {
+            "from": "0x1405c9f8f",
+            "function": "sub_1405c9f70"
+          },
+          {
+            "from": "0x1405ca036",
+            "function": "sub_1405ca010"
+          },
+          {
+            "from": "0x1405ca242",
+            "function": "sub_1405ca210"
+          },
+          {
+            "from": "0x1405cb74f",
+            "function": "sub_1405cb3a0"
+          },
+          {
+            "from": "0x1405cb8dc",
+            "function": "sub_1405cb860"
+          },
+          {
+            "from": "0x1405cb9d2",
+            "function": "sub_1405cb860"
+          },
+          {
+            "from": "0x1405cbba9",
+            "function": "sub_1405cbb40"
+          },
+          {
+            "from": "0x1405cbc6f",
+            "function": "sub_1405cbb40"
+          },
+          {
+            "from": "0x1405cc77d",
+            "function": "sub_1405cc410"
+          },
+          {
+            "from": "0x1405ccbdd",
+            "function": "sub_1405cc410"
+          },
+          {
+            "from": "0x1405ccf68",
+            "function": "sub_1405ccf20"
+          },
+          {
+            "from": "0x1405cd4ed",
+            "function": "sub_1405cd480"
+          },
+          {
+            "from": "0x1405cd7ad",
+            "function": "sub_1405cd740"
+          }
+        ],
+        "section": ".rdata",
+        "text": "D:\\jws\\af6777\\sources\\Base\\Audio\\Decks\\UnifiedDeckBase.cpp"
+      },
+      {
+        "address": "0x14317b898",
+        "references": [
+          {
+            "from": "0x1405d1f8f",
+            "function": "sub_1405d1f50"
+          }
+        ],
+        "section": ".rdata",
+        "text": "D:\\jws\\af6777\\sources\\Base\\Audio\\Decks\\SlotControls.cpp"
+      },
+      {
+        "address": "0x14317be40",
+        "references": [
+          {
+            "from": "0x1405d3b11",
+            "function": "sub_1405d3a40"
+          },
+          {
+            "from": "0x1405d3bda",
+            "function": "sub_1405d3a40"
+          },
+          {
+            "from": "0x1405d3c10",
+            "function": "sub_1405d3a40"
+          },
+          {
+            "from": "0x1405d3c42",
+            "function": "sub_1405d3a40"
+          },
+          {
+            "from": "0x1405d3c93",
+            "function": "sub_1405d3a40"
+          }
+        ],
+        "section": ".rdata",
+        "text": "D:\\jws\\af6777\\sources\\Base\\Audio\\Decks\\Loop\\LoopRecorder.cpp"
+      },
+      {
+        "address": "0x14317d100",
+        "references": [
+          {
+            "from": "0x1405e4926",
+            "function": "sub_1405e48f0"
+          },
+          {
+            "from": "0x1405eb1b1",
+            "function": "sub_1405eb1a0"
+          },
+          {
+            "from": "0x1405eb1e1",
+            "function": "sub_1405eb1a0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "D:\\jws\\af6777\\sources\\Base\\Audio\\Decks\\Remix\\RemixDeck.cpp"
+      },
+      {
+        "address": "0x14317d1f0",
+        "references": [
+          {
+            "from": "0x1405f00be",
+            "function": "sub_1405f0070"
+          },
+          {
+            "from": "0x1405f0190",
+            "function": "sub_1405f0070"
+          }
+        ],
+        "section": ".rdata",
+        "text": "D:\\jws\\af6777\\sources\\Base\\Audio\\Decks\\Remix\\RemixPlayer.cpp"
+      },
+      {
+        "address": "0x14317d268",
+        "references": [
+          {
+            "from": "0x1405e092c",
+            "function": "sub_1405e0890"
+          },
+          {
+            "from": "0x1405e367a",
+            "function": "sub_1405e3550"
+          },
+          {
+            "from": "0x1405e6200",
+            "function": "sub_1405e6180"
+          },
+          {
+            "from": "0x1405e6404",
+            "function": "sub_1405e6380"
+          },
+          {
+            "from": "0x1405e6642",
+            "function": "sub_1405e65b0"
+          },
+          {
+            "from": "0x1405e6ae2",
+            "function": "sub_1405e6a60"
+          },
+          {
+            "from": "0x1405e6e02",
+            "function": "sub_1405e6d70"
+          },
+          {
+            "from": "0x1405ea1c6",
+            "function": "sub_1405ea140"
+          },
+          {
+            "from": "0x1405ea3eb",
+            "function": "sub_1405ea370"
+          },
+          {
+            "from": "0x1405eda07",
+            "function": "sub_1405ed9c0"
+          },
+          {
+            "from": "0x1405edabc",
+            "function": "sub_1405eda70"
+          },
+          {
+            "from": "0x1405edb67",
+            "function": "sub_1405edb20"
+          },
+          {
+            "from": "0x1405edc2c",
+            "function": "sub_1405edbd0"
+          },
+          {
+            "from": "0x1405edd94",
+            "function": "sub_1405edd40"
+          },
+          {
+            "from": "0x1405ede84",
+            "function": "sub_1405ede30"
+          },
+          {
+            "from": "0x1405ee094",
+            "function": "sub_1405ee030"
+          },
+          {
+            "from": "0x1405ee227",
+            "function": "sub_1405ee1d0"
+          },
+          {
+            "from": "0x1405ee34d",
+            "function": "sub_1405ee2f0"
+          },
+          {
+            "from": "0x1405ee929",
+            "function": "sub_1405ee850"
+          },
+          {
+            "from": "0x1405f1fe3",
+            "function": "sub_1405f1f60"
+          },
+          {
+            "from": "0x1405f375e",
+            "function": "sub_1405f36d0"
+          },
+          {
+            "from": "0x1405f3d25",
+            "function": "sub_1405f3ce0"
+          },
+          {
+            "from": "0x1405f403e",
+            "function": "sub_1405f3f10"
+          },
+          {
+            "from": "0x1405f494b",
+            "function": "sub_1405f48c0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "D:\\jws\\af6777\\sources\\Base\\Audio\\Decks\\Remix\\RemixSlot.cpp"
+      },
+      {
+        "address": "0x14317d318",
+        "references": [
+          {
+            "from": "0x1405e204c",
+            "function": "sub_1405e2010"
+          }
+        ],
+        "section": ".rdata",
+        "text": "D:\\jws\\af6777\\sources\\Base\\Audio\\Decks\\Remix\\StepSequencer.cpp"
+      },
+      {
+        "address": "0x14317d3c0",
+        "references": [
+          {
+            "from": "0x1405f1b66",
+            "function": "sub_1405f1b30"
+          }
+        ],
+        "section": ".rdata",
+        "text": "D:\\jws\\af6777\\sources\\Base\\Audio\\Decks\\Remix\\Matrix\\RemixCell.cpp"
+      },
+      {
+        "address": "0x14317e6e0",
+        "references": [
+          {
+            "from": "0x1405f8246",
+            "function": "sub_1405f8170"
+          },
+          {
+            "from": "0x1405f82ab",
+            "function": "sub_1405f8170"
+          },
+          {
+            "from": "0x1405fe8f5",
+            "function": "sub_1405fe7e0"
+          },
+          {
+            "from": "0x1406015bd",
+            "function": "sub_140601580"
+          }
+        ],
+        "section": ".rdata",
+        "text": "D:\\jws\\af6777\\sources\\Base\\Audio\\Decks\\Track\\TrackDeck.cpp"
+      },
+      {
+        "address": "0x14317e760",
+        "references": [
+          {
+            "from": "0x1405fa1f2",
+            "function": "sub_1405fa1b0"
+          },
+          {
+            "from": "0x1405fb847",
+            "function": "sub_1405fb7a9"
+          },
+          {
+            "from": "0x1405fde53",
+            "function": "sub_1405fdd40"
+          },
+          {
+            "from": "0x1405fe116",
+            "function": "sub_1405fe0f0"
+          },
+          {
+            "from": "0x1405fe416",
+            "function": "sub_1405fe3f0"
+          },
+          {
+            "from": "0x1405ff621",
+            "function": "sub_1405ff3d0"
+          },
+          {
+            "from": "0x14060266a",
+            "function": "sub_1406025d0"
+          },
+          {
+            "from": "0x1406026a8",
+            "function": "sub_1406025d0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "D:\\jws\\af6777\\sources\\Base\\Audio\\Decks\\Track\\TrackPlayer.cpp"
+      },
+      {
+        "address": "0x14317ee90",
+        "references": [
+          {
+            "from": "0x14060d5b4",
+            "function": "sub_14060d590"
+          },
+          {
+            "from": "0x14060d5e9",
+            "function": "sub_14060d590"
+          },
+          {
+            "from": "0x14060d794",
+            "function": "sub_14060d770"
+          },
+          {
+            "from": "0x14060d7c9",
+            "function": "sub_14060d770"
+          },
+          {
+            "from": "0x140631a6f",
+            "function": "sub_140631a10"
+          },
+          {
+            "from": "0x140631aa1",
+            "function": "sub_140631a10"
+          },
+          {
+            "from": "0x140631b44",
+            "function": "sub_140631a10"
+          },
+          {
+            "from": "0x14063a1e7",
+            "function": "sub_14063a1b0"
+          },
+          {
+            "from": "0x14063a217",
+            "function": "sub_14063a1b0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "D:\\jws\\af6777\\sources\\Base\\Audio\\DeviceControlling\\AudioDeviceGainProcessor.cpp"
+      },
+      {
+        "address": "0x14317f400",
+        "references": [
+          {
+            "from": "0x140622e9f",
+            "function": "sub_140622e20"
+          },
+          {
+            "from": "0x14062449f",
+            "function": "sub_14062447c"
+          },
+          {
+            "from": "0x14062d20a",
+            "function": "sub_14062d130"
+          },
+          {
+            "from": "0x14062f8d7",
+            "function": "sub_14062f790"
+          },
+          {
+            "from": "0x14062fb2b",
+            "function": "sub_14062f790"
+          },
+          {
+            "from": "0x14063a772",
+            "function": "sub_14063a730"
+          },
+          {
+            "from": "0x14063b58a",
+            "function": "sub_14063b370"
+          },
+          {
+            "from": "0x14063cea4",
+            "function": "sub_14063cd20"
+          }
+        ],
+        "section": ".rdata",
+        "text": "D:\\jws\\af6777\\sources\\Base\\Audio\\DeviceControlling\\AudioDeviceModeController.cpp"
+      },
+      {
+        "address": "0x14317fd10",
+        "references": [
+          {
+            "from": "0x140628198",
+            "function": "sub_140628130"
+          },
+          {
+            "from": "0x1406281df",
+            "function": "sub_140628130"
+          },
+          {
+            "from": "0x14062831f",
+            "function": "sub_140628130"
+          },
+          {
+            "from": "0x140628357",
+            "function": "sub_140628130"
+          }
+        ],
+        "section": ".rdata",
+        "text": "D:\\jws\\af6777\\sources\\Base\\Audio\\DeviceControlling\\SettingsBridge.cpp"
+      },
+      {
+        "address": "0x1431801c0",
+        "references": [
+          {
+            "from": "0x140630bbf",
+            "function": "sub_140630ba0"
+          },
+          {
+            "from": "0x140630c20",
+            "function": "sub_140630ba0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "D:\\jws\\af6777\\sources\\Base\\Audio\\DeviceControlling\\Facades\\Audio2MK2Facade.cpp"
+      },
+      {
+        "address": "0x143180340",
+        "references": [
+          {
+            "from": "0x14061ac71",
+            "function": "sub_14061a830"
+          },
+          {
+            "from": "0x14061aca1",
+            "function": "sub_14061a830"
+          },
+          {
+            "from": "0x140620a5b",
+            "function": "sub_1406208d0"
+          },
+          {
+            "from": "0x140620a8e",
+            "function": "sub_1406208d0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "D:\\jws\\af6777\\sources\\Base\\Audio\\DeviceControlling\\Facades\\Facade.cpp"
+      },
+      {
+        "address": "0x143180450",
+        "references": [
+          {
+            "from": "0x140627edf",
+            "function": "sub_140627eb0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "D:\\jws\\af6777\\sources\\Base\\Audio\\DeviceControlling\\Facades\\FacadeCSIBridge.cpp"
+      },
+      {
+        "address": "0x1431804a0",
+        "references": [
+          {
+            "from": "0x140638a7d",
+            "function": "sub_140638a40"
+          }
+        ],
+        "section": ".rdata",
+        "text": "D:\\jws\\af6777\\sources\\Base\\Audio\\DeviceControlling\\Facades\\HotpluggingFacade.cpp"
+      },
+      {
+        "address": "0x1431806e0",
+        "references": [
+          {
+            "from": "0x14062082f",
+            "function": "sub_140620810"
+          },
+          {
+            "from": "0x1406280df",
+            "function": "sub_1406280c0"
+          },
+          {
+            "from": "0x14063c63b",
+            "function": "sub_14063c560"
+          }
+        ],
+        "section": ".rdata",
+        "text": "D:\\jws\\af6777\\sources\\Base\\Audio\\DeviceControlling\\Facades\\KontrolZ2Facade.cpp"
+      },
+      {
+        "address": "0x143181230",
+        "references": [
+          {
+            "from": "0x140631e96",
+            "function": "sub_140631e60"
+          }
+        ],
+        "section": ".rdata",
+        "text": "D:\\jws\\af6777\\sources\\Base\\Audio\\DeviceControlling\\Facades\\PioneerDJFacade.cpp"
+      },
+      {
+        "address": "0x143181390",
+        "references": [
+          {
+            "from": "0x14061efe8",
+            "function": "sub_14061ef70"
+          }
+        ],
+        "section": ".rdata",
+        "text": "D:\\jws\\af6777\\sources\\Base\\Audio\\DeviceControlling\\Factories\\CustomFacadeFactory.cpp"
+      },
+      {
+        "address": "0x143184570",
+        "references": [
+          {
+            "from": "0x140678edd",
+            "function": "sub_140678d68"
+          },
+          {
+            "from": "0x14067a187",
+            "function": "sub_14067a0e0"
+          },
+          {
+            "from": "0x140682166",
+            "function": "sub_1406820b0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "D:\\jws\\af6777\\sources\\Base\\Audio\\Utils\\CachedAudioStream.cpp"
+      },
+      {
+        "address": "0x1431845b0",
+        "references": [
+          {
+            "from": "0x140683914",
+            "function": "sub_140683840"
+          },
+          {
+            "from": "0x140683944",
+            "function": "sub_140683840"
+          }
+        ],
+        "section": ".rdata",
+        "text": "D:\\jws\\af6777\\sources\\Base\\Audio\\Utils\\HeadroomSettingGuard.cpp"
+      },
+      {
+        "address": "0x1431846d0",
+        "references": [
+          {
+            "from": "0x14067e56e",
+            "function": "sub_14067e510"
+          }
+        ],
+        "section": ".rdata",
+        "text": "D:\\jws\\af6777\\sources\\Base\\Audio\\Utils\\StorageAudioRecorder.cpp"
+      },
+      {
+        "address": "0x1431b8860",
+        "references": [
+          {
+            "from": "0x140858060",
+            "function": "sub_140857fe0"
+          },
+          {
+            "from": "0x1408592ac",
+            "function": "sub_140859250"
+          }
+        ],
+        "section": ".rdata",
+        "text": "D:\\jws\\af6777\\sources\\Base\\Database\\AudioFileTags\\MetadataCodec.cpp"
+      },
+      {
+        "address": "0x1431fdec8",
+        "references": [
+          {
+            "from": "0x140b2dd71",
+            "function": "sub_140b2d150"
+          },
+          {
+            "from": "0x140b3ac64",
+            "function": "sub_140b3ac10"
+          },
+          {
+            "from": "0x140b3acb0",
+            "function": "sub_140b3ac10"
+          }
+        ],
+        "section": ".rdata",
+        "text": "D:\\jws\\af6777\\sources\\Base\\GUI\\Forms\\CrossFaderForm.cpp"
+      },
+      {
+        "address": "0x143328d70",
+        "references": [
+          {
+            "from": "0x140d317f7",
+            "function": "sub_140d31670"
+          }
+        ],
+        "section": ".rdata",
+        "text": "D:\\jws\\af6777\\sources\\libs\\traktor-libraries\\AudioFileTags\\src\\AudioFileTags\\TagLibID3v2Tag.cpp"
+      }
+    ],
+    "total": 30
+  },
+  "summary": "30 strings match \"\\\\(Audio|Mixer|DSP|Engine|Eq|EQ|Filter|Crossfad)[A-Za-z0-9_\\\\]*\\.(cpp|h)$\".",
+  "confidence": "observed",
+  "authority": "original-files",
+  "environment": {
+    "clean_room": false,
+    "engine": "builtin",
+    "engine_version": "0.3.0",
+    "host": "windows-x86_64"
+  },
+  "limitations": [
+    {
+      "code": "data_sections_only",
+      "message": "only strings stored in the file are searched (absence is not proof)"
+    }
+  ],
+  "coverage": {
+    "status": "complete",
+    "examined": 30,
+    "total": 30
+  },
+  "locations": [],
+  "links": []
+}

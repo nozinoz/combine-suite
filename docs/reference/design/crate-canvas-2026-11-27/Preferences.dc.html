@@ -1,0 +1,183 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Crate preferences</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+button{font-family:inherit}
+.hv:hover{background:#1F2228}
+</style>
+</helmet>
+<div style="width: 1440px; height: 900px; box-sizing: border-box; display: flex; flex-direction: column; background: #0E0F12; color: #E8E9EB; font-family: Inter, system-ui, sans-serif; font-size: 13px">
+<div style="height: 44px; display: flex; align-items: center; gap: 10px; padding: 0 16px; background: #15171B; border-bottom: 1px solid #262930">
+<span style="font-weight: 500">Preferences</span>
+<a href="Main.dc.html" style="margin-left: auto; color: #7FB2FF; font-size: 12px">Back to the library</a>
+</div>
+<div style="flex: 1; display: flex; min-height: 0">
+<nav aria-label="Preference sections" style="width: 230px; flex: none; padding: 12px; background: #121418; border-right: 1px solid #262930; display: flex; flex-direction: column; gap: 2px">
+<sc-for list="{{secs}}" as="x" hint-placeholder-count="7">
+<button class="hv" onClick="{{x.pick}}" style="height: 34px; padding: 0 10px; text-align: left; background: {{x.bg}}; border: 0; border-radius: 6px; color: {{x.fg}}; font-size: 13px">{{x.label}}</button>
+</sc-for>
+</nav>
+<main style="flex: 1; min-width: 0; padding: 26px 36px; display: flex; flex-direction: column; gap: 16px; overflow: auto">
+
+<sc-if value="{{pModes}}" hint-placeholder-val="{{true}}">
+<h1 style="margin: 0; font-size: 20px; font-weight: 500">Harvesta and this library</h1>
+<p style="margin: 0; color: #B9BDC4; max-width: 780px; line-height: 1.5">Crate builds and curates your library: the folders, the files and the database. Harvesta loads the same library to play from. There is one library and two apps using it, so a playlist, cue or grid changed in either one is the same everywhere.</p>
+<div style="display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: 10px 16px; max-width: 900px; align-items: center">
+<span style="color: #8A8F98">Library</span><span style="font-family: Consolas, monospace">C:\CrateLibrary</span>
+<span style="color: #8A8F98">Harvesta</span><span>1.1.1 on this laptop · uses this library <span style="color: #9FE0B4">· connected</span></span>
+<span style="color: #8A8F98">Open</span><span><a href="Main.dc.html">Open Harvesta</a> from Crate's top bar, or Open Crate from Harvesta</span>
+</div>
+<h2 style="margin: 10px 0 0; font-size: 15px; font-weight: 500">While Harvesta is playing</h2>
+<sc-for list="{{whilePlaying}}" as="w" hint-placeholder-count="4">
+<label style="display: flex; align-items: center; gap: 10px; max-width: 900px"><input type="checkbox" checked="{{w.on}}"> <span>{{w.label}}</span><span style="color: #8A8F98; font-size: 12px">{{w.note}}</span></label>
+</sc-for>
+</sc-if>
+
+<sc-if value="{{pAudio}}" hint-placeholder-val="{{false}}">
+<h1 style="margin: 0; font-size: 20px; font-weight: 500">Pre-listen audio</h1>
+<p style="margin: 0; color: #B9BDC4; max-width: 780px; line-height: 1.5">Where Crate plays a track when you press ▶ in the table or the editor. Usually your headphones.</p>
+<div style="display: grid; grid-template-columns: 160px minmax(0, 1fr); gap: 12px 16px; max-width: 900px; align-items: center">
+<label for="pdev" style="color: #8A8F98">Output</label>
+<select id="pdev" style="height: 32px; max-width: 420px; background: #0B0C0F; color: #E8E9EB; border: 1px solid #3A3F48; border-radius: 6px; font: inherit"><option>Headphones: laptop headphone socket (default)</option><option>Headphones: Xone:DB2 cue, channels 3/4</option><option>Laptop speakers</option><option>Another audio interface…</option></select>
+<label for="pvol" style="color: #8A8F98">Volume</label>
+<div style="display: flex; align-items: center; gap: 10px; max-width: 420px"><input id="pvol" type="range" min="0" max="100" value="70" style="flex: 1"><span>-6 dB</span></div>
+<span style="color: #8A8F98">Check</span>
+<div style="display: flex; gap: 8px"><button class="hv" style="height: 32px; padding: 0 12px; background: #1E2127; border: 1px solid #30343C; color: #E8E9EB; border-radius: 6px">Play a test sound</button><span style="align-self: center; color: #8A8F98; font-size: 12px">You should hear a short tone in your headphones</span></div>
+<span style="color: #8A8F98">While Harvesta plays</span>
+<span>Pre-listen is off while Harvesta is playing a gig</span>
+</div>
+</sc-if>
+
+<sc-if value="{{pStems}}" hint-placeholder-val="{{false}}">
+<h1 style="margin: 0; font-size: 20px; font-weight: 500">Stems storage</h1>
+<p style="margin: 0; color: #B9BDC4; max-width: 780px; line-height: 1.5">Stems are never made for every song. You make them yourself: right-click one track, or select several and choose Make stems. Crate watches the space they use and warns you before C: fills up.</p>
+<div style="max-width: 900px; padding: 14px 16px; background: #15171B; border: 1px solid #262930; border-radius: 10px; display: flex; flex-direction: column; gap: 8px">
+<div style="display: flex; justify-content: space-between"><span>Stems use 38.6 GB of your 60 GB limit</span><span style="color: #8A8F98">412 tracks have stems · C: has 410 GB free</span></div>
+<div style="position: relative; height: 10px; background: #262930; border-radius: 5px; overflow: hidden"><div style="width: 64%; height: 10px; background: #4C9AFF"></div><span style="position: absolute; left: 80%; top: 0; bottom: 0; border-left: 2px solid #E3A24A"></span></div>
+<div style="display: flex; gap: 16px; font-size: 11px; color: #8A8F98"><span>■ used</span><span style="color: #F1D3A0">| warning at 48 GB (80%)</span></div>
+</div>
+<div style="display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 12px 16px; max-width: 900px; align-items: center">
+<span style="color: #8A8F98">Make stems automatically</span><span>Never <span style="color: #8A8F98; font-size: 12px">(only when you ask)</span></span>
+<label for="slim" style="color: #8A8F98">Limit for stems</label><div style="display: flex; align-items: center; gap: 10px; max-width: 420px"><input id="slim" type="range" min="10" max="200" value="60" style="flex: 1"><span>60 GB</span></div>
+<label for="swarn" style="color: #8A8F98">Warn me at</label><select id="swarn" style="height: 30px; max-width: 220px; background: #0B0C0F; color: #E8E9EB; border: 1px solid #3A3F48; border-radius: 6px; font: inherit"><option>80% of the limit</option><option>90% of the limit</option></select>
+<span style="color: #8A8F98">At the limit</span><span>Stop making new stems and tell me <span style="color: #8A8F98; font-size: 12px">· also stops if C: drops below 20 GB free</span></span>
+<span style="color: #8A8F98">Free up space</span><div style="display: flex; gap: 8px"><button class="hv" style="height: 30px; padding: 0 12px; background: #1E2127; border: 1px solid #30343C; color: #E8E9EB; border-radius: 6px">Show stems not used in 90 days</button><button class="hv" style="height: 30px; padding: 0 12px; background: #1E2127; border: 1px solid #30343C; color: #E8E9EB; border-radius: 6px">Move stems to another drive…</button></div>
+</div>
+</sc-if>
+
+<sc-if value="{{pSoul}}" hint-placeholder-val="{{false}}">
+<h1 style="margin: 0; font-size: 20px; font-weight: 500">Soulseek account</h1>
+<p style="margin: 0; color: #B9BDC4; max-width: 780px; line-height: 1.5">Sign in once and Crate stays connected for Get music. Your password is kept by Windows, not in Crate's files.</p>
+<div style="display: grid; grid-template-columns: 160px minmax(0, 1fr); gap: 12px 16px; max-width: 700px; align-items: center">
+<label for="slu" style="color: #8A8F98">User name</label><input id="slu" value="" placeholder="your Soulseek name" style="height: 32px; max-width: 320px; box-sizing: border-box; padding: 0 10px; background: #0B0C0F; color: #E8E9EB; border: 1px solid #3A3F48; border-radius: 6px; font: inherit">
+<label for="slp" style="color: #8A8F98">Password</label><input id="slp" type="password" value="" style="height: 32px; max-width: 320px; box-sizing: border-box; padding: 0 10px; background: #0B0C0F; color: #E8E9EB; border: 1px solid #3A3F48; border-radius: 6px; font: inherit">
+<span></span><div style="display: flex; gap: 8px"><button style="height: 32px; padding: 0 16px; background: #2F6FDB; border: 0; color: #FFFFFF; border-radius: 6px">Sign in</button><label style="display: flex; align-items: center; gap: 6px; font-size: 12px"><input type="checkbox" checked> Connect when Crate starts</label></div>
+<span style="color: #8A8F98">Downloads go to</span><span>Inbox: new arrivals, then into the library when you accept</span>
+<span style="color: #8A8F98">Sharing</span><span>Share only what you choose <span style="color: #8A8F98; font-size: 12px">(nothing shared by default)</span></span>
+<span style="color: #8A8F98">While Harvesta plays</span><span>Downloads pause</span>
+</div>
+</sc-if>
+
+<sc-if value="{{pDevices}}" hint-placeholder-val="{{false}}">
+<h1 style="margin: 0; font-size: 20px; font-weight: 500">Other devices</h1>
+<p style="margin: 0; color: #B9BDC4; max-width: 780px; line-height: 1.5">Open another computer's library over your own network, copy tracks between them, and keep chosen playlists in sync. Nothing goes through the internet.</p>
+<div style="display: flex; flex-direction: column; border: 1px solid #262930; border-radius: 10px; overflow: hidden; max-width: 1000px">
+<sc-for list="{{devices}}" as="d" hint-placeholder-count="4">
+<div style="display: flex; align-items: center; gap: 14px; height: 56px; padding: 0 16px; border-bottom: 1px solid #1C1F24; background: #121418">
+<span style="width: 10px; height: 10px; border-radius: 50%; background: {{d.dot}}"></span>
+<div style="width: 220px"><div style="font-weight: 500">{{d.name}}</div><div style="color: #8A8F98; font-size: 11px">{{d.sub}}</div></div>
+<span style="flex: 1; color: #B9BDC4; font-size: 12px">{{d.lib}}</span>
+<button class="hv" style="height: 30px; padding: 0 12px; background: #1E2127; border: 1px solid #30343C; color: #E8E9EB; border-radius: 6px; font-size: 12px">{{d.action}}</button>
+</div>
+</sc-for>
+</div>
+<h2 style="margin: 10px 0 0; font-size: 15px; font-weight: 500">Synced playlists</h2>
+<div style="display: flex; flex-direction: column; border: 1px solid #262930; border-radius: 10px; overflow: hidden; max-width: 1000px">
+<sc-for list="{{syncs}}" as="y" hint-placeholder-count="3">
+<div style="display: flex; align-items: center; gap: 12px; height: 46px; padding: 0 16px; border-bottom: 1px solid #1C1F24; background: #121418; font-size: 12px">
+<span style="flex: 1">{{y.list}}</span><span style="color: #8A8F98">{{y.dir}}</span><span style="width: 150px">{{y.to}}</span><span style="width: 220px; color: {{y.fg}}">{{y.state}}</span>
+</div>
+</sc-for>
+</div>
+<span style="color: #8A8F98; font-size: 12px">The gig laptop is offline at gigs, so its sync runs when it's back on your network before the gig.</span>
+</sc-if>
+
+<sc-if value="{{pEditors}}" hint-placeholder-val="{{false}}">
+<h1 style="margin: 0; font-size: 20px; font-weight: 500">External audio editor</h1>
+<p style="margin: 0; color: #B9BDC4; max-width: 780px; line-height: 1.5">Used for "Open in editor" when a job is too big for Crate's built-in editing. Crate never bundles these apps: it downloads them from their makers' own sites after you confirm, or you install them yourself.</p>
+<sc-for list="{{editors}}" as="e" hint-placeholder-count="3">
+<label style="display: flex; align-items: center; gap: 14px; max-width: 900px; padding: 14px 16px; background: {{e.bg}}; border: 1px solid {{e.border}}; border-radius: 10px">
+<input type="radio" name="ed" checked="{{e.on}}" aria-label="{{e.name}}">
+<div style="flex: 1"><div style="font-weight: 500">{{e.name}}</div><div style="color: #8A8F98; font-size: 12px; margin-top: 2px">{{e.sub}}</div></div>
+<span style="font-size: 12px; color: {{e.stateFg}}">{{e.state}}</span>
+<button class="hv" style="height: 30px; padding: 0 12px; background: #1E2127; border: 1px solid #30343C; color: #E8E9EB; border-radius: 6px; font-size: 12px">{{e.action}}</button>
+</label>
+</sc-for>
+<label style="display: flex; align-items: center; gap: 10px"><input type="checkbox" checked> Find editors already installed on this computer</label>
+<label style="display: flex; align-items: center; gap: 10px">After editing, bring the result back as <select style="height: 28px; background: #0B0C0F; color: #E8E9EB; border: 1px solid #3A3F48; border-radius: 6px; font: inherit"><option>A new file, linked "edited from"</option><option>Ask each time</option><option>Replace the original (backup kept)</option></select></label>
+</sc-if>
+
+<sc-if value="{{pLibrary}}" hint-placeholder-val="{{false}}">
+<h1 style="margin: 0; font-size: 20px; font-weight: 500">Library</h1>
+<div style="display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: 12px 16px; max-width: 900px; align-items: center">
+<span style="color: #8A8F98">Location</span><span style="font-family: Consolas, monospace">C:\CrateLibrary <span style="font-family: Inter, sans-serif; color: #9FE0B4; font-size: 12px">· not synced by any cloud service</span></span>
+<span style="color: #8A8F98">Folder layout</span><span>Artist, then file · <a href="Setup.dc.html">change…</a></span>
+<span style="color: #8A8F98">Tracks</span><span>3,311 · 98.4 GB</span>
+<span style="color: #8A8F98">Backups</span><span>Before every import and batch job · kept 30 days · <a href="#">restore…</a></span>
+<span style="color: #8A8F98">Edits</span><span>Kept in Crate ("edited in Crate only") · writing tags to files only when you choose</span>
+<span style="color: #8A8F98">Heavy jobs</span><span>Off until you start them (stems, re-analysis of the whole library)</span>
+</div>
+<div style="display: flex; gap: 8px"><button class="hv" style="height: 32px; padding: 0 12px; background: #1E2127; border: 1px solid #30343C; color: #E8E9EB; border-radius: 6px">Run the setup guide again</button><button class="hv" style="height: 32px; padding: 0 12px; background: #1E2127; border: 1px solid #30343C; color: #E8E9EB; border-radius: 6px">Clean up originals…</button></div>
+</sc-if>
+
+</main>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":900}}'>
+class Component extends DCLogic {
+  constructor(p) { super(p); this.state = { sec: 0 }; }
+  renderVals() {
+    const names = ['Harvesta', 'Pre-listen audio', 'Other devices', 'Audio editor', 'Library', 'Stems storage', 'Soulseek account', 'Keyboard'];
+    const sec = this.state.sec;
+    const secs = names.map((n, i) => ({ label: n, bg: sec === i ? '#1D2A3D' : 'transparent', fg: sec === i ? '#FFFFFF' : (i > 6 ? '#8A8F98' : '#D6D8DC'), pick: () => this.setState({ sec: Math.min(i, 6) }) }));
+    return {
+      secs, pModes: sec === 0, pAudio: sec === 1, pDevices: sec === 2, pEditors: sec === 3, pLibrary: sec === 4, pStems: sec === 5, pSoul: sec === 6,
+      whilePlaying: [
+        { label: 'Pause background copying, conversion and stems', note: 'recommended', on: true },
+        { label: 'Hold library writes until the deck stops', note: 'edits are queued, not lost', on: true },
+        { label: 'Show "Harvesta is live" in Crate\'s top bar', note: '', on: true },
+        { label: 'Let Crate run analysis at low priority', note: 'off by default', on: false }
+      ],
+      devices: [
+        { name: 'This laptop (Yoga)', sub: 'this device', lib: '3,311 tracks · C:\\CrateLibrary', action: 'Open', dot: '#5CC98A' },
+        { name: 'Mini PC', sub: 'on your network', lib: '4,020 tracks · D:\\CrateLibrary', action: 'Open library', dot: '#5CC98A' },
+        { name: 'Carbon', sub: 'on your network', lib: '2,870 tracks', action: 'Open library', dot: '#5CC98A' },
+        { name: 'Gig laptop', sub: 'last seen 2 days ago', lib: '1,240 tracks (gig copy)', action: 'Pair again', dot: '#8A8F98' }
+      ],
+      syncs: [
+        { list: '6 Dec warm-up', dir: '→', to: 'Gig laptop', state: 'waiting for the gig laptop', fg: '#F1D3A0' },
+        { list: 'Prep / To check', dir: '⇄', to: 'Mini PC', state: 'in sync · 2 min ago', fg: '#9FE0B4' },
+        { list: 'Smart: unplayed this year', dir: '→', to: 'Carbon', state: 'in sync · today 11:40', fg: '#9FE0B4' }
+      ],
+      editors: [
+        { name: 'Audacity 4.0.2', sub: 'Default. Full editor.', state: 'not installed', stateFg: '#8A8F98', action: 'Download from audacityteam.org…', on: true, bg: '#1D2A3D', border: '#4C9AFF' },
+        { name: 'ocenaudio', sub: 'Light and quick, single-file editing first.', state: 'installed', stateFg: '#9FE0B4', action: 'Use this one', on: false, bg: '#15171B', border: '#262930' },
+        { name: 'Other…', sub: 'Point Crate at any editor\'s program file.', state: '', stateFg: '#8A8F98', action: 'Choose program…', on: false, bg: '#15171B', border: '#262930' }
+      ]
+    };
+  }
+}
+</script>
+</body>
+</html>

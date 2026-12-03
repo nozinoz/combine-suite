@@ -1,0 +1,12 @@
+id = rekordbox-xml
+app = rekordbox
+versions = 6.x and 7.x XML
+unit = seconds
+rounding = float64
+slot_base = 0
+hot_cues = 16
+loops = unlimited
+timeline = cp1
+confidence = unverified
+test_set = none
+note = No offset applied until the MP3 test set is checked in rekordbox; the report says so.

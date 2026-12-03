@@ -1,0 +1,45 @@
+## A: 1 writer 200 rows, checkpoint 1000 (repeat)
+[r] read page50 first: n=3123 p50=0.096 p95=1.209 p99=2.664 max=3.374 ms
+[r] read search 3+: n=14154 p50=0.794 p95=1.503 p99=2.018 max=4.959 ms
+[r] read load record: n=3123 p50=0.106 p95=0.157 p99=1.099 max=3.119 ms
+[w] write batches=173 rows_each=200 busy_failures=0 wal_MB_end=24.1
+[w] write lock wait: n=173 p50=0.021 p95=0.032 p99=0.036 max=0.080 ms
+[w] write batch work: n=173 p50=81.678 p95=130.942 p99=231.642 max=381.629 ms
+[w] write commit (incl. auto checkpoint): n=173 p50=63.306 p95=99.278 p99=115.675 max=365.623 ms
+144
+[w] slow commit 292 ms at 0.3 s
+[w] slow commit 366 ms at 0.8 s
+[w] slow commit 57 ms at 1.0 s
+## B: checkpoints off
+[r] read page50 first: n=2664 p50=0.149 p95=0.696 p99=2.757 max=3.327 ms
+[r] read search 3+: n=12103 p50=1.093 p95=2.076 p99=2.997 max=7.984 ms
+[r] read load record: n=2664 p50=0.156 p95=0.229 p99=1.877 max=2.797 ms
+[w] write batches=234 rows_each=200 busy_failures=0 wal_MB_end=1419.2
+[w] write lock wait: n=234 p50=0.022 p95=0.038 p99=0.046 max=0.050 ms
+[w] write batch work: n=234 p50=34.250 p95=55.307 p99=82.926 max=114.354 ms
+[w] write commit (incl. auto checkpoint): n=234 p50=13.407 p95=16.115 p99=19.235 max=25.484 ms
+0
+## C: 1 writer 50 rows
+[r] read page50 first: n=3203 p50=0.094 p95=0.583 p99=2.532 max=3.643 ms
+[r] read search 3+: n=14467 p50=0.744 p95=1.450 p99=2.111 max=5.669 ms
+[r] read load record: n=3203 p50=0.104 p95=0.155 p99=1.608 max=3.693 ms
+[w] write batches=247 rows_each=50 busy_failures=0 wal_MB_end=12.0
+[w] write lock wait: n=247 p50=0.022 p95=0.035 p99=0.053 max=0.091 ms
+[w] write batch work: n=247 p50=11.012 p95=72.498 p99=110.364 max=128.647 ms
+[w] write commit (incl. auto checkpoint): n=247 p50=5.597 p95=55.215 p99=66.193 max=74.298 ms
+37
+[w] slow commit 55 ms at 3.1 s
+[w] slow commit 55 ms at 4.2 s
+[w] slow commit 55 ms at 4.5 s
+## D: 200 rows, no text edits (no FTS work)
+[r] read page50 first: n=3079 p50=0.097 p95=1.318 p99=2.698 max=3.569 ms
+[r] read search 3+: n=13980 p50=0.823 p95=1.467 p99=1.924 max=5.206 ms
+[r] read load record: n=3079 p50=0.104 p95=0.164 p99=1.130 max=2.581 ms
+[w] write batches=203 rows_each=200 busy_failures=0 wal_MB_end=14.8
+[w] write lock wait: n=203 p50=0.020 p95=0.035 p99=0.040 max=0.069 ms
+[w] write batch work: n=203 p50=61.833 p95=91.991 p99=97.922 max=101.075 ms
+[w] write commit (incl. auto checkpoint): n=203 p50=55.513 p95=85.126 p99=91.528 max=95.759 ms
+146
+[w] slow commit 72 ms at 2.2 s
+[w] slow commit 62 ms at 2.5 s
+[w] slow commit 74 ms at 3.4 s

@@ -1,0 +1,180 @@
+{
+  "id": "ev_2acc87a9c78fc926412017da20bff8c232716171939cbe08338c6b9a374ec6d8",
+  "subject": {
+    "kind": "pe",
+    "sha256": "004adb3f0cc5112f08a779ca578b9d2815c6ebf8dc883c0b93b45adee1527333",
+    "name": "Traktor Pro 4.exe"
+  },
+  "operation": "native_strings_find",
+  "params": {
+    "case_sensitive": true,
+    "limit": 100,
+    "mode": "regex",
+    "offset": 0,
+    "pattern": "^(FEEDB|FRZ|SPRD|RATE|FR\\.R|D/RNG|STRCH|GRNSZ|AMNT|B\\.SPD|R\\.SPD|ICING|AM-RM|P\\.SN|P\\.MD|BRJ|DJM|8PL|TALK|PUMP|EDGE|ACCL|FB\\+|DURATION|TRANS|BEND|BUZZ|SOFTEN|SHAPE|NOISE|MTE|STT|GATE|ROT|LEN|WRP|REV)$"
+  },
+  "result": {
+    "matches": [
+      {
+        "address": "0x1431b9e18",
+        "references": [],
+        "section": ".rdata",
+        "text": "DURATION"
+      },
+      {
+        "address": "0x143ff1fd0",
+        "references": [],
+        "section": ".rdata",
+        "text": "ACCL"
+      },
+      {
+        "address": "0x143ff2128",
+        "references": [],
+        "section": ".rdata",
+        "text": "FR.R"
+      },
+      {
+        "address": "0x143ff2130",
+        "references": [],
+        "section": ".rdata",
+        "text": "RATE"
+      },
+      {
+        "address": "0x143ff2140",
+        "references": [],
+        "section": ".rdata",
+        "text": "FEEDB"
+      },
+      {
+        "address": "0x143ff2498",
+        "references": [],
+        "section": ".rdata",
+        "text": "BEND"
+      },
+      {
+        "address": "0x143ff25ec",
+        "references": [],
+        "section": ".rdata",
+        "text": "GATE"
+      },
+      {
+        "address": "0x143ff274c",
+        "references": [],
+        "section": ".rdata",
+        "text": "BUZZ"
+      },
+      {
+        "address": "0x143ff2e30",
+        "references": [],
+        "section": ".rdata",
+        "text": "AMNT"
+      },
+      {
+        "address": "0x143ff3080",
+        "references": [],
+        "section": ".rdata",
+        "text": "SPRD"
+      },
+      {
+        "address": "0x143ff3190",
+        "references": [],
+        "section": ".rdata",
+        "text": "TALK"
+      },
+      {
+        "address": "0x143ff32c0",
+        "references": [
+          {
+            "from": "0x140dcc4f3",
+            "function": "sub_140dcc410"
+          }
+        ],
+        "section": ".rdata",
+        "text": "GATE"
+      },
+      {
+        "address": "0x143ff34a0",
+        "references": [],
+        "section": ".rdata",
+        "text": "P.MD"
+      },
+      {
+        "address": "0x143ff34a8",
+        "references": [],
+        "section": ".rdata",
+        "text": "P.SN"
+      },
+      {
+        "address": "0x143ff3b60",
+        "references": [],
+        "section": ".rdata",
+        "text": "EDGE"
+      },
+      {
+        "address": "0x143ff3b68",
+        "references": [],
+        "section": ".rdata",
+        "text": "PUMP"
+      },
+      {
+        "address": "0x143ff4164",
+        "references": [],
+        "section": ".rdata",
+        "text": "AM-RM"
+      },
+      {
+        "address": "0x143ff4ce8",
+        "references": [],
+        "section": ".rdata",
+        "text": "TRANS"
+      },
+      {
+        "address": "0x143ff4cf0",
+        "references": [],
+        "section": ".rdata",
+        "text": "GRNSZ"
+      },
+      {
+        "address": "0x143ff4cf8",
+        "references": [],
+        "section": ".rdata",
+        "text": "STRCH"
+      },
+      {
+        "address": "0x143ff4e10",
+        "references": [],
+        "section": ".rdata",
+        "text": "B.SPD"
+      },
+      {
+        "address": "0x143ff4e18",
+        "references": [],
+        "section": ".rdata",
+        "text": "R.SPD"
+      }
+    ],
+    "total": 22
+  },
+  "summary": "22 strings match \"^(FEEDB|FRZ|SPRD|RATE|FR\\.R|D/RNG|STRCH|GRNSZ|AMNT|B\\.SPD|R\\.SPD|ICING|AM-RM|P\\.SN|P\\.MD|BRJ|DJM|8PL|TALK|PUMP|EDGE|ACCL|FB\\+|DURATION|TRANS|BEND|BUZZ|SOFTEN|SHAPE|NOISE|MTE|STT|GATE|ROT|LEN|WRP|REV)$\".",
+  "confidence": "observed",
+  "authority": "original-files",
+  "environment": {
+    "clean_room": false,
+    "engine": "builtin",
+    "engine_version": "0.3.0",
+    "host": "windows-x86_64"
+  },
+  "limitations": [
+    {
+      "code": "data_sections_only",
+      "message": "only strings stored in the file are searched (absence is not proof)"
+    }
+  ],
+  "coverage": {
+    "status": "complete",
+    "examined": 22,
+    "total": 22
+  },
+  "locations": [],
+  "links": []
+}

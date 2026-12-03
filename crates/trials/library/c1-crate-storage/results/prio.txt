@@ -1,0 +1,36 @@
+## autocheckpoint=250 rows=50
+[r] read page50 first: n=2918 p50=0.109 p95=0.529 p99=2.945 max=3.408 ms
+[r] read search 3+: n=13278 p50=0.907 p95=1.758 p99=2.414 max=5.657 ms
+[r] read load record: n=2918 p50=0.126 p95=0.176 p99=1.644 max=3.143 ms
+[w] write batches=248 rows_each=50 busy_failures=0 wal_MB_end=8.7
+[w] write lock wait: n=248 p50=0.022 p95=0.035 p99=0.055 max=0.058 ms
+[w] write batch work: n=248 p50=32.504 p95=52.158 p99=67.703 max=83.460 ms
+[w] write commit (incl. auto checkpoint): n=248 p50=27.724 p95=44.827 p99=51.302 max=63.514 ms
+## autocheckpoint=4000 rows=50
+[r] read page50 first: n=1769 p50=0.127 p95=2.519 p99=6.030 max=865.193 ms
+[r] read search 3+: n=8088 p50=1.030 p95=2.447 p99=9.162 max=877.216 ms
+[r] read load record: n=1769 p50=0.142 p95=0.254 p99=2.613 max=46.548 ms
+[w] write batches=196 rows_each=50 busy_failures=0 wal_MB_end=19.1
+[w] write lock wait: n=196 p50=0.026 p95=0.244 p99=1.582 max=50.190 ms
+[w] write batch work: n=196 p50=10.306 p95=148.785 p99=705.900 max=2209.344 ms
+[w] write commit (incl. auto checkpoint): n=196 p50=3.743 p95=117.820 p99=484.596 max=721.956 ms
+## gig priority: reader below-normal, writer IDLE (50 rows), 16 CPU burners below-normal (machine saturated)
+[r] read page50 first: n=1068 p50=0.116 p95=2.137 p99=8.472 max=646.290 ms
+[r] read search 3+: n=4758 p50=1.039 p95=7.349 p99=20.404 max=140.942 ms
+[r] read load record: n=1068 p50=0.119 p95=0.538 p99=4.041 max=19.474 ms
+[w] write batches=78 rows_each=50 busy_failures=0 wal_MB_end=10.9
+[w] write lock wait: n=78 p50=0.029 p95=0.046 p99=0.101 max=0.148 ms
+[w] write batch work: n=78 p50=12.457 p95=152.216 p99=3518.682 max=3654.758 ms
+[w] write commit (incl. auto checkpoint): n=78 p50=6.153 p95=147.142 p99=3513.410 max=3639.281 ms
+## same, writer below-normal (same class as the reader)
+[r] read page50 first: n=928 p50=0.227 p95=8.044 p99=52.433 max=143.526 ms
+[r] read search 3+: n=4289 p50=1.185 p95=10.355 p99=24.903 max=395.929 ms
+[r] read load record: n=928 p50=0.124 p95=1.002 p99=13.032 max=26.243 ms
+[w] write batches=200 rows_each=50 busy_failures=0 wal_MB_end=14.6
+[w] write lock wait: n=200 p50=0.024 p95=0.182 p99=2.217 max=51.372 ms
+[w] write batch work: n=200 p50=19.782 p95=96.631 p99=226.619 max=741.006 ms
+[w] write commit (incl. auto checkpoint): n=200 p50=8.001 p95=88.420 p99=214.516 max=707.384 ms
+## reader below-normal, no writer, 16 burners below-normal (CPU only)
+[r] read page50 first: n=911 p50=0.115 p95=0.963 p99=2.887 max=13.033 ms
+[r] read search 3+: n=4107 p50=1.329 p95=10.929 p99=23.072 max=417.448 ms
+[r] read load record: n=911 p50=0.120 p95=0.403 p99=2.684 max=57.611 ms

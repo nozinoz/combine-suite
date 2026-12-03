@@ -1,0 +1,1 @@
+gen n=100000 secs=22.38 rate=4467/s batch1000_ms p50=223.0 p99=363.9 max=1258.8 checkpoint+analyze_s=0.23 db_MB=194.9

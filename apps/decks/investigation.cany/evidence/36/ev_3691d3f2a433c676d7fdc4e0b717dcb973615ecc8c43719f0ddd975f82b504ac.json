@@ -1,0 +1,309 @@
+{
+  "id": "ev_3691d3f2a433c676d7fdc4e0b717dcb973615ecc8c43719f0ddd975f82b504ac",
+  "subject": {
+    "kind": "pe",
+    "sha256": "004adb3f0cc5112f08a779ca578b9d2815c6ebf8dc883c0b93b45adee1527333",
+    "name": "Traktor Pro 4.exe"
+  },
+  "operation": "native_strings_find",
+  "params": {
+    "case_sensitive": false,
+    "limit": 40,
+    "mode": "literal",
+    "offset": 0,
+    "pattern": "Crossfader"
+  },
+  "result": {
+    "matches": [
+      {
+        "address": "0x143195918",
+        "references": [
+          {
+            "from": "0x1406e4a12",
+            "function": "sub_1406e1d30"
+          },
+          {
+            "from": "0x1406e92d7",
+            "function": "sub_1406e4e60"
+          },
+          {
+            "from": "0x1409fe0ec",
+            "function": "sub_1409fba70"
+          },
+          {
+            "from": "0x140b871e6",
+            "function": "sub_140b86b20"
+          }
+        ],
+        "section": ".rdata",
+        "text": "Crossfader"
+      },
+      {
+        "address": "0x143197920",
+        "references": [
+          {
+            "from": "0x1406ecfa6",
+            "function": "sub_1406ec070"
+          },
+          {
+            "from": "0x1409683e8",
+            "function": "sub_1409675c0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "center.crossfader"
+      },
+      {
+        "address": "0x1431cb8e0",
+        "references": [
+          {
+            "from": "0x140965fd1",
+            "function": "sub_140962f40"
+          }
+        ],
+        "section": ".rdata",
+        "text": "Mixer.Crossfader.Position"
+      },
+      {
+        "address": "0x1431cb900",
+        "references": [
+          {
+            "from": "0x14096600f",
+            "function": "sub_140962f40"
+          }
+        ],
+        "section": ".rdata",
+        "text": "Mixer.Crossfader.Curve"
+      },
+      {
+        "address": "0x1431cd288",
+        "references": [
+          {
+            "from": "0x1409683c2",
+            "function": "sub_1409675c0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "Center.Crossfader"
+      },
+      {
+        "address": "0x1431d5fe0",
+        "references": [
+          {
+            "from": "0x1409fd68a",
+            "function": "sub_1409fba70"
+          }
+        ],
+        "section": ".rdata",
+        "text": "Crossfader Curve"
+      },
+      {
+        "address": "0x1431d9ce8",
+        "references": [
+          {
+            "from": "0x140a252b8",
+            "function": "sub_140a203e0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "IDS_T4_CHANNEL_CROSSFADER_CROSSFADER_FADER"
+      },
+      {
+        "address": "0x1431d9d18",
+        "references": [
+          {
+            "from": "0x140a252ef",
+            "function": "sub_140a203e0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "IDS_T4_CHANNEL_CROSSFADER_AUTO_FADE_LEFT"
+      },
+      {
+        "address": "0x1431d9d48",
+        "references": [
+          {
+            "from": "0x140a25326",
+            "function": "sub_140a203e0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "IDS_T4_CHANNEL_CROSSFADER_AUTO_FADE_RIGHT"
+      },
+      {
+        "address": "0x1431d9d78",
+        "references": [
+          {
+            "from": "0x140a2535d",
+            "function": "sub_140a203e0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "IDS_T4_CHANNEL_CROSSFADER_A_LEFT_SWITCH"
+      },
+      {
+        "address": "0x1431d9da0",
+        "references": [
+          {
+            "from": "0x140a25394",
+            "function": "sub_140a203e0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "IDS_T4_CHANNEL_CROSSFADER_B_LEFT_SWITCH"
+      },
+      {
+        "address": "0x1431d9dc8",
+        "references": [
+          {
+            "from": "0x140a253cb",
+            "function": "sub_140a203e0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "IDS_T4_CHANNEL_CROSSFADER_C_LEFT_SWITCH"
+      },
+      {
+        "address": "0x1431d9df0",
+        "references": [
+          {
+            "from": "0x140a25402",
+            "function": "sub_140a203e0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "IDS_T4_CHANNEL_CROSSFADER_D_LEFT_SWITCH"
+      },
+      {
+        "address": "0x1431d9e18",
+        "references": [
+          {
+            "from": "0x140a25439",
+            "function": "sub_140a203e0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "IDS_T4_CHANNEL_CROSSFADER_A_RIGHT_SWITCH"
+      },
+      {
+        "address": "0x1431d9e48",
+        "references": [
+          {
+            "from": "0x140a25470",
+            "function": "sub_140a203e0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "IDS_T4_CHANNEL_CROSSFADER_B_RIGHT_SWITCH"
+      },
+      {
+        "address": "0x1431d9e78",
+        "references": [
+          {
+            "from": "0x140a254a7",
+            "function": "sub_140a203e0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "IDS_T4_CHANNEL_CROSSFADER_C_RIGHT_SWITCH"
+      },
+      {
+        "address": "0x1431d9ea8",
+        "references": [
+          {
+            "from": "0x140a254de",
+            "function": "sub_140a203e0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "IDS_T4_CHANNEL_CROSSFADER_D_RIGHT_SWITCH"
+      },
+      {
+        "address": "0x1431d9f10",
+        "references": [
+          {
+            "from": "0x140a25583",
+            "function": "sub_140a203e0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "IDS_CROSSFADER_AUXVOLUME"
+      },
+      {
+        "address": "0x1431db528",
+        "references": [
+          {
+            "from": "0x140a284cf",
+            "function": "sub_140a203e0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "IDS_MIXER_CROSSFADER_SHARPNESS"
+      },
+      {
+        "address": "0x1431db588",
+        "references": [
+          {
+            "from": "0x140a28578",
+            "function": "sub_140a203e0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "IDS_MIXER_MIXER_LAYOUT_CROSSFADER"
+      },
+      {
+        "address": "0x1431f8b10",
+        "references": [
+          {
+            "from": "0x140adecb7",
+            "function": "sub_140ade2c0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "mapping.settings.crossfader_enabled"
+      },
+      {
+        "address": "0x1431fdec8",
+        "references": [
+          {
+            "from": "0x140b2dd71",
+            "function": "sub_140b2d150"
+          },
+          {
+            "from": "0x140b3ac64",
+            "function": "sub_140b3ac10"
+          },
+          {
+            "from": "0x140b3acb0",
+            "function": "sub_140b3ac10"
+          }
+        ],
+        "section": ".rdata",
+        "text": "D:\\jws\\af6777\\sources\\Base\\GUI\\Forms\\CrossFaderForm.cpp"
+      }
+    ],
+    "total": 22
+  },
+  "summary": "22 strings match \"Crossfader\".",
+  "confidence": "observed",
+  "authority": "original-files",
+  "environment": {
+    "clean_room": false,
+    "engine": "builtin",
+    "engine_version": "0.3.0",
+    "host": "windows-x86_64"
+  },
+  "limitations": [
+    {
+      "code": "data_sections_only",
+      "message": "only strings stored in the file are searched (absence is not proof)"
+    }
+  ],
+  "coverage": {
+    "status": "complete",
+    "examined": 22,
+    "total": 22
+  },
+  "locations": [],
+  "links": []
+}

@@ -1,0 +1,541 @@
+{
+  "id": "ev_376b883084c7e29775764fa885c154c8dbd6116c01320b6ba60abbba1edd9760",
+  "subject": {
+    "kind": "pe",
+    "sha256": "004adb3f0cc5112f08a779ca578b9d2815c6ebf8dc883c0b93b45adee1527333",
+    "name": "Traktor Pro 4.exe"
+  },
+  "operation": "native_strings_find",
+  "params": {
+    "case_sensitive": false,
+    "limit": 50,
+    "mode": "regex",
+    "offset": 0,
+    "pattern": "(Sync\\.|SyncMode|BeatSync|TempoSync|PhaseSync|Beatgrid\\.|Autogrid|AutoGrid|GridOffset|Grid\\.)"
+  },
+  "result": {
+    "matches": [
+      {
+        "address": "0x14316e170",
+        "references": [
+          {
+            "from": "0x140502984",
+            "function": "sub_140500630"
+          },
+          {
+            "from": "0x1407f96c7",
+            "function": "sub_1407f8b40"
+          }
+        ],
+        "section": ".rdata",
+        "text": "Autogrid"
+      },
+      {
+        "address": "0x143170090",
+        "references": [
+          {
+            "from": "0x140514b47",
+            "function": "sub_140514590"
+          },
+          {
+            "from": "0x140c0a3d9",
+            "function": "sub_140c04fe0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "Transport.Loops.PhaseSyncOnExit"
+      },
+      {
+        "address": "0x143170508",
+        "references": [
+          {
+            "from": "0x140515fd2",
+            "function": "sub_140514590"
+          },
+          {
+            "from": "0x1405aecad",
+            "function": "sub_1405aec30"
+          },
+          {
+            "from": "0x140b50189",
+            "function": "sub_140b50110"
+          },
+          {
+            "from": "0x140c07997",
+            "function": "sub_140c04fe0"
+          },
+          {
+            "from": "0x140c65815",
+            "function": "sub_140c65790"
+          }
+        ],
+        "section": ".rdata",
+        "text": "Sync.MIDI.SendCl"
+      },
+      {
+        "address": "0x143170520",
+        "references": [
+          {
+            "from": "0x140516057",
+            "function": "sub_140514590"
+          },
+          {
+            "from": "0x140b45d3b",
+            "function": "sub_140b45400"
+          },
+          {
+            "from": "0x140b49108",
+            "function": "sub_140b49020"
+          },
+          {
+            "from": "0x140c07937",
+            "function": "sub_140c04fe0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "Sync.MIDI.Clockt"
+      },
+      {
+        "address": "0x14318bf08",
+        "references": [
+          {
+            "from": "0x1406a8e7d",
+            "function": "sub_1406a77e0"
+          },
+          {
+            "from": "0x14076a039",
+            "function": "sub_140769f40"
+          }
+        ],
+        "section": ".rdata",
+        "text": "sync.enabled"
+      },
+      {
+        "address": "0x14318bf18",
+        "references": [
+          {
+            "from": "0x1406a8ee0",
+            "function": "sub_1406a77e0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "sync.phase"
+      },
+      {
+        "address": "0x14318bf28",
+        "references": [
+          {
+            "from": "0x1406a8f43",
+            "function": "sub_1406a77e0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "sync.tempo"
+      },
+      {
+        "address": "0x14318c7e8",
+        "references": [
+          {
+            "from": "0x1406ab843",
+            "function": "sub_1406a77e0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "grid.set_autogrid"
+      },
+      {
+        "address": "0x14318c800",
+        "references": [
+          {
+            "from": "0x1406ab8a4",
+            "function": "sub_1406a77e0"
+          },
+          {
+            "from": "0x140766245",
+            "function": "sub_140766090"
+          }
+        ],
+        "section": ".rdata",
+        "text": "grid.copy_phase_"
+      },
+      {
+        "address": "0x14318c820",
+        "references": [
+          {
+            "from": "0x1406ab905",
+            "function": "sub_1406a77e0"
+          },
+          {
+            "from": "0x14076213e",
+            "function": "sub_1407608e0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "grid.reset_bpm"
+      },
+      {
+        "address": "0x14318c830",
+        "references": [
+          {
+            "from": "0x1406ab966",
+            "function": "sub_1406a77e0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "grid.adjust_bpm"
+      },
+      {
+        "address": "0x14318c840",
+        "references": [
+          {
+            "from": "0x1406ab9c7",
+            "function": "sub_1406a77e0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "grid.nudge_bpm"
+      },
+      {
+        "address": "0x14318c850",
+        "references": [
+          {
+            "from": "0x1406aba28",
+            "function": "sub_1406a77e0"
+          },
+          {
+            "from": "0x140761d19",
+            "function": "sub_1407608e0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "grid.lock_bpm"
+      },
+      {
+        "address": "0x14318c860",
+        "references": [
+          {
+            "from": "0x1406aba89",
+            "function": "sub_1406a77e0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "grid.double_bpm"
+      },
+      {
+        "address": "0x14318c870",
+        "references": [
+          {
+            "from": "0x1406abaea",
+            "function": "sub_1406a77e0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "grid.half_bpm"
+      },
+      {
+        "address": "0x14318c880",
+        "references": [
+          {
+            "from": "0x1406abb4b",
+            "function": "sub_1406a77e0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "grid.tap"
+      },
+      {
+        "address": "0x14318c890",
+        "references": [
+          {
+            "from": "0x1406abbac",
+            "function": "sub_1406a77e0"
+          },
+          {
+            "from": "0x140761e8f",
+            "function": "sub_1407608e0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "grid.enable_tick"
+      },
+      {
+        "address": "0x14318c8a8",
+        "references": [
+          {
+            "from": "0x1406abc0d",
+            "function": "sub_1406a77e0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "grid.is_unlocked"
+      },
+      {
+        "address": "0x14318c8c0",
+        "references": [
+          {
+            "from": "0x1406abc6e",
+            "function": "sub_1406a77e0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "grid.has_grid_markers"
+      },
+      {
+        "address": "0x14318c8d8",
+        "references": [
+          {
+            "from": "0x1406abccf",
+            "function": "sub_1406a77e0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "grid.is_flexigrid"
+      },
+      {
+        "address": "0x14318c8f0",
+        "references": [
+          {
+            "from": "0x1406abd30",
+            "function": "sub_1406a77e0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "grid.can_edit"
+      },
+      {
+        "address": "0x14318c900",
+        "references": [
+          {
+            "from": "0x1406abd91",
+            "function": "sub_1406a77e0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "grid.can_add_grid_marker"
+      },
+      {
+        "address": "0x14318c920",
+        "references": [
+          {
+            "from": "0x1406abdf2",
+            "function": "sub_1406a77e0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "grid.can_edit_grid_marker"
+      },
+      {
+        "address": "0x14318c940",
+        "references": [
+          {
+            "from": "0x1406abe53",
+            "function": "sub_1406a77e0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "grid.can_tap"
+      },
+      {
+        "address": "0x1431a1448",
+        "references": [
+          {
+            "from": "0x140760c7d",
+            "function": "sub_1407608e0"
+          },
+          {
+            "from": "0x140760ca0",
+            "function": "sub_1407608e0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "track.grid.adjust_bpm"
+      },
+      {
+        "address": "0x1431a1460",
+        "references": [
+          {
+            "from": "0x140760ef5",
+            "function": "sub_1407608e0"
+          },
+          {
+            "from": "0x140760f18",
+            "function": "sub_1407608e0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "track.grid.tap"
+      },
+      {
+        "address": "0x1431a1470",
+        "references": [
+          {
+            "from": "0x140761184",
+            "function": "sub_1407608e0"
+          },
+          {
+            "from": "0x1407611a6",
+            "function": "sub_1407608e0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "track.grid.lock_bpm"
+      },
+      {
+        "address": "0x1431a2a88",
+        "references": [
+          {
+            "from": "0x140780ade",
+            "function": "sub_140780140"
+          }
+        ],
+        "section": ".rdata",
+        "text": ".sync.enabled"
+      },
+      {
+        "address": "0x1431af660",
+        "references": [
+          {
+            "from": "0x1407dd174",
+            "function": "sub_1407dc700"
+          },
+          {
+            "from": "0x1407dfa89",
+            "function": "sub_1407defe0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "TraktorCell.BeatGridOffset"
+      },
+      {
+        "address": "0x1431c3828",
+        "references": [
+          {
+            "from": "0x1408e55b1",
+            "function": "sub_1408e1110"
+          }
+        ],
+        "section": ".rdata",
+        "text": "Grid.Set/Delete"
+      },
+      {
+        "address": "0x1431c3838",
+        "references": [
+          {
+            "from": "0x1408e57d6",
+            "function": "sub_1408e1110"
+          }
+        ],
+        "section": ".rdata",
+        "text": "Grid.Move"
+      },
+      {
+        "address": "0x1431dae08",
+        "references": [
+          {
+            "from": "0x140a2790f",
+            "function": "sub_140a203e0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "IDS_TRANSPORT_TEMPOSYNC"
+      },
+      {
+        "address": "0x1431dae20",
+        "references": [
+          {
+            "from": "0x140a27942",
+            "function": "sub_140a203e0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "IDS_TRANSPORT_BEATSYNC"
+      },
+      {
+        "address": "0x143203168",
+        "references": [
+          {
+            "from": "0x140b50267",
+            "function": "sub_140b50110"
+          },
+          {
+            "from": "0x140c079f7",
+            "function": "sub_140c04fe0"
+          },
+          {
+            "from": "0x140c61008",
+            "function": "sub_140c60f00"
+          }
+        ],
+        "section": ".rdata",
+        "text": "Sync.ClockSource"
+      },
+      {
+        "address": "0x1432180f0",
+        "references": [
+          {
+            "from": "0x140c077b2",
+            "function": "sub_140c04fe0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "Sync.OSC.LocalIP.OnOff"
+      },
+      {
+        "address": "0x143218108",
+        "references": [
+          {
+            "from": "0x140c07812",
+            "function": "sub_140c04fe0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "Sync.OSC.SendControls.OnOff"
+      },
+      {
+        "address": "0x143218128",
+        "references": [
+          {
+            "from": "0x140c07877",
+            "function": "sub_140c04fe0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "Sync.OSC.SendControlsTo"
+      },
+      {
+        "address": "0x143218140",
+        "references": [
+          {
+            "from": "0x140c078d7",
+            "function": "sub_140c04fe0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "Sync.OSC.ReceiveControls.OnOff"
+      }
+    ],
+    "total": 38
+  },
+  "summary": "38 strings match \"(Sync\\.|SyncMode|BeatSync|TempoSync|PhaseSync|Beatgrid\\.|Autogrid|AutoGrid|GridOffset|Grid\\.)\".",
+  "confidence": "observed",
+  "authority": "original-files",
+  "environment": {
+    "clean_room": false,
+    "engine": "builtin",
+    "engine_version": "0.3.0",
+    "host": "windows-x86_64"
+  },
+  "limitations": [
+    {
+      "code": "data_sections_only",
+      "message": "only strings stored in the file are searched (absence is not proof)"
+    }
+  ],
+  "coverage": {
+    "status": "complete",
+    "examined": 38,
+    "total": 38
+  },
+  "locations": [],
+  "links": []
+}

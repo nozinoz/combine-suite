@@ -1,0 +1,45 @@
+{
+  "id": "ev_f2f65a73a64305e0754b35ec799f77e9437447b1b1262b33a99df942134210ab",
+  "subject": {
+    "kind": "pe",
+    "sha256": "004adb3f0cc5112f08a779ca578b9d2815c6ebf8dc883c0b93b45adee1527333",
+    "name": "Traktor Pro 4.exe"
+  },
+  "operation": "native_function_pseudocode",
+  "params": {
+    "function": "0x14057ce20"
+  },
+  "result": {
+    "engine": "ghidra",
+    "entry": "0x14057ce20",
+    "function": "FUN_14057ce20",
+    "pseudo_code": "\r\n/* WARNING: Function: __security_check_cookie replaced with injection: security_check_cookie */\r\n/* WARNING: Globals starting with '_' overlap smaller symbols at the same address */\r\n\r\nvoid FUN_14057ce20(undefined8 *param_1,float param_2)\r\n\r\n{\r\n  void *pvVar1;\r\n  bool bVar2;\r\n  bool bVar3;\r\n  undefined8 uVar4;\r\n  undefined8 uVar5;\r\n  longlong *plVar6;\r\n  undefined8 ***pppuVar7;\r\n  void *_Memory;\r\n  undefined8 **ppuVar8;\r\n  float fVar9;\r\n  undefined1 auStack_1c8 [32];\r\n  undefined8 *local_1a8;\r\n  undefined4 local_1a0;\r\n  undefined8 local_198;\r\n  longlong *local_190;\r\n  undefined1 local_188 [32];\r\n  undefined1 local_168 [264];\r\n  undefined8 **local_60;\r\n  code *local_58;\r\n  undefined1 *local_50;\r\n  ulonglong local_48;\r\n  undefined8 local_40;\r\n  undefined8 uStack_38;\r\n  undefined8 local_30;\r\n  ulonglong uStack_28;\r\n  ulonglong local_20;\r\n  \r\n  local_20 = DAT_161afaf80 ^ (ulonglong)auStack_1c8;\r\n  local_1a0 = 0;\r\n  fVar9 = DAT_1431794b0;\r\n  local_1a8 = param_1;\r\n  if (0.0 <= param_2) {\r\n    if (DAT_143172058 <= param_2) {\r\n      param_2 = DAT_143172058;\r\n    }\r\n    param_2 = param_2 * DAT_143179438 * param_2;\r\n    if (0.0 < param_2) {\r\n      fVar9 = log10f(param_2);\r\n      fVar9 = fVar9 * DAT_143179468;\r\n    }\r\n  }\r\n  local_1a8 = (undefined8 *)CONCAT44(local_1a8._4_4_,fVar9);\r\n  if (fVar9 == DAT_1431794b0) {\r\n    uStack_38 = 0;\r\n    local_30 = _DAT_143172100;\r\n    uStack_28 = _UNK_143172108;\r\n    local_40 = (undefined8 **)(ulonglong)CONCAT24(DAT_143177ed4,DAT_143177ed0);\r\n    pppuVar7 = (undefined8 ***)&local_40;\r\n    bVar3 = true;\r\n    bVar2 = false;\r\n  }\r\n  else {\r\n    uVar4 = FUN_1404f8170(local_168,\"%+.1f dB\");\r\n    local_60 = &local_1a8;\r\n    local_58 = _guard_check_icall;\r\n    local_50 = &LAB_1404f59c0;\r\n    local_198 = uVar4;\r\n    uVar5 = FUN_1404f6450(uVar4,&local_60);\r\n    plVar6 = (longlong *)FUN_14053a440(uVar5,local_188);\r\n    local_190 = plVar6;\r\n    FUN_1404eb200(&local_60,plVar6);\r\n    if (0xf < (ulonglong)plVar6[3]) {\r\n      pvVar1 = (void *)*plVar6;\r\n      _Memory = pvVar1;\r\n      if ((0xfff < plVar6[3] + 1U) &&\r\n         (_Memory = *(void **)((longlong)pvVar1 + -8),\r\n         0x1f < (ulonglong)((longlong)pvVar1 + (-8 - (longlong)_Memory)))) {\r\n                    /* WARNING: Subroutine does not return */\r\n        _invalid_parameter_noinfo_noreturn();\r\n      }\r\n      free(_Memory);\r\n    }\r\n    plVar6[2] = 0;\r\n    plVar6[3] = 0xf;\r\n    *(undefined1 *)plVar6 = 0;\r\n    FUN_140508fb0(uVar4);\r\n    pppuVar7 = &local_60;\r\n    bVar3 = false;\r\n    bVar2 = true;\r\n  }\r\n  ppuVar8 = pppuVar7[1];\r\n  *param_1 = *pppuVar7;\r\n  param_1[1] = ppuVar8;\r\n  ppuVar8 = pppuVar7[3];\r\n  param_1[2] = pppuVar7[2];\r\n  param_1[3] = ppuVar8;\r\n  pppuVar7[2] = (undefined8 **)0x0;\r\n  pppuVar7[3] = (undefined8 **)0xf;\r\n  *(undefined1 *)pppuVar7 = 0;\r\n  if ((bVar2) && (0xf < local_48)) {\r\n    ppuVar8 = local_60;\r\n    if ((0xfff < local_48 + 1) &&\r\n       (ppuVar8 = (undefined8 **)local_60[-1],\r\n       0x1f < (ulonglong)((longlong)local_60 + (-8 - (longlong)ppuVar8)))) {\r\n                    /* WARNING: Subroutine does not return */\r\n      _invalid_parameter_noinfo_noreturn();\r\n    }\r\n    free(ppuVar8);\r\n  }\r\n  if ((bVar3) && (0xf < uStack_28)) {\r\n    ppuVar8 = local_40;\r\n    if ((0xfff < uStack_28 + 1) &&\r\n       (ppuVar8 = (undefined8 **)local_40[-1],\r\n       0x1f < (ulonglong)((longlong)local_40 + (-8 - (longlong)ppuVar8)))) {\r\n                    /* WARNING: Subroutine does not return */\r\n      _invalid_parameter_noinfo_noreturn();\r\n    }\r\n    free(ppuVar8);\r\n  }\r\n}\r\n\r\n",
+    "signature": "void FUN_14057ce20(undefined8 *param_1,float param_2);"
+  },
+  "summary": "Pseudo-C for FUN_14057ce20 from the Deep engine (118 lines).",
+  "confidence": "derived",
+  "authority": "original-files",
+  "environment": {
+    "clean_room": false,
+    "engine": "ghidra",
+    "engine_version": "12.1.4",
+    "host": "windows-x86_64"
+  },
+  "limitations": [
+    {
+      "code": "deep_engine",
+      "message": "the pseudo-C comes from the external Deep engine (Ghidra), not the original source"
+    }
+  ],
+  "coverage": {
+    "status": "unknown"
+  },
+  "locations": [
+    {
+      "kind": "address",
+      "value": "0x14057ce20"
+    }
+  ],
+  "links": [],
+  "carries_target_content": true
+}

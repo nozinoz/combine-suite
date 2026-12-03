@@ -1,0 +1,45 @@
+{
+  "id": "ev_8b7816be3de0fb81599d4c4435aab24859c50c4d2d4a1d57a6e79b385e1928c2",
+  "subject": {
+    "kind": "pe",
+    "sha256": "004adb3f0cc5112f08a779ca578b9d2815c6ebf8dc883c0b93b45adee1527333",
+    "name": "Traktor Pro 4.exe"
+  },
+  "operation": "native_function_pseudocode",
+  "params": {
+    "function": "0x1405ce3d0"
+  },
+  "result": {
+    "engine": "ghidra",
+    "entry": "0x1405ce3d0",
+    "function": "FUN_1405ce3d0",
+    "pseudo_code": "\r\nvoid FUN_1405ce3d0(longlong param_1)\r\n\r\n{\r\n  longlong *plVar1;\r\n  int *piVar2;\r\n  longlong *plVar3;\r\n  int iVar4;\r\n  code *pcVar5;\r\n  bool bVar6;\r\n  longlong *plVar7;\r\n  char cVar8;\r\n  byte bVar9;\r\n  uint uVar10;\r\n  longlong lVar11;\r\n  undefined8 uVar12;\r\n  undefined4 uVar13;\r\n  double dVar14;\r\n  double dVar15;\r\n  undefined4 local_68;\r\n  uint local_64;\r\n  undefined1 local_60;\r\n  longlong *local_58;\r\n  longlong *plStack_50;\r\n  \r\n  iVar4 = *(int *)(param_1 + 0x3bc);\r\n  uVar10 = 0;\r\n  if (iVar4 == 0) {\r\nLAB_1405ce458:\r\n    local_58 = *(longlong **)(param_1 + 0x3d8);\r\n    plStack_50 = *(longlong **)(param_1 + 0x3e0);\r\nLAB_1405ce466:\r\n    if (plStack_50 != (longlong *)0x0) {\r\n      LOCK();\r\n      *(int *)(plStack_50 + 1) = (int)plStack_50[1] + 1;\r\n      UNLOCK();\r\n    }\r\n  }\r\n  else {\r\n    if (iVar4 == 1) {\r\n      local_58 = *(longlong **)(param_1 + 0x3f8);\r\n      plStack_50 = *(longlong **)(param_1 + 0x400);\r\n      goto LAB_1405ce466;\r\n    }\r\n    if (iVar4 == 2) goto LAB_1405ce458;\r\n    if (iVar4 == 3) {\r\n      local_58 = *(longlong **)(param_1 + 1000);\r\n      plStack_50 = *(longlong **)(param_1 + 0x3f0);\r\n      goto LAB_1405ce466;\r\n    }\r\n    local_58 = (longlong *)0x0;\r\n    plStack_50 = (longlong *)0x0;\r\n  }\r\n  plVar1 = plStack_50;\r\n  plVar7 = local_58;\r\n  if (local_58 == (longlong *)0x0) goto LAB_1405ce6cd;\r\n  uVar12 = *(undefined8 *)(param_1 + 0x4c0);\r\n  plVar3 = (longlong *)(param_1 + 0x2d8);\r\n  cVar8 = FUN_14066b5a0(plVar3);\r\n  if (cVar8 != '\\0') {\r\n    bVar9 = FUN_14066b450(plVar3);\r\n    uVar10 = (bVar9 ^ 1) + 1;\r\n  }\r\n  local_68 = 1;\r\n  local_60 = 0;\r\n  local_64 = uVar10;\r\n  FUN_140d035d0(uVar12,&local_68,1);\r\n  uVar12 = 0;\r\n  cVar8 = FUN_14066b5a0(plVar3);\r\n  if ((((cVar8 != '\\0') && (cVar8 = FUN_14066a9a0(plVar3), cVar8 != '\\0')) &&\r\n      (cVar8 = (**(code **)(*(longlong *)(param_1 + 0x360) + 8))(), cVar8 != '\\0')) &&\r\n     (cVar8 = FUN_1405c9b10(param_1), cVar8 != '\\0')) {\r\n    if (*(longlong *)(param_1 + 0x2e8) == 0) goto LAB_1405ce6cd;\r\n    dVar14 = (double)FUN_1405c8300();\r\n    dVar15 = (double)FUN_1405c8300(plVar3);\r\n    if ((double)CONCAT44((uint)((ulonglong)(dVar15 - dVar14) >> 0x20) & DAT_1431722c0._4_4_,\r\n                         SUB84(dVar15 - dVar14,0) & (uint)DAT_1431722c0) < DAT_143179418) {\r\n      uVar12 = 1;\r\n    }\r\n  }\r\n  (**(code **)plVar7[0x2f])(plVar7 + 0x2f,uVar12);\r\n  lVar11 = FUN_14066b060(plVar3);\r\n  if (lVar11 != param_1 + 0x480) {\r\n    dVar14 = (double)(**(code **)(*plVar3 + 0x18))(plVar3);\r\n    bVar6 = *(double *)(param_1 + 0x600) <= DAT_143179400;\r\n    if (dVar14 <= DAT_143179400) {\r\n      if (!bVar6) goto LAB_1405ce5a3;\r\n    }\r\n    else if (bVar6) {\r\nLAB_1405ce5a3:\r\n      local_68 = 1;\r\n      local_64 = (uint)(DAT_143179400 < dVar14) * 2 - 1;\r\n      local_60 = 0;\r\n      FUN_140d02b10(param_1 + 0x1e8,0x4e,&local_68);\r\n    }\r\n    *(double *)(param_1 + 0x600) = dVar14;\r\n  }\r\n  dVar14 = *(double *)(param_1 + 0x300);\r\n  dVar15 = (double)FUN_140666380(param_1);\r\n  FUN_14066b630(param_1 + 0x420,SUB84(dVar15 * dVar14,0));\r\n  dVar14 = *(double *)(param_1 + 0x300);\r\n  dVar15 = (double)FUN_140666380(param_1);\r\n  uVar13 = (**(code **)(*plVar3 + 0x18))(plVar3);\r\n  FUN_14066c270(param_1 + 0x480,uVar13,SUB84(dVar15 * dVar14,0));\r\n  dVar14 = (double)(**(code **)(*plVar3 + 0x38))(plVar3);\r\n  dVar15 = (double)FUN_140666380(param_1);\r\n  *(double *)(param_1 + 0x800) = dVar14 * dVar15 + *(double *)(param_1 + 0x800);\r\n  dVar14 = (double)FUN_14066b2d0(plVar3);\r\n  if (dVar14 != 0.0) {\r\n    *(double *)(param_1 + 0x800) = dVar14 + *(double *)(param_1 + 0x800);\r\n  }\r\n  uVar12 = *(undefined8 *)(param_1 + 0x4b8);\r\n  cVar8 = (**(code **)(*plVar3 + 0xa0))(plVar3);\r\n  local_68 = 1;\r\n  local_64 = (uint)(cVar8 != '\\0');\r\n  local_60 = 0;\r\n  FUN_140d035d0(uVar12,&local_68,1);\r\n  pcVar5 = *(code **)(*plVar7 + 0x60);\r\n  uVar13 = FUN_140666380(param_1);\r\n  (*pcVar5)(plVar7,uVar13);\r\n  FUN_1405ce7c0(param_1 + 0x728);\r\nLAB_1405ce6cd:\r\n  plVar7 = plStack_50;\r\n  if (plVar1 != (longlong *)0x0) {\r\n    LOCK();\r\n    plVar1 = plVar1 + 1;\r\n    lVar11 = *plVar1;\r\n    *(int *)plVar1 = (int)*plVar1 + -1;\r\n    UNLOCK();\r\n    if ((int)lVar11 == 1) {\r\n      (**(code **)(*plStack_50 + 8))(plStack_50);\r\n      LOCK();\r\n      piVar2 = (int *)((longlong)plVar7 + 0xc);\r\n      iVar4 = *piVar2;\r\n      *piVar2 = *piVar2 + -1;\r\n      UNLOCK();\r\n      if (iVar4 == 1) {\r\n        (**(code **)(*plStack_50 + 0x10))();\r\n      }\r\n    }\r\n  }\r\n  return;\r\n}\r\n\r\n",
+    "signature": "void FUN_1405ce3d0(longlong param_1);"
+  },
+  "summary": "Pseudo-C for FUN_1405ce3d0 from the Deep engine (144 lines).",
+  "confidence": "derived",
+  "authority": "original-files",
+  "environment": {
+    "clean_room": false,
+    "engine": "ghidra",
+    "engine_version": "12.1.4",
+    "host": "windows-x86_64"
+  },
+  "limitations": [
+    {
+      "code": "deep_engine",
+      "message": "the pseudo-C comes from the external Deep engine (Ghidra), not the original source"
+    }
+  ],
+  "coverage": {
+    "status": "unknown"
+  },
+  "locations": [
+    {
+      "kind": "address",
+      "value": "0x1405ce3d0"
+    }
+  ],
+  "links": [],
+  "carries_target_content": true
+}

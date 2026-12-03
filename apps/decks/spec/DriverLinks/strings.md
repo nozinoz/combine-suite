@@ -1,0 +1,176 @@
+# DriverLinks: visible strings, word for word (reading order, one per line)
+
+Source: Main.dc.html, canvas Hqup29LAJ3HFNKC6ae1Fqi, v 1796004985-69d3 (3 Dec). The board is the standard. Copy only; nothing here was changed.
+
+## Strings
+
+- HV-282: driver links in Controller Manager (Harvesta)
+- Candidate, for your curation
+- HV-282
+- Harvesta only. Options for the user; nothing is chosen.
+- A1 · A link icon beside the edit pencil
+- Controller
+- Unit and serial
+- Driver version
+- Generic Keyboard
+- ·
+- not needed
+- ✎
+- Traktor Kontrol X1 MK1
+- Unit 1 · SN KOQMMTS7
+- —
+- ✎
+- Numark Mixtrack Pro FX
+- USB MIDI · no serial
+- —
+- ↗
+- ✎
+- Pioneer DJ DDJ-FLX4
+- USB MIDI · no serial
+- —
+- ↗
+- ✎
+- One extra icon at the end of the row, only where the list has an entry. Hover shows "Maker's driver page: numark.com" or "Download driver from pioneerdj.com".
+- A2 · A text link in the Driver version cell
+- Controller
+- Unit and serial
+- Driver version
+- Generic Keyboard
+- ·
+- not needed
+- ✎
+- Traktor Kontrol X1 MK1
+- Unit 1 · SN KOQMMTS7
+- —
+- ✎
+- Numark Mixtrack Pro FX
+- USB MIDI · no serial
+- Get driver ↗
+- ✎
+- Pioneer DJ DDJ-FLX4
+- USB MIDI · no serial
+- Download driver…
+- ✎
+- The link takes the place of the dash. "Get driver" opens the maker's page; "Download driver…" asks first.
+- A3 · A small line under the driver version
+- Controller
+- Unit and serial
+- Driver version
+- Generic Keyboard
+- ·
+- not needed
+- ✎
+- Traktor Kontrol X1 MK1
+- Unit 1 · SN KOQMMTS7
+- —
+- ✎
+- Numark Mixtrack Pro FX
+- USB MIDI · no serial
+- —
+- Maker's driver page ↗
+- ✎
+- Pioneer DJ DDJ-FLX4
+- USB MIDI · no serial
+- —
+- Download from pioneerdj.com…
+- ✎
+- Rows grow a line taller where there is a link; the version stays visible.
+- B1 · The confirm line, inline under the table
+- Preferences › Controller Manager
+- Controller
+- Unit and serial
+- Driver version
+- Generic Keyboard
+- ·
+- not needed
+- ✎
+- Traktor Kontrol X1 MK1
+- Unit 1 · SN KOQMMTS7
+- —
+- ✎
+- Numark Mixtrack Pro FX
+- USB MIDI · no serial
+- Get driver ↗
+- ✎
+- Pioneer DJ DDJ-FLX4
+- USB MIDI · no serial
+- Download driver…
+- ✎
+- Download
+- DDJ-FLX4_Driver_Win.exe
+- (38.2 MB) from
+- pioneerdj.com
+- ?
+- It is saved to the drivers folder. Harvesta does not run it.
+- Download
+- Open maker's page instead
+- Cancel
+- B2 · The confirm line, in a small window
+- Download driver
+- Download
+- DDJ-FLX4_Driver_Win.exe
+- (38.2 MB) from
+- pioneerdj.com
+- ?
+- Pioneer DJ DDJ-FLX4 · the maker's own site. Nothing is downloaded until you confirm.
+- Cancel
+- Download
+- C1 · After the download, inline
+- Preferences › Controller Manager
+- Controller
+- Unit and serial
+- Driver version
+- Generic Keyboard
+- ·
+- not needed
+- ✎
+- Traktor Kontrol X1 MK1
+- Unit 1 · SN KOQMMTS7
+- —
+- ✎
+- Numark Mixtrack Pro FX
+- USB MIDI · no serial
+- Get driver ↗
+- ✎
+- Pioneer DJ DDJ-FLX4
+- USB MIDI · no serial
+- Download driver…
+- ✎
+- Saved
+- DDJ-FLX4_Driver_Win.exe
+- (38.2 MB) to
+- …\Harvesta\drivers\
+- Harvesta has not run it and never will. Open the folder and run it yourself if you want it.
+- Open folder
+- Copy path
+- Done
+- C2 · After the download, in a small window
+- Driver downloaded
+- DDJ-FLX4_Driver_Win.exe is in
+- …\Harvesta\drivers\
+- Size and checksum matched the list. Harvesta never runs it; it is yours to open.
+- Open folder
+- Close
+- Base: Preferences > Controller Manager, 1.1.2
+- C:\HvCapture\dev1-shots\hv281-table-b-centred-704x540.png
+- What the engine does (2ab69e15)
+- List
+- 19 curated controllers, each with the maker's own page
+- Page only
+- opens the maker's page; nothing is downloaded
+- One exact file
+- only where its size and checksum were checked
+- Confirm
+- "Download
+- (
+- ) from
+- ?" before anything is fetched
+- Refused
+- not confirmed; not the maker's own https host; not a plain .exe, .msi or .zip; size or checksum differs
+- After
+- saved in
+- \drivers; Harvesta never runs it
+- No entry
+- no link is shown (the X1 MK1 row here has none)
+- Drawn here
+- Rows 3 and 4 are example rows; the file name, size and path are placeholders. The list has no exact file yet, so every row today would be "page only".

@@ -1,0 +1,42 @@
+{
+  "id": "ev_440e4e1c5abe6faf540c6cfccb3db85bc6427552fa834d332cd683f6ac9f1885",
+  "subject": {
+    "kind": "pe",
+    "sha256": "004adb3f0cc5112f08a779ca578b9d2815c6ebf8dc883c0b93b45adee1527333",
+    "name": "Traktor Pro 4.exe"
+  },
+  "operation": "native_bytes_show",
+  "params": {
+    "address": "0x1431c6e10",
+    "length": 48
+  },
+  "result": {
+    "address": "0x1431c6e10",
+    "ascii": "Deck.D..Deck.C..Deck.B..Deck.A..Loop Active.....",
+    "file_offset": 52187664,
+    "hex": "4465636b2e4400004465636b2e4300004465636b2e4200004465636b2e4100004c6f6f70204163746976650000000000",
+    "length": 48
+  },
+  "summary": "48 bytes at 0x1431c6e10.",
+  "confidence": "observed",
+  "authority": "original-files",
+  "environment": {
+    "clean_room": false,
+    "engine": "builtin",
+    "engine_version": "0.3.0",
+    "host": "windows-x86_64"
+  },
+  "limitations": [],
+  "coverage": {
+    "status": "complete",
+    "examined": 48,
+    "total": 48
+  },
+  "locations": [
+    {
+      "kind": "address",
+      "value": "0x1431c6e10"
+    }
+  ],
+  "links": []
+}

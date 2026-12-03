@@ -1,0 +1,105 @@
+# ControllersTable: visible strings, word for word (reading order, one per line)
+
+Source: Main.dc.html, canvas BBEDxv4i73hyubnwWKiApz, v 1795992639-e264 (3 Dec). The board is the standard. Copy only; nothing here was changed.
+
+## Strings
+
+- HV-281: Your controllers as a table (Harvesta)
+- Candidate, for your curation
+- HV-281
+- Harvesta only. Preferences > Controller Manager. Real model names are used in this list only. Nothing is chosen.
+- A · Three columns, as asked
+- Model, unit and serial, driver version. Keyboard first, then each physical controller.
+- Preferences
+- …
+- Layout Manager
+- File Management
+- Analyze Options
+- Controller Manager
+- …
+- ▾ Your controllers
+- Controller
+- Unit and serial
+- Driver version
+- Computer keyboard
+- ·
+- not needed
+- ✎
+- Traktor Kontrol X1 MK1
+- Unit 1 · SN K0QMMTS7
+- 3.4.1
+- ✎
+- Traktor Kontrol X1 MK1
+- Unit 2 · SN MX0P8R02
+- 3.4.1
+- ✎
+- Numark Mixtrack Pro FX
+- USB MIDI · no serial
+- —
+- ✎
+- + Add controller
+- ▸ Advanced (Device Setup)
+- Reset Settings to Default
+- Import
+- Export
+- Close
+- B · The same, plus a Status column
+- Keeps what the page shows today (connected now, which decks).
+- Preferences
+- …
+- Layout Manager
+- File Management
+- Analyze Options
+- Controller Manager
+- …
+- ▾ Your controllers
+- Controller
+- Unit and serial
+- Status
+- Driver version
+- Computer keyboard
+- ·
+- active
+- not needed
+- ✎
+- Traktor Kontrol X1 MK1
+- Unit 1 · SN K0QMMTS7
+- connected · decks A+C
+- 3.4.1
+- ✎
+- Traktor Kontrol X1 MK1
+- Unit 2 · SN MX0P8R02
+- not connected now
+- 3.4.1
+- ✎
+- Numark Mixtrack Pro FX
+- USB MIDI · no serial
+- connected
+- —
+- ✎
+- + Add controller
+- ▸ Advanced (Device Setup)
+- Reset Settings to Default
+- Import
+- Export
+- Close
+- How the row behaves
+- Edit icon
+- opens that controller's Advanced device setup
+- Double-click
+- a row does the same
+- Add controller
+- below the table; opens the existing three-step flow
+- Order
+- keyboard first, then each controller by unit
+- Cells with nothing to show
+- Keyboard, driver
+- not needed
+- MIDI controller, serial
+- USB MIDI · no serial
+- Driver not readable
+- — (hover: not read)
+- Firmware
+- later; no column yet
+- Narrow dialog
+- The Controller column shrinks first (name cut with …); Unit and serial and Driver version keep their width. At very narrow widths the table scrolls sideways inside its box.

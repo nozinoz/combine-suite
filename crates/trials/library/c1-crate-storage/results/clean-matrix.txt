@@ -1,0 +1,62 @@
+reset: wal 0 bytes
+## A: autocheckpoint=1000 rows=200 extra=none
+[r] read page50 first: n=2660 p50=0.111 p95=1.050 p99=3.041 max=8.997 ms
+[r] read search 3+: n=12076 p50=1.075 p95=2.144 p99=3.286 max=19.772 ms
+[r] read load record: n=2660 p50=0.130 p95=0.210 p99=1.978 max=4.867 ms
+[w] write batches=160 rows_each=200 busy_failures=0 wal_MB_end=29.1
+[w] write lock wait: n=160 p50=0.022 p95=0.038 p99=0.049 max=4.013 ms
+[w] write batch work: n=160 p50=89.872 p95=154.408 p99=219.138 max=1360.395 ms
+[w] write commit (incl. auto checkpoint): n=160 p50=69.599 p95=122.460 p99=165.708 max=1227.015 ms
+wal file max 29 MB
+reset: wal 0 bytes
+## C: autocheckpoint=1000 rows=50 extra=none
+[r] read page50 first: n=2905 p50=0.095 p95=0.331 p99=2.665 max=3.251 ms
+[r] read search 3+: n=13170 p50=0.921 p95=1.801 p99=2.596 max=6.099 ms
+[r] read load record: n=2905 p50=0.112 p95=0.156 p99=0.970 max=3.150 ms
+[w] write batches=256 rows_each=50 busy_failures=0 wal_MB_end=10.4
+[w] write lock wait: n=256 p50=0.020 p95=0.034 p99=0.041 max=0.056 ms
+[w] write batch work: n=256 p50=10.512 p95=63.383 p99=74.386 max=99.748 ms
+[w] write commit (incl. auto checkpoint): n=256 p50=5.568 p95=57.898 p99=63.881 max=74.168 ms
+wal file max 10 MB
+reset: wal 0 bytes
+## E: autocheckpoint=0 rows=200 extra=ck
+[r] read page50 first: n=2654 p50=0.107 p95=0.347 p99=2.431 max=269.724 ms
+[r] read search 3+: n=12041 p50=1.011 p95=1.950 p99=2.552 max=133.536 ms
+[r] read load record: n=2654 p50=0.111 p95=0.162 p99=2.016 max=137.833 ms
+[w] write batches=238 rows_each=200 busy_failures=0 wal_MB_end=1439.9
+[w] write lock wait: n=238 p50=0.021 p95=0.034 p99=0.043 max=0.053 ms
+[w] write batch work: n=238 p50=30.833 p95=57.639 p99=145.861 max=174.559 ms
+[w] write commit (incl. auto checkpoint): n=238 p50=13.351 p95=17.850 p99=27.524 max=30.356 ms
+[ck] checkpointer every 1000 ms, wal file max 1439.9 MB
+[ck] passive checkpoint: n=29 p50=73.412 p95=370.012 p99=396.676 max=396.676 ms
+wal file max 1439 MB
+reset: wal 0 bytes
+## G: autocheckpoint=0 rows=50 extra=ck2
+[r] read page50 first: n=2598 p50=0.126 p95=2.050 p99=2.668 max=146.789 ms
+[r] read search 3+: n=11718 p50=1.041 p95=2.038 p99=3.666 max=277.338 ms
+[r] read load record: n=2598 p50=0.115 p95=0.172 p99=2.360 max=88.098 ms
+[w] write batches=273 rows_each=50 busy_failures=0 wal_MB_end=965.5
+[w] write lock wait: n=273 p50=1.835 p95=2.423 p99=51.107 max=266.969 ms
+[w] write batch work: n=273 p50=10.449 p95=17.465 p99=97.622 max=208.623 ms
+[w] write commit (incl. auto checkpoint): n=273 p50=3.612 p95=4.610 p99=7.220 max=16.645 ms
+[w2] write batches=273 rows_each=50 busy_failures=0 wal_MB_end=965.5
+[w2] write lock wait: n=273 p50=1.862 p95=2.388 p99=30.418 max=160.857 ms
+[w2] write batch work: n=273 p50=10.263 p95=18.213 p99=111.564 max=287.521 ms
+[w2] write commit (incl. auto checkpoint): n=273 p50=3.528 p95=4.793 p99=7.367 max=11.029 ms
+[ck] checkpointer every 1000 ms, wal file max 965.5 MB
+[ck] passive checkpoint: n=30 p50=53.902 p95=268.665 p99=332.998 max=332.998 ms
+wal file max 965 MB
+reset: wal 0 bytes
+## H: autocheckpoint=1000 rows=50 extra=two
+[r] read page50 first: n=2862 p50=0.108 p95=2.166 p99=2.651 max=29.639 ms
+[r] read search 3+: n=13060 p50=0.877 p95=1.715 p99=3.357 max=43.343 ms
+[r] read load record: n=2862 p50=0.112 p95=0.172 p99=2.204 max=12.021 ms
+[w] write batches=241 rows_each=50 busy_failures=0 wal_MB_end=51.8
+[w] write lock wait: n=241 p50=1.694 p95=4.835 p99=34.079 max=60.846 ms
+[w] write batch work: n=241 p50=16.155 p95=69.891 p99=127.421 max=133.695 ms
+[w] write commit (incl. auto checkpoint): n=241 p50=8.191 p95=52.108 p99=83.829 max=91.787 ms
+[w2] write batches=243 rows_each=50 busy_failures=0 wal_MB_end=51.8
+[w2] write lock wait: n=243 p50=1.851 p95=6.078 p99=22.436 max=46.910 ms
+[w2] write batch work: n=243 p50=14.647 p95=71.450 p99=114.814 max=129.620 ms
+[w2] write commit (incl. auto checkpoint): n=243 p50=7.648 p95=53.211 p99=62.668 max=68.021 ms
+wal file max 51 MB

@@ -1,0 +1,104 @@
+{
+  "id": "ev_e11ec5381d91e1e8877af1249ae814e347a9f70df38c2df7f0bd1d1fe9feec81",
+  "subject": {
+    "kind": "pe",
+    "sha256": "004adb3f0cc5112f08a779ca578b9d2815c6ebf8dc883c0b93b45adee1527333",
+    "name": "Traktor Pro 4.exe"
+  },
+  "operation": "native_xrefs_list",
+  "params": {
+    "address": "0x161dbf640",
+    "limit": 40,
+    "offset": 0
+  },
+  "result": {
+    "address": "0x161dbf640",
+    "name": null,
+    "references_from": [],
+    "references_to": [
+      {
+        "from": "0x1404de3c7",
+        "function": "sub_1404de380",
+        "kind": "data"
+      },
+      {
+        "from": "0x140cf9534",
+        "function": "sub_140cf9490",
+        "kind": "data"
+      },
+      {
+        "from": "0x140d9d0a9",
+        "function": "sub_140d9d09e",
+        "kind": "data"
+      },
+      {
+        "from": "0x140d9ffd4",
+        "function": "sub_140d9ffb8",
+        "kind": "data"
+      },
+      {
+        "from": "0x140dd70ce",
+        "function": "sub_140dd70c0",
+        "kind": "data"
+      },
+      {
+        "from": "0x140dd722e",
+        "function": "sub_140dd7220",
+        "kind": "data"
+      },
+      {
+        "from": "0x140dd7384",
+        "function": "sub_140dd7370",
+        "kind": "data"
+      },
+      {
+        "from": "0x140df97ee",
+        "function": "sub_140df97e0",
+        "kind": "data"
+      },
+      {
+        "from": "0x140dfa6c5",
+        "function": null,
+        "kind": "data"
+      },
+      {
+        "from": "0x140dfaa18",
+        "function": "sub_140dfa9e7",
+        "kind": "data"
+      },
+      {
+        "from": "0x140dfb69c",
+        "function": "sub_140dfb4e9",
+        "kind": "data"
+      }
+    ],
+    "total_to": 11
+  },
+  "summary": "0x161dbf640 is referenced from 11 places and refers to 0.",
+  "confidence": "derived",
+  "authority": "original-files",
+  "environment": {
+    "clean_room": false,
+    "engine": "builtin",
+    "engine_version": "0.3.0",
+    "host": "windows-x86_64"
+  },
+  "limitations": [
+    {
+      "code": "static_references",
+      "message": "references made through computed pointers at run time are not seen"
+    }
+  ],
+  "coverage": {
+    "status": "complete",
+    "examined": 11,
+    "total": 11
+  },
+  "locations": [
+    {
+      "kind": "address",
+      "value": "0x161dbf640"
+    }
+  ],
+  "links": []
+}

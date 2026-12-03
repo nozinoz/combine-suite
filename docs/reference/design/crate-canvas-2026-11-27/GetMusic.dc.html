@@ -1,0 +1,154 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Crate get music</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+button{font-family:inherit}
+.hv:hover{background:#1F2228}
+</style>
+</helmet>
+<div style="width: 1440px; height: 900px; box-sizing: border-box; display: flex; flex-direction: column; background: #0E0F12; color: #E8E9EB; font-family: Inter, system-ui, sans-serif; font-size: 13px">
+<div style="height: 44px; display: flex; align-items: center; gap: 14px; padding: 0 16px; background: #15171B; border-bottom: 1px solid #262930">
+<span style="font-weight: 500">Get music</span>
+<div role="tablist" aria-label="Get music" style="display: flex; gap: 2px">
+<sc-for list="{{tabs}}" as="t" hint-placeholder-count="4">
+<button role="tab" aria-selected="{{t.on}}" onClick="{{t.pick}}" style="height: 30px; padding: 0 14px; background: {{t.bg}}; border: 0; border-radius: 6px; color: {{t.fg}}; font-size: 13px">{{t.label}} <span style="color: #8A8F98; font-size: 11px">{{t.count}}</span></button>
+</sc-for>
+</div>
+<span style="margin-left: auto; color: #8A8F98; font-size: 12px">Everything lands in Inbox: new arrivals, analysed, for you to accept</span>
+<a href="Main.dc.html" style="color: #7FB2FF; font-size: 12px">Back to the library</a>
+</div>
+
+<sc-if value="{{tSearch}}" hint-placeholder-val="{{true}}">
+<div style="padding: 14px 16px; display: flex; gap: 10px; align-items: center; border-bottom: 1px solid #262930">
+<div style="flex: 1; max-width: 640px; display: flex; align-items: center; gap: 8px; height: 36px; padding: 0 10px; background: #0B0C0F; border: 1px solid #3A3F48; border-radius: 8px">
+<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#A4A8B0" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="M20 20l-4-4"></path></svg>
+<label for="sq" style="position: absolute; left: -9999px">Search Soulseek</label>
+<input id="sq" value="Artist 07 Sample track 07 original mix" style="flex: 1; background: none; border: 0; color: #E8E9EB; font: inherit; outline: none">
+</div>
+<span style="color: #8A8F98; font-size: 12px">Filter</span>
+<sc-for list="{{filters}}" as="f" hint-placeholder-count="4">
+<button class="hv" style="height: 30px; padding: 0 10px; background: {{f.bg}}; border: 1px solid #30343C; color: #E8E9EB; border-radius: 6px; font-size: 12px">{{f.label}}</button>
+</sc-for>
+<span style="margin-left: auto; color: #9FE0B4; font-size: 12px">Soulseek: connected</span>
+</div>
+<div style="flex: 1; overflow: auto">
+<table style="width: 100%; border-collapse: collapse; table-layout: fixed">
+<thead><tr style="background: #15171B; color: #A4A8B0; text-align: left; font-size: 12px">
+<th style="width: 34%; padding: 8px 16px; font-weight: 500">File</th><th style="width: 9%; padding: 8px; font-weight: 500">Format</th><th style="width: 9%; padding: 8px; font-weight: 500">Quality</th><th style="width: 7%; padding: 8px; font-weight: 500">Size</th><th style="width: 7%; padding: 8px; font-weight: 500">Length</th><th style="width: 12%; padding: 8px; font-weight: 500">From</th><th style="width: 9%; padding: 8px; font-weight: 500">Speed</th><th style="padding: 8px; font-weight: 500">Check</th><th style="width: 110px; padding: 8px"></th>
+</tr></thead>
+<tbody>
+<sc-for list="{{results}}" as="r" hint-placeholder-count="8">
+<tr style="border-bottom: 1px solid #1C1F24">
+<td style="padding: 8px 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{{r.file}}</td>
+<td style="padding: 8px">{{r.fmt}}</td><td style="padding: 8px; color: #B9BDC4">{{r.q}}</td><td style="padding: 8px; color: #B9BDC4">{{r.size}}</td><td style="padding: 8px; color: #B9BDC4">{{r.len}}</td>
+<td style="padding: 8px; color: #8A8F98">{{r.user}}</td><td style="padding: 8px; color: #8A8F98">{{r.speed}}</td>
+<td style="padding: 8px; font-size: 11px; color: {{r.checkFg}}">{{r.check}}</td>
+<td style="padding: 4px 8px"><button class="hv" style="height: 28px; width: 100%; background: #1E2127; border: 1px solid #36506F; color: #CFE2FF; border-radius: 6px; font-size: 12px">{{r.action}}</button></td>
+</tr>
+</sc-for>
+</tbody>
+</table>
+</div>
+<div style="padding: 10px 16px; border-top: 1px solid #262930; display: flex; gap: 18px; font-size: 12px; color: #B9BDC4; background: #15171B">
+<span>Downloading 2</span><span style="color: #8A8F98">Sample track 11 · 64%</span><span style="color: #8A8F98">Sample track 12 · queued (place 3)</span><span style="margin-left: auto; color: #8A8F98">Pauses while Harvesta is playing</span>
+</div>
+</sc-if>
+
+<sc-if value="{{tWant}}" hint-placeholder-val="{{false}}">
+<div style="padding: 14px 16px; display: flex; gap: 8px; border-bottom: 1px solid #262930">
+<button class="hv" style="height: 32px; padding: 0 12px; background: #1E2127; border: 1px solid #30343C; color: #E8E9EB; border-radius: 6px">Import list…</button>
+<span style="align-self: center; color: #8A8F98; font-size: 12px">From a text paste, a CSV, a Beatport or Discogs list, or another DJ's tracklist</span>
+<button style="margin-left: auto; height: 32px; padding: 0 14px; background: #2F6FDB; border: 0; color: #FFFFFF; border-radius: 6px">Search all missing</button>
+</div>
+<div style="flex: 1; overflow: auto">
+<sc-for list="{{wants}}" as="w" hint-placeholder-count="7">
+<div style="display: flex; align-items: center; gap: 14px; height: 50px; padding: 0 16px; border-bottom: 1px solid #1C1F24">
+<span style="width: 10px; height: 10px; border-radius: 50%; background: {{w.dot}}"></span>
+<div style="flex: 1; min-width: 0"><div>{{w.title}}</div><div style="color: #8A8F98; font-size: 11px">{{w.src}}</div></div>
+<span style="width: 260px; font-size: 12px; color: {{w.fg}}">{{w.state}}</span>
+<button class="hv" style="height: 28px; padding: 0 10px; background: #1E2127; border: 1px solid #30343C; color: #E8E9EB; border-radius: 6px; font-size: 12px">{{w.action}}</button>
+</div>
+</sc-for>
+</div>
+</sc-if>
+
+<sc-if value="{{tWanted}}" hint-placeholder-val="{{false}}">
+<div style="padding: 14px 16px; color: #B9BDC4; border-bottom: 1px solid #262930">Songs you didn't have when you needed them: guest requests, tracks from a set check, and ones you noted at a gig. Crate keeps looking for them.</div>
+<div style="flex: 1; overflow: auto">
+<sc-for list="{{wanted}}" as="w" hint-placeholder-count="5">
+<div style="display: flex; align-items: center; gap: 14px; height: 50px; padding: 0 16px; border-bottom: 1px solid #1C1F24">
+<span style="width: 110px; font-size: 11px; color: #8A8F98">{{w.when}}</span>
+<div style="flex: 1"><div>{{w.title}}</div><div style="color: #8A8F98; font-size: 11px">{{w.why}}</div></div>
+<span style="width: 240px; font-size: 12px; color: {{w.fg}}">{{w.state}}</span>
+</div>
+</sc-for>
+</div>
+</sc-if>
+
+<sc-if value="{{tStream}}" hint-placeholder-val="{{false}}">
+<div style="padding: 16px; color: #B9BDC4; max-width: 900px; line-height: 1.5">Streaming services appear as extra sources in the library tree. Their tracks can sit in your playlists next to your own files, marked with the service's name. They are later in the plan (V2-118).</div>
+<div style="padding: 0 16px; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; max-width: 1200px">
+<sc-for list="{{services}}" as="s" hint-placeholder-count="4">
+<div style="padding: 16px; background: #15171B; border: 1px solid #262930; border-radius: 10px; display: flex; flex-direction: column; gap: 8px">
+<div style="font-weight: 500">{{s.name}}</div><div style="color: #8A8F98; font-size: 12px">{{s.note}}</div>
+<button class="hv" style="margin-top: 6px; height: 30px; background: #1E2127; border: 1px solid #30343C; color: #8A8F98; border-radius: 6px; font-size: 12px">Connect (later)</button>
+</div>
+</sc-for>
+</div>
+</sc-if>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":900}}'>
+class Component extends DCLogic {
+  constructor(p) { super(p); this.state = { tab: 0 }; }
+  renderVals() {
+    const t = this.state.tab;
+    const names = [['Search Soulseek', ''], ['Want list', '7'], ['Wanted register', '5'], ['Streaming', '']];
+    const tabs = names.map((n, i) => ({ label: n[0], count: n[1], on: t === i, bg: t === i ? '#1D2A3D' : 'transparent', fg: t === i ? '#FFFFFF' : '#B9BDC4', pick: () => this.setState({ tab: i }) }));
+    const filters = [{ label: 'Lossless or 320', bg: '#24303F' }, { label: 'Length matches', bg: '#24303F' }, { label: 'Free slot', bg: '#1E2127' }, { label: 'Hide what I have', bg: '#24303F' }];
+    const R = (file, fmt, q, size, len, user, speed, check, good, action) => ({ file, fmt, q, size, len, user, speed, check, checkFg: good ? '#9FE0B4' : '#F1D3A0', action: action || 'Download' });
+    const results = [
+      R('Artist 07 - Sample track 07 (Original Mix).flac', 'FLAC', '16-bit', '58 MB', '6:48', 'user_a', '4.1 MB/s', 'Real lossless', true),
+      R('Artist 07 - Sample track 07 (Original Mix).aiff', 'AIFF', '16-bit', '71 MB', '6:48', 'user_b', '2.6 MB/s', 'Real lossless', true),
+      R('07 Sample track 07.mp3', 'MP3', '320 kbps', '15 MB', '6:48', 'user_c', '1.2 MB/s', 'Looks like a re-encoded 128', false),
+      R('Artist 07 - Sample track 07 (Radio Edit).mp3', 'MP3', '320 kbps', '8 MB', '3:31', 'user_d', '0.9 MB/s', 'Different version (3:31)', false),
+      R('Artist 07 - Sample track 07.wav', 'WAV', '16-bit', '70 MB', '6:48', 'user_e', 'queued', 'Real lossless', true),
+      R('Sample track 07 (Original Mix) [Sample label].flac', 'FLAC', '24-bit', '112 MB', '6:48', 'user_f', '3.3 MB/s', 'Real lossless', true),
+      R('Artist 07 - Sample track 07 (Original Mix).mp3', 'MP3', '320 kbps', '15 MB', '6:48', 'user_g', '2.0 MB/s', 'Already in your library', true, 'Compare')
+    ];
+    const W = (title, src, state, kind, action) => ({ title, src, state, action, dot: kind === 'have' ? '#5CC98A' : (kind === 'found' ? '#4C9AFF' : (kind === 'look' ? '#E3A24A' : '#8A8F98')), fg: kind === 'have' ? '#9FE0B4' : (kind === 'found' ? '#CFE2FF' : (kind === 'look' ? '#F1D3A0' : '#8A8F98')) });
+    const wants = [
+      W('Artist 07 - Sample track 07 (Original Mix)', 'from a pasted tracklist', '6 good matches found', 'found', 'Review'),
+      W('Artist 21 - Sample track 21', 'from Discogs list', 'Already in your library', 'have', 'Show'),
+      W('Artist 22 - Sample track 22 (Dub)', 'from Discogs list', 'Searching… (checks again every hour)', 'look', 'Pause'),
+      W('Artist 23 - Sample track 23', 'from a CSV', 'Only low-quality copies so far', 'look', 'Review'),
+      W('Artist 24 - Sample track 24 (Extended)', 'from a CSV', '2 matches found', 'found', 'Review'),
+      W('Artist 25 - Sample track 25', 'typed in', 'Not found yet', 'none', 'Edit'),
+      W('Artist 26 - Sample track 26', 'typed in', 'Downloaded to Inbox', 'have', 'Open Inbox')
+    ];
+    const wanted = [
+      { when: '22 Nov · gig', title: 'Artist 30 - Sample track 30', why: 'Guest request from the phone page', state: 'Found: in Want list', fg: '#CFE2FF' },
+      { when: '22 Nov · gig', title: 'Artist 31 - Sample track 31', why: 'You noted it during the set', state: 'Downloaded to Inbox', fg: '#9FE0B4' },
+      { when: '18 Nov · set check', title: 'Artist 32 - Sample track 32', why: 'Missing file in 6 Dec warm-up', state: 'Searching…', fg: '#F1D3A0' },
+      { when: '12 Nov · gig', title: 'Artist 33 - Sample track 33', why: 'Guest request', state: 'Not found yet', fg: '#8A8F98' },
+      { when: '9 Nov · gig', title: 'Artist 34 - Sample track 34', why: 'You noted it during the set', state: 'You have it now', fg: '#9FE0B4' }
+    ];
+    const services = [
+      { name: 'Beatport', note: 'Streaming and purchases' }, { name: 'Tidal', note: 'Streaming, lossless' }, { name: 'SoundCloud', note: 'Streaming' }, { name: 'Spotify', note: 'Streaming, where allowed' }
+    ];
+    return { tabs, filters, results, wants, wanted, services, tSearch: t === 0, tWant: t === 1, tWanted: t === 2, tStream: t === 3 };
+  }
+}
+</script>
+</body>
+</html>

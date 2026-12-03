@@ -1,0 +1,54 @@
+{
+  "id": "ev_71be423cfdbd4d3911aceaf3c2ec3d896ea0b69ba1f4efe17fa2f646925fd145",
+  "subject": {
+    "kind": "pe",
+    "sha256": "004adb3f0cc5112f08a779ca578b9d2815c6ebf8dc883c0b93b45adee1527333",
+    "name": "Traktor Pro 4.exe"
+  },
+  "operation": "native_strings_find",
+  "params": {
+    "case_sensitive": false,
+    "limit": 20,
+    "mode": "literal",
+    "offset": 0,
+    "pattern": "Sharpness"
+  },
+  "result": {
+    "matches": [
+      {
+        "address": "0x1431db528",
+        "references": [
+          {
+            "from": "0x140a284cf",
+            "function": "sub_140a203e0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "IDS_MIXER_CROSSFADER_SHARPNESS"
+      }
+    ],
+    "total": 1
+  },
+  "summary": "1 strings match \"Sharpness\".",
+  "confidence": "observed",
+  "authority": "original-files",
+  "environment": {
+    "clean_room": false,
+    "engine": "builtin",
+    "engine_version": "0.3.0",
+    "host": "windows-x86_64"
+  },
+  "limitations": [
+    {
+      "code": "data_sections_only",
+      "message": "only strings stored in the file are searched (absence is not proof)"
+    }
+  ],
+  "coverage": {
+    "status": "complete",
+    "examined": 1,
+    "total": 1
+  },
+  "locations": [],
+  "links": []
+}

@@ -1,0 +1,95 @@
+{
+  "id": "ev_362f651d8f93a992fbda55cb10aab8a90226d4f96a5f6e40e3c6cad36913749f",
+  "subject": {
+    "kind": "pe",
+    "sha256": "004adb3f0cc5112f08a779ca578b9d2815c6ebf8dc883c0b93b45adee1527333",
+    "name": "Traktor Pro 4.exe"
+  },
+  "operation": "native_strings_find",
+  "params": {
+    "case_sensitive": false,
+    "limit": 60,
+    "mode": "regex",
+    "offset": 0,
+    "pattern": "(Spectrum|Waveform\\.|Color Mode|ColorMode|Ultraviolet|Infrared|Traktor Default)"
+  },
+  "result": {
+    "matches": [
+      {
+        "address": "0x14318d790",
+        "references": [
+          {
+            "from": "0x1406b2597",
+            "function": "sub_1406a77e0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "settings.waveform.color"
+      },
+      {
+        "address": "0x1431ca1c0",
+        "references": [
+          {
+            "from": "0x14094b4c4",
+            "function": "sub_14094b380"
+          },
+          {
+            "from": "0x14094bb93",
+            "function": "sub_14094bae0"
+          },
+          {
+            "from": "0x14094c0cc",
+            "function": "sub_14094bf20"
+          },
+          {
+            "from": "0x140950037",
+            "function": "sub_14094ffd0"
+          },
+          {
+            "from": "0x140950102",
+            "function": "sub_14094ffd0"
+          },
+          {
+            "from": "0x140950132",
+            "function": "sub_14094ffd0"
+          },
+          {
+            "from": "0x140950530",
+            "function": "sub_1409504c0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "D:\\jws\\af6777\\sources\\Base\\DeviceIO\\Devices\\PioneerDJ\\CDJ\\AdvHID\\AdvHIDWaveform.cpp"
+      },
+      {
+        "address": "0x14321ee58",
+        "references": [],
+        "section": ".rdata",
+        "text": "Color Mode"
+      }
+    ],
+    "total": 3
+  },
+  "summary": "3 strings match \"(Spectrum|Waveform\\.|Color Mode|ColorMode|Ultraviolet|Infrared|Traktor Default)\".",
+  "confidence": "observed",
+  "authority": "original-files",
+  "environment": {
+    "clean_room": false,
+    "engine": "builtin",
+    "engine_version": "0.3.0",
+    "host": "windows-x86_64"
+  },
+  "limitations": [
+    {
+      "code": "data_sections_only",
+      "message": "only strings stored in the file are searched (absence is not proof)"
+    }
+  ],
+  "coverage": {
+    "status": "complete",
+    "examined": 3,
+    "total": 3
+  },
+  "locations": [],
+  "links": []
+}

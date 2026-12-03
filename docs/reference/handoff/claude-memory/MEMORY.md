@@ -1,0 +1,3 @@
+- [Harvesta builder roles](harvesta-built-by-craft-anything.md) — CA built it; since 2026-11-04 Claude leads, CA gets narrow jobs, never two writers in app/
+- [Offload to cheaper agents](offload-to-cheaper-agents.md) — run subtasks with sonnet/haiku subagents; keep the main thread for decisions
+- [Harvesta gig goal](harvesta-gig-goal.md) — 3-hour mix with Xone:DB2 (external mixer) + 2× X1 MK1, parity with Traktor Pro 4 (Demo)

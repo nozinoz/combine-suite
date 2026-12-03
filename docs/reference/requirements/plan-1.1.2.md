@@ -1,0 +1,24 @@
+# Harvesta 1.1.2 plan (FINAL for the rows listed; never re-ask the user)
+
+Source: BACKLOG.md rows whose release column is 1.1.2, as of commit 115eb6e (29 Nov 2026). Owner: the Packaging chat assigns the DEV per row; no DEV is named in the rows yet. Status is as recorded in BACKLOG; nothing here is verified in git.
+
+| Row | Text | Status | Owner | Dependencies |
+|---|---|---|---|---|
+| HV-300 | "Harvesta PRO" removed everywhere, internal names and "Harvesta PRO Recordings" folder rename, with migration | RELEASED in 1.1.2 (Harvesta 1.1.2 published, tag v1.1.2 at 13b7e580, marked Latest). proposed; not built | Packaging assigns | DONE: accepted at 3bb32e58 (hv300-pro-text); suite 1444/0/78 twice |
+| HV-290 | Internal mixer pixel-perfect to the Traktor layout (user 29 Nov: "make it pixel perfect to look like this"): outer GAIN / FLTR / FX / KEY / cue / PAN, inner HI / MID / LO / fader, dotted meter between; Traktor visual gate at 2% or less for mixer channels; PAN under cue; no A/B letters in the mixer | RELEASED in 1.1.2 (Harvesta 1.1.2 published, tag v1.1.2 at 13b7e580, marked Latest). Yoga PAN check deferred to his next sitting (check, not gate). DONE: accepted at dd64471f (hv290-mixer), suite 1446/0/78 twice | Packaging assigns | exact layout agreed via Design Studio before build (gate) |
+| HV-291 | Outer column (FLTR, FX, KEY, PAN) shown or hidden by a setting; hidden leaves about 112 px with GAIN in the inner column; setting persists | RELEASED in 1.1.2 (Harvesta 1.1.2 published, tag v1.1.2 at 13b7e580, marked Latest). DONE: accepted at dd64471f (hv290-mixer), suite 1446/0/78 twice | Packaging assigns | HV-290 |
+| HV-292 | Channel meter (dotted, between the columns) pre-fader or post-fader; default post-fader (TA-03); pre-fader stays an option; checked against the Traktor gate | RELEASED in 1.1.2 (Harvesta 1.1.2 published, tag v1.1.2 at 13b7e580, marked Latest). DONE: accepted at dd64471f (hv290-mixer), suite 1446/0/78 twice | Packaging assigns | HV-290; gate as HV-290 |
+| HV-294 | Touch-to-jump on the zoomed and overview waveform, cue mode (phrase landing 32 beats, master-aligned default) | RELEASED in 1.1.2 (Harvesta 1.1.2 published, tag v1.1.2 at 13b7e580, marked Latest). proposed; release proposed by Strategy; not built | DONE at 1749785c (phrase 16/32 setting, A/B setting, good-grid test); suite 1444/0/78 twice | open design: definition of a "good grid"; phrase source for master-aligned setting; Snap/Quantize |
+| HV-301 | Black cmd window appears on all laptops (user 16 Nov) | RELEASED in 1.1.2 (Harvesta 1.1.2 published, tag v1.1.2 at 13b7e580, marked Latest). Yoga scheduled-task check deferred to his next sitting (check, not gate). proposed; not built; cause not investigated | CODE ACCEPTED at 8cb1e9da (hv301-cmd-window); suite 1443/0/78 twice; OPEN: laptop scheduled-task re-registration in the Yoga session on the 1.1.2 candidate | cause investigation first |
+| HV-302 | Channel LEDs fall with the fader (user 28 Nov; TA-03 "A") | RELEASED in 1.1.2 (Harvesta 1.1.2 published, tag v1.1.2 at 13b7e580, marked Latest). proposed; not built | DONE at ebcaf86e (hv290-mixer); post-fader default from HV-292 makes LEDs fall; test channel_leds_fall_with_the_fader; suite 1447/0/78 twice | HV-292 (post-fader default) |
+| HV-303 | CUE/MIX knob: test full cue, full master, blend; fix what fails (user 8 Nov) | RELEASED in 1.1.2 (Harvesta 1.1.2 published, tag v1.1.2 at 13b7e580, marked Latest). Yoga CUE/MIX measurement deferred to his next sitting (check, not gate). proposed; not built | PARTLY DONE: engine test passes at 9075980d; full suite 1444/0/78 twice; OPEN pending the Yoga measurement | test first, then fix |
+| HV-304 | Setup self-swap: `--setup` from the installed copy fails with "os error 2"; copy_in skips the swap when the source is the installed exe, with a test | RELEASED in 1.1.2 (Harvesta 1.1.2 published, tag v1.1.2 at 13b7e580, marked Latest). Yoga Setup check deferred to his next sitting (check, not gate). FIX ON integ-1.1.2 at 13b7e580; suites running; NOT YET ACCEPTED | Packaging assigns | none (found in the Yoga session, 30 Nov) |
+
+Closed or moved, not in 1.1.2: HV-120 (closed 25 Nov); HV-237 (DJ power mode, now 1.2 per user 26 Nov).
+
+Gates for the release: full suite clean twice at the named tip before any row is marked accepted (HV-183); no PRO in any string (HV-300 standing rule); no A/B/C/D channel letters in the mixer (29 Nov rule).
+
+
+Status note (29 Nov, Strategy relay): the 1.1.2 integration has started.
+
+Release note (30 Nov, Strategy relay): Harvesta 1.1.2 PUBLISHED (https://github.com/nozinoz/harvesta-releases/releases/tag/v1.1.2, tag v1.1.2 at 13b7e580, marked Latest). HV-290, 291, 292, 294, 300, 301, 302, 303, 304 released in 1.1.2. The Yoga checks (HV-303 measurement, PAN, Setup) are deferred to his next Yoga sitting as checks, not gates.

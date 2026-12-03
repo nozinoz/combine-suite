@@ -1,0 +1,10 @@
+[package]
+name = "crate_spike"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+rusqlite = { version = "0.32", features = ["bundled"] }
+
+[profile.release]
+debug = false

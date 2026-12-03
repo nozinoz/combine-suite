@@ -1,0 +1,45 @@
+{
+  "id": "ev_a815019f8da4ef848628890a15d816a40c7648a03e5d928ab9d95b77f7de3d31",
+  "subject": {
+    "kind": "pe",
+    "sha256": "004adb3f0cc5112f08a779ca578b9d2815c6ebf8dc883c0b93b45adee1527333",
+    "name": "Traktor Pro 4.exe"
+  },
+  "operation": "native_function_pseudocode",
+  "params": {
+    "function": "0x140dbd36e"
+  },
+  "result": {
+    "engine": "ghidra",
+    "entry": "0x140dbd340",
+    "function": "FUN_140dbd340",
+    "pseudo_code": "\r\n/* WARNING: Globals starting with '_' overlap smaller symbols at the same address */\r\n\r\nvoid FUN_140dbd340(longlong param_1,float param_2)\r\n\r\n{\r\n  undefined4 uVar1;\r\n  \r\n  uVar1 = DAT_143172058;\r\n  *(float *)(param_1 + 0x174) = param_2;\r\n  param_2 = param_2 * param_2;\r\n  FUN_140dbd6a0(uVar1,0,param_2 * DAT_14317c22c + DAT_14317c228,\r\n                param_2 * DAT_143184b48 + DAT_14321ad38,param_2 * _DAT_143ff2b80 + DAT_1431a6b54,\r\n                uVar1);\r\n  return;\r\n}\r\n\r\n",
+    "signature": "void FUN_140dbd340(longlong param_1,float param_2);"
+  },
+  "summary": "Pseudo-C for FUN_140dbd340 from the Deep engine (17 lines).",
+  "confidence": "derived",
+  "authority": "original-files",
+  "environment": {
+    "clean_room": false,
+    "engine": "ghidra",
+    "engine_version": "12.1.4",
+    "host": "windows-x86_64"
+  },
+  "limitations": [
+    {
+      "code": "deep_engine",
+      "message": "the pseudo-C comes from the external Deep engine (Ghidra), not the original source"
+    }
+  ],
+  "coverage": {
+    "status": "unknown"
+  },
+  "locations": [
+    {
+      "kind": "address",
+      "value": "0x140dbd340"
+    }
+  ],
+  "links": [],
+  "carries_target_content": true
+}

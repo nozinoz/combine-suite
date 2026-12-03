@@ -1,0 +1,42 @@
+{
+  "id": "ev_89b61066fbee26483734d412a8fede4f7f0e2275273442e203bbe3488d1110e5",
+  "subject": {
+    "kind": "pe",
+    "sha256": "004adb3f0cc5112f08a779ca578b9d2815c6ebf8dc883c0b93b45adee1527333",
+    "name": "Traktor Pro 4.exe"
+  },
+  "operation": "native_bytes_show",
+  "params": {
+    "address": "0x14320dac0",
+    "length": 32
+  },
+  "result": {
+    "address": "0x14320dac0",
+    "ascii": "@..@.......@....0..A....P.Ua....",
+    "file_offset": 52477632,
+    "hex": "4098bb4001000000f080bb400100000030b50b410100000050e1556101000000",
+    "length": 32
+  },
+  "summary": "32 bytes at 0x14320dac0.",
+  "confidence": "observed",
+  "authority": "original-files",
+  "environment": {
+    "clean_room": false,
+    "engine": "builtin",
+    "engine_version": "0.3.0",
+    "host": "windows-x86_64"
+  },
+  "limitations": [],
+  "coverage": {
+    "status": "complete",
+    "examined": 32,
+    "total": 32
+  },
+  "locations": [
+    {
+      "kind": "address",
+      "value": "0x14320dac0"
+    }
+  ],
+  "links": []
+}

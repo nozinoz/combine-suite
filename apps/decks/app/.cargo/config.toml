@@ -1,0 +1,29 @@
+# Self-contained Windows build (fix plan B13). With the GNU toolchain the exe otherwise needs
+# MinGW's libstdc++-6.dll (from the C++ in Signalsmith Stretch and the ASIO SDK) and its
+# libgcc/winpthread DLLs on PATH, and fails to start (0xC0000135 / 0xC0000139) without them.
+#
+# The cc crate would ask for the shared C++ library (rustc-link-lib=stdc++, which rustc links
+# dynamically); an empty CXXSTDLIB stops that, and the link arguments below take the static
+# libstdc++, libgcc and winpthread instead.
+[env]
+CXXSTDLIB = ""
+# Guard: asio-sys downloads Steinberg's ASIO SDK into %TEMP% by itself when CPAL_ASIO_DIR is
+# unset (asio-sys build.rs). Setting it here means a plain `cargo build --features asio` never
+# downloads: it uses the local SDK, or fails if that folder is missing. build-asio.ps1 sets its
+# own value, which wins (no force), so machines with the SDK elsewhere keep working.
+CPAL_ASIO_DIR = 'C:\SDK\ASIOSDK'
+
+[target.x86_64-pc-windows-gnu]
+rustflags = [
+    "-C", "link-arg=-static-libgcc",
+    "-C", "link-arg=-Wl,-Bstatic",
+    "-C", "link-arg=-lstdc++",
+    "-C", "link-arg=-lgcc",
+    "-C", "link-arg=-lgcc_eh",
+    "-C", "link-arg=-lwinpthread",
+    "-C", "link-arg=-Wl,-Bdynamic",
+    # libstdc++.a lands after the C runtime on the link line: name what it needs again
+    "-C", "link-arg=-lmingwex",
+    "-C", "link-arg=-lmsvcrt",
+    "-C", "link-arg=-lkernel32",
+]

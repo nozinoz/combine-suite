@@ -1,0 +1,4 @@
+V2-C10 sources (created 2026-11-16)
+types.rs, lib.rs: written for this bench.
+port.rs: a Rust port of Mixxx's Serato codec, read from C:\Claude\ArtCraft\vendor-src\mixxx\src\track\serato\{markers,markers2,beatgrid,tags}.cpp (GPL-2.0-or-later; Mixxx).
+clean.rs: a clean-room reader written WITHOUT reading Mixxx's Serato code or tests: from the format facts in crate-record.md F10/F11 and the fixture bytes only.

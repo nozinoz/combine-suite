@@ -1,0 +1,45 @@
+{
+  "id": "ev_3123ccf00b984108ff7978a38cd0a69a833566b45861d41ec39531762a1b593f",
+  "subject": {
+    "kind": "pe",
+    "sha256": "004adb3f0cc5112f08a779ca578b9d2815c6ebf8dc883c0b93b45adee1527333",
+    "name": "Traktor Pro 4.exe"
+  },
+  "operation": "native_function_pseudocode",
+  "params": {
+    "function": "0x140dbd050"
+  },
+  "result": {
+    "engine": "ghidra",
+    "entry": "0x140dbd050",
+    "function": "FUN_140dbd050",
+    "pseudo_code": "\r\nvoid FUN_140dbd050(longlong param_1,int param_2,int param_3)\r\n\r\n{\r\n  if (param_2 == 1) {\r\n    if (param_3 != 0) {\r\n      *(undefined4 *)(param_1 + 0x8c) = 0;\r\n      FUN_140dbd1e0();\r\n      return;\r\n    }\r\n    *(undefined4 *)(param_1 + 0x8c) = *(undefined4 *)(param_1 + 0x9c);\r\n    FUN_140dbd1e0();\r\n    return;\r\n  }\r\n  if (param_2 == 2) {\r\n    if (param_3 != 0) {\r\n      *(undefined4 *)(param_1 + 0x90) = 0;\r\n      FUN_140dbd1e0();\r\n      return;\r\n    }\r\n    *(undefined4 *)(param_1 + 0x90) = *(undefined4 *)(param_1 + 0xa0);\r\n    FUN_140dbd1e0();\r\n    return;\r\n  }\r\n  if (param_2 != 4) {\r\n    return;\r\n  }\r\n  if (param_3 != 0) {\r\n    *(undefined4 *)(param_1 + 0x94) = 0;\r\n    FUN_140dbd1e0();\r\n    return;\r\n  }\r\n  *(undefined4 *)(param_1 + 0x94) = *(undefined4 *)(param_1 + 0xa4);\r\n  FUN_140dbd1e0();\r\n  return;\r\n}\r\n\r\n",
+    "signature": "void FUN_140dbd050(longlong param_1,int param_2,int param_3);"
+  },
+  "summary": "Pseudo-C for FUN_140dbd050 from the Deep engine (37 lines).",
+  "confidence": "derived",
+  "authority": "original-files",
+  "environment": {
+    "clean_room": false,
+    "engine": "ghidra",
+    "engine_version": "12.1.4",
+    "host": "windows-x86_64"
+  },
+  "limitations": [
+    {
+      "code": "deep_engine",
+      "message": "the pseudo-C comes from the external Deep engine (Ghidra), not the original source"
+    }
+  ],
+  "coverage": {
+    "status": "unknown"
+  },
+  "locations": [
+    {
+      "kind": "address",
+      "value": "0x140dbd050"
+    }
+  ],
+  "links": [],
+  "carries_target_content": true
+}

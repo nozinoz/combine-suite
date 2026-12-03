@@ -1,0 +1,21 @@
+page50 sort=title first: n=200 p50=0.039 p95=0.084 p99=0.156 max=0.254 ms
+page50 sort=title offset-random: n=200 p50=1.396 p95=2.507 p99=3.084 max=3.576 ms
+page50 sort=artist first: n=200 p50=0.041 p95=0.117 p99=0.247 max=0.291 ms
+page50 sort=artist offset-random: n=200 p50=1.475 p95=3.077 p99=6.227 max=8.864 ms
+page50 sort=bpm first: n=200 p50=0.036 p95=0.155 p99=0.287 max=0.377 ms
+page50 sort=bpm offset-random: n=200 p50=1.208 p95=2.993 p99=4.543 max=6.597 ms
+page50 sort=key first: n=200 p50=0.027 p95=0.076 p99=0.115 max=0.360 ms
+page50 sort=key offset-random: n=200 p50=0.873 p95=1.797 p99=2.261 max=2.953 ms
+page50 sort=genre first: n=200 p50=0.022 p95=0.050 p99=0.077 max=0.154 ms
+page50 sort=genre offset-random: n=200 p50=0.990 p95=1.771 p99=2.130 max=2.255 ms
+page50 sort=rating first: n=200 p50=0.022 p95=0.064 p99=0.110 max=0.174 ms
+page50 sort=rating offset-random: n=200 p50=0.881 p95=1.802 p99=2.316 max=2.808 ms
+page50 sort=modified first: n=200 p50=0.028 p95=0.129 p99=0.267 max=0.343 ms
+page50 sort=modified offset-random: n=200 p50=1.183 p95=2.872 p99=4.142 max=6.303 ms
+page50 sort=title keyset: n=500 p50=0.047 p95=0.071 p99=0.113 max=0.216 ms
+search 1-2 chars (LIKE contains, table scan): n=600 p50=0.283 p95=2.823 p99=87.897 max=115.826 ms
+search 1-2 chars (prefix through title and artist indexes): n=600 p50=0.180 p95=0.355 p99=0.572 max=0.930 ms
+search 3+ chars (FTS5 trigram, ALL matches sorted by title, 50): n=1387 p50=8.570 p95=17.596 p99=28.463 max=48.292 ms
+search 3+ chars (FTS5 trigram, 50 rows by title): n=1337 p50=0.819 p95=1.590 p99=2.646 max=5.150 ms
+search 3+ chars count(*) of all matches: n=1337 p50=1.566 p95=4.857 p99=6.826 max=10.622 ms
+load one record (record, path, 8 cues, 3 analysis, section): n=2000 p50=0.054 p95=0.075 p99=0.114 max=0.305 ms

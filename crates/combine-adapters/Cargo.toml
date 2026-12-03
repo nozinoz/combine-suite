@@ -1,0 +1,17 @@
+[package]
+name = "combine_adapters"
+version = "0.1.0"
+edition = "2021"
+description = "Crate import/export adapters (crate-stage4-plan slice 5). rekordbox XML reader, gap report, and the read-only match step"
+
+[dependencies]
+quick-xml = "0.37"
+rusqlite = { version = "0.32", features = ["bundled"] }
+crate_identity = { path = "../trials/library/c5-crate-identity" }
+blake3 = "1.5"
+crate_schema = { path = "../trials/library/c4-crate-schema" }
+combine_library = { path = "../combine-library" }
+
+
+
+

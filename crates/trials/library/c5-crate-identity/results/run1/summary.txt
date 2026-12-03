@@ -1,0 +1,16 @@
+music folder (read-only): 714 audio files; sample 299 (Flac 327, M4a 9, Mp3 321, Wav 57)
+stat watcher: first stat of all 714 files 15.9 ms, the check again 14.4 ms (20.1 us a file), 714 unchanged
+payload reader (header and tag walk): n=299 min=0.143 mean=0.772 median=0.747 p99=1.243 max=1.662 ms
+quick_id (3 x 64 KiB): n=299 min=0.153 mean=0.704 median=0.704 p99=0.990 max=1.375 ms
+audio_hash (whole payload): n=299 min=0.136 mean=13.192 median=10.448 p99=35.950 max=130.070 ms
+whole sample: 4.5 s, 8664 MB hashed, 1940 MB/s overall
+  Flac: 137 files, payload 99.2 % of the file bytes, hash 2376 MB/s, STREAMINFO MD5 set in 137 of 137
+  M4a: 5 files, payload 93.8 % of the file bytes, hash 1697 MB/s
+  Mp3: 134 files, payload 99.0 % of the file bytes, hash 1778 MB/s
+  Wav: 23 files, payload 100.0 % of the file bytes, hash 2381 MB/s
+MP3 classes: {'a': 6, 'b': 113, 'c': 15}
+files with the same audio_hash as another: 1 groups (2 files)
+quick_id equal but audio_hash different: 0
+FLAC MD5 present: 137
+files whose size or modified time differed after reading: 0 (must be 0)
+unreadable: 0

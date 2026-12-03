@@ -1,0 +1,159 @@
+{
+  "id": "ev_98777fbad004e49af2c718d14dbfa79ca288f33f97fc024fdff1e418cd3d873e",
+  "subject": {
+    "kind": "pe",
+    "sha256": "004adb3f0cc5112f08a779ca578b9d2815c6ebf8dc883c0b93b45adee1527333",
+    "name": "Traktor Pro 4.exe"
+  },
+  "operation": "native_strings_find",
+  "params": {
+    "case_sensitive": false,
+    "limit": 30,
+    "mode": "literal",
+    "offset": 0,
+    "pattern": "Tempo Range"
+  },
+  "result": {
+    "matches": [
+      {
+        "address": "0x1431773b8",
+        "references": [
+          {
+            "from": "0x140585222",
+            "function": "sub_140583e40"
+          },
+          {
+            "from": "0x14090ad0b",
+            "function": "sub_1409097a0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "Tempo Range"
+      },
+      {
+        "address": "0x1431773c8",
+        "references": [
+          {
+            "from": "0x1405852cf",
+            "function": "sub_140583e40"
+          }
+        ],
+        "section": ".rdata",
+        "text": "Tempo Range Value"
+      },
+      {
+        "address": "0x1431b3770",
+        "references": [
+          {
+            "from": "0x1407f2121",
+            "function": "sub_1407f1b70"
+          }
+        ],
+        "section": ".rdata",
+        "text": "Tempo Range Selector"
+      },
+      {
+        "address": "0x1431c5310",
+        "references": [
+          {
+            "from": "0x14092457a",
+            "function": "sub_140923640"
+          }
+        ],
+        "section": ".rdata",
+        "text": "Tempo Range 6%"
+      },
+      {
+        "address": "0x1431c5320",
+        "references": [
+          {
+            "from": "0x1409245cc",
+            "function": "sub_140923640"
+          }
+        ],
+        "section": ".rdata",
+        "text": "Tempo Range 10%"
+      },
+      {
+        "address": "0x1431c5330",
+        "references": [
+          {
+            "from": "0x14092461e",
+            "function": "sub_140923640"
+          }
+        ],
+        "section": ".rdata",
+        "text": "Tempo Range 16%"
+      },
+      {
+        "address": "0x1431c5340",
+        "references": [
+          {
+            "from": "0x140924670",
+            "function": "sub_140923640"
+          }
+        ],
+        "section": ".rdata",
+        "text": "Tempo Range Wide"
+      },
+      {
+        "address": "0x1431c7fd0",
+        "references": [],
+        "section": ".rdata",
+        "text": "Display.Tempo Range 6%"
+      },
+      {
+        "address": "0x1431c7fe8",
+        "references": [],
+        "section": ".rdata",
+        "text": "Display.Tempo Range 10%"
+      },
+      {
+        "address": "0x1431c8000",
+        "references": [],
+        "section": ".rdata",
+        "text": "Display.Tempo Range 16%"
+      },
+      {
+        "address": "0x1431c8018",
+        "references": [],
+        "section": ".rdata",
+        "text": "Display.Tempo Range Wide"
+      },
+      {
+        "address": "0x1431c92f8",
+        "references": [
+          {
+            "from": "0x140941af8",
+            "function": "sub_140940a50"
+          }
+        ],
+        "section": ".rdata",
+        "text": "Tempo.Tempo Range"
+      }
+    ],
+    "total": 12
+  },
+  "summary": "12 strings match \"Tempo Range\".",
+  "confidence": "observed",
+  "authority": "original-files",
+  "environment": {
+    "clean_room": false,
+    "engine": "builtin",
+    "engine_version": "0.3.0",
+    "host": "windows-x86_64"
+  },
+  "limitations": [
+    {
+      "code": "data_sections_only",
+      "message": "only strings stored in the file are searched (absence is not proof)"
+    }
+  ],
+  "coverage": {
+    "status": "complete",
+    "examined": 12,
+    "total": 12
+  },
+  "locations": [],
+  "links": []
+}

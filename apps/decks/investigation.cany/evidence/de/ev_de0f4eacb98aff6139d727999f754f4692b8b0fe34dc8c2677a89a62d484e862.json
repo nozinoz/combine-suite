@@ -1,0 +1,45 @@
+{
+  "id": "ev_de0f4eacb98aff6139d727999f754f4692b8b0fe34dc8c2677a89a62d484e862",
+  "subject": {
+    "kind": "pe",
+    "sha256": "004adb3f0cc5112f08a779ca578b9d2815c6ebf8dc883c0b93b45adee1527333",
+    "name": "Traktor Pro 4.exe"
+  },
+  "operation": "native_function_pseudocode",
+  "params": {
+    "function": "0x140598ac0"
+  },
+  "result": {
+    "engine": "ghidra",
+    "entry": "0x140598ac0",
+    "function": "FUN_140598ac0",
+    "pseudo_code": "\r\nvoid FUN_140598ac0(longlong param_1)\r\n\r\n{\r\n  byte bVar1;\r\n  int iVar2;\r\n  longlong lVar3;\r\n  longlong *plVar4;\r\n  int iVar5;\r\n  bool bVar6;\r\n  undefined4 *puVar7;\r\n  int iVar8;\r\n  undefined4 local_48;\r\n  undefined4 local_44;\r\n  undefined1 local_40;\r\n  undefined4 local_3c;\r\n  undefined4 local_38;\r\n  undefined1 local_34;\r\n  \r\n  iVar5 = 0;\r\n  lVar3 = FUN_140a19ff0();\r\n  if (*(char *)(lVar3 + 0x33) != '\\0') {\r\n    do {\r\n      iVar8 = iVar5 + 1;\r\n      if (DAT_161cf2200 == 0) {\r\n        lVar3 = FUN_142a0eb50(0x240);\r\n        if (lVar3 == 0) {\r\n          DAT_161cf2200 = 0;\r\n        }\r\n        else {\r\n          DAT_161cf2200 = FUN_140580790(lVar3);\r\n        }\r\n      }\r\n      lVar3 = DAT_161cf2200;\r\n      plVar4 = *(longlong **)(DAT_161cf2200 + 0x68);\r\n      if (plVar4 != *(longlong **)(DAT_161cf2200 + 0x70)) {\r\nLAB_140598b47:\r\n        iVar2 = FUN_140660050(*plVar4);\r\n        if (iVar2 != iVar8) goto code_r0x000140598b54;\r\n        if (*plVar4 != 0) {\r\n          bVar6 = true;\r\n          plVar4 = (longlong *)(*plVar4 + 0x40);\r\n          lVar3 = 3;\r\n          do {\r\n            if (((*(ulonglong *)(*plVar4 + 0x10) & 0xffffffffffff) == 0) &&\r\n               ((*(ulonglong *)(*plVar4 + 0x30) & 0xffffffffffff) == 0)) {\r\n              bVar1 = 1;\r\n            }\r\n            else {\r\n              bVar1 = 0;\r\n            }\r\n            bVar6 = (bool)(bVar6 & bVar1);\r\n            plVar4 = plVar4 + 2;\r\n            lVar3 = lVar3 + -1;\r\n          } while (lVar3 != 0);\r\n          if (bVar6) {\r\n            plVar4 = (longlong *)(**(code **)(**(longlong **)(param_1 + 0x90) + 0x58))();\r\n            lVar3 = (**(code **)(*plVar4 + 0x10))(plVar4,0x14f,iVar5);\r\n            if (*(int *)(lVar3 + 4) == 0) {\r\n              FUN_14059d690();\r\n              plVar4 = (longlong *)(**(code **)(**(longlong **)(param_1 + 0x90) + 0x58))();\r\n              if (plVar4 == (longlong *)0x0) {\r\n                FUN_140c26840(\"D:\\\\jws\\\\af6777\\\\sources\\\\Base\\\\Audio\\\\MixerDeck.cpp\",0xa64,\r\n                              \"!controlManager\");\r\n              }\r\n              else {\r\n                if (DAT_161cf2200 == 0) {\r\n                  lVar3 = FUN_142a0eb50(0x240);\r\n                  if (lVar3 == 0) {\r\n                    DAT_161cf2200 = 0;\r\n                  }\r\n                  else {\r\n                    DAT_161cf2200 = FUN_140580790(lVar3);\r\n                  }\r\n                  if (DAT_161cf2200 == 0) {\r\n                    FUN_140c26840(\"D:\\\\jws\\\\af6777\\\\sources\\\\Base\\\\Audio\\\\MixerDeck.cpp\",0xa67,\r\n                                  \"!effectsManager\");\r\n                    goto LAB_140598e49;\r\n                  }\r\n                }\r\n                lVar3 = DAT_161cf2200;\r\n                local_48 = 1;\r\n                local_44 = FUN_14059f110(DAT_161cf2200,iVar8,0,0);\r\n                local_40 = 0;\r\n                (**(code **)(*plVar4 + 0x18))(plVar4,0x179,iVar5,&local_48);\r\n                local_48 = 1;\r\n                local_44 = FUN_14059f110(lVar3,iVar8,1,0);\r\n                local_40 = 0;\r\n                (**(code **)(*plVar4 + 0x18))(plVar4,0x17a,iVar5,&local_48);\r\n                local_48 = 1;\r\n                local_44 = FUN_14059f110(lVar3,iVar8,2,0);\r\n                local_40 = 0;\r\n                puVar7 = &local_48;\r\nLAB_140598e38:\r\n                (**(code **)(*plVar4 + 0x18))(plVar4,0x17b,iVar5,puVar7);\r\n              }\r\n            }\r\n            else {\r\n              FUN_14059d960(param_1,iVar5);\r\n              plVar4 = (longlong *)(**(code **)(**(longlong **)(param_1 + 0x90) + 0x58))();\r\n              if (plVar4 != (longlong *)0x0) {\r\n                if (DAT_161cf2200 == 0) {\r\n                  lVar3 = FUN_142a0eb50(0x240);\r\n                  if (lVar3 == 0) {\r\n                    DAT_161cf2200 = 0;\r\n                  }\r\n                  else {\r\n                    DAT_161cf2200 = FUN_140580790(lVar3);\r\n                  }\r\n                  if (DAT_161cf2200 == 0) {\r\n                    FUN_140c26840(\"D:\\\\jws\\\\af6777\\\\sources\\\\Base\\\\Audio\\\\MixerDeck.cpp\",0xa7d,\r\n                                  \"!effectsManager\");\r\n                    goto LAB_140598e49;\r\n                  }\r\n                }\r\n                lVar3 = DAT_161cf2200;\r\n                local_3c = 1;\r\n                local_38 = FUN_14059f110(DAT_161cf2200,iVar8,0,3);\r\n                local_34 = 0;\r\n                (**(code **)(*plVar4 + 0x18))(plVar4,0x179,iVar5,&local_3c);\r\n                local_3c = 1;\r\n                local_38 = FUN_14059f110(lVar3,iVar8,0,2);\r\n                local_34 = 0;\r\n                (**(code **)(*plVar4 + 0x18))(plVar4,0x17a,iVar5,&local_3c);\r\n                local_3c = 1;\r\n                local_38 = FUN_14059f110(lVar3,iVar8,0,1);\r\n                local_34 = 0;\r\n                puVar7 = &local_3c;\r\n                goto LAB_140598e38;\r\n              }\r\n              FUN_140c26840(\"D:\\\\jws\\\\af6777\\\\sources\\\\Base\\\\Audio\\\\MixerDeck.cpp\",0xa7a,\r\n                            \"!controlManager\");\r\n            }\r\n          }\r\n        }\r\n      }\r\nLAB_140598e49:\r\n      lVar3 = FUN_140a19ff0();\r\n      iVar5 = iVar8;\r\n    } while (iVar8 < (int)(uint)*(byte *)(lVar3 + 0x33));\r\n  }\r\n  plVar4 = (longlong *)(**(code **)(**(longlong **)(param_1 + 0x90) + 0x58))();\r\n  plVar4 = (longlong *)(**(code **)(*plVar4 + 8))(plVar4,399);\r\n                    /* WARNING: Could not recover jumptable at 0x000140598e9d. Too many branches */\r\n                    /* WARNING: Treating indirect jump as call */\r\n  (**(code **)(*plVar4 + 0x138))(plVar4,0);\r\n  return;\r\ncode_r0x000140598b54:\r\n  plVar4 = plVar4 + 2;\r\n  if (plVar4 == *(longlong **)(lVar3 + 0x70)) goto LAB_140598e49;\r\n  goto LAB_140598b47;\r\n}\r\n\r\n",
+    "signature": "void FUN_140598ac0(longlong param_1);"
+  },
+  "summary": "Pseudo-C for FUN_140598ac0 from the Deep engine (153 lines).",
+  "confidence": "derived",
+  "authority": "original-files",
+  "environment": {
+    "clean_room": false,
+    "engine": "ghidra",
+    "engine_version": "12.1.4",
+    "host": "windows-x86_64"
+  },
+  "limitations": [
+    {
+      "code": "deep_engine",
+      "message": "the pseudo-C comes from the external Deep engine (Ghidra), not the original source"
+    }
+  ],
+  "coverage": {
+    "status": "unknown"
+  },
+  "locations": [
+    {
+      "kind": "address",
+      "value": "0x140598ac0"
+    }
+  ],
+  "links": [],
+  "carries_target_content": true
+}

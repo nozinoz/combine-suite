@@ -1,0 +1,9 @@
+# HV-223 / HV-224 fixture: SHA-256 of the stems TODAY's code (v1.1-candidate-b 063a746e, int.48 build) writes for the
+# 5-minute song C:\HvCapture\a2-test\song.mp3 (size 16487408, key ff56f5fa7806ddfa000000fb93f0, mode standard, 16-bit FLAC).
+# Made with 8 threads (C:\HvCapture\a2-store-8) and with 4 threads (a2-store-4): the two runs are byte-identical, so the
+# separation is deterministic and independent of the thread count. After HV-223/224 the same song must give the same hashes.
+bb91887b05172c7e29a6b1324c5e2b94c0d4e8f8ca1abf34c8b0544321567340 bass.flac
+279114448b6534acb814df3ce30912cbcc40664c2fb9c038143a8bed76bd8fa2 drums.flac
+e712ef20d88f25eb89000b6f5533d1b2e68d48c877d2f4efa108f0d5305bb335 other.flac
+948a0ec1fa10c8ce9e9b2915ba3ea4262083ad7c262a4cc48f8a04a6b571facd vocals.flac
+763b364ad5c55783779ad1a1f0bb52446784aba48683a44048e61a5e75b2b2dc stems.txt

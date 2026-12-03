@@ -1,0 +1,16 @@
+{
+  "combine-safety-guards": {
+    "PreToolUse": [
+      {
+        "matcher": "run_command",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File ./hooks/guard-commands.ps1",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}

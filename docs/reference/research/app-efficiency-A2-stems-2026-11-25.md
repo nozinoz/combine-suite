@@ -1,0 +1,31 @@
+# A2: stem separation, what it costs and what is redone (DEV4, 25 Nov 2026; reading and one short measurement; no product change)
+Measured once on the mini PC (8 physical / 16 logical cores), int.48, one song of 5 minutes (mp3), `--separate` with `HARVESTA_BENCH_TIMING=1`, killed at the first segment so the processor was not loaded for long. Script `C:\HvCapture\a2-warmstart.ps1`. My own empty store folder from the run was removed (nothing else touched). A whole-song run was NOT made (the user's rule: no thrash), so the per-song total is unmeasured.
+
+## What a job costs before the first useful work
+| Step (ms since the child started) | Time | Note |
+|---|---|---|
+| Song decoded and resampled | 1,270 (resample 15) | 5 min mp3 in 1.3 s: cheap |
+| Runtime (OpenVINO) loaded | 1,430 (0.16 s) | DLL load |
+| Model loaded (about 170 MB, compiled-model cache used) | 3,350 (1.9 s) | the cache `ov_cache` exists and was hit |
+| First segment done | 6,660 (3.3 s after the model) | includes the session warm-up |
+| At that point | 11.1 s of processor time in 6.7 s wall, working set 1,112 MB, 27 threads, 8 of them the model's | |
+
+## Findings, ranked (saving, cost, risk, the code it touches)
+1. **The model is loaded again for every song** (a new child process per song: `stemjobs.rs:277` starts `--separate <file>`; `Separator::open` at `stems.rs:1660`). About 3.4 s wall (runtime + model, plus most of the warm-up) per song, before any work, at full thread count. Lever: one child takes several queued songs in a row (and exits when the queue is empty, so the 1.1 GB is never held idle). Saving: about 3.4 s wall per extra song in a batch; against a whole song this is small (the per-song total is unmeasured; a batch of 100 saves about 6 minutes). Cost M (the child's input protocol, Pacer and cancel per song, per-job flags such as `--share-half`). Risk: a failure or a cancel must end one song, not the batch; memory held during a batch. Worth doing only for library-wide runs, which are off by default.
+2. **Cores taken: one thread per physical core (8 here), full speed**, `stems.rs:1868` (live stems: half, rounded up, `stems.rs:1650`; "a deck plays" gives half, `--share-half`). The threads are fixed when the session opens. The Pacer (`stems.rs:890`, slow = sleep as long as each segment took) halves the duty but still runs all 8 threads in bursts. Lever: an "Eco" thread count (for example half the physical cores) for thin laptops: S in code (the thread count is already one value), saving not measured (needs a whole-song run at two thread counts; to do at a sitting with the heat watcher, not tonight). Risk: slower separation; the user's choice. Same finding as the heat notes.
+3. **Overlap 0.10 recomputes about a tenth of the audio** (`stems.rs:224` prints it; the value is `overlap()`), a quality setting: not a saving to take without the user (no loss of quality is the rule).
+4. **The song is hashed whole (`content_key`, `stems.rs:727`)**: memoised per process only, so every child re-reads the file, and a library-wide "which songs have stems" pass (`stems.rs:1145`, `app.rs:3757`) can read every file once per app run. Not measured (it is I/O, not CPU). A lead for A4: store the key beside the file's size and time in the data folder.
+5. **Not a lever (checked)**: decoding (1.3 s for 5 minutes, parallel), resampling (15 ms), the compiled-model cache (hit), spinning (`with_intra_op_spinning(false)`, so waiting threads sleep), the memory pattern (on, arena off).
+
+Not measured: whole-song time and energy per thread count, the cold first-ever model compile (the cache was warm; I did not clear the user's), the live-stems child's first block, memory beyond the first segment.
+
+## Whole-song comparison, 4 versus 8 threads (25 Nov, Packaging's yes)
+Question: does an Eco thread count of 4 cut CPU-seconds and peak CPU per song enough to matter, and what does it cost in wall time? Smallest load: one 5-minute song (a copy in `C:\HvCapture\a2-test\song.mp3`; music files untouched, the user's data folder untouched, stems into new folders `a2-store-4` and `a2-store-8`), mini PC, one run each, `HARVESTA_BENCH_THREADS` set for the child, plain exit. Pass line: numbers only. Script `C:\HvCapture\a2-whole.ps1`.
+| Threads | Wall for the song | Child CPU-seconds | Child cores in use (CPU-s / wall) | Machine CPU, average of 2 s samples | Peak working set |
+|---|---|---|---|---|---|
+| 8 (today) | 70.2 s | 500.8 s | 7.1 | 58.1 % | over 3.1 GB seen (the exact peak was not recorded; my script overflowed above 2 GB) |
+| 4 (Eco) | 85.1 s | 399.5 s | 4.7 | 45.8 % | over 3.1 GB seen |
+Machine CPU before the runs was 21 % (another Harvesta and other programs were running; both runs share that floor). Both runs peaked at 100 % in a 2 s sample (the song's decode and the FLAC writing run beside the model threads).
+Reading: 4 threads costs 21 % more wall time (85.1 against 70.2 s, 15 s on a 5-minute song) and saves 20 % of the processor time (101 CPU-seconds) and 12 points of the machine's average load; the heat follows the power drawn, which follows the cores in use, so the 4-thread run holds the package at about two thirds of the cores busy (4.7 against 7.1). The model's own threads are not the whole load: 4 threads still show 4.7 cores, so decode, resample and encode add about 0.7 cores. The saving is real but modest in CPU-seconds (energy is about equal per song, since the run is longer); what changes is the PEAK: fewer cores at once is what the Yoga's start spike (79 to 96 C in 10 s) answers to, not the total work. A temperature was not read (no sensor on this machine's script), so the heat claim is by cores in use, not by degrees. Whole-song time for the user's usual 4 to 6 minute songs: about 70 s today, 85 s Eco.
+Memory: the child held over 3 GB in both runs (the earlier 1.1 GB at the first segment grows as segments and stems accumulate): a whole 5-minute song means a 3 GB peak for the separation child, independent of the thread count. That is the largest single memory figure in the app and a lead for A3 (why it grows to 3 GB is not read yet: the stems may be held for the whole song before the FLAC write; to check in A3).
+Kept for the morning, no deletion: `C:\HvCapture\a2-store-4`, `a2-store-8` (stems output of this test), `a2-test` (the copied song).

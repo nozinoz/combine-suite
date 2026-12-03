@@ -1,0 +1,13 @@
+[package]
+name = "combine_library"
+version = "0.1.0"
+edition = "2021"
+description = "T2: the shared library service (one owner thread, readers beside it, gig-mode write split). Design: planning crate-library-service-design-2026-11-25.md"
+
+[dependencies]
+rusqlite = { version = "0.32", features = ["bundled", "backup"] }
+crate_schema = { path = "../trials/library/c4-crate-schema" }
+combine-query = { path = "../combine-query" }
+
+[profile.release]
+debug = false

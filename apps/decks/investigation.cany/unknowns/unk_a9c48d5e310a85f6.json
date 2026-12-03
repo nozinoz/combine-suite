@@ -1,0 +1,15 @@
+{
+  "id": "unk_a9c48d5e310a85f6",
+  "revision": 3,
+  "question": "Which BPM range does the default Browser.BPMRange.Mode = 9 stand for, and what values does the full tempo-range menu offer?",
+  "severity": "low",
+  "domain": "analysis",
+  "status": "resolved",
+  "probes": [
+    "Unpack the program's compressed Qt resource (qrc) data and read the preferences labels",
+    "Find the table indexed by Browser.BPMRange.Mode (key 0x143170478, default set in sub_140c04fe0)"
+  ],
+  "evidence_for": [],
+  "evidence_against": [],
+  "resolution": "Answered by the person: Browser.BPMRange.Mode = 9 is the original's Automatic (AI) tempo detection, and the tempo-range menu offers ±2, 4, 6, 8, 10, 12, 14, 16, 18, 20, 25, 35, 50 and 100 %. At the person's request this app uses simple BPM range presets instead of AI (85-170 default, 70-140, 60-120, 88-176, 100-200), plus ½ and ×2 buttons on each deck."
+}

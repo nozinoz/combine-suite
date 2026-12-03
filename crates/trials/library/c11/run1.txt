@@ -1,0 +1,356 @@
+{
+ "pdb": {
+  "complete_export/demo_tracks/PIONEER/rekordbox/export.pdb": {
+   "rc_status": "ok",
+   "mx_status": "ok",
+   "size": 172032,
+   "compare": {
+    "tracks_rc": 2,
+    "tracks_mx": 2,
+    "field_mismatch": {},
+    "tracks_compared": 2,
+    "missing_in_rc": [],
+    "artists": {
+     "rc": 1,
+     "mx": 1,
+     "differ": []
+    },
+    "albums": {
+     "rc": 0,
+     "mx": 0,
+     "differ": []
+    },
+    "genres": {
+     "rc": 0,
+     "mx": 0,
+     "differ": []
+    },
+    "keys": {
+     "rc": 5,
+     "mx": 5,
+     "differ": []
+    },
+    "tree": {
+     "rc": 0,
+     "mx": 0,
+     "differ": []
+    },
+    "entries": {
+     "rc": 0,
+     "mx": 0,
+     "set_equal": true,
+     "rc_unique": 0,
+     "mx_unique": 0,
+     "only_in_mx": 0,
+     "only_in_rc": 0
+    }
+   }
+  },
+  "complete_export/demo_tracks/PIONEER/rekordbox/exportExt.pdb": {
+   "rc_status": "error",
+   "mx_status": "error",
+   "size": 73728
+  },
+  "complete_export/empty/PIONEER/rekordbox/export.pdb": {
+   "rc_status": "ok",
+   "mx_status": "ok",
+   "size": 167936,
+   "compare": {
+    "tracks_rc": 0,
+    "tracks_mx": 0,
+    "field_mismatch": {},
+    "tracks_compared": 0,
+    "missing_in_rc": [],
+    "artists": {
+     "rc": 0,
+     "mx": 0,
+     "differ": []
+    },
+    "albums": {
+     "rc": 0,
+     "mx": 0,
+     "differ": []
+    },
+    "genres": {
+     "rc": 0,
+     "mx": 0,
+     "differ": []
+    },
+    "keys": {
+     "rc": 0,
+     "mx": 0,
+     "differ": []
+    },
+    "tree": {
+     "rc": 0,
+     "mx": 0,
+     "differ": []
+    },
+    "entries": {
+     "rc": 0,
+     "mx": 0,
+     "set_equal": true,
+     "rc_unique": 0,
+     "mx_unique": 0,
+     "only_in_mx": 0,
+     "only_in_rc": 0
+    }
+   }
+  },
+  "complete_export/empty/PIONEER/rekordbox/exportExt.pdb": {
+   "rc_status": "error",
+   "mx_status": "error",
+   "size": 73728
+  },
+  "pdb/num_rows/export.pdb": {
+   "rc_status": "ok",
+   "mx_status": "ok",
+   "size": 2949120,
+   "compare": {
+    "tracks_rc": 3886,
+    "tracks_mx": 3886,
+    "field_mismatch": {},
+    "tracks_compared": 3886,
+    "missing_in_rc": [],
+    "artists": {
+     "rc": 2216,
+     "mx": 2216,
+     "differ": []
+    },
+    "albums": {
+     "rc": 2226,
+     "mx": 2226,
+     "differ": []
+    },
+    "genres": {
+     "rc": 315,
+     "mx": 315,
+     "differ": []
+    },
+    "keys": {
+     "rc": 67,
+     "mx": 67,
+     "differ": []
+    },
+    "tree": {
+     "rc": 104,
+     "mx": 104,
+     "differ": []
+    },
+    "entries": {
+     "rc": 6637,
+     "mx": 7440,
+     "set_equal": false,
+     "rc_unique": 6637,
+     "mx_unique": 7440,
+     "only_in_mx": 803,
+     "only_in_rc": 0
+    }
+   }
+  }
+ },
+ "anlz": {
+  "files": 6,
+  "rc_fail": 0,
+  "mx_fail": 0,
+  "beats_equal": 6,
+  "cues_equal": 6,
+  "paths_equal": 0,
+  "diff_examples": [
+   {
+    "file": "complete_export/demo_tracks/PIONEER/USBANLZ/P016/0000875E/ANLZ0000.2EX",
+    "beats": [
+     0,
+     0
+    ],
+    "cues": [
+     0,
+     0
+    ],
+    "rc_cues": [],
+    "mx_cues": [],
+    "paths": [
+     [],
+     [
+      "/Contents/Loopmasters/UnknownAlbum/Demo Track 1.mp3"
+     ]
+    ]
+   },
+   {
+    "file": "complete_export/demo_tracks/PIONEER/USBANLZ/P016/0000875E/ANLZ0000.DAT",
+    "beats": [
+     368,
+     368
+    ],
+    "cues": [
+     0,
+     0
+    ],
+    "rc_cues": [],
+    "mx_cues": [],
+    "paths": [
+     [],
+     [
+      "/Contents/Loopmasters/UnknownAlbum/Demo Track 1.mp3"
+     ]
+    ]
+   },
+   {
+    "file": "complete_export/demo_tracks/PIONEER/USBANLZ/P016/0000875E/ANLZ0000.EXT",
+    "beats": [
+     0,
+     0
+    ],
+    "cues": [
+     0,
+     0
+    ],
+    "rc_cues": [],
+    "mx_cues": [],
+    "paths": [
+     [],
+     [
+      "/Contents/Loopmasters/UnknownAlbum/Demo Track 1.mp3"
+     ]
+    ]
+   },
+   {
+    "file": "complete_export/demo_tracks/PIONEER/USBANLZ/P053/0001D21F/ANLZ0000.2EX",
+    "beats": [
+     0,
+     0
+    ],
+    "cues": [
+     0,
+     0
+    ],
+    "rc_cues": [],
+    "mx_cues": [],
+    "paths": [
+     [],
+     [
+      "/Contents/Loopmasters/UnknownAlbum/Demo Track 2.mp3"
+     ]
+    ]
+   },
+   {
+    "file": "complete_export/demo_tracks/PIONEER/USBANLZ/P053/0001D21F/ANLZ0000.DAT",
+    "beats": [
+     257,
+     257
+    ],
+    "cues": [
+     0,
+     0
+    ],
+    "rc_cues": [],
+    "mx_cues": [],
+    "paths": [
+     [],
+     [
+      "/Contents/Loopmasters/UnknownAlbum/Demo Track 2.mp3"
+     ]
+    ]
+   },
+   {
+    "file": "complete_export/demo_tracks/PIONEER/USBANLZ/P053/0001D21F/ANLZ0000.EXT",
+    "beats": [
+     0,
+     0
+    ],
+    "cues": [
+     0,
+     0
+    ],
+    "rc_cues": [],
+    "mx_cues": [],
+    "paths": [
+     [],
+     [
+      "/Contents/Loopmasters/UnknownAlbum/Demo Track 2.mp3"
+     ]
+    ]
+   }
+  ]
+ },
+ "speed": {
+  "pdb 2.9 MB (3886 tracks)": {
+   "size": 2949120,
+   "rc_s_per_parse": 1.310917,
+   "mx_s_per_parse": 0.021751
+  },
+  "pdb 172 KB (2 tracks)": {
+   "size": 172032,
+   "rc_s_per_parse": 0.003552,
+   "mx_s_per_parse": 0.000182
+  },
+  "anlz .DAT": {
+   "size": 5324,
+   "rc_s_per_parse": 0.002106,
+   "mx_s_per_parse": 0.000128
+  },
+  "anlz .EXT": {
+   "size": 86386,
+   "rc_s_per_parse": 0.066279,
+   "mx_s_per_parse": 0.00023
+  }
+ },
+ "fuzz": {
+  "pdb small x40": {
+   "rc": {
+    "ok": 16,
+    "error": 24,
+    "hang": 0,
+    "crash": 0
+   },
+   "mx": {
+    "ok": 21,
+    "error": 19,
+    "hang": 0,
+    "crash": 0
+   }
+  },
+  "pdb big x20": {
+   "rc": {
+    "ok": 5,
+    "error": 15,
+    "hang": 0,
+    "crash": 0
+   },
+   "mx": {
+    "ok": 7,
+    "error": 12,
+    "hang": 0,
+    "crash": 1
+   }
+  },
+  "anlz .DAT x40": {
+   "rc": {
+    "ok": 21,
+    "error": 19,
+    "hang": 0,
+    "crash": 0
+   },
+   "mx": {
+    "ok": 20,
+    "error": 20,
+    "hang": 0,
+    "crash": 0
+   }
+  },
+  "anlz .EXT x40": {
+   "rc": {
+    "ok": 21,
+    "error": 19,
+    "hang": 0,
+    "crash": 0
+   },
+   "mx": {
+    "ok": 21,
+    "error": 19,
+    "hang": 0,
+    "crash": 0
+   }
+  }
+ }
+}

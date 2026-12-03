@@ -1,0 +1,51 @@
+{
+  "id": "ev_f29a114d2bd9ccd44fe81f040372e120390f085214abd47030fd752231dd52ed",
+  "subject": {
+    "kind": "pe",
+    "sha256": "004adb3f0cc5112f08a779ca578b9d2815c6ebf8dc883c0b93b45adee1527333",
+    "name": "Traktor Pro 4.exe"
+  },
+  "operation": "native_function_callers_list",
+  "params": {
+    "function": "0x140e2e730"
+  },
+  "result": {
+    "address_taken": 0,
+    "callers": [
+      {
+        "caller": "0x140e287b0",
+        "name": "sub_140e287b0",
+        "site": "0x140e28803"
+      }
+    ],
+    "entry": "0x140e2e730",
+    "function": "sub_140e2e730"
+  },
+  "summary": "sub_140e2e730 is called from 1 places.",
+  "confidence": "derived",
+  "authority": "original-files",
+  "environment": {
+    "clean_room": false,
+    "engine": "builtin",
+    "engine_version": "0.3.0",
+    "host": "windows-x86_64"
+  },
+  "limitations": [
+    {
+      "code": "direct_calls_only",
+      "message": "callers that reach it through function pointers are not listed (see address_taken)"
+    }
+  ],
+  "coverage": {
+    "status": "complete",
+    "examined": 1,
+    "total": 1
+  },
+  "locations": [
+    {
+      "kind": "address",
+      "value": "0x140e2e730"
+    }
+  ],
+  "links": []
+}

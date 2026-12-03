@@ -1,0 +1,202 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>HV-108 skin 2</title>
+<style>
+/* HV-108 Vinyl mode, skin 2: turntables and mixer in Harvesta's own design language (tokens from fc.py). */
+:root{
+  --bg:#0f0f0f; --panel:#181818; --panel2:#262626; --knob:#3c3c3c; --row:#1f1f1f; --line:#363636; --div:#3a3a3a;
+  --txt:#c8c8c8; --bright:#e6e6e6; --deck:#afafaf; --muted:#787878; --dim:#5a5a5a;
+  --blue:#448bf6; --blue2:#6ba6ff; --sel:#253b5b; --orange:#e86e28; --lime:#bdf164; --red:#e6322b; --ok:#78c850;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{width:1920px;height:1080px;background:var(--bg);font-family:"Segoe UI";font-weight:600;color:var(--txt);overflow:hidden}
+.bar{height:40px;background:var(--panel);display:flex;align-items:center;padding:0 16px;gap:18px;border-bottom:1px solid #0b0b0b}
+.bar .brand{display:flex;align-items:center;gap:8px;color:var(--bright);font-weight:700;font-size:14px;letter-spacing:.5px}
+.bar .brand img{width:20px;height:20px}
+.seg{display:flex;gap:4px}
+.seg span{height:28px;padding:0 14px;display:flex;align-items:center;font-size:12px;background:var(--panel2);border:1px solid var(--line);border-radius:2px;color:var(--txt)}
+.seg span.on{background:var(--sel);color:var(--blue);border-color:#2f4f7d}
+.lab{font-size:11px;color:var(--muted);margin-right:-10px}
+.spacer{flex:1}
+.status{font-size:12px;color:var(--muted)}
+.status b{color:var(--ok);font-weight:600}
+
+.stage{position:absolute;top:56px;left:16px;right:16px;height:640px;display:flex;gap:12px}
+.deck{position:relative;width:788px;height:640px;background:var(--panel);border:1px solid var(--line);border-radius:2px}
+.mixer{position:relative;width:308px;height:640px;background:var(--panel);border:1px solid var(--line);border-radius:2px}
+.letter{position:absolute;left:14px;top:10px;font-size:22px;font-weight:700;color:var(--orange)}
+.title{position:absolute;left:44px;top:12px;font-size:14px;color:var(--bright)}
+.title small{display:block;font-size:12px;color:var(--muted);font-weight:600;margin-top:1px}
+.btn{position:absolute;height:36px;display:flex;align-items:center;justify-content:center;font-size:12px;background:var(--panel2);border:1px solid var(--line);border-radius:2px;color:var(--txt)}
+.btn.on{background:var(--sel);color:var(--blue);border-color:#2f4f7d}
+.btn.big{height:56px;font-size:13px;color:var(--bright)}
+svg{position:absolute;left:0;top:0}
+
+.crate{position:absolute;left:16px;right:16px;top:712px;height:352px;background:var(--panel);border:1px solid var(--line);border-radius:2px}
+.crate h3{position:absolute;left:16px;top:12px;font-size:13px;color:var(--bright);font-weight:700}
+.crate h3 span{color:var(--muted);font-weight:600;margin-left:10px}
+.sleeves{position:absolute;left:16px;right:16px;top:44px;bottom:16px;display:flex;gap:14px;align-items:flex-end}
+.sleeve{flex:0 0 200px;height:280px;background:var(--row);border:1px solid var(--line);border-radius:2px;position:relative;overflow:hidden}
+.sleeve .art{position:absolute;left:10px;top:10px;width:178px;height:178px;border-radius:2px}
+.sleeve .t{position:absolute;left:12px;top:198px;right:10px;font-size:12px;color:var(--bright);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sleeve .a{position:absolute;left:12px;top:216px;right:10px;font-size:11px;color:var(--muted)}
+.sleeve .k{position:absolute;left:12px;bottom:12px;font-size:11px;color:var(--deck)}
+.sleeve .k b{color:var(--lime);font-weight:600}
+.sleeve.sel{border-color:var(--blue);box-shadow:0 0 0 1px var(--blue) inset}
+.sleeve.up{transform:translateY(-14px)}
+.nav{position:absolute;top:150px;width:28px;height:56px;display:flex;align-items:center;justify-content:center;background:var(--panel2);border:1px solid var(--line);border-radius:2px;color:var(--txt);font-size:16px}
+</style></head>
+<body>
+<div class="bar">
+  <div class="brand"><img src="../brand/pack/harvesta-mark-white-64.png">HARVESTA</div>
+  <div class="seg"><span>Essential</span><span>Extended</span><span class="on">Vinyl</span></div>
+  <div class="lab">Skin</div>
+  <div class="seg"><span>Photo</span><span class="on">Harvesta</span><span>Records</span></div>
+  <div class="lab">Mode</div>
+  <div class="seg"><span class="on">DJ</span><span>Jukebox</span></div>
+  <div class="spacer"></div>
+  <div class="status">NFC reader <b>●</b> on &nbsp;·&nbsp; Mixtrack <b>●</b> &nbsp;·&nbsp; Guests may DJ: on</div>
+</div>
+
+<div class="stage">
+  <div class="deck" id="deckA"></div>
+  <div class="mixer" id="mixer"></div>
+  <div class="deck" id="deckB"></div>
+</div>
+
+<div class="crate">
+  <h3>CRATE<span>Saturday warm-up · 24 records · tap a disc or drag a sleeve onto a turntable</span></h3>
+  <div class="nav" style="left:-1px">‹</div><div class="nav" style="right:-1px">›</div>
+  <div class="sleeves" id="sleeves"></div>
+</div>
+
+<script>
+const NS="http://www.w3.org/2000/svg";
+function el(t,a,p){const e=document.createElementNS(NS,t);for(const k in a)e.setAttribute(k,a[k]);if(p)p.appendChild(e);return e}
+function svgIn(host,w,h){return el("svg",{width:w,height:h,viewBox:`0 0 ${w} ${h}`},host)}
+const C=getComputedStyle(document.documentElement);const v=n=>C.getPropertyValue(n).trim();
+
+function knob(s,x,y,r,val,label,col){
+  const a0=-225*Math.PI/180, a1=45*Math.PI/180, a=a0+(a1-a0)*val;
+  const arc=(t0,t1,rr)=>{const x0=x+rr*Math.cos(t0),y0=y+rr*Math.sin(t0),x1=x+rr*Math.cos(t1),y1=y+rr*Math.sin(t1);const L=(t1-t0)>Math.PI?1:0;return `M${x0} ${y0} A${rr} ${rr} 0 ${L} 1 ${x1} ${y1}`};
+  el("path",{d:arc(a0,a1,r+5),stroke:v("--line"),"stroke-width":3,fill:"none","stroke-linecap":"round"},s);
+  const mid=a0+(a1-a0)*0.5;
+  el("path",{d:val>=0.5?arc(mid,a,r+5):arc(a,mid,r+5),stroke:col||v("--blue"),"stroke-width":3,fill:"none","stroke-linecap":"round"},s);
+  el("circle",{cx:x,cy:y,r:r,fill:v("--knob"),stroke:"#474747","stroke-width":1.5},s);
+  el("line",{x1:x+r*0.25*Math.cos(a),y1:y+r*0.25*Math.sin(a),x2:x+(r-3)*Math.cos(a),y2:y+(r-3)*Math.sin(a),stroke:"#d9d9d9","stroke-width":2.5,"stroke-linecap":"round"},s);
+  if(label){const t=el("text",{x:x,y:y+r+20,"text-anchor":"middle","font-size":10,fill:v("--muted"),"font-family":"Segoe UI","font-weight":600},s);t.textContent=label}
+}
+function fader(s,x,y,h,val,label){
+  el("rect",{x:x-3,y:y,width:6,height:h,rx:2,fill:"#0c0c0c",stroke:v("--line")},s);
+  for(let i=0;i<=10;i++){el("rect",{x:x-18,y:y+i*h/10,width:9,height:1,fill:v("--dim")},s)}
+  const cy=y+(1-val)*h;
+  el("rect",{x:x-16,y:cy-11,width:32,height:22,rx:2,fill:"#4a4a4a",stroke:"#5e5e5e"},s);
+  el("rect",{x:x-16,y:cy-1,width:32,height:2,fill:v("--bright")},s);
+  if(label){const t=el("text",{x:x,y:y-10,"text-anchor":"middle","font-size":10,fill:v("--muted"),"font-family":"Segoe UI","font-weight":600},s);t.textContent=label}
+}
+
+function turntable(id,opts){
+  const host=document.getElementById(id), W=788,H=640, s=svgIn(host,W,H);
+  const cx=318,cy=338,R=262;
+  const defs=el("defs",{},s);
+  const g=el("radialGradient",{id:id+"pl",cx:"50%",cy:"50%",r:"50%"},defs);
+  el("stop",{offset:"0.86",["stop-color"]:"#2a2a2a"},g);el("stop",{offset:"1",["stop-color"]:"#202020"},g);
+  // platter and strobe ring
+  el("circle",{cx,cy,r:R+14,fill:"#121212",stroke:v("--line")},s);
+  el("circle",{cx,cy,r:R+8,fill:`url(#${id}pl)`},s);
+  for(let ring=0;ring<2;ring++){const rr=R+1-ring*7, n=120;
+    for(let i=0;i<n;i++){const t=i/n*2*Math.PI;el("circle",{cx:cx+rr*Math.cos(t),cy:cy+rr*Math.sin(t),r:1.6,fill:(i%4===0&&opts.playing)?v("--blue"):"#4a4a4a"},s)}}
+  if(opts.record){
+    const rg=el("radialGradient",{id:id+"vg"},defs);
+    el("stop",{offset:"0",["stop-color"]:"#1a1a1a"},rg);el("stop",{offset:"1",["stop-color"]:"#0d0d0d"},rg);
+    el("circle",{cx,cy,r:R-14,fill:`url(#${id}vg)`},s);
+    // grooves: tone shows loudness, Harvesta-style flat bands
+    const loud=opts.loud;
+    for(let i=0;i<loud.length;i++){const r0=R-24-i*((R-120)/loud.length);
+      el("circle",{cx,cy,r:r0,fill:"none",stroke:`rgba(68,139,246,${0.06+0.22*loud[i]})`,"stroke-width":((R-120)/loud.length)-3},s)}
+    el("circle",{cx,cy,r:R-24,fill:"none",stroke:"#2c2c2c","stroke-width":1},s);
+    // label
+    const lg=el("linearGradient",{id:id+"lb",x1:0,y1:0,x2:1,y2:1},defs);
+    el("stop",{offset:"0",["stop-color"]:opts.label[0]},lg);el("stop",{offset:"1",["stop-color"]:opts.label[1]},lg);
+    el("circle",{cx,cy,r:86,fill:`url(#${id}lb)`},s);
+    el("circle",{cx,cy,r:86,fill:"none",stroke:"#000","stroke-opacity":.35},s);
+    const t1=el("text",{x:cx,y:cy-40,"text-anchor":"middle","font-size":15,fill:"#fff","font-family":"Segoe UI","font-weight":700},s);t1.textContent=opts.title;
+    const t2=el("text",{x:cx,y:cy-22,"text-anchor":"middle","font-size":12,fill:"#f0f0f0","font-family":"Segoe UI","font-weight":600},s);t2.textContent=opts.artist;
+    const t3=el("text",{x:cx,y:cy+38,"text-anchor":"middle","font-size":10,fill:"#f0f0f0","font-family":"Segoe UI","font-weight":600},s);t3.textContent=opts.rpm+" RPM";
+    // cue and loop stickers, Harvesta colours
+    for(const [ang,col,txt] of opts.stickers){const t=ang*Math.PI/180, rx=cx+(R-46)*Math.cos(t), ry=cy+(R-46)*Math.sin(t);
+      el("rect",{x:rx-20,y:ry-9,width:40,height:18,rx:2,fill:col},s);
+      const tt=el("text",{x:rx,y:ry+4,"text-anchor":"middle","font-size":10,fill:"#111","font-family":"Segoe UI","font-weight":700},s);tt.textContent=txt}
+    // play position on the record: a thin arc from the edge to the stylus radius
+  } else {
+    el("circle",{cx,cy,r:R-14,fill:"#151515"},s);
+    for(let i=1;i<9;i++)el("circle",{cx,cy,r:(R-14)*i/9,fill:"none",stroke:"#1d1d1d","stroke-width":2},s);
+    const tt=el("text",{x:cx,y:cy+40,"text-anchor":"middle","font-size":13,fill:v("--dim"),"font-family":"Segoe UI","font-weight":600},s);tt.textContent="Tap a disc or drag a record here";
+  }
+  el("circle",{cx,cy,r:6,fill:"#cfcfcf"},s);
+  // tonearm
+  const bx=690,by=112;
+  el("circle",{cx:bx,cy:by,r:52,fill:v("--panel2"),stroke:v("--line")},s);
+  el("circle",{cx:bx,cy:by,r:30,fill:v("--knob"),stroke:"#474747"},s);
+  el("rect",{x:bx-12,y:by-86,width:24,height:40,rx:2,fill:"#4a4a4a",stroke:"#5e5e5e"},s);
+  const hx=opts.armOn?cx+190:bx+8, hy=opts.armOn?cy+40:by+232;
+  el("path",{d:`M${bx} ${by} L${bx-4} ${by+150} L${hx+6} ${hy-26}`,stroke:"#9a9a9a","stroke-width":6,fill:"none","stroke-linecap":"round","stroke-linejoin":"round"},s);
+  el("rect",{x:hx-14,y:hy-26,width:28,height:40,rx:2,fill:v("--panel2"),stroke:"#5e5e5e",transform:`rotate(${opts.armOn?28:0} ${hx} ${hy})`},s);
+  el("rect",{x:hx-7,y:hy-14,width:14,height:20,rx:1,fill:v("--orange"),transform:`rotate(${opts.armOn?28:0} ${hx} ${hy})`},s);
+  el("rect",{x:bx+30,y:by+150,width:8,height:90,rx:2,fill:v("--panel2"),stroke:v("--line")},s);
+  // pitch
+  const px=752,py=392,ph=168; fader(s,px,py,ph,opts.pitch,"PITCH");
+  el("rect",{x:px+8,y:py+ph/2-1,width:14,height:2,fill:v("--ok")},s);
+  for(const [i,txt] of [[0,"+8"],[5,"0"],[10,"−8"]]){const t=el("text",{x:px-26,y:py+i*ph/10+4,"text-anchor":"end","font-size":10,fill:v("--muted"),"font-family":"Segoe UI","font-weight":600},s);t.textContent=txt}
+  const pv=el("text",{x:px,y:py+ph+28,"text-anchor":"middle","font-size":12,fill:v("--bright"),"font-family":"Segoe UI","font-weight":600},s);pv.textContent=opts.pitchTxt;
+  // deck letter and title
+  host.insertAdjacentHTML("beforeend",`<div class="letter">${opts.letter}</div><div class="title">${opts.record?opts.title:"Empty"}<small>${opts.record?opts.artist+" · "+opts.time:"Waiting for a record"}</small></div>`);
+  // controls
+  host.insertAdjacentHTML("beforeend",`<div class="btn big ${opts.playing?"on":""}" style="left:16px;top:566px;width:120px">START · STOP</div>
+    <div class="btn ${opts.rpm==="33⅓"?"on":""}" style="left:148px;top:576px;width:52px">33</div>
+    <div class="btn ${opts.rpm==="45"?"on":""}" style="left:206px;top:576px;width:52px">45</div>
+    <div class="btn" style="left:16px;top:66px;width:36px;height:30px;font-size:10px">◉</div>`);
+}
+
+function mixer(){
+  const host=document.getElementById("mixer"),W=308,H=640,s=svgIn(host,W,H);
+  host.insertAdjacentHTML("beforeend",`<div style="position:absolute;left:16px;top:12px;display:flex;align-items:center;gap:8px">
+    <img src="../brand/pack/harvesta-mark-white-64.png" style="width:26px;height:26px;opacity:.9">
+    <div style="font-size:17px;font-weight:700;color:#e6e6e6;letter-spacing:.3px;line-height:1">Harvesta<div style="font-size:9px;color:#787878;letter-spacing:1.5px;margin-top:3px">VINYL MODE</div></div></div>`);
+  // meters
+  el("rect",{x:206,y:12,width:88,height:120,rx:2,fill:"#101010",stroke:v("--line")},s);
+  const mv=[0.72,0.68,0.35,0.3];
+  [218,232,258,272].forEach((mx,j)=>{for(let k=0;k<14;k++){const lit=(13-k)/13<=mv[j];const col=k<2?v("--red"):k<4?"#e0c04a":"#3fbf6a";el("rect",{x:mx,y:20+k*7.6,width:10,height:5,rx:1,fill:lit?col:"#242424"},s)}});
+  for(const [x,t] of [[232,"MASTER"],[272,"CUE"]]){const tt=el("text",{x:x-3,y:128,"text-anchor":"middle","font-size":8,fill:v("--muted"),"font-family":"Segoe UI","font-weight":600},s);tt.textContent=t}
+  el("line",{x1:12,y1:146,x2:W-12,y2:146,stroke:v("--div")},s);
+  const chans=[{x:70,vals:[.62,.5,.5,.55],lev:.86,cue:false,col:v("--blue")},{x:178,vals:[.58,.5,.42,.5],lev:.6,cue:true,col:v("--blue")}];
+  chans.forEach((c,i)=>{
+    const tt=el("text",{x:c.x,y:166,"text-anchor":"middle","font-size":12,fill:v("--orange"),"font-family":"Segoe UI","font-weight":700},s);tt.textContent=i?"B":"A";
+    ["TRIM","HI","MID","LO"].forEach((l,k)=>knob(s,c.x,198+k*62,17,c.vals[k],l));
+    host.insertAdjacentHTML("beforeend",`<div class="btn ${c.cue?"on":""}" style="left:${c.x-24}px;top:426px;width:48px;height:26px;font-size:11px">CUE</div>`);
+    fader(s,c.x,482,110,c.lev,null);
+  });
+  const lv=el("text",{x:124,y:470,"text-anchor":"middle","font-size":10,fill:v("--muted"),"font-family":"Segoe UI","font-weight":600},s);lv.textContent="LEVEL";
+  // master column
+  knob(s,262,198,15,.7,"MASTER");
+  host.insertAdjacentHTML("beforeend",`<div class="btn" style="left:240px;top:250px;width:44px;height:24px;font-size:9px">SPLIT</div>`);
+  knob(s,262,318,15,.5,"PHONES");
+  el("circle",{cx:262,cy:384,r:10,fill:"#0c0c0c",stroke:"#5e5e5e","stroke-width":2},s);
+  // crossfader
+  el("line",{x1:12,y1:606,x2:W-12,y2:606,stroke:v("--div")},s);
+  el("rect",{x:54,y:618,width:200,height:6,rx:2,fill:"#0c0c0c",stroke:v("--line")},s);
+  el("rect",{x:140,y:609,width:28,height:24,rx:2,fill:"#4a4a4a",stroke:"#5e5e5e"},s);
+  el("rect",{x:153,y:609,width:2,height:24,fill:v("--bright")},s);
+  for(const [x,t] of [[34,"A"],[274,"B"]]){const tt=el("text",{x,y:626,"text-anchor":"middle","font-size":12,fill:v("--orange"),"font-family":"Segoe UI","font-weight":700},s);tt.textContent=t}
+}
+
+const loudA=[.2,.6,.9,.8,.4,.95,.9,.7,.3,.85,.9,.6,.2,.75,.95,.5,.25,.6];
+turntable("deckA",{letter:"A",record:true,playing:true,armOn:true,title:"Spanish Harlem",artist:"The Youngsters",time:"−4:12",label:["#e6a91e","#c9861a"],rpm:"33⅓",loud:loudA,stickers:[[-70,v("--lime"),"CUE 1"],[15,v("--blue2"),"LOOP"],[150,v("--lime"),"CUE 2"]],pitch:.56,pitchTxt:"+1.2 %"});
+mixer();
+turntable("deckB",{letter:"B",record:false,playing:false,armOn:false,rpm:"33⅓",pitch:.5,pitchTxt:"0.0 %"});
+
+const cols=[["#e6a91e","#c9861a"],["#3a3a3a","#1c1c1c"],["#7b2f2f","#3a1818"],["#2d5d8a","#152a40"],["#5a7d3a","#2a3d1c"],["#8a5a2d","#40291a"],["#6a3a7a","#2e1a38"],["#2d7a6e","#163a34"]];
+const recs=[["Spanish Harlem","The Youngsters","Am · 124"],["Dance of the Drunken Drums","Theo Parrish","Dm · 121"],["Where Does Your Mind Go","Chezeré","Fm · 123"],["That's the Way Love Is","Ten City","G · 120"],["Strings of Life","Rhythim Is Rhythim","Ebm · 126"],["Can You Feel It","Mr. Fingers","Gm · 120"],["Good Life","Inner City","Cm · 122"],["Promised Land","Joe Smooth","F · 118"]];
+const sl=document.getElementById("sleeves");
+recs.forEach((r,i)=>{sl.insertAdjacentHTML("beforeend",`<div class="sleeve ${i===0?"sel":""} ${i===1?"up":""}"><div class="art" style="background:linear-gradient(135deg,${cols[i][0]},${cols[i][1]})"></div><div class="t">${r[0]}</div><div class="a">${r[1]}</div><div class="k">${i===0?"<b>● on A</b>":r[2]}</div></div>`)});
+</script>
+</body></html>

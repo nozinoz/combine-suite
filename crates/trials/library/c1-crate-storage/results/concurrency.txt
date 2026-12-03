@@ -1,0 +1,21 @@
+## reader alone
+[alone] read page50 first: n=3660 p50=0.091 p95=0.128 p99=0.145 max=0.645 ms
+[alone] read search 3+: n=16629 p50=0.568 p95=0.883 p99=1.076 max=2.127 ms
+[alone] read load record: n=3660 p50=0.098 p95=0.145 p99=0.177 max=1.048 ms
+## reader + 1 writer (200 records/batch, 3 tables, every 100 ms)
+[r+w1] read page50 first: n=2865 p50=0.111 p95=0.944 p99=2.555 max=667.810 ms
+[r+w1] read search 3+: n=13094 p50=0.804 p95=1.619 p99=2.576 max=109.293 ms
+[r+w1] read load record: n=2865 p50=0.126 p95=0.200 p99=0.515 max=2.908 ms
+[w1] write batches=163 rows_each=200 busy_failures=0 wal_MB_end=22.8
+[w1] write lock wait: n=163 p50=0.025 p95=0.041 p99=0.053 max=0.560 ms
+[w1] write batch work: n=163 p50=85.896 p95=165.594 p99=244.822 max=687.333 ms
+## reader + 2 writers at once
+[r+2w] read page50 first: n=1812 p50=0.126 p95=2.258 p99=37.118 max=4806.538 ms
+[r+2w] read search 3+: n=8174 p50=0.962 p95=1.938 p99=4.111 max=755.036 ms
+[r+2w] read load record: n=1812 p50=0.143 p95=0.244 p99=2.195 max=149.816 ms
+[wA] write batches=109 rows_each=200 busy_failures=0 wal_MB_end=436.1
+[wA] write lock wait: n=109 p50=1.409 p95=26.336 p99=45.857 max=49.179 ms
+[wA] write batch work: n=109 p50=96.409 p95=259.957 p99=662.065 max=8266.939 ms
+[wB] write batches=115 rows_each=200 busy_failures=0 wal_MB_end=436.1
+[wB] write lock wait: n=115 p50=1.424 p95=17.379 p99=67.631 max=680.422 ms
+[wB] write batch work: n=115 p50=99.252 p95=366.680 p99=2076.373 max=2988.862 ms

@@ -1,0 +1,40 @@
+# HV-016: Traktor Pro 4.4.1 (demo) analysed gain (collection.nml ANALYZED_DB) on synthetic test files, mini PC, 11-12 Nov 2026.
+# 20 s, 44.1 kHz, 16-bit, both channels the same; levels are RMS per channel. Files: C:\HvCapture\autogain (AG) and autogain2 (AG2).
+# name	gain_db
+AG kicks -12 dB	7.678329
+AG pink -12 dB	3.798599
+AG pink -18 dB	9.798241
+AG pink -24 dB	15.798645
+AG pink -6 dB	-1.971390
+AG pink half -24 half -12	3.871292
+AG sine 1000 Hz -12 dB	2.183884
+AG sine 60 Hz -12 dB	14.196060
+AG sine 8000 Hz -12 dB	9.344109
+AG square 200 Hz -12 dB	1.786659
+AG white -12 dB	2.223061
+AG2 gate 10pc -18 90pc -30	11.414780
+AG2 gate 25pc -18 75pc -30	10.444962
+AG2 gate 50pc -18 50pc -30	10.656311
+AG2 gate 50pc silence 50pc -18	9.627151
+AG2 gate 5pc -18 95pc -30	13.168167
+AG2 pink -30 dB	22.062424
+AG2 pink -36 dB	28.062737
+AG2 sine 100 Hz -12 dB	8.240433
+AG2 sine 1000 Hz -12 dB	2.183388
+AG2 sine 10000 Hz -12 dB	10.909088
+AG2 sine 125 Hz -12 dB	5.830421
+AG2 sine 12500 Hz -12 dB	27.564903
+AG2 sine 160 Hz -12 dB	3.682442
+AG2 sine 1600 Hz -12 dB	2.040199
+AG2 sine 16000 Hz -12 dB	92.296783
+AG2 sine 250 Hz -12 dB	1.351486
+AG2 sine 2500 Hz -12 dB	-2.785767
+AG2 sine 31.5 Hz -12 dB	20.743912
+AG2 sine 40 Hz -12 dB	18.495636
+AG2 sine 400 Hz -12 dB	0.345505
+AG2 sine 4000 Hz -12 dB	-5.912308
+AG2 sine 50 Hz -12 dB	16.193199
+AG2 sine 63 Hz -12 dB	13.637688
+AG2 sine 630 Hz -12 dB	0.627922
+AG2 sine 6300 Hz -12 dB	3.825485
+AG2 sine 80 Hz -12 dB	10.872406

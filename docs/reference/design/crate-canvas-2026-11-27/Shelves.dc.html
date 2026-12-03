@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Crate shelves</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+button{font-family:inherit}
+.hv:hover{background:#1F2228}
+</style>
+</helmet>
+<div style="width: 1440px; height: 900px; box-sizing: border-box; display: flex; flex-direction: column; background: #0E0F12; color: #E8E9EB; font-family: Inter, system-ui, sans-serif; font-size: 13px">
+<div style="height: 44px; display: flex; align-items: center; gap: 12px; padding: 0 16px; background: #15171B; border-bottom: 1px solid #262930">
+<div role="tablist" aria-label="Shelf" style="display: flex; gap: 2px; padding: 2px; background: #0B0C0F; border: 1px solid #2A2E35; border-radius: 7px">
+<sc-for list="{{shelves}}" as="s" hint-placeholder-count="3">
+<button role="tab" aria-selected="{{s.on}}" onClick="{{s.pick}}" style="height: 28px; padding: 0 14px; background: {{s.bg}}; border: 0; border-radius: 5px; color: #E8E9EB; font-size: 13px">{{s.label}}</button>
+</sc-for>
+</div>
+<span style="color: #8A8F98; font-size: 12px">{{shelfNote}}</span>
+<a href="Main.dc.html" style="margin-left: auto; color: #7FB2FF; font-size: 12px">Back to Tracks</a>
+</div>
+
+<sc-if value="{{rec}}" hint-placeholder-val="{{true}}">
+<div style="flex: 1; display: flex; min-height: 0">
+<div style="flex: 1; min-width: 0; overflow: auto">
+<sc-for list="{{recs}}" as="r" hint-placeholder-count="5">
+<button class="hv" onClick="{{r.pick}}" style="width: 100%; display: flex; align-items: center; gap: 14px; padding: 12px 16px; background: {{r.bg}}; border: 0; border-bottom: 1px solid #1C1F24; color: #E8E9EB; text-align: left">
+<span style="width: 34px; height: 34px; flex: none; border-radius: 6px; background: #1E2127; display: flex; align-items: center; justify-content: center; color: #7FB2FF">▶</span>
+<span style="width: 260px"><span style="display: block; font-weight: 500">{{r.name}}</span><span style="display: block; font-size: 11px; color: #8A8F98">{{r.sub}}</span></span>
+<span role="img" aria-label="Recording overview" style="flex: 1; height: 30px; display: flex; align-items: center; gap: 1px">
+<sc-for list="{{r.wave}}" as="b" hint-placeholder-count="120">
+<span style="flex: 1; height: {{b}}; background: #3B82F6"></span>
+</sc-for>
+</span>
+<span style="width: 70px; text-align: right; color: #B9BDC4">{{r.len}}</span>
+<span style="width: 70px; text-align: right; color: #8A8F98; font-size: 12px">{{r.size}}</span>
+</button>
+</sc-for>
+</div>
+<aside aria-label="Recording details" style="width: 360px; flex: none; border-left: 1px solid #262930; background: #121418; padding: 14px; display: flex; flex-direction: column; gap: 10px">
+<span style="font-weight: 500">Tracklist · 22 Nov, Sample venue</span>
+<div style="flex: 1; overflow: auto; border: 1px solid #262930; border-radius: 8px">
+<sc-for list="{{tracklist}}" as="t" hint-placeholder-count="8">
+<div style="display: flex; gap: 10px; padding: 7px 10px; border-bottom: 1px solid #1C1F24; font-size: 12px"><span style="width: 52px; color: #8A8F98; font-variant-numeric: tabular-nums">{{t.at}}</span><span style="flex: 1">{{t.t}}</span></div>
+</sc-for>
+</div>
+<div style="display: flex; flex-wrap: wrap; gap: 6px">
+<button class="hv" style="height: 30px; padding: 0 10px; background: #1E2127; border: 1px solid #30343C; color: #E8E9EB; border-radius: 6px; font-size: 12px">Open in editor</button>
+<button class="hv" style="height: 30px; padding: 0 10px; background: #1E2127; border: 1px solid #30343C; color: #E8E9EB; border-radius: 6px; font-size: 12px">Save .cue sheet</button>
+<button class="hv" style="height: 30px; padding: 0 10px; background: #1E2127; border: 1px solid #30343C; color: #E8E9EB; border-radius: 6px; font-size: 12px">Export as MP3 for sharing</button>
+<button class="hv" style="height: 30px; padding: 0 10px; background: #1E2127; border: 1px solid #30343C; color: #E8E9EB; border-radius: 6px; font-size: 12px">Make a playlist from it</button>
+</div>
+</aside>
+</div>
+</sc-if>
+
+<sc-if value="{{snd}}" hint-placeholder-val="{{false}}">
+<div style="padding: 10px 16px; display: flex; gap: 6px; border-bottom: 1px solid #262930">
+<sc-for list="{{kinds}}" as="k" hint-placeholder-count="5">
+<button style="height: 28px; padding: 0 12px; background: {{k.bg}}; border: 1px solid #30343C; color: #E8E9EB; border-radius: 14px; font-size: 12px">{{k.label}}</button>
+</sc-for>
+<span style="margin-left: auto; color: #8A8F98; font-size: 12px">Drag onto a Remix Deck in Harvesta, or into Forage</span>
+</div>
+<div style="flex: 1; overflow: auto; padding: 14px 16px; display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 10px; align-content: start">
+<sc-for list="{{sounds}}" as="s" hint-placeholder-count="18">
+<div style="display: flex; flex-direction: column; gap: 6px; padding: 10px; background: #15171B; border: 1px solid #262930; border-left: 3px solid {{s.c}}; border-radius: 0">
+<div style="display: flex; align-items: center; gap: 6px"><button class="hv" aria-label="Play {{s.name}}" style="width: 24px; height: 24px; padding: 0; background: #1E2127; border: 0; border-radius: 4px; color: #E8E9EB; font-size: 10px">▶</button><span style="flex: 1; font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap">{{s.name}}</span></div>
+<span role="img" aria-label="Sound shape" style="height: 22px; display: flex; align-items: center; gap: 1px">
+<sc-for list="{{s.wave}}" as="b" hint-placeholder-count="40">
+<span style="flex: 1; height: {{b}}; background: {{s.c}}"></span>
+</sc-for>
+</span>
+<span style="font-size: 11px; color: #8A8F98">{{s.meta}}</span>
+</div>
+</sc-for>
+</div>
+</sc-if>
+
+<sc-if value="{{mark}}" hint-placeholder-val="{{false}}">
+<div style="flex: 1; display: flex; align-items: center; justify-content: center">
+<div style="width: 640px; padding: 28px; background: #15171B; border: 1px solid #262930; border-radius: 12px; display: flex; flex-direction: column; gap: 16px">
+<span style="font-weight: 500; font-size: 16px">Crate's own mark</span>
+<div style="display: flex; align-items: center; gap: 12px; padding: 22px; background: #0B0C0F; border: 1px dashed #4A505A; border-radius: 8px">
+<div role="img" aria-label="Mark placeholder" style="width: 22px; height: 22px; border: 1px dashed #8A8F98; box-sizing: border-box"></div>
+<span style="font-family: 'Helvetica Neue', Helvetica, Inter, sans-serif; font-weight: 300; font-size: 26px">Crate</span>
+</div>
+<span style="color: #B9BDC4; line-height: 1.5">Waiting for your mark file. Crate uses it unchanged, the same way as Harvesta: the mark the same height as the word, the word in thin Helvetica, modest in size, no tagline. It goes in the title bar, the setup guide and the installer.</span>
+<button class="hv" style="align-self: flex-start; height: 34px; padding: 0 14px; background: #1E2127; border: 1px solid #30343C; color: #E8E9EB; border-radius: 6px">Drop your mark file here</button>
+</div>
+</div>
+</sc-if>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":900}}'>
+class Component extends DCLogic {
+  constructor(p) { super(p); this.state = { shelf: 0, rec: 0 }; }
+  renderVals() {
+    const sh = this.state.shelf;
+    const shelves = ['Recordings', 'Sounds', 'Crate mark'].map((l, i) => ({ label: l, on: sh === i, bg: sh === i ? '#24303F' : 'transparent', pick: () => this.setState({ shelf: i }) }));
+    const W = (n, seed) => { const a = []; for (let i = 0; i < n; i++) a.push(Math.round((0.3 + 0.6 * Math.abs(Math.sin(i * 0.37 + seed) * Math.cos(i * 0.11 + seed))) * 100) + '%'); return a; };
+    const rd = [['22 Nov · Sample venue', '2 h 31 · 24 tracks · tracklist and .cue', '2:31:04', '1.6 GB'], ['15 Nov · home practice', '58 min · 11 tracks', '58:12', '612 MB'], ['9 Nov · Sample bar', '3 h 02 · 31 tracks', '3:02:40', '1.9 GB'], ['2 Nov · stream', '1 h 30 · 16 tracks', '1:30:00', '950 MB'], ['28 Oct · practice', '42 min · 8 tracks', '42:10', '440 MB']];
+    const recs = rd.map((r, i) => ({ name: r[0], sub: r[1], len: r[2], size: r[3], wave: W(120, i), bg: this.state.rec === i ? '#1D2A3D' : 'transparent', pick: () => this.setState({ rec: i }) }));
+    const tracklist = [{ at: '0:00', t: 'Artist 01 - Sample track 01' }, { at: '6:12', t: 'Artist 11 - Sample track 11' }, { at: '12:40', t: 'Artist 02 - Sample track 02' }, { at: '19:05', t: 'Artist 09 - Sample track 09' }, { at: '25:30', t: 'Artist 03 - Sample track 03' }, { at: '31:48', t: 'Artist 12 - Sample track 12' }, { at: '38:20', t: 'Artist 04 - Sample track 04' }, { at: '45:02', t: 'Artist 05 - Sample track 05' }];
+    const kinds = ['All', 'Loops', 'One-shots', 'Stems saved', 'Bounces'].map((l, i) => ({ label: l, bg: i === 0 ? '#24303F' : '#1E2127' }));
+    const sd = [['Kick 01', 'One-shot', '#F28B82'], ['Groove loop A', 'Loop · 124 · 8A · 4 bars', '#4C9AFF'], ['Vocal chop "hey"', 'One-shot · 8A', '#5CC98A'], ['Bass loop B', 'Loop · 124 · 8A · 2 bars', '#E3A24A'], ['Hat loop', 'Loop · 126 · 1 bar', '#4C9AFF'], ['Riser 8 bars', 'FX · 124', '#B98CF5'], ['Clap 03', 'One-shot', '#F28B82'], ['Pad loop C', 'Loop · 122 · 9A · 8 bars', '#4C9AFF'], ['Drums of Sample track 03', 'Stem · 124 · 32 bars', '#F28B82'], ['Idea 3 bounce', 'Bounce · 120 · 6A', '#A4A8B0'], ['Perc loop', 'Loop · 124 · 2 bars', '#4C9AFF'], ['Impact', 'FX', '#B98CF5']];
+    const sounds = sd.map((s, i) => ({ name: s[0], meta: s[1], c: s[2], wave: W(40, i * 2) }));
+    const notes = ['Mix recordings, with their tracklists', 'Loops, samples and one-shots, kept apart from Tracks', 'Waiting for your file'];
+    return { shelves, recs, tracklist, kinds, sounds, rec: sh === 0, snd: sh === 1, mark: sh === 2, shelfNote: notes[sh] };
+  }
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,138 @@
+{
+  "id": "ev_81fabf1fc4fc24b4f6683cc99352ab0e4b41a937aa74030940341c1c4121c29a",
+  "subject": {
+    "kind": "pe",
+    "sha256": "004adb3f0cc5112f08a779ca578b9d2815c6ebf8dc883c0b93b45adee1527333",
+    "name": "Traktor Pro 4.exe"
+  },
+  "operation": "native_strings_find",
+  "params": {
+    "case_sensitive": false,
+    "limit": 40,
+    "mode": "regex",
+    "offset": 0,
+    "pattern": "^Transport\\..*(Sync|Phase|Master|Snap|Quant|Tempo|Bpm|BPM)"
+  },
+  "result": {
+    "matches": [
+      {
+        "address": "0x14316fe68",
+        "references": [
+          {
+            "from": "0x140536ee1",
+            "function": "sub_1405367f0"
+          },
+          {
+            "from": "0x140c0a2b6",
+            "function": "sub_140c04fe0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "Transport.Synchr"
+      },
+      {
+        "address": "0x143170090",
+        "references": [
+          {
+            "from": "0x140514b47",
+            "function": "sub_140514590"
+          },
+          {
+            "from": "0x140c0a3d9",
+            "function": "sub_140c04fe0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "Transport.Loops.PhaseSyncOnExit"
+      },
+      {
+        "address": "0x143170208",
+        "references": [
+          {
+            "from": "0x1405151f2",
+            "function": "sub_140514590"
+          },
+          {
+            "from": "0x140c0a316",
+            "function": "sub_140c04fe0"
+          },
+          {
+            "from": "0x140c65653",
+            "function": "sub_140c652a0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "Transport.Synchr"
+      },
+      {
+        "address": "0x1431706a0",
+        "references": [
+          {
+            "from": "0x1405169fa",
+            "function": "sub_140514590"
+          },
+          {
+            "from": "0x140c0a99a",
+            "function": "sub_140c04fe0"
+          },
+          {
+            "from": "0x140c686e3",
+            "function": "sub_140c68640"
+          }
+        ],
+        "section": ".rdata",
+        "text": "Transport.SyncMo"
+      },
+      {
+        "address": "0x143170728",
+        "references": [
+          {
+            "from": "0x140516f43",
+            "function": "sub_140514590"
+          },
+          {
+            "from": "0x140b6e49c",
+            "function": "sub_140b6e3e0"
+          },
+          {
+            "from": "0x140b6fa0a",
+            "function": "sub_140b6f970"
+          },
+          {
+            "from": "0x140c0a9fa",
+            "function": "sub_140c04fe0"
+          },
+          {
+            "from": "0x140c68762",
+            "function": "sub_140c68640"
+          }
+        ],
+        "section": ".rdata",
+        "text": "Transport.Master"
+      }
+    ],
+    "total": 5
+  },
+  "summary": "5 strings match \"^Transport\\..*(Sync|Phase|Master|Snap|Quant|Tempo|Bpm|BPM)\".",
+  "confidence": "observed",
+  "authority": "original-files",
+  "environment": {
+    "clean_room": false,
+    "engine": "builtin",
+    "engine_version": "0.3.0",
+    "host": "windows-x86_64"
+  },
+  "limitations": [
+    {
+      "code": "data_sections_only",
+      "message": "only strings stored in the file are searched (absence is not proof)"
+    }
+  ],
+  "coverage": {
+    "status": "complete",
+    "examined": 5,
+    "total": 5
+  },
+  "locations": [],
+  "links": []
+}

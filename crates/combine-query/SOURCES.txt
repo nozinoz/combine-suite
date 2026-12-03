@@ -1,0 +1,4 @@
+V2-C6 Crate search grammar and smart-playlist compiler (V2-010, V2-011). Private measurement folder.
+Crates: rusqlite 0.32.1 (MIT, bundled SQLite, public domain), from crates.io via the local cargo cache (as V2-C1).
+schema_v1.sql is copied from V2-C4 (my own).
+No GPL code. No Harvesta code. Synthetic data only.

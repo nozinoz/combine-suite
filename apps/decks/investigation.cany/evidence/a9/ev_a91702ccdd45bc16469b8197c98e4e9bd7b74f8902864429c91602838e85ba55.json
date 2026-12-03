@@ -1,0 +1,1052 @@
+{
+  "id": "ev_a91702ccdd45bc16469b8197c98e4e9bd7b74f8902864429c91602838e85ba55",
+  "subject": {
+    "kind": "pe",
+    "sha256": "004adb3f0cc5112f08a779ca578b9d2815c6ebf8dc883c0b93b45adee1527333",
+    "name": "Traktor Pro 4.exe"
+  },
+  "operation": "native_strings_find",
+  "params": {
+    "case_sensitive": false,
+    "limit": 60,
+    "mode": "regex",
+    "offset": 0,
+    "pattern": "^(Audio\\.FX|Audio\\.Fx|FX\\.|Effect)"
+  },
+  "result": {
+    "matches": [
+      {
+        "address": "0x143173ca8",
+        "references": [
+          {
+            "from": "0x140c0e09f",
+            "function": "sub_140c04fe0"
+          },
+          {
+            "from": "0x140c0e0d4",
+            "function": "sub_140c04fe0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "Effects"
+      },
+      {
+        "address": "0x143176858",
+        "references": [
+          {
+            "from": "0x1405ab69f",
+            "function": "sub_1405ab610"
+          },
+          {
+            "from": "0x1405ab7df",
+            "function": "sub_1405ab610"
+          },
+          {
+            "from": "0x1405adbe9",
+            "function": "sub_1405ad900"
+          },
+          {
+            "from": "0x1405adc52",
+            "function": "sub_1405ad900"
+          },
+          {
+            "from": "0x1405b4266",
+            "function": "sub_1405b4130"
+          },
+          {
+            "from": "0x1405b4362",
+            "function": "sub_1405b4130"
+          },
+          {
+            "from": "0x140c0b79b",
+            "function": "sub_140c04fe0"
+          },
+          {
+            "from": "0x140c12ca8",
+            "function": "sub_140c12c30"
+          },
+          {
+            "from": "0x140c12df0",
+            "function": "sub_140c12c30"
+          },
+          {
+            "from": "0x140c4f59f",
+            "function": "sub_140c4f450"
+          },
+          {
+            "from": "0x140c79d0b",
+            "function": "sub_140c79af0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "Audio.FX.Selecti"
+      },
+      {
+        "address": "0x143177518",
+        "references": [
+          {
+            "from": "0x1405862c5",
+            "function": "sub_140583e40"
+          }
+        ],
+        "section": ".rdata",
+        "text": "Effect Routing"
+      },
+      {
+        "address": "0x143177528",
+        "references": [
+          {
+            "from": "0x140586336",
+            "function": "sub_140583e40"
+          }
+        ],
+        "section": ".rdata",
+        "text": "Effect Unit 1 On"
+      },
+      {
+        "address": "0x143177540",
+        "references": [
+          {
+            "from": "0x1405863aa",
+            "function": "sub_140583e40"
+          }
+        ],
+        "section": ".rdata",
+        "text": "Effect Unit 2 On"
+      },
+      {
+        "address": "0x143177558",
+        "references": [
+          {
+            "from": "0x14058642d",
+            "function": "sub_140583e40"
+          }
+        ],
+        "section": ".rdata",
+        "text": "Effect Unit 3 On"
+      },
+      {
+        "address": "0x143177570",
+        "references": [
+          {
+            "from": "0x1405864a1",
+            "function": "sub_140583e40"
+          }
+        ],
+        "section": ".rdata",
+        "text": "Effect Unit 4 On"
+      },
+      {
+        "address": "0x143177598",
+        "references": [
+          {
+            "from": "0x1405865fa",
+            "function": "sub_140583e40"
+          },
+          {
+            "from": "0x1407f3be6",
+            "function": "sub_1407f36a0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "Effect LFO Reset"
+      },
+      {
+        "address": "0x1431776b0",
+        "references": [
+          {
+            "from": "0x140586ebd",
+            "function": "sub_140583e40"
+          }
+        ],
+        "section": ".rdata",
+        "text": "Effect 1 Select"
+      },
+      {
+        "address": "0x1431776c0",
+        "references": [
+          {
+            "from": "0x140586f8e",
+            "function": "sub_140583e40"
+          }
+        ],
+        "section": ".rdata",
+        "text": "Effect 2 Select"
+      },
+      {
+        "address": "0x1431776d0",
+        "references": [
+          {
+            "from": "0x14058705f",
+            "function": "sub_140583e40"
+          }
+        ],
+        "section": ".rdata",
+        "text": "Effect 3 Select"
+      },
+      {
+        "address": "0x1431776e0",
+        "references": [
+          {
+            "from": "0x140587130",
+            "function": "sub_140583e40"
+          }
+        ],
+        "section": ".rdata",
+        "text": "Effect 1 Select Delayed"
+      },
+      {
+        "address": "0x1431776f8",
+        "references": [
+          {
+            "from": "0x140587204",
+            "function": "sub_140583e40"
+          }
+        ],
+        "section": ".rdata",
+        "text": "Effect 2 Select Delayed"
+      },
+      {
+        "address": "0x143177710",
+        "references": [
+          {
+            "from": "0x1405872d8",
+            "function": "sub_140583e40"
+          }
+        ],
+        "section": ".rdata",
+        "text": "Effect 3 Select Delayed"
+      },
+      {
+        "address": "0x14318d208",
+        "references": [
+          {
+            "from": "0x1406b0ba5",
+            "function": "sub_1406a77e0"
+          },
+          {
+            "from": "0x140765a6d",
+            "function": "sub_140765970"
+          },
+          {
+            "from": "0x140765a8f",
+            "function": "sub_140765970"
+          }
+        ],
+        "section": ".rdata",
+        "text": "fx.adjust"
+      },
+      {
+        "address": "0x14318d214",
+        "references": [
+          {
+            "from": "0x1406b0c02",
+            "function": "sub_1406a77e0"
+          },
+          {
+            "from": "0x140765cde",
+            "function": "sub_140765970"
+          },
+          {
+            "from": "0x140765d00",
+            "function": "sub_140765970"
+          }
+        ],
+        "section": ".rdata",
+        "text": "fx.on"
+      },
+      {
+        "address": "0x14318d220",
+        "references": [
+          {
+            "from": "0x1406b0c5f",
+            "function": "sub_1406a77e0"
+          },
+          {
+            "from": "0x1406d331c",
+            "function": "sub_1406d32c0"
+          },
+          {
+            "from": "0x14095b0f3",
+            "function": "sub_14095ae00"
+          }
+        ],
+        "section": ".rdata",
+        "text": "fx.selec"
+      },
+      {
+        "address": "0x14318d260",
+        "references": [
+          {
+            "from": "0x1406b0e30",
+            "function": "sub_1406a77e0"
+          },
+          {
+            "from": "0x1406d3811",
+            "function": "sub_1406d32c0"
+          },
+          {
+            "from": "0x14095aeb5",
+            "function": "sub_14095ae00"
+          }
+        ],
+        "section": ".rdata",
+        "text": "fx.assig"
+      },
+      {
+        "address": "0x14318d270",
+        "references": [
+          {
+            "from": "0x1406b0e8d",
+            "function": "sub_1406a77e0"
+          },
+          {
+            "from": "0x1406d38aa",
+            "function": "sub_1406d32c0"
+          },
+          {
+            "from": "0x14095af43",
+            "function": "sub_14095ae00"
+          }
+        ],
+        "section": ".rdata",
+        "text": "fx.assig"
+      },
+      {
+        "address": "0x14318d280",
+        "references": [
+          {
+            "from": "0x1406b0eea",
+            "function": "sub_1406a77e0"
+          },
+          {
+            "from": "0x1406d3943",
+            "function": "sub_1406d32c0"
+          },
+          {
+            "from": "0x14095afd4",
+            "function": "sub_14095ae00"
+          }
+        ],
+        "section": ".rdata",
+        "text": "fx.assig"
+      },
+      {
+        "address": "0x14318d290",
+        "references": [
+          {
+            "from": "0x1406b0f47",
+            "function": "sub_1406a77e0"
+          },
+          {
+            "from": "0x1406d39dc",
+            "function": "sub_1406d32c0"
+          },
+          {
+            "from": "0x14095b065",
+            "function": "sub_14095ae00"
+          }
+        ],
+        "section": ".rdata",
+        "text": "fx.assig"
+      },
+      {
+        "address": "0x143191c00",
+        "references": [
+          {
+            "from": "0x1406d33a9",
+            "function": "sub_1406d32c0"
+          },
+          {
+            "from": "0x14095b176",
+            "function": "sub_14095ae00"
+          }
+        ],
+        "section": ".rdata",
+        "text": "fx.knobs"
+      },
+      {
+        "address": "0x143191c10",
+        "references": [
+          {
+            "from": "0x1406d3437",
+            "function": "sub_1406d32c0"
+          },
+          {
+            "from": "0x14095b1fa",
+            "function": "sub_14095ae00"
+          }
+        ],
+        "section": ".rdata",
+        "text": "fx.knobs"
+      },
+      {
+        "address": "0x143191c20",
+        "references": [
+          {
+            "from": "0x1406d34c5",
+            "function": "sub_1406d32c0"
+          },
+          {
+            "from": "0x14095b27e",
+            "function": "sub_14095ae00"
+          }
+        ],
+        "section": ".rdata",
+        "text": "fx.knobs"
+      },
+      {
+        "address": "0x143191c30",
+        "references": [
+          {
+            "from": "0x1406d3553",
+            "function": "sub_1406d32c0"
+          },
+          {
+            "from": "0x14095b302",
+            "function": "sub_14095ae00"
+          }
+        ],
+        "section": ".rdata",
+        "text": "fx.knobs"
+      },
+      {
+        "address": "0x143191c40",
+        "references": [
+          {
+            "from": "0x1406d35e1",
+            "function": "sub_1406d32c0"
+          },
+          {
+            "from": "0x14095b38e",
+            "function": "sub_14095ae00"
+          }
+        ],
+        "section": ".rdata",
+        "text": "fx.butto"
+      },
+      {
+        "address": "0x143191c50",
+        "references": [
+          {
+            "from": "0x1406d366d",
+            "function": "sub_1406d32c0"
+          },
+          {
+            "from": "0x14095b418",
+            "function": "sub_14095ae00"
+          }
+        ],
+        "section": ".rdata",
+        "text": "fx.butto"
+      },
+      {
+        "address": "0x143191c60",
+        "references": [
+          {
+            "from": "0x1406d36f9",
+            "function": "sub_1406d32c0"
+          },
+          {
+            "from": "0x14095b4a2",
+            "function": "sub_14095ae00"
+          }
+        ],
+        "section": ".rdata",
+        "text": "fx.butto"
+      },
+      {
+        "address": "0x143191c70",
+        "references": [
+          {
+            "from": "0x1406d3785",
+            "function": "sub_1406d32c0"
+          },
+          {
+            "from": "0x14095b516",
+            "function": "sub_14095ae00"
+          }
+        ],
+        "section": ".rdata",
+        "text": "fx.butto"
+      },
+      {
+        "address": "0x1431b4598",
+        "references": [
+          {
+            "from": "0x1407f3965",
+            "function": "sub_1407f36a0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "Effect 1 Selecto"
+      },
+      {
+        "address": "0x1431b45b0",
+        "references": [
+          {
+            "from": "0x1407f39ba",
+            "function": "sub_1407f36a0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "Effect 2 Selector"
+      },
+      {
+        "address": "0x1431b45c8",
+        "references": [
+          {
+            "from": "0x1407f3a10",
+            "function": "sub_1407f36a0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "Effect 3 Selecto"
+      },
+      {
+        "address": "0x1431c2ed8",
+        "references": [
+          {
+            "from": "0x14045f083",
+            "function": "sub_14045d550"
+          }
+        ],
+        "section": ".rdata",
+        "text": "Effect On"
+      },
+      {
+        "address": "0x1431c2ee8",
+        "references": [
+          {
+            "from": "0x14045f15d",
+            "function": "sub_14045d550"
+          }
+        ],
+        "section": ".rdata",
+        "text": "Effect Next"
+      },
+      {
+        "address": "0x1431c2ef8",
+        "references": [
+          {
+            "from": "0x14045f23a",
+            "function": "sub_14045d550"
+          }
+        ],
+        "section": ".rdata",
+        "text": "Effect Prev"
+      },
+      {
+        "address": "0x1431c2f08",
+        "references": [
+          {
+            "from": "0x14045f314",
+            "function": "sub_14045d550"
+          }
+        ],
+        "section": ".rdata",
+        "text": "Effect Dry/Wet"
+      },
+      {
+        "address": "0x1431c3988",
+        "references": [
+          {
+            "from": "0x1408e82be",
+            "function": "sub_1408e1110"
+          },
+          {
+            "from": "0x1408ee0a7",
+            "function": "sub_1408e1110"
+          }
+        ],
+        "section": ".rdata",
+        "text": "Fx.1"
+      },
+      {
+        "address": "0x1431c3990",
+        "references": [
+          {
+            "from": "0x1408e84e3",
+            "function": "sub_1408e1110"
+          },
+          {
+            "from": "0x1408ee2cc",
+            "function": "sub_1408e1110"
+          }
+        ],
+        "section": ".rdata",
+        "text": "Fx.2"
+      },
+      {
+        "address": "0x1431c52c8",
+        "references": [
+          {
+            "from": "0x140924804",
+            "function": "sub_140923640"
+          },
+          {
+            "from": "0x140a1bc32",
+            "function": "sub_140a1b550"
+          }
+        ],
+        "section": ".rdata",
+        "text": "Effect 1"
+      },
+      {
+        "address": "0x1431c52d8",
+        "references": [
+          {
+            "from": "0x140924886",
+            "function": "sub_140923640"
+          },
+          {
+            "from": "0x140a1bd83",
+            "function": "sub_140a1b550"
+          }
+        ],
+        "section": ".rdata",
+        "text": "Effect 2"
+      },
+      {
+        "address": "0x1431c52e8",
+        "references": [
+          {
+            "from": "0x1409248fd",
+            "function": "sub_140923640"
+          }
+        ],
+        "section": ".rdata",
+        "text": "Effect 3"
+      },
+      {
+        "address": "0x1431cc7b0",
+        "references": [
+          {
+            "from": "0x14095b0c0",
+            "function": "sub_14095ae00"
+          }
+        ],
+        "section": ".rdata",
+        "text": "FX.Selec"
+      },
+      {
+        "address": "0x1431cc7c0",
+        "references": [
+          {
+            "from": "0x14095b143",
+            "function": "sub_14095ae00"
+          },
+          {
+            "from": "0x140993d7c",
+            "function": "sub_1409912c0"
+          },
+          {
+            "from": "0x140999b99",
+            "function": "sub_140997aa0"
+          },
+          {
+            "from": "0x1409ad8e2",
+            "function": "sub_1409aa490"
+          },
+          {
+            "from": "0x1409b7bca",
+            "function": "sub_1409b4740"
+          }
+        ],
+        "section": ".rdata",
+        "text": "FX.Knob "
+      },
+      {
+        "address": "0x1431cc7d0",
+        "references": [
+          {
+            "from": "0x14095b1c7",
+            "function": "sub_14095ae00"
+          },
+          {
+            "from": "0x140993eba",
+            "function": "sub_1409912c0"
+          },
+          {
+            "from": "0x140999c9f",
+            "function": "sub_140997aa0"
+          },
+          {
+            "from": "0x1409ada20",
+            "function": "sub_1409aa490"
+          },
+          {
+            "from": "0x1409b7d08",
+            "function": "sub_1409b4740"
+          }
+        ],
+        "section": ".rdata",
+        "text": "FX.Knob "
+      },
+      {
+        "address": "0x1431cc7e0",
+        "references": [
+          {
+            "from": "0x14095b24b",
+            "function": "sub_14095ae00"
+          },
+          {
+            "from": "0x140993ff5",
+            "function": "sub_1409912c0"
+          },
+          {
+            "from": "0x140999da5",
+            "function": "sub_140997aa0"
+          },
+          {
+            "from": "0x1409adb5e",
+            "function": "sub_1409aa490"
+          },
+          {
+            "from": "0x1409b7e46",
+            "function": "sub_1409b4740"
+          }
+        ],
+        "section": ".rdata",
+        "text": "FX.Knob "
+      },
+      {
+        "address": "0x1431cc7f0",
+        "references": [
+          {
+            "from": "0x14095b2cf",
+            "function": "sub_14095ae00"
+          }
+        ],
+        "section": ".rdata",
+        "text": "FX.Knob "
+      },
+      {
+        "address": "0x1431cc800",
+        "references": [
+          {
+            "from": "0x14095b350",
+            "function": "sub_14095ae00"
+          },
+          {
+            "from": "0x140993887",
+            "function": "sub_1409912c0"
+          },
+          {
+            "from": "0x140996d94",
+            "function": "sub_1409912c0"
+          },
+          {
+            "from": "0x140999781",
+            "function": "sub_140997aa0"
+          },
+          {
+            "from": "0x14099b71f",
+            "function": "sub_140997aa0"
+          },
+          {
+            "from": "0x1409ad2ac",
+            "function": "sub_1409aa490"
+          },
+          {
+            "from": "0x1409b25c4",
+            "function": "sub_1409aa490"
+          },
+          {
+            "from": "0x1409b7594",
+            "function": "sub_1409b4740"
+          },
+          {
+            "from": "0x1409bb8fe",
+            "function": "sub_1409b4740"
+          }
+        ],
+        "section": ".rdata",
+        "text": "FX.Butto"
+      },
+      {
+        "address": "0x1431cc810",
+        "references": [
+          {
+            "from": "0x14095b3da",
+            "function": "sub_14095ae00"
+          },
+          {
+            "from": "0x1409939c5",
+            "function": "sub_1409912c0"
+          },
+          {
+            "from": "0x140996ed2",
+            "function": "sub_1409912c0"
+          },
+          {
+            "from": "0x140999887",
+            "function": "sub_140997aa0"
+          },
+          {
+            "from": "0x14099b825",
+            "function": "sub_140997aa0"
+          },
+          {
+            "from": "0x1409ad3ea",
+            "function": "sub_1409aa490"
+          },
+          {
+            "from": "0x1409b2702",
+            "function": "sub_1409aa490"
+          },
+          {
+            "from": "0x1409b76d2",
+            "function": "sub_1409b4740"
+          },
+          {
+            "from": "0x1409bba3c",
+            "function": "sub_1409b4740"
+          }
+        ],
+        "section": ".rdata",
+        "text": "FX.Butto"
+      },
+      {
+        "address": "0x1431cc820",
+        "references": [
+          {
+            "from": "0x14095b464",
+            "function": "sub_14095ae00"
+          },
+          {
+            "from": "0x140993b00",
+            "function": "sub_1409912c0"
+          },
+          {
+            "from": "0x140997010",
+            "function": "sub_1409912c0"
+          },
+          {
+            "from": "0x14099998d",
+            "function": "sub_140997aa0"
+          },
+          {
+            "from": "0x14099b92b",
+            "function": "sub_140997aa0"
+          },
+          {
+            "from": "0x1409ad528",
+            "function": "sub_1409aa490"
+          },
+          {
+            "from": "0x1409b2840",
+            "function": "sub_1409aa490"
+          },
+          {
+            "from": "0x1409b7810",
+            "function": "sub_1409b4740"
+          },
+          {
+            "from": "0x1409bbb7a",
+            "function": "sub_1409b4740"
+          }
+        ],
+        "section": ".rdata",
+        "text": "FX.Butto"
+      },
+      {
+        "address": "0x1431cc830",
+        "references": [
+          {
+            "from": "0x14095b4ef",
+            "function": "sub_14095ae00"
+          }
+        ],
+        "section": ".rdata",
+        "text": "FX.Button 4"
+      },
+      {
+        "address": "0x1431cfaac",
+        "references": [
+          {
+            "from": "0x140993749",
+            "function": "sub_1409912c0"
+          },
+          {
+            "from": "0x140996c56",
+            "function": "sub_1409912c0"
+          },
+          {
+            "from": "0x14099967b",
+            "function": "sub_140997aa0"
+          },
+          {
+            "from": "0x14099b619",
+            "function": "sub_140997aa0"
+          },
+          {
+            "from": "0x1409ad16e",
+            "function": "sub_1409aa490"
+          },
+          {
+            "from": "0x1409b2486",
+            "function": "sub_1409aa490"
+          },
+          {
+            "from": "0x1409b7456",
+            "function": "sub_1409b4740"
+          },
+          {
+            "from": "0x1409bb7c0",
+            "function": "sub_1409b4740"
+          }
+        ],
+        "section": ".rdata",
+        "text": "FX.On"
+      },
+      {
+        "address": "0x1431cfab8",
+        "references": [
+          {
+            "from": "0x140993c3e",
+            "function": "sub_1409912c0"
+          },
+          {
+            "from": "0x140999a93",
+            "function": "sub_140997aa0"
+          },
+          {
+            "from": "0x1409ad7a4",
+            "function": "sub_1409aa490"
+          },
+          {
+            "from": "0x1409b7a8c",
+            "function": "sub_1409b4740"
+          }
+        ],
+        "section": ".rdata",
+        "text": "FX.Dry/Wet"
+      },
+      {
+        "address": "0x1431cfac8",
+        "references": [
+          {
+            "from": "0x140994271",
+            "function": "sub_1409912c0"
+          },
+          {
+            "from": "0x14099728c",
+            "function": "sub_1409912c0"
+          },
+          {
+            "from": "0x140999fb1",
+            "function": "sub_140997aa0"
+          },
+          {
+            "from": "0x14099bb37",
+            "function": "sub_140997aa0"
+          },
+          {
+            "from": "0x1409aded4",
+            "function": "sub_1409aa490"
+          },
+          {
+            "from": "0x1409b314a",
+            "function": "sub_1409aa490"
+          },
+          {
+            "from": "0x1409b81bc",
+            "function": "sub_1409b4740"
+          },
+          {
+            "from": "0x1409bc484",
+            "function": "sub_1409b4740"
+          }
+        ],
+        "section": ".rdata",
+        "text": "FX.On 1"
+      },
+      {
+        "address": "0x1431cfad0",
+        "references": [
+          {
+            "from": "0x1409943af",
+            "function": "sub_1409912c0"
+          },
+          {
+            "from": "0x1409973ca",
+            "function": "sub_1409912c0"
+          },
+          {
+            "from": "0x14099a0b7",
+            "function": "sub_140997aa0"
+          },
+          {
+            "from": "0x14099bc3d",
+            "function": "sub_140997aa0"
+          },
+          {
+            "from": "0x1409ae0ae",
+            "function": "sub_1409aa490"
+          },
+          {
+            "from": "0x1409b3324",
+            "function": "sub_1409aa490"
+          },
+          {
+            "from": "0x1409b8396",
+            "function": "sub_1409b4740"
+          },
+          {
+            "from": "0x1409bc65e",
+            "function": "sub_1409b4740"
+          }
+        ],
+        "section": ".rdata",
+        "text": "FX.On 2"
+      },
+      {
+        "address": "0x1431d19a8",
+        "references": [
+          {
+            "from": "0x1409ad666",
+            "function": "sub_1409aa490"
+          },
+          {
+            "from": "0x1409b297e",
+            "function": "sub_1409aa490"
+          },
+          {
+            "from": "0x1409b794e",
+            "function": "sub_1409b4740"
+          },
+          {
+            "from": "0x1409bbcb8",
+            "function": "sub_1409b4740"
+          }
+        ],
+        "section": ".rdata",
+        "text": "FX.Mode"
+      }
+    ],
+    "total": 55
+  },
+  "summary": "55 strings match \"^(Audio\\.FX|Audio\\.Fx|FX\\.|Effect)\".",
+  "confidence": "observed",
+  "authority": "original-files",
+  "environment": {
+    "clean_room": false,
+    "engine": "builtin",
+    "engine_version": "0.3.0",
+    "host": "windows-x86_64"
+  },
+  "limitations": [
+    {
+      "code": "data_sections_only",
+      "message": "only strings stored in the file are searched (absence is not proof)"
+    }
+  ],
+  "coverage": {
+    "status": "complete",
+    "examined": 55,
+    "total": 55
+  },
+  "locations": [],
+  "links": []
+}

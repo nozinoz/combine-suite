@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Crate organise</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+button{font-family:inherit}
+.hv:hover{background:#1F2228}
+</style>
+</helmet>
+<div style="width: 1440px; height: 900px; box-sizing: border-box; display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; padding: 12px; background: #0E0F12; color: #E8E9EB; font-family: Inter, system-ui, sans-serif; font-size: 13px">
+
+<section aria-label="Smart playlist editor" style="display: flex; flex-direction: column; gap: 10px; padding: 14px; background: #121418; border: 1px solid #262930; border-radius: 10px; min-height: 0">
+<div style="display: flex; align-items: center; gap: 10px"><span style="font-weight: 500">Smart playlist</span>
+<label for="spn" style="position: absolute; left: -9999px">Name</label><input id="spn" value="Peak time, 4+ stars" style="height: 28px; padding: 0 8px; background: #0B0C0F; color: #E8E9EB; border: 1px solid #3A3F48; border-radius: 6px; font: inherit">
+<span style="margin-left: auto; color: #9FE0B4; font-size: 12px">211 tracks match</span></div>
+<div style="display: flex; flex-direction: column; gap: 8px; padding: 10px; border: 1px solid #30343C; border-radius: 8px">
+<div style="display: flex; align-items: center; gap: 6px; font-size: 12px"><span style="color: #8A8F98">Match</span><button style="height: 24px; padding: 0 10px; background: #24303F; border: 1px solid #36506F; color: #CFE2FF; border-radius: 5px; font-size: 12px">all</button><span style="color: #8A8F98">of these</span></div>
+<sc-for list="{{rules}}" as="r" hint-placeholder-count="3">
+<div style="display: flex; align-items: center; gap: 6px; font-size: 12px">
+<select aria-label="Field" style="height: 28px; width: 120px; background: #0B0C0F; color: #E8E9EB; border: 1px solid #3A3F48; border-radius: 5px; font: inherit; font-size: 12px"><option>{{r.f}}</option></select>
+<select aria-label="Test" style="height: 28px; width: 110px; background: #0B0C0F; color: #E8E9EB; border: 1px solid #3A3F48; border-radius: 5px; font: inherit; font-size: 12px"><option>{{r.op}}</option></select>
+<input aria-label="Value" value="{{r.v}}" style="flex: 1; height: 28px; box-sizing: border-box; padding: 0 8px; background: #0B0C0F; color: #E8E9EB; border: 1px solid #3A3F48; border-radius: 5px; font: inherit">
+<button class="hv" aria-label="Remove rule" style="width: 28px; height: 28px; background: none; border: 1px solid #2A2E35; color: #A4A8B0; border-radius: 5px">×</button>
+</div>
+</sc-for>
+<div style="margin-left: 18px; display: flex; flex-direction: column; gap: 6px; padding: 8px; border: 1px dashed #3A3F48; border-radius: 6px">
+<div style="display: flex; align-items: center; gap: 6px; font-size: 12px"><span style="color: #8A8F98">Any of</span></div>
+<sc-for list="{{orRules}}" as="r" hint-placeholder-count="2">
+<div style="display: flex; align-items: center; gap: 6px; font-size: 12px">
+<select aria-label="Field" style="height: 26px; width: 120px; background: #0B0C0F; color: #E8E9EB; border: 1px solid #3A3F48; border-radius: 5px; font: inherit; font-size: 12px"><option>{{r.f}}</option></select>
+<select aria-label="Test" style="height: 26px; width: 110px; background: #0B0C0F; color: #E8E9EB; border: 1px solid #3A3F48; border-radius: 5px; font: inherit; font-size: 12px"><option>{{r.op}}</option></select>
+<input aria-label="Value" value="{{r.v}}" style="flex: 1; height: 26px; box-sizing: border-box; padding: 0 8px; background: #0B0C0F; color: #E8E9EB; border: 1px solid #3A3F48; border-radius: 5px; font: inherit">
+</div>
+</sc-for>
+</div>
+<div style="display: flex; gap: 6px"><button class="hv" style="height: 28px; padding: 0 10px; background: #1E2127; border: 1px solid #30343C; color: #E8E9EB; border-radius: 5px; font-size: 12px">+ Rule</button><button class="hv" style="height: 28px; padding: 0 10px; background: #1E2127; border: 1px solid #30343C; color: #E8E9EB; border-radius: 5px; font-size: 12px">+ Group (any of)</button></div>
+</div>
+<div style="font-family: Consolas, monospace; font-size: 11px; color: #8A8F98">Same as search: bpm:124-128 rating:&gt;=4 genre:"deep house" (mytag:peak OR energy:&gt;=7)</div>
+<div style="display: flex; gap: 8px; margin-top: auto"><label style="display: flex; align-items: center; gap: 6px; font-size: 12px"><input type="checkbox" checked> Update live</label><button style="margin-left: auto; height: 32px; padding: 0 14px; background: #2F6FDB; border: 0; color: #FFFFFF; border-radius: 6px">Save smart playlist</button></div>
+</section>
+
+<section aria-label="MyTag" style="display: flex; flex-direction: column; gap: 10px; padding: 14px; background: #121418; border: 1px solid #262930; border-radius: 10px; min-height: 0">
+<div style="display: flex; align-items: center"><span style="font-weight: 500">MyTag</span><span style="margin-left: 10px; color: #8A8F98; font-size: 12px">Tap tags to tag the selected tracks; Alt-click to filter by them</span><span style="margin-left: auto; font-size: 12px; color: #CFE2FF">3 tracks selected</span></div>
+<sc-for list="{{tagGroups}}" as="g" hint-placeholder-count="4">
+<div style="display: flex; flex-direction: column; gap: 6px">
+<span style="font-size: 11px; color: #8A8F98">{{g.name}}</span>
+<div style="display: flex; flex-wrap: wrap; gap: 5px">
+<sc-for list="{{g.tags}}" as="t" hint-placeholder-count="6">
+<button style="height: 26px; padding: 0 10px; background: {{t.bg}}; border: 1px solid {{t.border}}; color: {{t.fg}}; border-radius: 13px; font-size: 12px">{{t.label}}</button>
+</sc-for>
+<button class="hv" aria-label="Add a tag to {{g.name}}" style="height: 26px; padding: 0 10px; background: none; border: 1px dashed #3A3F48; color: #8A8F98; border-radius: 13px; font-size: 12px">+</button>
+</div>
+</div>
+</sc-for>
+<button class="hv" style="align-self: flex-start; height: 28px; padding: 0 10px; background: #1E2127; border: 1px solid #30343C; color: #E8E9EB; border-radius: 5px; font-size: 12px">+ Tag group</button>
+</section>
+
+<section aria-label="Related tracks" style="display: flex; flex-direction: column; gap: 8px; padding: 14px; background: #121418; border: 1px solid #262930; border-radius: 10px; min-height: 0">
+<div style="display: flex; align-items: center; gap: 8px"><span style="font-weight: 500">Related to Sample track 03</span><span style="color: #8A8F98; font-size: 12px">124 BPM · 8A</span>
+<div style="margin-left: auto; display: flex; gap: 4px">
+<sc-for list="{{relWhy}}" as="w" hint-placeholder-count="4">
+<button style="height: 24px; padding: 0 8px; background: {{w.bg}}; border: 1px solid #30343C; color: #E8E9EB; border-radius: 5px; font-size: 11px">{{w.label}}</button>
+</sc-for>
+</div></div>
+<div style="flex: 1; overflow: auto; border: 1px solid #262930; border-radius: 8px">
+<sc-for list="{{related}}" as="r" hint-placeholder-count="7">
+<div style="display: flex; align-items: center; gap: 10px; height: 36px; padding: 0 10px; border-bottom: 1px solid #1C1F24; font-size: 12px">
+<button class="hv" aria-label="Pre-listen" style="width: 24px; height: 22px; padding: 0; background: none; border: 0; color: #8A8F98">▶</button>
+<span style="flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap">{{r.t}}</span>
+<span style="width: 40px">{{r.bpm}}</span><span style="width: 34px; color: #9FE0B4">{{r.key}}</span>
+<span style="width: 190px; color: #8A8F98; font-size: 11px">{{r.why}}</span>
+<button class="hv" style="height: 24px; padding: 0 8px; background: #1E2127; border: 1px solid #30343C; color: #E8E9EB; border-radius: 5px; font-size: 11px">To play</button>
+</div>
+</sc-for>
+</div>
+</section>
+
+<section aria-label="Palette playlists and To play" style="display: flex; flex-direction: column; gap: 8px; padding: 14px; background: #121418; border: 1px solid #262930; border-radius: 10px; min-height: 0">
+<div style="display: flex; align-items: center"><span style="font-weight: 500">Palettes and "To play"</span><span style="margin-left: 10px; color: #8A8F98; font-size: 12px">Drop tracks into a colour while you dig; then build the night</span></div>
+<div style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px">
+<sc-for list="{{palettes}}" as="p" hint-placeholder-count="4">
+<div style="padding: 8px; border-radius: 6px; background: #15171B; border: 1px solid #262930; border-top: 3px solid {{p.c}}">
+<div style="font-size: 12px; font-weight: 500">{{p.name}}</div><div style="font-size: 11px; color: #8A8F98">{{p.n}} tracks</div>
+</div>
+</sc-for>
+</div>
+<div style="display: flex; align-items: center; gap: 8px; margin-top: 4px"><span style="font-size: 12px; font-weight: 500">To play</span><span style="color: #8A8F98; font-size: 11px">what you mean to play next; shared with Harvesta</span></div>
+<div style="flex: 1; overflow: auto; border: 1px solid #262930; border-radius: 8px">
+<sc-for list="{{toPlay}}" as="q" hint-placeholder-count="5">
+<div style="display: flex; align-items: center; gap: 10px; height: 34px; padding: 0 10px; border-bottom: 1px solid #1C1F24; font-size: 12px">
+<span style="color: #8A8F98; width: 16px">{{q.n}}</span><span aria-hidden="true" style="color: #6F747D">⋮⋮</span><span style="flex: 1">{{q.t}}</span><span style="color: #9FE0B4">{{q.key}}</span><span style="width: 36px">{{q.bpm}}</span>
+</div>
+</sc-for>
+</div>
+</section>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":900}}'>
+class Component extends DCLogic {
+  constructor(p) { super(p); this.state = { why: 0 }; }
+  renderVals() {
+    const rules = [{ f: 'BPM', op: 'between', v: '124 and 128' }, { f: 'Rating', op: 'at least', v: '4 stars' }, { f: 'Genre', op: 'is', v: 'Deep house' }];
+    const orRules = [{ f: 'MyTag', op: 'has', v: 'Peak' }, { f: 'Energy', op: 'at least', v: '7' }];
+    const T = (label, on, c) => ({ label, bg: on ? c + '33' : 'transparent', border: on ? c : '#3A3F48', fg: on ? '#FFFFFF' : '#D6D8DC' });
+    const tagGroups = [
+      { name: 'Situation', tags: [T('Warm-up', true, '#4C9AFF'), T('Peak', false, '#4C9AFF'), T('Closing', false, '#4C9AFF'), T('After-hours', false, '#4C9AFF')] },
+      { name: 'Vibe', tags: [T('Groovy', true, '#5CC98A'), T('Dark', false, '#5CC98A'), T('Euphoric', false, '#5CC98A'), T('Sunset', true, '#5CC98A'), T('Jazzy', false, '#5CC98A')] },
+      { name: 'Vocals', tags: [T('Full vocal', false, '#E3A24A'), T('Vocal hook', true, '#E3A24A'), T('Instrumental', false, '#E3A24A')] },
+      { name: 'Use', tags: [T('Tool', false, '#B98CF5'), T('Opener', false, '#B98CF5'), T('Bridge', true, '#B98CF5'), T('Banger', false, '#B98CF5')] }
+    ];
+    const whyL = ['Mixes well', 'Same key', 'Sounds like', 'Played together'];
+    const relWhy = whyL.map((l, i) => ({ label: l, bg: this.state.why === i ? '#24303F' : '#1E2127' }));
+    const related = [
+      { t: 'Artist 09 - Sample track 09', bpm: 123, key: '8A', why: 'same key · BPM -1 · played after it 4×' },
+      { t: 'Artist 12 - Sample track 12', bpm: 125, key: '9A', why: 'key +1 · BPM +1' },
+      { t: 'Artist 11 - Sample track 11', bpm: 122, key: '7A', why: 'key -1 · same label' },
+      { t: 'Artist 16 - Sample track 16', bpm: 127, key: '8B', why: 'relative major · sounds alike' },
+      { t: 'Artist 01 - Sample track 01', bpm: 122, key: '8A', why: 'same key · same MyTags' },
+      { t: 'Artist 04 - Sample track 04', bpm: 125, key: '8B', why: 'relative major' },
+      { t: 'Artist 15 - Sample track 15', bpm: 126, key: '10A', why: 'sounds alike (drums, groove)' }
+    ];
+    const palettes = [{ name: 'Openers', n: 18, c: '#4C9AFF' }, { name: 'Groove', n: 34, c: '#5CC98A' }, { name: 'Lift', n: 21, c: '#E3A24A' }, { name: 'Peak', n: 27, c: '#F28B82' }];
+    const toPlay = [{ n: 1, t: 'Artist 09 - Sample track 09', key: '8A', bpm: 123 }, { n: 2, t: 'Artist 12 - Sample track 12', key: '9A', bpm: 125 }, { n: 3, t: 'Artist 04 - Sample track 04', key: '8B', bpm: 125 }, { n: 4, t: 'Artist 07 - Sample track 07', key: '7A', bpm: 127 }, { n: 5, t: 'Artist 16 - Sample track 16', key: '8B', bpm: 127 }];
+    return { rules, orRules, tagGroups, relWhy, related, palettes, toPlay };
+  }
+}
+</script>
+</body>
+</html>

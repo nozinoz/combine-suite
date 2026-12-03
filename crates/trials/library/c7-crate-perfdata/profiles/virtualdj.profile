@@ -1,0 +1,11 @@
+id = virtualdj
+app = virtualdj
+versions = 2021+ database.xml
+unit = seconds
+rounding = float64
+slot_base = 1
+hot_cues = unlimited
+loops = unlimited
+timeline = cp1
+confidence = unverified
+test_set = none

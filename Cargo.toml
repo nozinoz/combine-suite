@@ -1,0 +1,29 @@
+# Combine Suite — Root Cargo Workspace
+# NOTE: Cargo.lock pins jobserver 0.1.32 when crates are imported; do not run bare `cargo update`.
+# All cargo commands on the mini PC MUST run through:
+#   powershell -NoProfile -File C:\HvCapture\tools\with-build-slot.ps1 -Label "<task>" -Run "..."
+
+[workspace]
+resolver = "2"
+members = [
+    "crates/combine-library",
+    "crates/combine-query",
+    "crates/combine-adapters",
+    "crates/combine-wave",
+]
+exclude = [
+    "apps/decks/app",
+]
+
+[workspace.package]
+edition = "2024"
+license = "PROPRIETARY"
+
+[profile.dev]
+opt-level = 2
+
+[profile.dev.package."*"]
+opt-level = 3
+
+[profile.release]
+debug = false

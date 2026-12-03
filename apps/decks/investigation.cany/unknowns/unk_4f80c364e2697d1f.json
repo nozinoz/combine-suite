@@ -1,0 +1,19 @@
+{
+  "id": "unk_4f80c364e2697d1f",
+  "revision": 6,
+  "question": "What formula does the crossfader use to turn its position and the Curve/Sharpness setting into left/right volume?",
+  "severity": "medium",
+  "domain": "mixer",
+  "status": "investigating",
+  "probes": [
+    "The class named Crossfader (shared-pointer table 0x14317c148, made in sub_1405d2860) belongs to the Loop Recorder's dry/wet blend and starts at 0.5 (sub_140664580); it is not the main crossfader",
+    "Settings 'Mixer.Crossfader.Curve' (sub_140962f40) and app property 'mixer.xfader.curve' (sub_1406debc0) are UI/mapping only; follow their write handlers into the audio mixer to find where the channel gains are computed",
+    "MixerDeckChannel (function table 0x143179a10) slot 6 sub_1405ce3d0 is transport/tempo, not mixing"
+  ],
+  "evidence_for": [
+    "ev_8ab370b2a0bd600e058b56474de6383cdbd8caf024454d80081bb872859d3995",
+    "ev_c46e60af4ce3901bd5c7a5474f259b37186d5779b526edaf62c9fa6c731b6fa0"
+  ],
+  "evidence_against": [],
+  "resolution": "Still open after the code searches (CrossFaderForm GUI sub_140b2d150 only formats '%+3.0f%%'; no pow/powf calls in 0x140570000-0x140700000; the pi/2 loads belong to effects) and the online manual (Preferences > Mixer only says 'Adjusts the crossfader curve from Smooth to Sharp'). The app keeps the estimated sin(pi/2·clamp(side/w)), w = 1 - 0.96·curve, curve."
+}

@@ -1,0 +1,6 @@
+# RUN base-c: one Loop Deck open and EMPTY, one deck playing (3 min). Load C=a1.
+t=0.1 flavor A loop
+t=0.3 volume A 1.0
+t=0.3 volume C 0.4
+t=1 log every 5
+t=2 play C

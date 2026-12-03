@@ -1,0 +1,156 @@
+# DjPowerMode: visible strings, word for word (reading order, one per line)
+
+Source: Main.dc.html, canvas Hc2e294WmjHaPD9kEdEAfF, v 1795992636-991c (3 Dec). The board is the standard. Copy only; nothing here was changed.
+
+## Strings
+
+- HV-237: DJ power mode, three wordings (Harvesta)
+- Candidate, for your curation
+- HV-237
+- Harvesta only. Defaults now: Lid and USB on, charger only; saved profiles kept, all-off included. Wording only; nothing is chosen.
+- 1 · First-run guide, Settings step: the hint
+- Current, as in the code at d73bd9f5. None of the three is highlighted on a new install.
+- ≡ Harvesta
+- • Welcome
+- • Music
+- • Files
+- • Other DJ software
+- • Your gear
+- • Sound card
+- • Mixer
+- • Settings
+- • Connect
+- • Controllers
+- • Library jobs
+- • Summary
+- Settings
+- ⚡
+- DJ power mode
+- By default Harvesta keeps the laptop awake with the lid closed and USB powered while it is open, on the charger only. Off turns this off. Windows settings it changes are put back when Harvesta closes.
+- Off
+- Mild
+- Aggressive
+- ≡ Harvesta
+- • Welcome
+- • Music
+- • Files
+- • Other DJ software
+- • Your gear
+- • Sound card
+- • Mixer
+- • Settings
+- • Connect
+- • Controllers
+- • Library jobs
+- • Summary
+- Settings
+- ⚡
+- DJ power mode
+- On the charger, Harvesta keeps the laptop awake with the lid closed and stops USB power saving. Off leaves Windows alone; Mild and Aggressive do more. Everything it changes is put back when Harvesta closes.
+- Off
+- Mild
+- Aggressive
+- Option B
+- 2 · Preferences > Global Settings > DJ Power Mode: the note
+- Current
+- Preferences
+- …
+- Remix Decks
+- Mixer
+- Maximizer
+- Global Settings
+- Effects
+- Mix Recorder
+- Loop Recorder
+- …
+- ▾ DJ Power Mode
+- Starts by itself with Harvesta and ends when it closes: every Windows setting it changed is put back (after a crash, at the next start). Closing the lid and USB power saving are ticked for a new install (on the charger only); untick them here if you want Windows to keep its own settings.
+- Presets
+- Mild
+- Aggressive
+- Closing the lid does nothing
+- USB power saving off
+- No sleep and no screen-off
+- Best performance settings
+- … the other ticks, unticked
+- Reset Settings to Default
+- Import
+- Export
+- Close
+- Preferences
+- …
+- Remix Decks
+- Mixer
+- Maximizer
+- Global Settings
+- Effects
+- Mix Recorder
+- Loop Recorder
+- …
+- ▾ DJ Power Mode
+- Starts with Harvesta and ends when it closes: every Windows setting it changed is put back (after a crash, at the next start). A new install has Lid and USB ticked, on the charger only. Your ticks are saved as you leave them, all unticked included; Off clears every tick.
+- Presets
+- Mild
+- Aggressive
+- Closing the lid does nothing
+- USB power saving off
+- No sleep and no screen-off
+- Best performance settings
+- … the other ticks, unticked
+- Reset Settings to Default
+- Import
+- Export
+- Close
+- Option B
+- 3 · The default's label
+- A fourth segment, Custom, highlighted on a new install
+- ≡ Harvesta
+- • Welcome
+- • Music
+- • Files
+- • Other DJ software
+- • Your gear
+- • Sound card
+- • Mixer
+- • Settings
+- • Connect
+- • Controllers
+- • Library jobs
+- • Summary
+- Settings
+- ⚡
+- DJ power mode
+- (hint as chosen in 1)
+- Off
+- Mild
+- Aggressive
+- Custom
+- Lid and USB, on the charger only
+- A · a line saying what it holds
+- ≡ Harvesta
+- • Welcome
+- • Music
+- • Files
+- • Other DJ software
+- • Your gear
+- • Sound card
+- • Mixer
+- • Settings
+- • Connect
+- • Controllers
+- • Library jobs
+- • Summary
+- Settings
+- ⚡
+- DJ power mode
+- (hint as chosen in 1)
+- Off
+- Mild
+- Aggressive
+- Custom
+- Your own mix of settings is kept (Preferences > Power).
+- B · one line for the default and any own mix
+- Support summary, power mode:
+- Custom (lid and USB, on the charger only)
+- Custom (your own settings)
+- Today: the default (lid and USB, on the charger only) and your own settings; Off reads off.

@@ -1,0 +1,4 @@
+[wB] write batches=192 rows_each=50 busy_failures=0 wal_MB_end=71.7
+[wB] write lock wait: n=192 p50=2.205 p95=5.778 p99=21.767 max=43.216 ms
+[wB] write batch work: n=192 p50=31.377 p95=125.121 p99=149.119 max=175.259 ms
+[wB] write commit (incl. auto checkpoint): n=192 p50=16.264 p95=97.150 p99=119.712 max=125.383 ms

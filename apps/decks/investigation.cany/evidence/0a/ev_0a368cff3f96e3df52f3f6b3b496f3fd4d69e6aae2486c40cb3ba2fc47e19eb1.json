@@ -1,0 +1,627 @@
+{
+  "id": "ev_0a368cff3f96e3df52f3f6b3b496f3fd4d69e6aae2486c40cb3ba2fc47e19eb1",
+  "subject": {
+    "kind": "pe",
+    "sha256": "004adb3f0cc5112f08a779ca578b9d2815c6ebf8dc883c0b93b45adee1527333",
+    "name": "Traktor Pro 4.exe"
+  },
+  "operation": "native_library_calls_list",
+  "params": {
+    "contains": "pow",
+    "kind": null,
+    "limit": 20,
+    "offset": 0,
+    "path": null
+  },
+  "result": {
+    "bound_modules": [],
+    "format": "pe",
+    "imports": [
+      {
+        "hint": 764,
+        "kind": "normal",
+        "library": "KERNEL32.dll",
+        "name": "GetSystemPowerStatus",
+        "slot": "0x14315ac68"
+      },
+      {
+        "hint": 0,
+        "kind": "normal",
+        "library": "POWRPROF.dll",
+        "name": "CallNtPowerInformation",
+        "slot": "0x14315bac0"
+      },
+      {
+        "hint": 12,
+        "kind": "normal",
+        "library": "POWRPROF.dll",
+        "name": "GetPwrCapabilities",
+        "slot": "0x14315bab8"
+      },
+      {
+        "hint": 750,
+        "kind": "normal",
+        "library": "USER32.dll",
+        "name": "RegisterPowerSettingNotification",
+        "slot": "0x14315c140"
+      },
+      {
+        "hint": 963,
+        "kind": "normal",
+        "library": "USER32.dll",
+        "name": "UnregisterPowerSettingNotification",
+        "slot": "0x14315c148"
+      },
+      {
+        "hint": 254,
+        "kind": "normal",
+        "library": "api-ms-win-crt-math-l1-1-0.dll",
+        "name": "pow",
+        "slot": "0x14315cb48"
+      },
+      {
+        "hint": 255,
+        "kind": "normal",
+        "library": "api-ms-win-crt-math-l1-1-0.dll",
+        "name": "powf",
+        "slot": "0x14315cc50"
+      }
+    ],
+    "libraries": [
+      {
+        "by_ordinal_only": 0,
+        "imports": 63,
+        "kinds": [
+          "normal"
+        ],
+        "name": "ADVAPI32.dll"
+      },
+      {
+        "by_ordinal_only": 0,
+        "imports": 6,
+        "kinds": [
+          "normal"
+        ],
+        "name": "AUTHZ.dll"
+      },
+      {
+        "by_ordinal_only": 0,
+        "imports": 2,
+        "kinds": [
+          "normal"
+        ],
+        "name": "AVRT.dll"
+      },
+      {
+        "by_ordinal_only": 0,
+        "imports": 2,
+        "kinds": [
+          "normal"
+        ],
+        "name": "COMDLG32.dll"
+      },
+      {
+        "by_ordinal_only": 0,
+        "imports": 4,
+        "kinds": [
+          "normal"
+        ],
+        "name": "CONCRT140.dll"
+      },
+      {
+        "by_ordinal_only": 0,
+        "imports": 24,
+        "kinds": [
+          "normal"
+        ],
+        "name": "CRYPT32.dll"
+      },
+      {
+        "by_ordinal_only": 0,
+        "imports": 1,
+        "kinds": [
+          "normal"
+        ],
+        "name": "DDRAW.dll"
+      },
+      {
+        "by_ordinal_only": 0,
+        "imports": 1,
+        "kinds": [
+          "normal"
+        ],
+        "name": "DWrite.dll"
+      },
+      {
+        "by_ordinal_only": 0,
+        "imports": 53,
+        "kinds": [
+          "normal"
+        ],
+        "name": "GDI32.dll"
+      },
+      {
+        "by_ordinal_only": 0,
+        "imports": 11,
+        "kinds": [
+          "normal"
+        ],
+        "name": "HID.DLL"
+      },
+      {
+        "by_ordinal_only": 0,
+        "imports": 11,
+        "kinds": [
+          "normal"
+        ],
+        "name": "IMM32.dll"
+      },
+      {
+        "by_ordinal_only": 0,
+        "imports": 7,
+        "kinds": [
+          "normal"
+        ],
+        "name": "IPHLPAPI.DLL"
+      },
+      {
+        "by_ordinal_only": 0,
+        "imports": 275,
+        "kinds": [
+          "normal"
+        ],
+        "name": "KERNEL32.dll"
+      },
+      {
+        "by_ordinal_only": 0,
+        "imports": 10,
+        "kinds": [
+          "normal"
+        ],
+        "name": "MFPlat.DLL"
+      },
+      {
+        "by_ordinal_only": 0,
+        "imports": 2,
+        "kinds": [
+          "normal"
+        ],
+        "name": "MFReadWrite.dll"
+      },
+      {
+        "by_ordinal_only": 0,
+        "imports": 320,
+        "kinds": [
+          "normal"
+        ],
+        "name": "MSVCP140.dll"
+      },
+      {
+        "by_ordinal_only": 0,
+        "imports": 1,
+        "kinds": [
+          "normal"
+        ],
+        "name": "MSVCP140_1.dll"
+      },
+      {
+        "by_ordinal_only": 0,
+        "imports": 1,
+        "kinds": [
+          "normal"
+        ],
+        "name": "MSVCP140_2.dll"
+      },
+      {
+        "by_ordinal_only": 0,
+        "imports": 2,
+        "kinds": [
+          "normal"
+        ],
+        "name": "NETAPI32.dll"
+      },
+      {
+        "by_ordinal_only": 30,
+        "imports": 30,
+        "kinds": [
+          "normal"
+        ],
+        "name": "ODBC32.dll"
+      },
+      {
+        "by_ordinal_only": 8,
+        "imports": 8,
+        "kinds": [
+          "normal"
+        ],
+        "name": "OLEAUT32.dll"
+      },
+      {
+        "by_ordinal_only": 0,
+        "imports": 2,
+        "kinds": [
+          "normal"
+        ],
+        "name": "POWRPROF.dll"
+      },
+      {
+        "by_ordinal_only": 0,
+        "imports": 1,
+        "kinds": [
+          "normal"
+        ],
+        "name": "PROPSYS.dll"
+      },
+      {
+        "by_ordinal_only": 0,
+        "imports": 8,
+        "kinds": [
+          "normal"
+        ],
+        "name": "SETUPAPI.dll"
+      },
+      {
+        "by_ordinal_only": 4,
+        "imports": 24,
+        "kinds": [
+          "normal"
+        ],
+        "name": "SHELL32.dll"
+      },
+      {
+        "by_ordinal_only": 1,
+        "imports": 11,
+        "kinds": [
+          "normal"
+        ],
+        "name": "SHLWAPI.dll"
+      },
+      {
+        "by_ordinal_only": 0,
+        "imports": 11,
+        "kinds": [
+          "normal"
+        ],
+        "name": "Secur32.dll"
+      },
+      {
+        "by_ordinal_only": 0,
+        "imports": 202,
+        "kinds": [
+          "normal"
+        ],
+        "name": "USER32.dll"
+      },
+      {
+        "by_ordinal_only": 0,
+        "imports": 1,
+        "kinds": [
+          "normal"
+        ],
+        "name": "USERENV.dll"
+      },
+      {
+        "by_ordinal_only": 1,
+        "imports": 17,
+        "kinds": [
+          "normal"
+        ],
+        "name": "UxTheme.dll"
+      },
+      {
+        "by_ordinal_only": 0,
+        "imports": 25,
+        "kinds": [
+          "normal"
+        ],
+        "name": "VCRUNTIME140.dll"
+      },
+      {
+        "by_ordinal_only": 0,
+        "imports": 1,
+        "kinds": [
+          "normal"
+        ],
+        "name": "VCRUNTIME140_1.dll"
+      },
+      {
+        "by_ordinal_only": 0,
+        "imports": 4,
+        "kinds": [
+          "normal"
+        ],
+        "name": "VERSION.dll"
+      },
+      {
+        "by_ordinal_only": 0,
+        "imports": 20,
+        "kinds": [
+          "normal"
+        ],
+        "name": "WINHTTP.dll"
+      },
+      {
+        "by_ordinal_only": 0,
+        "imports": 1,
+        "kinds": [
+          "normal"
+        ],
+        "name": "WININET.dll"
+      },
+      {
+        "by_ordinal_only": 0,
+        "imports": 29,
+        "kinds": [
+          "normal"
+        ],
+        "name": "WINMM.dll"
+      },
+      {
+        "by_ordinal_only": 0,
+        "imports": 4,
+        "kinds": [
+          "normal"
+        ],
+        "name": "WINUSB.DLL"
+      },
+      {
+        "by_ordinal_only": 34,
+        "imports": 59,
+        "kinds": [
+          "normal"
+        ],
+        "name": "WS2_32.dll"
+      },
+      {
+        "by_ordinal_only": 0,
+        "imports": 2,
+        "kinds": [
+          "normal"
+        ],
+        "name": "WTSAPI32.dll"
+      },
+      {
+        "by_ordinal_only": 0,
+        "imports": 3,
+        "kinds": [
+          "normal"
+        ],
+        "name": "api-ms-win-core-synch-l1-2-0.dll"
+      },
+      {
+        "by_ordinal_only": 0,
+        "imports": 2,
+        "kinds": [
+          "normal"
+        ],
+        "name": "api-ms-win-core-winrt-error-l1-1-0.dll"
+      },
+      {
+        "by_ordinal_only": 0,
+        "imports": 1,
+        "kinds": [
+          "normal"
+        ],
+        "name": "api-ms-win-core-winrt-error-l1-1-1.dll"
+      },
+      {
+        "by_ordinal_only": 0,
+        "imports": 1,
+        "kinds": [
+          "normal"
+        ],
+        "name": "api-ms-win-core-winrt-l1-1-0.dll"
+      },
+      {
+        "by_ordinal_only": 0,
+        "imports": 7,
+        "kinds": [
+          "normal"
+        ],
+        "name": "api-ms-win-core-winrt-string-l1-1-0.dll"
+      },
+      {
+        "by_ordinal_only": 0,
+        "imports": 15,
+        "kinds": [
+          "normal"
+        ],
+        "name": "api-ms-win-crt-convert-l1-1-0.dll"
+      },
+      {
+        "by_ordinal_only": 0,
+        "imports": 4,
+        "kinds": [
+          "normal"
+        ],
+        "name": "api-ms-win-crt-environment-l1-1-0.dll"
+      },
+      {
+        "by_ordinal_only": 0,
+        "imports": 12,
+        "kinds": [
+          "normal"
+        ],
+        "name": "api-ms-win-crt-filesystem-l1-1-0.dll"
+      },
+      {
+        "by_ordinal_only": 0,
+        "imports": 10,
+        "kinds": [
+          "normal"
+        ],
+        "name": "api-ms-win-crt-heap-l1-1-0.dll"
+      },
+      {
+        "by_ordinal_only": 0,
+        "imports": 5,
+        "kinds": [
+          "normal"
+        ],
+        "name": "api-ms-win-crt-locale-l1-1-0.dll"
+      },
+      {
+        "by_ordinal_only": 0,
+        "imports": 65,
+        "kinds": [
+          "normal"
+        ],
+        "name": "api-ms-win-crt-math-l1-1-0.dll"
+      },
+      {
+        "by_ordinal_only": 0,
+        "imports": 4,
+        "kinds": [
+          "normal"
+        ],
+        "name": "api-ms-win-crt-multibyte-l1-1-0.dll"
+      },
+      {
+        "by_ordinal_only": 0,
+        "imports": 36,
+        "kinds": [
+          "normal"
+        ],
+        "name": "api-ms-win-crt-runtime-l1-1-0.dll"
+      },
+      {
+        "by_ordinal_only": 0,
+        "imports": 44,
+        "kinds": [
+          "normal"
+        ],
+        "name": "api-ms-win-crt-stdio-l1-1-0.dll"
+      },
+      {
+        "by_ordinal_only": 0,
+        "imports": 38,
+        "kinds": [
+          "normal"
+        ],
+        "name": "api-ms-win-crt-string-l1-1-0.dll"
+      },
+      {
+        "by_ordinal_only": 0,
+        "imports": 14,
+        "kinds": [
+          "normal"
+        ],
+        "name": "api-ms-win-crt-time-l1-1-0.dll"
+      },
+      {
+        "by_ordinal_only": 0,
+        "imports": 6,
+        "kinds": [
+          "normal"
+        ],
+        "name": "api-ms-win-crt-utility-l1-1-0.dll"
+      },
+      {
+        "by_ordinal_only": 0,
+        "imports": 3,
+        "kinds": [
+          "normal"
+        ],
+        "name": "api-ms-win-shcore-scaling-l1-1-1.dll"
+      },
+      {
+        "by_ordinal_only": 0,
+        "imports": 9,
+        "kinds": [
+          "normal"
+        ],
+        "name": "bcrypt.dll"
+      },
+      {
+        "by_ordinal_only": 0,
+        "imports": 1,
+        "kinds": [
+          "normal"
+        ],
+        "name": "d3d11.dll"
+      },
+      {
+        "by_ordinal_only": 0,
+        "imports": 1,
+        "kinds": [
+          "normal"
+        ],
+        "name": "d3d9.dll"
+      },
+      {
+        "by_ordinal_only": 0,
+        "imports": 1,
+        "kinds": [
+          "normal"
+        ],
+        "name": "dbghelp.dll"
+      },
+      {
+        "by_ordinal_only": 0,
+        "imports": 4,
+        "kinds": [
+          "normal"
+        ],
+        "name": "dwmapi.dll"
+      },
+      {
+        "by_ordinal_only": 0,
+        "imports": 1,
+        "kinds": [
+          "normal"
+        ],
+        "name": "dxgi.dll"
+      },
+      {
+        "by_ordinal_only": 0,
+        "imports": 42,
+        "kinds": [
+          "normal"
+        ],
+        "name": "libbeatport.dll"
+      },
+      {
+        "by_ordinal_only": 0,
+        "imports": 5,
+        "kinds": [
+          "normal"
+        ],
+        "name": "ncrypt.dll"
+      },
+      {
+        "by_ordinal_only": 0,
+        "imports": 25,
+        "kinds": [
+          "normal"
+        ],
+        "name": "ole32.dll"
+      }
+    ],
+    "matching": 7,
+    "path": "C:\\Program Files\\Native Instruments\\Traktor Pro 4\\Traktor Pro 4.exe",
+    "total": 1615
+  },
+  "summary": "1615 imported function(s) from 66 libraries.",
+  "confidence": "observed",
+  "authority": "original-files",
+  "environment": {
+    "clean_room": false,
+    "engine": "builtin",
+    "engine_version": "0.3.0",
+    "host": "windows-x86_64"
+  },
+  "limitations": [],
+  "coverage": {
+    "status": "complete",
+    "examined": 7,
+    "total": 7
+  },
+  "locations": [
+    {
+      "kind": "path",
+      "value": "C:\\Program Files\\Native Instruments\\Traktor Pro 4\\Traktor Pro 4.exe"
+    }
+  ],
+  "links": [],
+  "carries_target_content": true
+}

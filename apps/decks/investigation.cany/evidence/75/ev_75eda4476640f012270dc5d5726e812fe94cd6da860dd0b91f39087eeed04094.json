@@ -1,0 +1,49 @@
+{
+  "id": "ev_75eda4476640f012270dc5d5726e812fe94cd6da860dd0b91f39087eeed04094",
+  "subject": {
+    "kind": "pe",
+    "sha256": "004adb3f0cc5112f08a779ca578b9d2815c6ebf8dc883c0b93b45adee1527333",
+    "name": "Traktor Pro 4.exe"
+  },
+  "operation": "native_strings_find",
+  "params": {
+    "case_sensitive": false,
+    "limit": 60,
+    "mode": "regex",
+    "offset": 0,
+    "pattern": "^[+±]?\\d+(\\.\\d+)? ?%$"
+  },
+  "result": {
+    "matches": [
+      {
+        "address": "0x14321ed14",
+        "references": [],
+        "section": ".rdata",
+        "text": "100%"
+      }
+    ],
+    "total": 1
+  },
+  "summary": "1 strings match \"^[+±]?\\d+(\\.\\d+)? ?%$\".",
+  "confidence": "observed",
+  "authority": "original-files",
+  "environment": {
+    "clean_room": false,
+    "engine": "builtin",
+    "engine_version": "0.3.0",
+    "host": "windows-x86_64"
+  },
+  "limitations": [
+    {
+      "code": "data_sections_only",
+      "message": "only strings stored in the file are searched (absence is not proof)"
+    }
+  ],
+  "coverage": {
+    "status": "complete",
+    "examined": 1,
+    "total": 1
+  },
+  "locations": [],
+  "links": []
+}

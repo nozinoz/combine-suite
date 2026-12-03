@@ -1,0 +1,11 @@
+[package]
+name = "loopback-rec"
+version = "0.1.0"
+edition = "2024"
+description = "Records what the default Windows output plays (WASAPI loopback) to a WAV file, for research windows (HV-168)."
+publish = false
+
+[dependencies]
+cpal = "0.18.2"
+
+[workspace]

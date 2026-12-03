@@ -1,0 +1,35 @@
+# HV-144(b) CONTROL for hv144-busy-load.txt, for the INSTALLED 1.0.2-rc.2 (cec47c86): only actions rc.2 knows (no jump/scratch, which exist
+# only on the streaming branch). Same song on deck A as the busy load (the 54-min MP3, loaded WHOLE by rc.2, nothing streamed) and the
+# same stems song on deck B. A far jump is made with a beat jump of 256 beats (about two minutes), forward or back in turn; the scratches
+# of the busy load are left out (they only move the playhead by half a second). Same times as the busy load, first 900 s:
+#   harvesta.exe --soak 20 --dj-mode --load A=<the 54-min MP3>,B=<the stems song> --script hv144-control.txt
+# It answers: do the late callbacks of the busy load (08:48:29-41, the last seconds of the stems store) appear WITHOUT streaming?
+# Find the window by the 'stems_job b: done in N s' line (369 s in the busy load).
+t=0 volume A 0.0
+t=0.5 play A
+t=0.5 keylock A on
+t=1 genstems B
+t=2 tempo A +4
+t=35 beatjump A +256
+t=50 beatjump A -256
+t=90 beatjump A +256
+t=155 beatjump A -256
+t=170 beatjump A +256
+t=210 beatjump A -256
+t=275 beatjump A +256
+t=290 beatjump A -256
+t=330 beatjump A +256
+t=395 beatjump A -256
+t=410 beatjump A +256
+t=450 beatjump A -256
+t=515 beatjump A +256
+t=530 beatjump A -256
+t=570 beatjump A +256
+t=635 beatjump A -256
+t=650 beatjump A +256
+t=690 beatjump A -256
+t=755 beatjump A +256
+t=770 beatjump A -256
+t=810 beatjump A +256
+t=875 beatjump A -256
+t=890 beatjump A +256

@@ -1,0 +1,139 @@
+{
+  "id": "ev_9af5b5e75baa754d4c225496303de9c52d74bacd7c91a92c5e5560a787b53b88",
+  "subject": {
+    "kind": "pe",
+    "sha256": "004adb3f0cc5112f08a779ca578b9d2815c6ebf8dc883c0b93b45adee1527333",
+    "name": "Traktor Pro 4.exe"
+  },
+  "operation": "native_strings_find",
+  "params": {
+    "case_sensitive": false,
+    "limit": 40,
+    "mode": "regex",
+    "offset": 0,
+    "pattern": "^(Ultraviolet|Infrared|Spectrum|Traktor|Waveform\\..*|.*WaveColor.*|.*Wave.*Color.*)$"
+  },
+  "result": {
+    "matches": [
+      {
+        "address": "0x14316a458",
+        "references": [
+          {
+            "from": "0x1404eddc4",
+            "function": "sub_1404ed600"
+          }
+        ],
+        "section": ".rdata",
+        "text": "WaveformColors"
+      },
+      {
+        "address": "0x14316b6b0",
+        "references": [],
+        "section": ".rdata",
+        "text": "QQmlListProperty<QWaveformColors>"
+      },
+      {
+        "address": "0x14316b6d8",
+        "references": [],
+        "section": ".rdata",
+        "text": "QWaveformColors*"
+      },
+      {
+        "address": "0x143173c68",
+        "references": [
+          {
+            "from": "0x140424f95",
+            "function": "sub_140424f70"
+          }
+        ],
+        "section": ".rdata",
+        "text": "WaveformColorMod"
+      },
+      {
+        "address": "0x14317f980",
+        "references": [
+          {
+            "from": "0x1406258c7",
+            "function": "sub_1406257b0"
+          },
+          {
+            "from": "0x140625a90",
+            "function": "sub_1406257b0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "traktor"
+      },
+      {
+        "address": "0x14318d790",
+        "references": [
+          {
+            "from": "0x1406b2597",
+            "function": "sub_1406a77e0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "settings.waveform.color"
+      },
+      {
+        "address": "0x14322f34d",
+        "references": [],
+        "section": ".rdata",
+        "text": "QWaveformColors*"
+      },
+      {
+        "address": "0x14322f659",
+        "references": [],
+        "section": ".rdata",
+        "text": "QWaveformColors*"
+      },
+      {
+        "address": "0x14322f840",
+        "references": [],
+        "section": ".rdata",
+        "text": "QWaveformColors"
+      },
+      {
+        "address": "0x14322f8e0",
+        "references": [],
+        "section": ".rdata",
+        "text": "QWaveformColors"
+      },
+      {
+        "address": "0x143230389",
+        "references": [],
+        "section": ".rdata",
+        "text": "QWaveformColors*"
+      },
+      {
+        "address": "0x14323060b",
+        "references": [],
+        "section": ".rdata",
+        "text": "QWaveformColors*"
+      }
+    ],
+    "total": 12
+  },
+  "summary": "12 strings match \"^(Ultraviolet|Infrared|Spectrum|Traktor|Waveform\\..*|.*WaveColor.*|.*Wave.*Color.*)$\".",
+  "confidence": "observed",
+  "authority": "original-files",
+  "environment": {
+    "clean_room": false,
+    "engine": "builtin",
+    "engine_version": "0.3.0",
+    "host": "windows-x86_64"
+  },
+  "limitations": [
+    {
+      "code": "data_sections_only",
+      "message": "only strings stored in the file are searched (absence is not proof)"
+    }
+  ],
+  "coverage": {
+    "status": "complete",
+    "examined": 12,
+    "total": 12
+  },
+  "locations": [],
+  "links": []
+}

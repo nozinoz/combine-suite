@@ -1,0 +1,45 @@
+{
+  "id": "ev_984c8bbf1f6709e7bb3e8eec1b3eb6b79243af7c9903911bf2acae1ee3df8ee0",
+  "subject": {
+    "kind": "pe",
+    "sha256": "004adb3f0cc5112f08a779ca578b9d2815c6ebf8dc883c0b93b45adee1527333",
+    "name": "Traktor Pro 4.exe"
+  },
+  "operation": "native_function_pseudocode",
+  "params": {
+    "function": "0x140cf9490"
+  },
+  "result": {
+    "engine": "ghidra",
+    "entry": "0x140cf9490",
+    "function": "FUN_140cf9490",
+    "pseudo_code": "\r\n/* WARNING: Globals starting with '_' overlap smaller symbols at the same address */\r\n\r\nvoid FUN_140cf9490(float *param_1,float param_2)\r\n\r\n{\r\n  char cVar1;\r\n  float fVar2;\r\n  short sVar3;\r\n  float fVar4;\r\n  float fVar5;\r\n  float fVar6;\r\n  float fVar7;\r\n  float fVar8;\r\n  float fVar9;\r\n  float fVar10;\r\n  float fVar11;\r\n  float fVar12;\r\n  \r\n  fVar6 = DAT_1433141a8;\r\n  fVar2 = DAT_143172058;\r\n  fVar11 = DAT_143172058 / param_2;\r\n  *param_1 = param_2;\r\n  param_1[1] = fVar11;\r\n  fVar4 = fVar11 * DAT_1431e51b8;\r\n  fVar12 = fVar11 * fVar6;\r\n  param_1[0x34] = fVar12;\r\n  fVar7 = param_1[2] * DAT_143184bd0;\r\n  param_1[0x30] = fVar4;\r\n  fVar4 = DAT_143314198;\r\n  fVar7 = fVar7 + DAT_1433141b4;\r\n  sVar3 = (short)(int)fVar7;\r\n  fVar5 = DAT_161dc4140;\r\n  if (sVar3 < 0x960) {\r\n    if (sVar3 < 0) {\r\n      fVar5 = 0.0;\r\n    }\r\n    else {\r\n      fVar5 = (fVar7 - (float)(int)sVar3) * (float)(&DAT_161dbf644)[(longlong)sVar3 * 2] +\r\n              (float)(&DAT_161dbf640)[(longlong)sVar3 * 2];\r\n    }\r\n  }\r\n  fVar7 = fVar5 * fVar12;\r\n  if (fVar2 <= fVar5 * fVar12) {\r\n    fVar7 = fVar2;\r\n  }\r\n  param_1[0x13] = fVar7;\r\n  cVar1 = *(char *)(param_1 + 3);\r\n  *(char *)(param_1 + 3) = cVar1;\r\n  if (cVar1 == '\\0') {\r\n    param_1[0x10] = 0.0;\r\n    param_1[0x11] = 0.0;\r\n    param_1[0xc] = 0.0;\r\n    param_1[0xd] = 0.0;\r\n  }\r\n  else {\r\n    fVar5 = (DAT_161dc2acc * fVar4 + _DAT_161dc2ac8) * fVar6 * (fVar2 / param_2);\r\n    if (fVar2 <= fVar5) {\r\n      fVar5 = fVar2;\r\n    }\r\n    param_1[0x10] = fVar5;\r\n    fVar6 = (DAT_161dc2dec * fVar4 + _DAT_161dc2de8) * fVar6 * (fVar2 / param_2);\r\n    if (fVar2 <= fVar6) {\r\n      fVar6 = fVar2;\r\n    }\r\n    param_1[0x11] = fVar6;\r\n  }\r\n  fVar6 = fVar12 * DAT_14317203c;\r\n  if (fVar2 <= fVar12 * DAT_14317203c) {\r\n    fVar6 = fVar2;\r\n  }\r\n  param_1[0x1d] = fVar6;\r\n  param_1[0x1c] = fVar6;\r\n  fVar5 = param_2 * DAT_143172040;\r\n  param_2 = param_2 * DAT_1431720c4;\r\n  fVar6 = (DAT_161dc2dec * fVar4 + _DAT_161dc2de8) * fVar12;\r\n  if (fVar2 <= fVar6) {\r\n    fVar6 = fVar2;\r\n  }\r\n  param_1[0x12] = fVar6;\r\n  param_1[0x1e] = fVar6;\r\n  fVar6 = fVar12 * DAT_143172040;\r\n  param_1[0x25] = fVar5;\r\n  fVar5 = fVar11 * DAT_1431720b0;\r\n  param_1[0x26] = param_2;\r\n  if (fVar2 <= fVar6) {\r\n    fVar6 = fVar2;\r\n  }\r\n  fVar8 = DAT_161dc18f4 * _DAT_14331417c + _DAT_161dc18f0;\r\n  fVar10 = DAT_161dc2ffc * _DAT_143314194 + _DAT_161dc2ff8;\r\n  fVar9 = fVar8 * DAT_1431720b0;\r\n  fVar7 = fVar12;\r\n  if (fVar2 <= fVar12) {\r\n    fVar7 = fVar2;\r\n  }\r\n  param_1[0x46] = fVar8 * fVar10 * fVar5;\r\n  param_1[0x47] = (fVar9 * fVar11 + fVar2) * fVar10;\r\n  param_1[0x3a] = fVar7;\r\n  param_1[0x3b] = fVar6;\r\n  fVar12 = (DAT_161dc199c * fVar4 + _DAT_161dc1998) * fVar12;\r\n  if (fVar2 <= fVar12) {\r\n    fVar12 = fVar2;\r\n  }\r\n  param_1[0x1f] = fVar12;\r\n  return;\r\n}\r\n\r\n",
+    "signature": "void FUN_140cf9490(float *param_1,float param_2);"
+  },
+  "summary": "Pseudo-C for FUN_140cf9490 from the Deep engine (107 lines).",
+  "confidence": "derived",
+  "authority": "original-files",
+  "environment": {
+    "clean_room": false,
+    "engine": "ghidra",
+    "engine_version": "12.1.4",
+    "host": "windows-x86_64"
+  },
+  "limitations": [
+    {
+      "code": "deep_engine",
+      "message": "the pseudo-C comes from the external Deep engine (Ghidra), not the original source"
+    }
+  ],
+  "coverage": {
+    "status": "unknown"
+  },
+  "locations": [
+    {
+      "kind": "address",
+      "value": "0x140cf9490"
+    }
+  ],
+  "links": [],
+  "carries_target_content": true
+}

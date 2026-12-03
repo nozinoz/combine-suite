@@ -1,0 +1,45 @@
+{
+  "id": "ev_b70072d91fb5170185b673ad507a6c41362d6c9b649def56e1ead944290b58e1",
+  "subject": {
+    "kind": "pe",
+    "sha256": "004adb3f0cc5112f08a779ca578b9d2815c6ebf8dc883c0b93b45adee1527333",
+    "name": "Traktor Pro 4.exe"
+  },
+  "operation": "native_function_pseudocode",
+  "params": {
+    "function": "0x140dbcba0"
+  },
+  "result": {
+    "engine": "ghidra",
+    "entry": "0x140dbcba0",
+    "function": "FUN_140dbcba0",
+    "pseudo_code": "\r\nundefined8 FUN_140dbcba0(void)\r\n\r\n{\r\n  return 0x16;\r\n}\r\n\r\n",
+    "signature": "undefined8 FUN_140dbcba0(void);"
+  },
+  "summary": "Pseudo-C for FUN_140dbcba0 from the Deep engine (7 lines).",
+  "confidence": "derived",
+  "authority": "original-files",
+  "environment": {
+    "clean_room": false,
+    "engine": "ghidra",
+    "engine_version": "12.1.4",
+    "host": "windows-x86_64"
+  },
+  "limitations": [
+    {
+      "code": "deep_engine",
+      "message": "the pseudo-C comes from the external Deep engine (Ghidra), not the original source"
+    }
+  ],
+  "coverage": {
+    "status": "unknown"
+  },
+  "locations": [
+    {
+      "kind": "address",
+      "value": "0x140dbcba0"
+    }
+  ],
+  "links": [],
+  "carries_target_content": true
+}

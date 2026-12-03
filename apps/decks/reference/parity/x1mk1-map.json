@@ -1,0 +1,1262 @@
+{
+  "device": {
+    "name": "Native Instruments TRAKTOR KONTROL X1 (MK1, 2010/2011)",
+    "physical": {
+      "form": "Slim vertical add-on controller, designed to sit beside a club mixer; split into a left and right half, one half per deck.",
+      "sections_top_to_bottom": [
+        "1 FX control: 2 FX units x (DRY/WET + knobs 1-3, buttons ON + 1-3) = 8 knobs, 8 buttons",
+        "FX assign row: 4 buttons (left pair for left deck, right pair for right deck; each pair = unit 1 / unit 2)",
+        "2 Browse/Load: 2 push-encoders (one per deck)",
+        "3 Loop: 2 push-encoders (one per deck); SHIFT and HOTCUE buttons in the centre (location to confirm)",
+        "4 Transport: 16 buttons (8 per side, 4 rows x 2: IN/OUT, BEAT </>, CUE|REL / CUP|ABS, PLAY / SYNC), double as hotcues 1-8 per side"
+      ],
+      "count": {
+        "knobs": 8,
+        "push_encoders": 4,
+        "buttons": 30,
+        "physical_controls_total": 42,
+        "map_entries": "46 (each push-encoder split into turn + push)"
+      },
+      "back_panel": [
+        "USB port (USB 2.0, bus powered)",
+        "Kensington lock slot"
+      ],
+      "no_audio_interface": true
+    },
+    "connection": {
+      "usb": "USB 2.0 device; will not work on USB 1.x ports. Bus powered; direct port recommended, powered hub as fallback.",
+      "usb_ids": {
+        "vid": "0x17CC (Native Instruments)",
+        "pid": "0x2305 (decoded from Traktor Pro 4.exe template symbol 'SubscriptionImpl@$0CDAF@' for KontrolX1MK1; MK2 decodes to 0x1220) - confirm with hardware"
+      },
+      "windows_driver": "Needs the NI 'Traktor Kontrol X1' driver (not class compliant). The manual warns that without the NI driver Windows installs the wrong one, and that the driver binds per USB port (re-run install for new ports). The exe references the caiaq-family driver ('com_caiaq_driver_TraktorKontrolX1_NIUSBAudioDevice'). On this PC: pnputil lists no Native Instruments driver packages and no VID_17CC device is present; NIHardwareService.exe and Controller Editor are installed.",
+      "native_mode": "Default. Traktor talks the proprietary NI 'NHL' protocol over USB (exe: PortNHL<PortClassX1, NHL2::KontrolX1MK1::Controller>). Higher knob resolution than MIDI, bidirectional LED control, no MIDI involved. Embedded report spec string in the exe: 'KX1-MK1|I-1 W8 n4 b28 B1 W1 W2 O-80 B33 O-81 B5A F-D0 ...' - plausible reading: input report 1 = 8 x 16-bit knob words, 4 x 4-bit encoder counters, 0x28 = 40 button bits; output reports 0x80 (0x33 bytes) and 0x81 (0x5A bytes) for LEDs. Hypothesis only.",
+      "midi_mode": "SHIFT+HOTCUE (HOTCUE LED green). Unit then behaves as a generic MIDI controller; MIDI channel/CC per control are edited in NI Controller Editor. The manual's self-test says entering MIDI mode requires both the X1 driver and Controller Editor to work, i.e. MIDI translation runs in NI host software, not in the hardware. Can be disabled in Preferences (TSI Midi.Disable). Needed for old Traktor versions/other software; Traktor Pro uses native mode.",
+      "implication_for_harvesta": "Option A: open the device directly (raw USB/HID-style reports, NHL/caiaq protocol, needs WinUSB/driver access and reverse engineering, LED out possible). Option B: rely on NI driver + NI Hardware Service MIDI mode and read the virtual MIDI port (no Traktor-equal resolution, LEDs via MIDI out only if the template defines them)."
+    },
+    "two_units": "Traktor identifies each X1 by its serial number, so the A+B / C+D assignment (Preferences > Traktor Kontrol X1 > Default Setups) sticks to the physical unit regardless of USB connection order; units can be labelled (e.g. Left/Right). 'Swap Sides' exchanges the two units' mappings 1:1. Modes can be mixed (one native, one MIDI). With identical VID/PID, Harvesta must key on the USB iSerialNumber string (fallback: port path) and persist the serial -> setup binding.",
+    "led_feedback": "All buttons are backlit and software controlled; unlit LEDs are shown dim (TSI LED.Brightness.Off=10%) and lit LEDs at LED.Brightness=100%. Documented states: HOTCUE off/white/green; loop IN/OUT lit for active loop (IN also while waiting for OUT); CUE lit when floating cue set; CUP flashes on the beat; BEAT </> mirror the phase meter; hotcue buttons lit when stored. Others (PLAY, SYNC, FX buttons, assign) inferred to show on/off state. LED colours per button unknown.",
+    "preferences": {
+      "Effect Knobs Recalibrate": "Routine prompting to turn all knobs on all connected X1s fully left, fully right and to centre (strings confirmed in TP4 exe).",
+      "LEDs On/Off-State Brightness": "Separate on and off intensity.",
+      "Page/Layer Switches": "SHIFT and HOTCUE each Hold (gate) or Toggle.",
+      "MIDI Mode": "Enable MIDI mode via Shift+Hotcue.",
+      "Default Setups: Mapping": "Deck pair per unit: A+B, C+D, A+C, B+D, C+D (Smp); Restore reloads default mapping.",
+      "Default Setups: Swap Sides": "Exchange the two units' mappings.",
+      "FX presets": "On first connect Traktor asks whether to replace current FX presets with the X1 FX presets (exe string)."
+    },
+    "traktor_settings": {
+      "source": "C:\\Claude\\ArtCraft\\Harvesta\\reference\\baseline\\Traktor Settings.tsi (Traktor 4.4.1). Type codes: 0 bool, 1 int, 2 float, 3 string, 5 int list, 6 float list.",
+      "entries": [
+        {
+          "name": "DeviceIO.KontrolX1.DefaultMapping",
+          "type": 1,
+          "value": 0,
+          "meaning": "Default setup index for a single-controller rig (legacy key from the old 'Single Controller' section, inferred). Enum order in exe: 0 A+B, 1 C+D, 2 A+C, 3 B+D, 4 C+D (Smp). 0 = A+B."
+        },
+        {
+          "name": "DeviceIO.KontrolX1.DefaultMapping.1st",
+          "type": 1,
+          "value": 0,
+          "meaning": "Setup for the first identified X1: 0 = A+B (FX units 1/2)."
+        },
+        {
+          "name": "DeviceIO.KontrolX1.DefaultMapping.2nd",
+          "type": 1,
+          "value": 1,
+          "meaning": "Setup for the second identified X1: 1 = C+D."
+        },
+        {
+          "name": "DeviceIO.KontrolX1.LED.Brightness",
+          "type": 1,
+          "value": 100,
+          "meaning": "On-state LED brightness, percent."
+        },
+        {
+          "name": "DeviceIO.KontrolX1.LED.Brightness.Off",
+          "type": 1,
+          "value": 10,
+          "meaning": "Off-state (dim) LED brightness, percent."
+        },
+        {
+          "name": "DeviceIO.KontrolX1.Midi.Disable",
+          "type": 0,
+          "value": 0,
+          "meaning": "false: Shift+Hotcue may switch the unit into MIDI mode (checkbox enabled)."
+        },
+        {
+          "name": "DeviceIO.KontrolX1.ModMode.Hotcue",
+          "type": 1,
+          "value": 1,
+          "meaning": "HOTCUE button behaviour: 1 = Toggle (matches the manual's press-to-enter behaviour; 0 = Hold, inferred)."
+        },
+        {
+          "name": "DeviceIO.KontrolX1.ModMode.Shift",
+          "type": 1,
+          "value": 0,
+          "meaning": "SHIFT button behaviour: 0 = Hold/gate."
+        }
+      ],
+      "related": [
+        "Status.4 FX Units = 0 (2 FX units) - affects what the 2nd X1's FX section can address.",
+        "Status.Snap Mode = 1, Status.Quant On = 0 - global states toggled by SHIFT + assign '2'.",
+        "Status.Loop Size = 7;7;7;7 (4 beats) - initial selection for the LOOP encoder.",
+        "Status.FX Panel Mode = 2;0;0;0 and Status.Effect n Select - FX unit modes/effects the X1 FX section drives.",
+        "Audio.FX.Selection = FX pre-selection list stepped by SHIFT+FX buttons.",
+        "DeviceIO.Config.Controller decodes to DIOM/DIOI/DEVS with 0 devices: no X1 (or any controller) is in Controller Manager in this baseline.",
+        "DeviceIO.KontrolX1MK2.* keys also present - they belong to the X1 MK2 and do not apply to MK1."
+      ]
+    },
+    "traktor_pro4_support": "TP4 4.4.1 still contains the MK1 device class (NHL2 KontrolX1MK1), the pre-mapped setups 'Kontrol X1 - AB/CD/AC/BD/CDSmp', 'Kontrol X1 - Presets', recalibration and connect dialogs. No X1 MK1 QML exists in Resources64/qml/CSI (only X1MK3), so the MK1 mapping is compiled in (C++/TSI), not scriptable QML. The TP4 manual has no X1-specific section, only the generic 'Using Traktor with an Add-On Controller' steps (Controller Manager > Add...).",
+    "sources": [
+      "reference/manuals/Traktor-Kontrol-X1-MK1-Manual-English.txt (v1.0, 08/2011, written for Traktor Pro 2; appendix MIDI tables 9.4 are images only)",
+      "reference/manuals/Traktor-Pro-4-Manual-English.txt (lines 5351-5375 add-on controller)",
+      "reference/baseline/Traktor Settings.tsi",
+      "C:/Program Files/Native Instruments/Traktor Pro 4/Traktor Pro 4.exe (strings only, read-only)",
+      "C:/Program Files/Native Instruments/Controller Editor/Template Support Files/SSL Mapping/Traktor Kontrol X1/SSL_X1.xml, SSL2_X1.xml, SSL2.2_X1.xml (Serato CC definitions)"
+    ],
+    "layer_details": {
+      "normal": "Native mode, primary (printed) functions.",
+      "shift": "Native mode while SHIFT is held (or toggled): secondary functions.",
+      "hotcue": "Native mode with HOTCUE page on: only the 16 bottom buttons change (hotcues 1-8 per side); FX, assign, browse and loop sections are unchanged.",
+      "hotcue_shift": "HOTCUE page + SHIFT: bottom buttons delete hotcues; other sections use their SHIFT functions.",
+      "midi": "MIDI mode (SHIFT+HOTCUE): every control sends MIDI per Controller Editor template; Controller Editor template may define its own shift page.",
+      "sample_deck": "Default setup 'C+D (Smp)' with decks C/D set to Sample Deck flavor (TP2-era feature; TP3/4 use Remix Decks).",
+      "sample_deck_shift": "Sample Deck mapping + SHIFT.",
+      "chords": "Not a layer: LOOP IN or LOOP OUT held while turning the LOOP encoder = fine move."
+    },
+    "harvesta_field_legend": "harvesta.command_exists: true = a keyboard.rs Ctl command or engine function implements the primary action (other layers may still be missing, see gap); false = only an engine state field exists, nothing callable. No control is usable from an X1 today: Harvesta has no USB/HID/MIDI input, no per-device modifier state, no LED output."
+  },
+  "layers": [
+    "normal",
+    "shift",
+    "hotcue",
+    "hotcue_shift",
+    "midi",
+    "sample_deck",
+    "sample_deck_shift"
+  ],
+  "controls": [
+    {
+      "id": "left.fx.drywet",
+      "physical": "Left FX block, DRY/WET knob; analog pot (absolute, high-resolution in native mode, recalibratable). Exact grid position (2x2 per unit vs. row of 4) to confirm on hardware.",
+      "per_layer": {
+        "normal": "FX unit Dry/Wet mix (both Group and Single FX mode).",
+        "shift": "Not assigned (manual tables).",
+        "hotcue": "Same as normal: HOTCUE mode only re-purposes the 16 bottom buttons.",
+        "hotcue_shift": "Not assigned.",
+        "midi": "Unit is in MIDI mode (SHIFT+HOTCUE, HOTCUE LED green): the control stops driving Traktor natively and sends MIDI as defined by the Controller Editor template; Traktor only reacts if a Generic MIDI mapping exists.",
+        "sample_deck": "Filter amount of one sample slot of this side's sample deck (8 knobs = 2 decks x 4 slots; slot order assumed DRY/WET=slot1 .. knob3=slot4).",
+        "sample_deck_shift": "Not described."
+      },
+      "led": "No LED (pot).",
+      "target": "FX unit of this side. 1st X1: FX Unit 1; 2nd X1: FX Unit 3 (requires 4 FX Units; baseline TSI has Status.'4 FX Units'=0, so behaviour of the 2nd unit's FX section with 2 FX units is an open question). In Sample Deck mapping: sample deck C (left) / D (right).",
+      "traktor_cmd": "FX Unit > Dry/Wet Adjust ('Effect Dry/Wet')",
+      "midi": "unknown until hardware capture (the manual's MIDI tables are images). Hint: Controller Editor's Serato template file SSL2.2_X1.xml uses ch1 CC 0 for this position; assume the factory X1 template matches but verify.",
+      "harvesta": {
+        "command_exists": false,
+        "evidence": "fx.rs:1667 (FxUnit.dw)",
+        "gap": "State field exists and is UI-driven only; keyboard.rs Kind (lines 11-20) has only State/Momentary/Trigger/Modifier: no continuous knob or relative-encoder control type. No controller input path at all: Cargo.toml [dependencies] (lines 6-11) has no MIDI/HID/USB crate and Controller Manager offers only the keyboard (ui_controller.rs:364 'Generic MIDI' disabled).",
+        "coverage": "state only (engine field, no command)"
+      }
+    },
+    {
+      "id": "left.fx.knob1",
+      "physical": "Left FX block, 1 knob; analog pot (absolute, high-resolution in native mode, recalibratable). Exact grid position (2x2 per unit vs. row of 4) to confirm on hardware.",
+      "per_layer": {
+        "normal": "Group (chained) FX mode: amount of effect slot 1. Single (advanced) FX mode: parameter knob 1 of the selected effect.",
+        "shift": "Not assigned (manual tables).",
+        "hotcue": "Same as normal: HOTCUE mode only re-purposes the 16 bottom buttons.",
+        "hotcue_shift": "Not assigned.",
+        "midi": "Unit is in MIDI mode (SHIFT+HOTCUE, HOTCUE LED green): the control stops driving Traktor natively and sends MIDI as defined by the Controller Editor template; Traktor only reacts if a Generic MIDI mapping exists.",
+        "sample_deck": "Filter amount of one sample slot of this side's sample deck (8 knobs = 2 decks x 4 slots; slot order assumed DRY/WET=slot1 .. knob3=slot4).",
+        "sample_deck_shift": "Not described."
+      },
+      "led": "No LED (pot).",
+      "target": "FX unit of this side. 1st X1: FX Unit 1; 2nd X1: FX Unit 3 (requires 4 FX Units; baseline TSI has Status.'4 FX Units'=0, so behaviour of the 2nd unit's FX section with 2 FX units is an open question). In Sample Deck mapping: sample deck C (left) / D (right).",
+      "traktor_cmd": "FX Unit > Effect 1 Amount (Group) / Knob 1 (Single)",
+      "midi": "unknown until hardware capture (the manual's MIDI tables are images). Hint: Controller Editor's Serato template file SSL2.2_X1.xml uses ch1 CC 2 for this position; assume the factory X1 template matches but verify.",
+      "harvesta": {
+        "command_exists": false,
+        "evidence": "fx.rs:1675 (FxUnit.amount) / fx.rs:1671 (FxUnit.k)",
+        "gap": "State exists (Group amount[] and Single k[]); no assignable command. keyboard.rs Kind (lines 11-20) has only State/Momentary/Trigger/Modifier: no continuous knob or relative-encoder control type. No controller input path at all: Cargo.toml [dependencies] (lines 6-11) has no MIDI/HID/USB crate and Controller Manager offers only the keyboard (ui_controller.rs:364 'Generic MIDI' disabled).",
+        "coverage": "state only (engine field, no command)"
+      }
+    },
+    {
+      "id": "left.fx.knob2",
+      "physical": "Left FX block, 2 knob; analog pot (absolute, high-resolution in native mode, recalibratable). Exact grid position (2x2 per unit vs. row of 4) to confirm on hardware.",
+      "per_layer": {
+        "normal": "Group (chained) FX mode: amount of effect slot 2. Single (advanced) FX mode: parameter knob 2 of the selected effect.",
+        "shift": "Not assigned (manual tables).",
+        "hotcue": "Same as normal: HOTCUE mode only re-purposes the 16 bottom buttons.",
+        "hotcue_shift": "Not assigned.",
+        "midi": "Unit is in MIDI mode (SHIFT+HOTCUE, HOTCUE LED green): the control stops driving Traktor natively and sends MIDI as defined by the Controller Editor template; Traktor only reacts if a Generic MIDI mapping exists.",
+        "sample_deck": "Filter amount of one sample slot of this side's sample deck (8 knobs = 2 decks x 4 slots; slot order assumed DRY/WET=slot1 .. knob3=slot4).",
+        "sample_deck_shift": "Not described."
+      },
+      "led": "No LED (pot).",
+      "target": "FX unit of this side. 1st X1: FX Unit 1; 2nd X1: FX Unit 3 (requires 4 FX Units; baseline TSI has Status.'4 FX Units'=0, so behaviour of the 2nd unit's FX section with 2 FX units is an open question). In Sample Deck mapping: sample deck C (left) / D (right).",
+      "traktor_cmd": "FX Unit > Effect 2 Amount (Group) / Knob 2 (Single)",
+      "midi": "unknown until hardware capture (the manual's MIDI tables are images). Hint: Controller Editor's Serato template file SSL2.2_X1.xml uses ch1 CC 4 for this position; assume the factory X1 template matches but verify.",
+      "harvesta": {
+        "command_exists": false,
+        "evidence": "fx.rs:1675 (FxUnit.amount) / fx.rs:1671 (FxUnit.k)",
+        "gap": "State exists (Group amount[] and Single k[]); no assignable command. keyboard.rs Kind (lines 11-20) has only State/Momentary/Trigger/Modifier: no continuous knob or relative-encoder control type. No controller input path at all: Cargo.toml [dependencies] (lines 6-11) has no MIDI/HID/USB crate and Controller Manager offers only the keyboard (ui_controller.rs:364 'Generic MIDI' disabled).",
+        "coverage": "state only (engine field, no command)"
+      }
+    },
+    {
+      "id": "left.fx.knob3",
+      "physical": "Left FX block, 3 knob; analog pot (absolute, high-resolution in native mode, recalibratable). Exact grid position (2x2 per unit vs. row of 4) to confirm on hardware.",
+      "per_layer": {
+        "normal": "Group (chained) FX mode: amount of effect slot 3. Single (advanced) FX mode: parameter knob 3 of the selected effect.",
+        "shift": "Not assigned (manual tables).",
+        "hotcue": "Same as normal: HOTCUE mode only re-purposes the 16 bottom buttons.",
+        "hotcue_shift": "Not assigned.",
+        "midi": "Unit is in MIDI mode (SHIFT+HOTCUE, HOTCUE LED green): the control stops driving Traktor natively and sends MIDI as defined by the Controller Editor template; Traktor only reacts if a Generic MIDI mapping exists.",
+        "sample_deck": "Filter amount of one sample slot of this side's sample deck (8 knobs = 2 decks x 4 slots; slot order assumed DRY/WET=slot1 .. knob3=slot4).",
+        "sample_deck_shift": "Not described."
+      },
+      "led": "No LED (pot).",
+      "target": "FX unit of this side. 1st X1: FX Unit 1; 2nd X1: FX Unit 3 (requires 4 FX Units; baseline TSI has Status.'4 FX Units'=0, so behaviour of the 2nd unit's FX section with 2 FX units is an open question). In Sample Deck mapping: sample deck C (left) / D (right).",
+      "traktor_cmd": "FX Unit > Effect 3 Amount (Group) / Knob 3 (Single)",
+      "midi": "unknown until hardware capture (the manual's MIDI tables are images). Hint: Controller Editor's Serato template file SSL2.2_X1.xml uses ch1 CC 6 for this position; assume the factory X1 template matches but verify.",
+      "harvesta": {
+        "command_exists": false,
+        "evidence": "fx.rs:1675 (FxUnit.amount) / fx.rs:1671 (FxUnit.k)",
+        "gap": "State exists (Group amount[] and Single k[]); no assignable command. keyboard.rs Kind (lines 11-20) has only State/Momentary/Trigger/Modifier: no continuous knob or relative-encoder control type. No controller input path at all: Cargo.toml [dependencies] (lines 6-11) has no MIDI/HID/USB crate and Controller Manager offers only the keyboard (ui_controller.rs:364 'Generic MIDI' disabled).",
+        "coverage": "state only (engine field, no command)"
+      }
+    },
+    {
+      "id": "left.fx.on",
+      "physical": "Left FX block, ON button (backlit push button), paired with the knob above it.",
+      "per_layer": {
+        "normal": "Single FX mode: FX unit on/off. Group FX mode: not assigned per Pro table (section 4.1 example still describes ON toggling the unit on/off).",
+        "shift": "Step to the next effect in the pre-selection list (Single mode: the unit's effect; Group mode: per table not assigned). Pro table: 'Selects next effect in FX list' in Single mode.",
+        "hotcue": "Same as normal: HOTCUE mode only re-purposes the 16 bottom buttons.",
+        "hotcue_shift": "As shift (SHIFT layer applies to the FX section while in HOTCUE mode).",
+        "midi": "Unit is in MIDI mode (SHIFT+HOTCUE, HOTCUE LED green): the control stops driving Traktor natively and sends MIDI as defined by the Controller Editor template; Traktor only reacts if a Generic MIDI mapping exists.",
+        "sample_deck": "Filter on/off of the sample slot whose knob sits above it.",
+        "sample_deck_shift": "Not described."
+      },
+      "led": "Lit when the unit is on (inferred from 'backlit, software controlled' buttons; colour to confirm). Brightness from TSI LED.Brightness (on, 100) / LED.Brightness.Off (dim off-state, 10).",
+      "target": "FX unit of this side. 1st X1: FX Unit 1; 2nd X1: FX Unit 3 (requires 4 FX Units; baseline TSI has Status.'4 FX Units'=0, so behaviour of the 2nd unit's FX section with 2 FX units is an open question).",
+      "traktor_cmd": "FX Unit > FX Unit On ('Effect Unit On') ; shift: FX Unit > Effect 1 Selector (next)",
+      "midi": "unknown until hardware capture (the manual's MIDI tables are images). Hint: Controller Editor's Serato template file SSL2.2_X1.xml uses ch1 CC 8 for this position; assume the factory X1 template matches but verify.",
+      "harvesta": {
+        "command_exists": false,
+        "evidence": "fx.rs:1665 (FxUnit.on); fx.rs:2083 (FxRack::select)",
+        "gap": "Unit on/off state exists but there is no Ctl for it (keyboard.rs Ctl::FxUnitOn is the per-deck assign, keyboard.rs:162). No 'next effect in pre-selection' helper: select() needs an explicit FxKind; presel list exists at fx.rs:2043. No controller input path at all: Cargo.toml [dependencies] (lines 6-11) has no MIDI/HID/USB crate and Controller Manager offers only the keyboard (ui_controller.rs:364 'Generic MIDI' disabled).",
+        "coverage": "state only (engine field, no command)"
+      }
+    },
+    {
+      "id": "left.fx.btn1",
+      "physical": "Left FX block, 1 button (backlit push button), paired with the knob above it.",
+      "per_layer": {
+        "normal": "Group FX mode: effect slot 1 on/off. Single FX mode: parameter button 1 of the selected effect (momentary or toggle depending on the effect).",
+        "shift": "Group mode: select next effect in the FX list into slot 1. Single mode: select the effect labelled for button 1 (re-assignable; Traktor offers to install the 'Kontrol X1 FX presets' on first connect). For reference the LE 2 table lists SHIFT+1 Delay, SHIFT+2 Reverb, SHIFT+ON Flanger.",
+        "hotcue": "Same as normal: HOTCUE mode only re-purposes the 16 bottom buttons.",
+        "hotcue_shift": "As shift (SHIFT layer applies to the FX section while in HOTCUE mode).",
+        "midi": "Unit is in MIDI mode (SHIFT+HOTCUE, HOTCUE LED green): the control stops driving Traktor natively and sends MIDI as defined by the Controller Editor template; Traktor only reacts if a Generic MIDI mapping exists.",
+        "sample_deck": "Filter on/off of the sample slot whose knob sits above it.",
+        "sample_deck_shift": "Not described."
+      },
+      "led": "Lit when the slot/parameter button is on (inferred). Brightness from TSI LED.Brightness (on, 100) / LED.Brightness.Off (dim off-state, 10).",
+      "target": "FX unit of this side. 1st X1: FX Unit 1; 2nd X1: FX Unit 3 (requires 4 FX Units; baseline TSI has Status.'4 FX Units'=0, so behaviour of the 2nd unit's FX section with 2 FX units is an open question).",
+      "traktor_cmd": "FX Unit > Effect 1 On (Group) / Button 1 (Single); shift: Effect 1 Selector",
+      "midi": "unknown until hardware capture (the manual's MIDI tables are images). Hint: Controller Editor's Serato template file SSL2.2_X1.xml uses ch1 CC 10 for this position; assume the factory X1 template matches but verify.",
+      "harvesta": {
+        "command_exists": false,
+        "evidence": "fx.rs:1674 (FxUnit.slot_on) / fx.rs:1672 (FxUnit.b); fx.rs:2083 (select)",
+        "gap": "State exists; no Ctl entries for FX slot on/param buttons, no 'next effect' step, and no X1 FX preset table (Traktor's 'Kontrol X1 - Presets'). No controller input path at all: Cargo.toml [dependencies] (lines 6-11) has no MIDI/HID/USB crate and Controller Manager offers only the keyboard (ui_controller.rs:364 'Generic MIDI' disabled).",
+        "coverage": "state only (engine field, no command)"
+      }
+    },
+    {
+      "id": "left.fx.btn2",
+      "physical": "Left FX block, 2 button (backlit push button), paired with the knob above it.",
+      "per_layer": {
+        "normal": "Group FX mode: effect slot 2 on/off. Single FX mode: parameter button 2 of the selected effect (momentary or toggle depending on the effect).",
+        "shift": "Group mode: select next effect in the FX list into slot 2. Single mode: select the effect labelled for button 2 (re-assignable; Traktor offers to install the 'Kontrol X1 FX presets' on first connect). For reference the LE 2 table lists SHIFT+1 Delay, SHIFT+2 Reverb, SHIFT+ON Flanger.",
+        "hotcue": "Same as normal: HOTCUE mode only re-purposes the 16 bottom buttons.",
+        "hotcue_shift": "As shift (SHIFT layer applies to the FX section while in HOTCUE mode).",
+        "midi": "Unit is in MIDI mode (SHIFT+HOTCUE, HOTCUE LED green): the control stops driving Traktor natively and sends MIDI as defined by the Controller Editor template; Traktor only reacts if a Generic MIDI mapping exists.",
+        "sample_deck": "Filter on/off of the sample slot whose knob sits above it.",
+        "sample_deck_shift": "Not described."
+      },
+      "led": "Lit when the slot/parameter button is on (inferred). Brightness from TSI LED.Brightness (on, 100) / LED.Brightness.Off (dim off-state, 10).",
+      "target": "FX unit of this side. 1st X1: FX Unit 1; 2nd X1: FX Unit 3 (requires 4 FX Units; baseline TSI has Status.'4 FX Units'=0, so behaviour of the 2nd unit's FX section with 2 FX units is an open question).",
+      "traktor_cmd": "FX Unit > Effect 2 On (Group) / Button 2 (Single); shift: Effect 2 Selector",
+      "midi": "unknown until hardware capture (the manual's MIDI tables are images). Hint: Controller Editor's Serato template file SSL2.2_X1.xml uses ch1 CC 12 for this position; assume the factory X1 template matches but verify.",
+      "harvesta": {
+        "command_exists": false,
+        "evidence": "fx.rs:1674 (FxUnit.slot_on) / fx.rs:1672 (FxUnit.b); fx.rs:2083 (select)",
+        "gap": "State exists; no Ctl entries for FX slot on/param buttons, no 'next effect' step, and no X1 FX preset table (Traktor's 'Kontrol X1 - Presets'). No controller input path at all: Cargo.toml [dependencies] (lines 6-11) has no MIDI/HID/USB crate and Controller Manager offers only the keyboard (ui_controller.rs:364 'Generic MIDI' disabled).",
+        "coverage": "state only (engine field, no command)"
+      }
+    },
+    {
+      "id": "left.fx.btn3",
+      "physical": "Left FX block, 3 button (backlit push button), paired with the knob above it.",
+      "per_layer": {
+        "normal": "Group FX mode: effect slot 3 on/off. Single FX mode: parameter button 3 of the selected effect (momentary or toggle depending on the effect).",
+        "shift": "Group mode: select next effect in the FX list into slot 3. Single mode: select the effect labelled for button 3 (re-assignable; Traktor offers to install the 'Kontrol X1 FX presets' on first connect). For reference the LE 2 table lists SHIFT+1 Delay, SHIFT+2 Reverb, SHIFT+ON Flanger.",
+        "hotcue": "Same as normal: HOTCUE mode only re-purposes the 16 bottom buttons.",
+        "hotcue_shift": "As shift (SHIFT layer applies to the FX section while in HOTCUE mode).",
+        "midi": "Unit is in MIDI mode (SHIFT+HOTCUE, HOTCUE LED green): the control stops driving Traktor natively and sends MIDI as defined by the Controller Editor template; Traktor only reacts if a Generic MIDI mapping exists.",
+        "sample_deck": "Filter on/off of the sample slot whose knob sits above it.",
+        "sample_deck_shift": "Not described."
+      },
+      "led": "Lit when the slot/parameter button is on (inferred). Brightness from TSI LED.Brightness (on, 100) / LED.Brightness.Off (dim off-state, 10).",
+      "target": "FX unit of this side. 1st X1: FX Unit 1; 2nd X1: FX Unit 3 (requires 4 FX Units; baseline TSI has Status.'4 FX Units'=0, so behaviour of the 2nd unit's FX section with 2 FX units is an open question).",
+      "traktor_cmd": "FX Unit > Effect 3 On (Group) / Button 3 (Single); shift: Effect 3 Selector",
+      "midi": "unknown until hardware capture (the manual's MIDI tables are images). Hint: Controller Editor's Serato template file SSL2.2_X1.xml uses ch1 CC 14 for this position; assume the factory X1 template matches but verify.",
+      "harvesta": {
+        "command_exists": false,
+        "evidence": "fx.rs:1674 (FxUnit.slot_on) / fx.rs:1672 (FxUnit.b); fx.rs:2083 (select)",
+        "gap": "State exists; no Ctl entries for FX slot on/param buttons, no 'next effect' step, and no X1 FX preset table (Traktor's 'Kontrol X1 - Presets'). No controller input path at all: Cargo.toml [dependencies] (lines 6-11) has no MIDI/HID/USB crate and Controller Manager offers only the keyboard (ui_controller.rs:364 'Generic MIDI' disabled).",
+        "coverage": "state only (engine field, no command)"
+      }
+    },
+    {
+      "id": "left.assign.fx1",
+      "physical": "FX assign row (below the FX block), left pair, button '1' (backlit).",
+      "per_layer": {
+        "normal": "Assign this side's deck to FX unit 1 of this X1 (toggle).",
+        "shift": "Set this side's deck as tempo/clock MASTER.",
+        "hotcue": "Same as normal: HOTCUE mode only re-purposes the 16 bottom buttons.",
+        "hotcue_shift": "As shift (manual: SNAP and QUANT stay usable in HOTCUE mode).",
+        "midi": "Unit is in MIDI mode (SHIFT+HOTCUE, HOTCUE LED green): the control stops driving Traktor natively and sends MIDI as defined by the Controller Editor template; Traktor only reacts if a Generic MIDI mapping exists.",
+        "sample_deck": "Assign FX unit 1 to this side's sample deck.",
+        "sample_deck_shift": "Not described."
+      },
+      "led": "Lit when this deck is assigned to the FX unit (inferred); no documented LED for MASTER.",
+      "target": "Deck of this side. 1st X1 (TSI DefaultMapping.1st=0 -> 'A+B'): Deck A; 2nd X1 (DefaultMapping.2nd=1 -> 'C+D'): Deck C. Other Default Setups: A+C -> left A/right C, B+D -> left B/right D, C+D (Smp) -> sample decks C/D. Pairing is bound to the unit's serial number, not USB port order. FX unit: '1' = this X1's first unit (1 or 3), '2' = second unit (2 or 4) - unit numbers on the 2nd X1 unverified.",
+      "traktor_cmd": "Mixer > FX Unit 1 On (deck assign); shift: Track Deck > Set as Tempo Master",
+      "midi": "unknown until hardware capture (the manual's MIDI tables are images). Hint: Controller Editor's Serato template file SSL2.2_X1.xml uses ch1 CC 20 for this position; assume the factory X1 template matches but verify.",
+      "harvesta": {
+        "command_exists": true,
+        "evidence": "keyboard.rs:162 + ui_controller.rs:159 (Ctl::FxUnitOn); keyboard.rs:129 + ui_controller.rs:209 (Ctl::SetMaster)",
+        "gap": "Both functions exist as commands. Missing: X1 input/LED (No LED/Out path (ui_controller.rs:527 'Add Out...' disabled).)",
+        "coverage": "command exists; only the X1 input/LED transport is missing"
+      }
+    },
+    {
+      "id": "left.assign.fx2",
+      "physical": "FX assign row (below the FX block), left pair, button '2' (backlit).",
+      "per_layer": {
+        "normal": "Assign this side's deck to FX unit 2 of this X1 (toggle).",
+        "shift": "Toggle global SNAP.",
+        "hotcue": "Same as normal: HOTCUE mode only re-purposes the 16 bottom buttons.",
+        "hotcue_shift": "As shift (manual: SNAP and QUANT stay usable in HOTCUE mode).",
+        "midi": "Unit is in MIDI mode (SHIFT+HOTCUE, HOTCUE LED green): the control stops driving Traktor natively and sends MIDI as defined by the Controller Editor template; Traktor only reacts if a Generic MIDI mapping exists.",
+        "sample_deck": "Assign FX unit 2 to this side's sample deck.",
+        "sample_deck_shift": "Not described."
+      },
+      "led": "Lit when this deck is assigned to the FX unit (inferred).",
+      "target": "Deck of this side. 1st X1 (TSI DefaultMapping.1st=0 -> 'A+B'): Deck A; 2nd X1 (DefaultMapping.2nd=1 -> 'C+D'): Deck C. Other Default Setups: A+C -> left A/right C, B+D -> left B/right D, C+D (Smp) -> sample decks C/D. Pairing is bound to the unit's serial number, not USB port order. FX unit: '1' = this X1's first unit (1 or 3), '2' = second unit (2 or 4) - unit numbers on the 2nd X1 unverified.",
+      "traktor_cmd": "Mixer > FX Unit 2 On (deck assign); shift: Global > Snap On",
+      "midi": "unknown until hardware capture (the manual's MIDI tables are images). Hint: Controller Editor's Serato template file SSL2.2_X1.xml uses ch1 CC 21 for this position; assume the factory X1 template matches but verify.",
+      "harvesta": {
+        "command_exists": true,
+        "evidence": "keyboard.rs:162 (Ctl::FxUnitOn); keyboard.rs:172 + ui_controller.rs:168 (Ctl::Snap)",
+        "gap": "Commands exist. Missing: X1 input and LED out. No controller input path at all: Cargo.toml [dependencies] (lines 6-11) has no MIDI/HID/USB crate and Controller Manager offers only the keyboard (ui_controller.rs:364 'Generic MIDI' disabled).",
+        "coverage": "command exists; only the X1 input/LED transport is missing"
+      }
+    },
+    {
+      "id": "left.browse.turn",
+      "physical": "Left BROWSE push-encoder, rotation (endless, detented; relative).",
+      "per_layer": {
+        "normal": "Scroll the browser list (selected playlist) up/down.",
+        "shift": "Seek quickly through the track loaded in this side's deck.",
+        "hotcue": "Same as normal: HOTCUE mode only re-purposes the 16 bottom buttons.",
+        "hotcue_shift": "As shift.",
+        "midi": "Unit is in MIDI mode (SHIFT+HOTCUE, HOTCUE LED green): the control stops driving Traktor natively and sends MIDI as defined by the Controller Editor template; Traktor only reacts if a Generic MIDI mapping exists.",
+        "sample_deck": "Volume of the selected sample slots (all 4 selected by default).",
+        "sample_deck_shift": "Gain of the selected sample slots."
+      },
+      "led": "No LED.",
+      "target": "Deck of this side. 1st X1 (TSI DefaultMapping.1st=0 -> 'A+B'): Deck A; 2nd X1 (DefaultMapping.2nd=1 -> 'C+D'): Deck C. Other Default Setups: A+C -> left A/right C, B+D -> left B/right D, C+D (Smp) -> sample decks C/D. Pairing is bound to the unit's serial number, not USB port order. (list scrolling is global).",
+      "traktor_cmd": "Browser > List > Select Up/Down (encoder); shift: Track Deck > Seek Position (relative)",
+      "midi": "unknown until hardware capture (the manual's MIDI tables are images). Hint: Controller Editor's Serato template file SSL2.2_X1.xml uses ch1 CC (relative 2's complement) 16 for this position; assume the factory X1 template matches but verify.",
+      "harvesta": {
+        "command_exists": true,
+        "evidence": "keyboard.rs:193-194 + ui_controller.rs:287 (Ctl::ListUp/ListDown); transport.rs:198 (seek_to)",
+        "gap": "List step exists as triggers; no relative-encoder input and no relative seek command (seek_to is absolute). keyboard.rs Kind (lines 11-20) has only State/Momentary/Trigger/Modifier: no continuous knob or relative-encoder control type. No controller input path at all: Cargo.toml [dependencies] (lines 6-11) has no MIDI/HID/USB crate and Controller Manager offers only the keyboard (ui_controller.rs:364 'Generic MIDI' disabled).",
+        "coverage": "partial (some layer functions lack a command)"
+      }
+    },
+    {
+      "id": "left.browse.push",
+      "physical": "Left BROWSE encoder push switch.",
+      "per_layer": {
+        "normal": "Load the selected track into this side's deck.",
+        "shift": "Toggle browser-maximised layout (hide decks / 'Only Browser').",
+        "hotcue": "Same as normal: HOTCUE mode only re-purposes the 16 bottom buttons.",
+        "hotcue_shift": "As shift.",
+        "midi": "Unit is in MIDI mode (SHIFT+HOTCUE, HOTCUE LED green): the control stops driving Traktor natively and sends MIDI as defined by the Controller Editor template; Traktor only reacts if a Generic MIDI mapping exists.",
+        "sample_deck": "Reset volume of the selected slots.",
+        "sample_deck_shift": "Reset gain of the selected slots to 0 dB."
+      },
+      "led": "No LED.",
+      "target": "Deck of this side. 1st X1 (TSI DefaultMapping.1st=0 -> 'A+B'): Deck A; 2nd X1 (DefaultMapping.2nd=1 -> 'C+D'): Deck C. Other Default Setups: A+C -> left A/right C, B+D -> left B/right D, C+D (Smp) -> sample decks C/D. Pairing is bound to the unit's serial number, not USB port order.",
+      "traktor_cmd": "Track Deck > Load > Load Selected; shift: Layout > Only Browser On",
+      "midi": "unknown until hardware capture (the manual's MIDI tables are images). Hint: Controller Editor's Serato template file SSL2.2_X1.xml uses ch1 CC 18 for this position; assume the factory X1 template matches but verify.",
+      "harvesta": {
+        "command_exists": true,
+        "evidence": "keyboard.rs:134 + ui_controller.rs:211 (Ctl::LoadSelected); keyboard.rs:178 + ui_controller.rs:174 (Ctl::OnlyBrowser)",
+        "gap": "Commands exist. Missing X1 input. No controller input path at all: Cargo.toml [dependencies] (lines 6-11) has no MIDI/HID/USB crate and Controller Manager offers only the keyboard (ui_controller.rs:364 'Generic MIDI' disabled).",
+        "coverage": "command exists; only the X1 input/LED transport is missing"
+      }
+    },
+    {
+      "id": "left.loop.turn",
+      "physical": "Left LOOP push-encoder, rotation (endless; relative).",
+      "per_layer": {
+        "normal": "No loop active: change the selected loop size. Loop active: resize the active loop by moving its end point.",
+        "shift": "Move the whole loop left/right in 1-beat steps.",
+        "hotcue": "Same as normal: HOTCUE mode only re-purposes the 16 bottom buttons. (manual: in HOTCUE mode use the LOOP encoder for loops since IN/OUT become hotcues).",
+        "hotcue_shift": "As shift.",
+        "midi": "Unit is in MIDI mode (SHIFT+HOTCUE, HOTCUE LED green): the control stops driving Traktor natively and sends MIDI as defined by the Controller Editor template; Traktor only reacts if a Generic MIDI mapping exists.",
+        "chords": "While LOOP IN is held: move the loop (start) in fine, non-quantised steps. While LOOP OUT is held: move the loop out point in fine steps.",
+        "sample_deck": "Halve/double loop size of the selected slots ('SIZE').",
+        "sample_deck_shift": "Temporarily speed up/slow down the selected slots."
+      },
+      "led": "No LED.",
+      "target": "Deck of this side. 1st X1 (TSI DefaultMapping.1st=0 -> 'A+B'): Deck A; 2nd X1 (DefaultMapping.2nd=1 -> 'C+D'): Deck C. Other Default Setups: A+C -> left A/right C, B+D -> left B/right D, C+D (Smp) -> sample decks C/D. Pairing is bound to the unit's serial number, not USB port order.",
+      "traktor_cmd": "Track Deck > Loop > Loop Size Selector (encoder); shift: Move > Move (Mode Loop, Size 1); chords: Move Mode Loop In / Loop Out, Size Fine",
+      "midi": "unknown until hardware capture (the manual's MIDI tables are images). Hint: Controller Editor's Serato template file SSL2.2_X1.xml uses ch1 CC (relative 2's complement) 26 for this position; assume the factory X1 template matches but verify.",
+      "harvesta": {
+        "command_exists": true,
+        "evidence": "keyboard.rs:143-144 + ui_controller.rs:240-247 (Ctl::LoopHalve/LoopDouble -> transport.rs:552 set_loop_idx resizes active loop end); transport.rs:639 (move_by Loop/LoopIn/LoopOut, MoveSize::Fine)",
+        "gap": "Size step exists; move_by exists but has no Ctl and no 'held button + encoder' chord mechanism (keyboard modifiers M1-M8 could model it). keyboard.rs Kind (lines 11-20) has only State/Momentary/Trigger/Modifier: no continuous knob or relative-encoder control type. No controller input path at all: Cargo.toml [dependencies] (lines 6-11) has no MIDI/HID/USB crate and Controller Manager offers only the keyboard (ui_controller.rs:364 'Generic MIDI' disabled).",
+        "coverage": "partial (some layer functions lack a command)"
+      }
+    },
+    {
+      "id": "left.loop.push",
+      "physical": "Left LOOP encoder push switch.",
+      "per_layer": {
+        "normal": "Set a loop of the selected size at the playhead; if a loop is active, deactivate it (any manual or auto loop).",
+        "shift": "Activate the next stored loop the playhead reaches (section 4.3.2); Pro table words it as 'toggle loop active/inactive'.",
+        "hotcue": "Same as normal: HOTCUE mode only re-purposes the 16 bottom buttons.",
+        "hotcue_shift": "As shift.",
+        "midi": "Unit is in MIDI mode (SHIFT+HOTCUE, HOTCUE LED green): the control stops driving Traktor natively and sends MIDI as defined by the Controller Editor template; Traktor only reacts if a Generic MIDI mapping exists.",
+        "sample_deck": "Reset loop size of the selected slots.",
+        "sample_deck_shift": "Sync the selected slots to master tempo."
+      },
+      "led": "No LED on the encoder; loop state is shown on IN/OUT LEDs.",
+      "target": "Deck of this side. 1st X1 (TSI DefaultMapping.1st=0 -> 'A+B'): Deck A; 2nd X1 (DefaultMapping.2nd=1 -> 'C+D'): Deck C. Other Default Setups: A+C -> left A/right C, B+D -> left B/right D, C+D (Smp) -> sample decks C/D. Pairing is bound to the unit's serial number, not USB port order.",
+      "traktor_cmd": "Track Deck > Loop > Loop Set (toggle off when active); shift: Loop > Loop Active On / Reloop",
+      "midi": "unknown until hardware capture (the manual's MIDI tables are images). Hint: Controller Editor's Serato template file SSL2.2_X1.xml uses ch1 CC 24 for this position; assume the factory X1 template matches but verify.",
+      "harvesta": {
+        "command_exists": true,
+        "evidence": "keyboard.rs:142 + ui_controller.rs:239 (Ctl::LoopSet -> transport.rs:458 start_auto_loop); keyboard.rs:141 (Ctl::LoopActive -> transport.rs:525 toggle_loop)",
+        "gap": "LoopSet never switches an active loop off; X1 push needs 'if loop_on {loop_off} else {start_auto_loop}' (transport.rs:516 loop_off exists). toggle_loop prefers a stored loop around/ahead, which matches the shift action reasonably. No controller input path at all: Cargo.toml [dependencies] (lines 6-11) has no MIDI/HID/USB crate and Controller Manager offers only the keyboard (ui_controller.rs:364 'Generic MIDI' disabled).",
+        "coverage": "partial (some layer functions lack a command)"
+      }
+    },
+    {
+      "id": "left.transport.in",
+      "physical": "Left bottom button block (4 rows x 2), IN (row 1, left); backlit button. Hotcue label 1 printed to its left.",
+      "per_layer": {
+        "normal": "Set a manual Loop In point (also the floating cue); LED lights while waiting for OUT. Pressing IN again before OUT cancels manual loop setting.",
+        "shift": "Decrease this deck's tempo (TEMPO -).",
+        "hotcue": "Hotcue 1 of this deck: empty slot -> store a cue at the playhead (on-beat with SNAP); stored -> jump to it (seamless with QUANT). A stored cue may be a loop (hotloop). By default hotcue 1 holds the track's first stored cue, usually the AutoGrid marker.",
+        "hotcue_shift": "Delete hotcue 1 (LED goes off).",
+        "midi": "Unit is in MIDI mode (SHIFT+HOTCUE, HOTCUE LED green): the control stops driving Traktor natively and sends MIDI as defined by the Controller Editor template; Traktor only reacts if a Generic MIDI mapping exists.",
+        "sample_deck": "Start playback of sample slot 1.",
+        "sample_deck_shift": "Stop a playing slot 1 / clear it if stopped."
+      },
+      "led": "Normal layer: Lit while waiting for Loop Out and while a loop is active. HOTCUE layer: lit when hotcue 1 is stored, unlit when empty. On/off brightness from TSI LED.Brightness / .Off.",
+      "target": "Deck of this side. 1st X1 (TSI DefaultMapping.1st=0 -> 'A+B'): Deck A; 2nd X1 (DefaultMapping.2nd=1 -> 'C+D'): Deck C. Other Default Setups: A+C -> left A/right C, B+D -> left B/right D, C+D (Smp) -> sample decks C/D. Pairing is bound to the unit's serial number, not USB port order.",
+      "traktor_cmd": "Loop > Loop In/Set Cue; shift: Tempo > Tempo Adjust (dec); HOTCUE layer: Cue/Loops > Select/Set+Store Hotcue 1; HOTCUE+SHIFT: Delete Hotcue 1",
+      "midi": "unknown until hardware capture (the manual's MIDI tables are images). Hint: Controller Editor's Serato template file SSL2.2_X1.xml uses ch1 CC 28 for this position; assume the factory X1 template matches but verify.",
+      "harvesta": {
+        "command_exists": true,
+        "evidence": "keyboard.rs:145 + ui_controller.rs:248 (Ctl::LoopIn -> transport.rs:562 loop_in_press); keyboard.rs:139 + ui_controller.rs:232 (Ctl::TempoDown)",
+        "gap": "No 'waiting for OUT' state (LED) and a second IN press does not cancel; loop_in_press just moves the point. Tempo step 0.01 fader units is unverified vs Traktor's Tempo Adjust step. No controller input path at all: Cargo.toml [dependencies] (lines 6-11) has no MIDI/HID/USB crate and Controller Manager offers only the keyboard (ui_controller.rs:364 'Generic MIDI' disabled). HOTCUE layer: Ctl::Hotcue(0) exists (keyboard.rs:149, ui_controller.rs:193 -> transport.rs:273 hotcue_down stores when empty, jumps when stored); delete needs transport.rs:249 hotcue_index + transport.rs:349 delete_cue, which has no Ctl.",
+        "coverage": "partial (some layer functions lack a command)"
+      }
+    },
+    {
+      "id": "left.transport.out",
+      "physical": "Left bottom button block (4 rows x 2), OUT (row 1, right); backlit button. Hotcue label 2 printed to its left (hotcue number inferred from row order; manual only fixes IN = hotcue 1).",
+      "per_layer": {
+        "normal": "After IN: set Loop Out and start the loop. Alone: start an automatic loop (section 4.3 says 4 bars, Pro table says 4 beats - verify).",
+        "shift": "Increase this deck's tempo (TEMPO +).",
+        "hotcue": "Hotcue 2 of this deck: empty slot -> store a cue at the playhead (on-beat with SNAP); stored -> jump to it (seamless with QUANT). A stored cue may be a loop (hotloop). By default hotcue 1 holds the track's first stored cue, usually the AutoGrid marker.",
+        "hotcue_shift": "Delete hotcue 2 (LED goes off).",
+        "midi": "Unit is in MIDI mode (SHIFT+HOTCUE, HOTCUE LED green): the control stops driving Traktor natively and sends MIDI as defined by the Controller Editor template; Traktor only reacts if a Generic MIDI mapping exists.",
+        "sample_deck": "Start playback of sample slot 2.",
+        "sample_deck_shift": "Stop a playing slot 2 / clear it if stopped."
+      },
+      "led": "Normal layer: Lit while a loop is active. HOTCUE layer: lit when hotcue 2 is stored, unlit when empty. On/off brightness from TSI LED.Brightness / .Off.",
+      "target": "Deck of this side. 1st X1 (TSI DefaultMapping.1st=0 -> 'A+B'): Deck A; 2nd X1 (DefaultMapping.2nd=1 -> 'C+D'): Deck C. Other Default Setups: A+C -> left A/right C, B+D -> left B/right D, C+D (Smp) -> sample decks C/D. Pairing is bound to the unit's serial number, not USB port order.",
+      "traktor_cmd": "Loop > Loop Out; shift: Tempo > Tempo Adjust (inc); HOTCUE layer: Cue/Loops > Select/Set+Store Hotcue 2; HOTCUE+SHIFT: Delete Hotcue 2",
+      "midi": "unknown until hardware capture (the manual's MIDI tables are images). Hint: Controller Editor's Serato template file SSL2.2_X1.xml uses ch1 CC 30 for this position; assume the factory X1 template matches but verify.",
+      "harvesta": {
+        "command_exists": true,
+        "evidence": "keyboard.rs:146 + ui_controller.rs:249 (Ctl::LoopOut -> transport.rs:576 loop_out_press); keyboard.rs:140 (Ctl::TempoUp)",
+        "gap": "loop_out_press without a pending IN loops from the floating cue instead of starting a fixed 4-beat/4-bar auto loop. No controller input path at all: Cargo.toml [dependencies] (lines 6-11) has no MIDI/HID/USB crate and Controller Manager offers only the keyboard (ui_controller.rs:364 'Generic MIDI' disabled). HOTCUE layer: Ctl::Hotcue(1) exists (keyboard.rs:149, ui_controller.rs:193 -> transport.rs:273 hotcue_down stores when empty, jumps when stored); delete needs transport.rs:249 hotcue_index + transport.rs:349 delete_cue, which has no Ctl.",
+        "coverage": "partial (some layer functions lack a command)"
+      }
+    },
+    {
+      "id": "left.transport.beat_back",
+      "physical": "Left bottom button block (4 rows x 2), BEAT < (row 2, left); backlit button. Hotcue label 3 printed to its left (hotcue number inferred from row order; manual only fixes IN = hotcue 1).",
+      "per_layer": {
+        "normal": "Beat jump back 1 beat.",
+        "shift": "Pitch bend down (momentary, while held).",
+        "hotcue": "Hotcue 3 of this deck: empty slot -> store a cue at the playhead (on-beat with SNAP); stored -> jump to it (seamless with QUANT). A stored cue may be a loop (hotloop). By default hotcue 1 holds the track's first stored cue, usually the AutoGrid marker.",
+        "hotcue_shift": "Delete hotcue 3 (LED goes off).",
+        "midi": "Unit is in MIDI mode (SHIFT+HOTCUE, HOTCUE LED green): the control stops driving Traktor natively and sends MIDI as defined by the Controller Editor template; Traktor only reacts if a Generic MIDI mapping exists.",
+        "sample_deck": "Start playback of sample slot 3.",
+        "sample_deck_shift": "Stop a playing slot 3 / clear it if stopped."
+      },
+      "led": "Normal layer: Mimics Traktor's phase meter together with BEAT > (regardless of the phase meter display option). HOTCUE layer: lit when hotcue 3 is stored, unlit when empty. On/off brightness from TSI LED.Brightness / .Off.",
+      "target": "Deck of this side. 1st X1 (TSI DefaultMapping.1st=0 -> 'A+B'): Deck A; 2nd X1 (DefaultMapping.2nd=1 -> 'C+D'): Deck C. Other Default Setups: A+C -> left A/right C, B+D -> left B/right D, C+D (Smp) -> sample decks C/D. Pairing is bound to the unit's serial number, not USB port order.",
+      "traktor_cmd": "Move > Beatjump (-1 beat); shift: Tempo > Tempo Bend (down); HOTCUE layer: Cue/Loops > Select/Set+Store Hotcue 3; HOTCUE+SHIFT: Delete Hotcue 3",
+      "midi": "unknown until hardware capture. Hint: SSL2.2_X1.xml places the other bottom buttons on ch1 CC 32-43 (interleaved left/right), CC 44-47 unused there; exact button order needs capture.",
+      "harvesta": {
+        "command_exists": true,
+        "evidence": "transport.rs:597 (beat_jump); keyboard.rs:137 + ui_controller.rs:195 (Ctl::TempoBendDown)",
+        "gap": "Ctl::BeatJumpBack jumps by the selected loop size (ui_controller.rs:250-252), not 1 beat; beat_jump(-1.0) needs its own command. Phase LED source exists (engine.rs:337 Deck::phase) but no LED out. No controller input path at all: Cargo.toml [dependencies] (lines 6-11) has no MIDI/HID/USB crate and Controller Manager offers only the keyboard (ui_controller.rs:364 'Generic MIDI' disabled). HOTCUE layer: Ctl::Hotcue(2) exists (keyboard.rs:149, ui_controller.rs:193 -> transport.rs:273 hotcue_down stores when empty, jumps when stored); delete needs transport.rs:249 hotcue_index + transport.rs:349 delete_cue, which has no Ctl.",
+        "coverage": "partial (some layer functions lack a command)"
+      }
+    },
+    {
+      "id": "left.transport.beat_fwd",
+      "physical": "Left bottom button block (4 rows x 2), BEAT > (row 2, right); backlit button. Hotcue label 4 printed to its left (hotcue number inferred from row order; manual only fixes IN = hotcue 1).",
+      "per_layer": {
+        "normal": "Beat jump forward 1 beat.",
+        "shift": "Pitch bend up (momentary).",
+        "hotcue": "Hotcue 4 of this deck: empty slot -> store a cue at the playhead (on-beat with SNAP); stored -> jump to it (seamless with QUANT). A stored cue may be a loop (hotloop). By default hotcue 1 holds the track's first stored cue, usually the AutoGrid marker.",
+        "hotcue_shift": "Delete hotcue 4 (LED goes off).",
+        "midi": "Unit is in MIDI mode (SHIFT+HOTCUE, HOTCUE LED green): the control stops driving Traktor natively and sends MIDI as defined by the Controller Editor template; Traktor only reacts if a Generic MIDI mapping exists.",
+        "sample_deck": "Start playback of sample slot 4.",
+        "sample_deck_shift": "Stop a playing slot 4 / clear it if stopped."
+      },
+      "led": "Normal layer: Phase-meter mimic (with BEAT <). HOTCUE layer: lit when hotcue 4 is stored, unlit when empty. On/off brightness from TSI LED.Brightness / .Off.",
+      "target": "Deck of this side. 1st X1 (TSI DefaultMapping.1st=0 -> 'A+B'): Deck A; 2nd X1 (DefaultMapping.2nd=1 -> 'C+D'): Deck C. Other Default Setups: A+C -> left A/right C, B+D -> left B/right D, C+D (Smp) -> sample decks C/D. Pairing is bound to the unit's serial number, not USB port order.",
+      "traktor_cmd": "Move > Beatjump (+1 beat); shift: Tempo > Tempo Bend (up); HOTCUE layer: Cue/Loops > Select/Set+Store Hotcue 4; HOTCUE+SHIFT: Delete Hotcue 4",
+      "midi": "unknown until hardware capture. Hint: SSL2.2_X1.xml places the other bottom buttons on ch1 CC 32-43 (interleaved left/right), CC 44-47 unused there; exact button order needs capture.",
+      "harvesta": {
+        "command_exists": true,
+        "evidence": "transport.rs:597 (beat_jump); keyboard.rs:138 + ui_controller.rs:196 (Ctl::TempoBendUp)",
+        "gap": "Same as BEAT <: fixed 1-beat jump command missing; no LED out. No controller input path at all: Cargo.toml [dependencies] (lines 6-11) has no MIDI/HID/USB crate and Controller Manager offers only the keyboard (ui_controller.rs:364 'Generic MIDI' disabled). HOTCUE layer: Ctl::Hotcue(3) exists (keyboard.rs:149, ui_controller.rs:193 -> transport.rs:273 hotcue_down stores when empty, jumps when stored); delete needs transport.rs:249 hotcue_index + transport.rs:349 delete_cue, which has no Ctl.",
+        "coverage": "partial (some layer functions lack a command)"
+      }
+    },
+    {
+      "id": "left.transport.cue",
+      "physical": "Left bottom button block (4 rows x 2), CUE | REL (row 3, left); backlit button. Hotcue label 5 printed to its left (hotcue number inferred from row order; manual only fixes IN = hotcue 1).",
+      "per_layer": {
+        "normal": "Internal playback: CDJ-style CUE - while playing, return to the floating cue and stop; while stopped set the cue / hold to play from it (section 4.4 phrases it as set floating cue, press again to return and stop). Timecode: switch to relative mode.",
+        "shift": "Jump to track start (|<).",
+        "hotcue": "Hotcue 5 of this deck: empty slot -> store a cue at the playhead (on-beat with SNAP); stored -> jump to it (seamless with QUANT). A stored cue may be a loop (hotloop). By default hotcue 1 holds the track's first stored cue, usually the AutoGrid marker.",
+        "hotcue_shift": "Delete hotcue 5 (LED goes off).",
+        "midi": "Unit is in MIDI mode (SHIFT+HOTCUE, HOTCUE LED green): the control stops driving Traktor natively and sends MIDI as defined by the Controller Editor template; Traktor only reacts if a Generic MIDI mapping exists.",
+        "sample_deck": "Retrigger sample slot 1 from its start.",
+        "sample_deck_shift": "Select sample slot 1."
+      },
+      "led": "Normal layer: Lit when a floating cue point is set. HOTCUE layer: lit when hotcue 5 is stored, unlit when empty. On/off brightness from TSI LED.Brightness / .Off.",
+      "target": "Deck of this side. 1st X1 (TSI DefaultMapping.1st=0 -> 'A+B'): Deck A; 2nd X1 (DefaultMapping.2nd=1 -> 'C+D'): Deck C. Other Default Setups: A+C -> left A/right C, B+D -> left B/right D, C+D (Smp) -> sample decks C/D. Pairing is bound to the unit's serial number, not USB port order.",
+      "traktor_cmd": "Transport > Cue; timecode: Playback Mode Relative; shift: Seek Position 0 / Jump to Track Start; HOTCUE layer: Cue/Loops > Select/Set+Store Hotcue 5; HOTCUE+SHIFT: Delete Hotcue 5",
+      "midi": "unknown until hardware capture. Hint: SSL2.2_X1.xml places the other bottom buttons on ch1 CC 32-43 (interleaved left/right), CC 44-47 unused there; exact button order needs capture.",
+      "harvesta": {
+        "command_exists": true,
+        "evidence": "keyboard.rs:126 + ui_controller.rs:187-188 (Ctl::Cue -> transport.rs:125 cue_down/cue_up); transport.rs:189 (jump_to_start)",
+        "gap": "Cue behaviour matches. jump_to_start has no Ctl. No timecode (REL) mode in Harvesta. No controller input path at all: Cargo.toml [dependencies] (lines 6-11) has no MIDI/HID/USB crate and Controller Manager offers only the keyboard (ui_controller.rs:364 'Generic MIDI' disabled). HOTCUE layer: Ctl::Hotcue(4) exists (keyboard.rs:149, ui_controller.rs:193 -> transport.rs:273 hotcue_down stores when empty, jumps when stored); delete needs transport.rs:249 hotcue_index + transport.rs:349 delete_cue, which has no Ctl.",
+        "coverage": "partial (some layer functions lack a command)"
+      }
+    },
+    {
+      "id": "left.transport.cup",
+      "physical": "Left bottom button block (4 rows x 2), CUP | ABS (row 3, right); backlit button. Hotcue label 6 printed to its left (hotcue number inferred from row order; manual only fixes IN = hotcue 1).",
+      "per_layer": {
+        "normal": "Internal playback: jump to the floating cue and play. Timecode: switch to absolute mode.",
+        "shift": "Jump to the next stored cue point (CUE >).",
+        "hotcue": "Hotcue 6 of this deck: empty slot -> store a cue at the playhead (on-beat with SNAP); stored -> jump to it (seamless with QUANT). A stored cue may be a loop (hotloop). By default hotcue 1 holds the track's first stored cue, usually the AutoGrid marker.",
+        "hotcue_shift": "Delete hotcue 6 (LED goes off).",
+        "midi": "Unit is in MIDI mode (SHIFT+HOTCUE, HOTCUE LED green): the control stops driving Traktor natively and sends MIDI as defined by the Controller Editor template; Traktor only reacts if a Generic MIDI mapping exists.",
+        "sample_deck": "Retrigger sample slot 2 from its start.",
+        "sample_deck_shift": "Select sample slot 2."
+      },
+      "led": "Normal layer: Flashes in tempo with the beat while playing (manual note under CUP). HOTCUE layer: lit when hotcue 6 is stored, unlit when empty. On/off brightness from TSI LED.Brightness / .Off.",
+      "target": "Deck of this side. 1st X1 (TSI DefaultMapping.1st=0 -> 'A+B'): Deck A; 2nd X1 (DefaultMapping.2nd=1 -> 'C+D'): Deck C. Other Default Setups: A+C -> left A/right C, B+D -> left B/right D, C+D (Smp) -> sample decks C/D. Pairing is bound to the unit's serial number, not USB port order.",
+      "traktor_cmd": "Transport > CUP (Cue Play); timecode: Playback Mode Absolute; shift: Cue/Loops > Jump to Next Cue/Loop; HOTCUE layer: Cue/Loops > Select/Set+Store Hotcue 6; HOTCUE+SHIFT: Delete Hotcue 6",
+      "midi": "unknown until hardware capture. Hint: SSL2.2_X1.xml places the other bottom buttons on ch1 CC 32-43 (interleaved left/right), CC 44-47 unused there; exact button order needs capture.",
+      "harvesta": {
+        "command_exists": true,
+        "evidence": "keyboard.rs:127 + ui_controller.rs:189-190 (Ctl::Cup -> transport.rs:150); keyboard.rs:151 + ui_controller.rs:255 (Ctl::NextCue)",
+        "gap": "Commands exist; no timecode ABS mode; beat-flash LED needs engine.rs:337 phase -> LED out (missing). No controller input path at all: Cargo.toml [dependencies] (lines 6-11) has no MIDI/HID/USB crate and Controller Manager offers only the keyboard (ui_controller.rs:364 'Generic MIDI' disabled). HOTCUE layer: Ctl::Hotcue(5) exists (keyboard.rs:149, ui_controller.rs:193 -> transport.rs:273 hotcue_down stores when empty, jumps when stored); delete needs transport.rs:249 hotcue_index + transport.rs:349 delete_cue, which has no Ctl.",
+        "coverage": "command exists; only the X1 input/LED transport is missing"
+      }
+    },
+    {
+      "id": "left.transport.play",
+      "physical": "Left bottom button block (4 rows x 2), PLAY (row 4, left); backlit button. Hotcue label 7 printed to its left (hotcue number inferred from row order; manual only fixes IN = hotcue 1).",
+      "per_layer": {
+        "normal": "Play/pause this deck.",
+        "shift": "Toggle key lock (KEY).",
+        "hotcue": "Hotcue 7 of this deck: empty slot -> store a cue at the playhead (on-beat with SNAP); stored -> jump to it (seamless with QUANT). A stored cue may be a loop (hotloop). By default hotcue 1 holds the track's first stored cue, usually the AutoGrid marker.",
+        "hotcue_shift": "Delete hotcue 7 (LED goes off).",
+        "midi": "Unit is in MIDI mode (SHIFT+HOTCUE, HOTCUE LED green): the control stops driving Traktor natively and sends MIDI as defined by the Controller Editor template; Traktor only reacts if a Generic MIDI mapping exists.",
+        "sample_deck": "Retrigger sample slot 3 from its start.",
+        "sample_deck_shift": "Select sample slot 3."
+      },
+      "led": "Normal layer: Lit while playing (inferred). HOTCUE layer: lit when hotcue 7 is stored, unlit when empty. On/off brightness from TSI LED.Brightness / .Off.",
+      "target": "Deck of this side. 1st X1 (TSI DefaultMapping.1st=0 -> 'A+B'): Deck A; 2nd X1 (DefaultMapping.2nd=1 -> 'C+D'): Deck C. Other Default Setups: A+C -> left A/right C, B+D -> left B/right D, C+D (Smp) -> sample decks C/D. Pairing is bound to the unit's serial number, not USB port order.",
+      "traktor_cmd": "Transport > Play/Pause; shift: Key > Keylock On; HOTCUE layer: Cue/Loops > Select/Set+Store Hotcue 7; HOTCUE+SHIFT: Delete Hotcue 7",
+      "midi": "unknown until hardware capture. Hint: SSL2.2_X1.xml places the other bottom buttons on ch1 CC 32-43 (interleaved left/right), CC 44-47 unused there; exact button order needs capture.",
+      "harvesta": {
+        "command_exists": true,
+        "evidence": "keyboard.rs:125 + ui_controller.rs:144 (Ctl::PlayPause); keyboard.rs:130 + ui_controller.rs:151 (Ctl::KeyLock)",
+        "gap": "Commands exist. No controller input path at all: Cargo.toml [dependencies] (lines 6-11) has no MIDI/HID/USB crate and Controller Manager offers only the keyboard (ui_controller.rs:364 'Generic MIDI' disabled). HOTCUE layer: Ctl::Hotcue(6) exists (keyboard.rs:149, ui_controller.rs:193 -> transport.rs:273 hotcue_down stores when empty, jumps when stored); delete needs transport.rs:249 hotcue_index + transport.rs:349 delete_cue, which has no Ctl.",
+        "coverage": "command exists; only the X1 input/LED transport is missing"
+      }
+    },
+    {
+      "id": "left.transport.sync",
+      "physical": "Left bottom button block (4 rows x 2), SYNC (row 4, right); backlit button. Hotcue label 8 printed to its left (hotcue number inferred from row order; manual only fixes IN = hotcue 1).",
+      "per_layer": {
+        "normal": "Sync this deck to the master tempo.",
+        "shift": "Tap tempo for the deck (guides Autogrid / sets BPM) (TAP).",
+        "hotcue": "Hotcue 8 of this deck: empty slot -> store a cue at the playhead (on-beat with SNAP); stored -> jump to it (seamless with QUANT). A stored cue may be a loop (hotloop). By default hotcue 1 holds the track's first stored cue, usually the AutoGrid marker.",
+        "hotcue_shift": "Delete hotcue 8 (LED goes off).",
+        "midi": "Unit is in MIDI mode (SHIFT+HOTCUE, HOTCUE LED green): the control stops driving Traktor natively and sends MIDI as defined by the Controller Editor template; Traktor only reacts if a Generic MIDI mapping exists.",
+        "sample_deck": "Retrigger sample slot 4 from its start.",
+        "sample_deck_shift": "Select sample slot 4."
+      },
+      "led": "Normal layer: Lit while sync is on (inferred). HOTCUE layer: lit when hotcue 8 is stored, unlit when empty. On/off brightness from TSI LED.Brightness / .Off.",
+      "target": "Deck of this side. 1st X1 (TSI DefaultMapping.1st=0 -> 'A+B'): Deck A; 2nd X1 (DefaultMapping.2nd=1 -> 'C+D'): Deck C. Other Default Setups: A+C -> left A/right C, B+D -> left B/right D, C+D (Smp) -> sample decks C/D. Pairing is bound to the unit's serial number, not USB port order.",
+      "traktor_cmd": "Transport > Sync On; shift: Grid > Tap (BPM tap, name to verify); HOTCUE layer: Cue/Loops > Select/Set+Store Hotcue 8; HOTCUE+SHIFT: Delete Hotcue 8",
+      "midi": "unknown until hardware capture. Hint: SSL2.2_X1.xml places the other bottom buttons on ch1 CC 32-43 (interleaved left/right), CC 44-47 unused there; exact button order needs capture.",
+      "harvesta": {
+        "command_exists": true,
+        "evidence": "keyboard.rs:128 + ui_controller.rs:145 (Ctl::Sync); ui_deck.rs:1086 (GRID page tap via grid.rs:322 tap_bpm)",
+        "gap": "Sync exists. Deck tap exists only as a GRID-page UI button: no Ctl (keyboard has only Master Clock 'Beat Tap', ui_controller.rs:276). No controller input path at all: Cargo.toml [dependencies] (lines 6-11) has no MIDI/HID/USB crate and Controller Manager offers only the keyboard (ui_controller.rs:364 'Generic MIDI' disabled). HOTCUE layer: Ctl::Hotcue(7) exists (keyboard.rs:149, ui_controller.rs:193 -> transport.rs:273 hotcue_down stores when empty, jumps when stored); delete needs transport.rs:249 hotcue_index + transport.rs:349 delete_cue, which has no Ctl.",
+        "coverage": "partial (some layer functions lack a command)"
+      }
+    },
+    {
+      "id": "right.fx.drywet",
+      "physical": "Right FX block, DRY/WET knob; analog pot (absolute, high-resolution in native mode, recalibratable). Exact grid position (2x2 per unit vs. row of 4) to confirm on hardware.",
+      "per_layer": {
+        "normal": "FX unit Dry/Wet mix (both Group and Single FX mode).",
+        "shift": "Not assigned (manual tables).",
+        "hotcue": "Same as normal: HOTCUE mode only re-purposes the 16 bottom buttons.",
+        "hotcue_shift": "Not assigned.",
+        "midi": "Unit is in MIDI mode (SHIFT+HOTCUE, HOTCUE LED green): the control stops driving Traktor natively and sends MIDI as defined by the Controller Editor template; Traktor only reacts if a Generic MIDI mapping exists.",
+        "sample_deck": "Filter amount of one sample slot of this side's sample deck (8 knobs = 2 decks x 4 slots; slot order assumed DRY/WET=slot1 .. knob3=slot4).",
+        "sample_deck_shift": "Not described."
+      },
+      "led": "No LED (pot).",
+      "target": "FX unit of this side. 1st X1: FX Unit 2; 2nd X1: FX Unit 4 (requires 4 FX Units; baseline TSI has Status.'4 FX Units'=0, so behaviour of the 2nd unit's FX section with 2 FX units is an open question). In Sample Deck mapping: sample deck C (left) / D (right).",
+      "traktor_cmd": "FX Unit > Dry/Wet Adjust ('Effect Dry/Wet')",
+      "midi": "unknown until hardware capture (the manual's MIDI tables are images). Hint: Controller Editor's Serato template file SSL2.2_X1.xml uses ch1 CC 1 for this position; assume the factory X1 template matches but verify.",
+      "harvesta": {
+        "command_exists": false,
+        "evidence": "fx.rs:1667 (FxUnit.dw)",
+        "gap": "State field exists and is UI-driven only; keyboard.rs Kind (lines 11-20) has only State/Momentary/Trigger/Modifier: no continuous knob or relative-encoder control type. No controller input path at all: Cargo.toml [dependencies] (lines 6-11) has no MIDI/HID/USB crate and Controller Manager offers only the keyboard (ui_controller.rs:364 'Generic MIDI' disabled).",
+        "coverage": "state only (engine field, no command)"
+      }
+    },
+    {
+      "id": "right.fx.knob1",
+      "physical": "Right FX block, 1 knob; analog pot (absolute, high-resolution in native mode, recalibratable). Exact grid position (2x2 per unit vs. row of 4) to confirm on hardware.",
+      "per_layer": {
+        "normal": "Group (chained) FX mode: amount of effect slot 1. Single (advanced) FX mode: parameter knob 1 of the selected effect.",
+        "shift": "Not assigned (manual tables).",
+        "hotcue": "Same as normal: HOTCUE mode only re-purposes the 16 bottom buttons.",
+        "hotcue_shift": "Not assigned.",
+        "midi": "Unit is in MIDI mode (SHIFT+HOTCUE, HOTCUE LED green): the control stops driving Traktor natively and sends MIDI as defined by the Controller Editor template; Traktor only reacts if a Generic MIDI mapping exists.",
+        "sample_deck": "Filter amount of one sample slot of this side's sample deck (8 knobs = 2 decks x 4 slots; slot order assumed DRY/WET=slot1 .. knob3=slot4).",
+        "sample_deck_shift": "Not described."
+      },
+      "led": "No LED (pot).",
+      "target": "FX unit of this side. 1st X1: FX Unit 2; 2nd X1: FX Unit 4 (requires 4 FX Units; baseline TSI has Status.'4 FX Units'=0, so behaviour of the 2nd unit's FX section with 2 FX units is an open question). In Sample Deck mapping: sample deck C (left) / D (right).",
+      "traktor_cmd": "FX Unit > Effect 1 Amount (Group) / Knob 1 (Single)",
+      "midi": "unknown until hardware capture (the manual's MIDI tables are images). Hint: Controller Editor's Serato template file SSL2.2_X1.xml uses ch1 CC 3 for this position; assume the factory X1 template matches but verify.",
+      "harvesta": {
+        "command_exists": false,
+        "evidence": "fx.rs:1675 (FxUnit.amount) / fx.rs:1671 (FxUnit.k)",
+        "gap": "State exists (Group amount[] and Single k[]); no assignable command. keyboard.rs Kind (lines 11-20) has only State/Momentary/Trigger/Modifier: no continuous knob or relative-encoder control type. No controller input path at all: Cargo.toml [dependencies] (lines 6-11) has no MIDI/HID/USB crate and Controller Manager offers only the keyboard (ui_controller.rs:364 'Generic MIDI' disabled).",
+        "coverage": "state only (engine field, no command)"
+      }
+    },
+    {
+      "id": "right.fx.knob2",
+      "physical": "Right FX block, 2 knob; analog pot (absolute, high-resolution in native mode, recalibratable). Exact grid position (2x2 per unit vs. row of 4) to confirm on hardware.",
+      "per_layer": {
+        "normal": "Group (chained) FX mode: amount of effect slot 2. Single (advanced) FX mode: parameter knob 2 of the selected effect.",
+        "shift": "Not assigned (manual tables).",
+        "hotcue": "Same as normal: HOTCUE mode only re-purposes the 16 bottom buttons.",
+        "hotcue_shift": "Not assigned.",
+        "midi": "Unit is in MIDI mode (SHIFT+HOTCUE, HOTCUE LED green): the control stops driving Traktor natively and sends MIDI as defined by the Controller Editor template; Traktor only reacts if a Generic MIDI mapping exists.",
+        "sample_deck": "Filter amount of one sample slot of this side's sample deck (8 knobs = 2 decks x 4 slots; slot order assumed DRY/WET=slot1 .. knob3=slot4).",
+        "sample_deck_shift": "Not described."
+      },
+      "led": "No LED (pot).",
+      "target": "FX unit of this side. 1st X1: FX Unit 2; 2nd X1: FX Unit 4 (requires 4 FX Units; baseline TSI has Status.'4 FX Units'=0, so behaviour of the 2nd unit's FX section with 2 FX units is an open question). In Sample Deck mapping: sample deck C (left) / D (right).",
+      "traktor_cmd": "FX Unit > Effect 2 Amount (Group) / Knob 2 (Single)",
+      "midi": "unknown until hardware capture (the manual's MIDI tables are images). Hint: Controller Editor's Serato template file SSL2.2_X1.xml uses ch1 CC 5 for this position; assume the factory X1 template matches but verify.",
+      "harvesta": {
+        "command_exists": false,
+        "evidence": "fx.rs:1675 (FxUnit.amount) / fx.rs:1671 (FxUnit.k)",
+        "gap": "State exists (Group amount[] and Single k[]); no assignable command. keyboard.rs Kind (lines 11-20) has only State/Momentary/Trigger/Modifier: no continuous knob or relative-encoder control type. No controller input path at all: Cargo.toml [dependencies] (lines 6-11) has no MIDI/HID/USB crate and Controller Manager offers only the keyboard (ui_controller.rs:364 'Generic MIDI' disabled).",
+        "coverage": "state only (engine field, no command)"
+      }
+    },
+    {
+      "id": "right.fx.knob3",
+      "physical": "Right FX block, 3 knob; analog pot (absolute, high-resolution in native mode, recalibratable). Exact grid position (2x2 per unit vs. row of 4) to confirm on hardware.",
+      "per_layer": {
+        "normal": "Group (chained) FX mode: amount of effect slot 3. Single (advanced) FX mode: parameter knob 3 of the selected effect.",
+        "shift": "Not assigned (manual tables).",
+        "hotcue": "Same as normal: HOTCUE mode only re-purposes the 16 bottom buttons.",
+        "hotcue_shift": "Not assigned.",
+        "midi": "Unit is in MIDI mode (SHIFT+HOTCUE, HOTCUE LED green): the control stops driving Traktor natively and sends MIDI as defined by the Controller Editor template; Traktor only reacts if a Generic MIDI mapping exists.",
+        "sample_deck": "Filter amount of one sample slot of this side's sample deck (8 knobs = 2 decks x 4 slots; slot order assumed DRY/WET=slot1 .. knob3=slot4).",
+        "sample_deck_shift": "Not described."
+      },
+      "led": "No LED (pot).",
+      "target": "FX unit of this side. 1st X1: FX Unit 2; 2nd X1: FX Unit 4 (requires 4 FX Units; baseline TSI has Status.'4 FX Units'=0, so behaviour of the 2nd unit's FX section with 2 FX units is an open question). In Sample Deck mapping: sample deck C (left) / D (right).",
+      "traktor_cmd": "FX Unit > Effect 3 Amount (Group) / Knob 3 (Single)",
+      "midi": "unknown until hardware capture (the manual's MIDI tables are images). Hint: Controller Editor's Serato template file SSL2.2_X1.xml uses ch1 CC 7 for this position; assume the factory X1 template matches but verify.",
+      "harvesta": {
+        "command_exists": false,
+        "evidence": "fx.rs:1675 (FxUnit.amount) / fx.rs:1671 (FxUnit.k)",
+        "gap": "State exists (Group amount[] and Single k[]); no assignable command. keyboard.rs Kind (lines 11-20) has only State/Momentary/Trigger/Modifier: no continuous knob or relative-encoder control type. No controller input path at all: Cargo.toml [dependencies] (lines 6-11) has no MIDI/HID/USB crate and Controller Manager offers only the keyboard (ui_controller.rs:364 'Generic MIDI' disabled).",
+        "coverage": "state only (engine field, no command)"
+      }
+    },
+    {
+      "id": "right.fx.on",
+      "physical": "Right FX block, ON button (backlit push button), paired with the knob above it.",
+      "per_layer": {
+        "normal": "Single FX mode: FX unit on/off. Group FX mode: not assigned per Pro table (section 4.1 example still describes ON toggling the unit on/off).",
+        "shift": "Step to the next effect in the pre-selection list (Single mode: the unit's effect; Group mode: per table not assigned). Pro table: 'Selects next effect in FX list' in Single mode.",
+        "hotcue": "Same as normal: HOTCUE mode only re-purposes the 16 bottom buttons.",
+        "hotcue_shift": "As shift (SHIFT layer applies to the FX section while in HOTCUE mode).",
+        "midi": "Unit is in MIDI mode (SHIFT+HOTCUE, HOTCUE LED green): the control stops driving Traktor natively and sends MIDI as defined by the Controller Editor template; Traktor only reacts if a Generic MIDI mapping exists.",
+        "sample_deck": "Filter on/off of the sample slot whose knob sits above it.",
+        "sample_deck_shift": "Not described."
+      },
+      "led": "Lit when the unit is on (inferred from 'backlit, software controlled' buttons; colour to confirm). Brightness from TSI LED.Brightness (on, 100) / LED.Brightness.Off (dim off-state, 10).",
+      "target": "FX unit of this side. 1st X1: FX Unit 2; 2nd X1: FX Unit 4 (requires 4 FX Units; baseline TSI has Status.'4 FX Units'=0, so behaviour of the 2nd unit's FX section with 2 FX units is an open question).",
+      "traktor_cmd": "FX Unit > FX Unit On ('Effect Unit On') ; shift: FX Unit > Effect 1 Selector (next)",
+      "midi": "unknown until hardware capture (the manual's MIDI tables are images). Hint: Controller Editor's Serato template file SSL2.2_X1.xml uses ch1 CC 9 for this position; assume the factory X1 template matches but verify.",
+      "harvesta": {
+        "command_exists": false,
+        "evidence": "fx.rs:1665 (FxUnit.on); fx.rs:2083 (FxRack::select)",
+        "gap": "Unit on/off state exists but there is no Ctl for it (keyboard.rs Ctl::FxUnitOn is the per-deck assign, keyboard.rs:162). No 'next effect in pre-selection' helper: select() needs an explicit FxKind; presel list exists at fx.rs:2043. No controller input path at all: Cargo.toml [dependencies] (lines 6-11) has no MIDI/HID/USB crate and Controller Manager offers only the keyboard (ui_controller.rs:364 'Generic MIDI' disabled).",
+        "coverage": "state only (engine field, no command)"
+      }
+    },
+    {
+      "id": "right.fx.btn1",
+      "physical": "Right FX block, 1 button (backlit push button), paired with the knob above it.",
+      "per_layer": {
+        "normal": "Group FX mode: effect slot 1 on/off. Single FX mode: parameter button 1 of the selected effect (momentary or toggle depending on the effect).",
+        "shift": "Group mode: select next effect in the FX list into slot 1. Single mode: select the effect labelled for button 1 (re-assignable; Traktor offers to install the 'Kontrol X1 FX presets' on first connect). For reference the LE 2 table lists SHIFT+1 Delay, SHIFT+2 Reverb, SHIFT+ON Flanger.",
+        "hotcue": "Same as normal: HOTCUE mode only re-purposes the 16 bottom buttons.",
+        "hotcue_shift": "As shift (SHIFT layer applies to the FX section while in HOTCUE mode).",
+        "midi": "Unit is in MIDI mode (SHIFT+HOTCUE, HOTCUE LED green): the control stops driving Traktor natively and sends MIDI as defined by the Controller Editor template; Traktor only reacts if a Generic MIDI mapping exists.",
+        "sample_deck": "Filter on/off of the sample slot whose knob sits above it.",
+        "sample_deck_shift": "Not described."
+      },
+      "led": "Lit when the slot/parameter button is on (inferred). Brightness from TSI LED.Brightness (on, 100) / LED.Brightness.Off (dim off-state, 10).",
+      "target": "FX unit of this side. 1st X1: FX Unit 2; 2nd X1: FX Unit 4 (requires 4 FX Units; baseline TSI has Status.'4 FX Units'=0, so behaviour of the 2nd unit's FX section with 2 FX units is an open question).",
+      "traktor_cmd": "FX Unit > Effect 1 On (Group) / Button 1 (Single); shift: Effect 1 Selector",
+      "midi": "unknown until hardware capture (the manual's MIDI tables are images). Hint: Controller Editor's Serato template file SSL2.2_X1.xml uses ch1 CC 11 for this position; assume the factory X1 template matches but verify.",
+      "harvesta": {
+        "command_exists": false,
+        "evidence": "fx.rs:1674 (FxUnit.slot_on) / fx.rs:1672 (FxUnit.b); fx.rs:2083 (select)",
+        "gap": "State exists; no Ctl entries for FX slot on/param buttons, no 'next effect' step, and no X1 FX preset table (Traktor's 'Kontrol X1 - Presets'). No controller input path at all: Cargo.toml [dependencies] (lines 6-11) has no MIDI/HID/USB crate and Controller Manager offers only the keyboard (ui_controller.rs:364 'Generic MIDI' disabled).",
+        "coverage": "state only (engine field, no command)"
+      }
+    },
+    {
+      "id": "right.fx.btn2",
+      "physical": "Right FX block, 2 button (backlit push button), paired with the knob above it.",
+      "per_layer": {
+        "normal": "Group FX mode: effect slot 2 on/off. Single FX mode: parameter button 2 of the selected effect (momentary or toggle depending on the effect).",
+        "shift": "Group mode: select next effect in the FX list into slot 2. Single mode: select the effect labelled for button 2 (re-assignable; Traktor offers to install the 'Kontrol X1 FX presets' on first connect). For reference the LE 2 table lists SHIFT+1 Delay, SHIFT+2 Reverb, SHIFT+ON Flanger.",
+        "hotcue": "Same as normal: HOTCUE mode only re-purposes the 16 bottom buttons.",
+        "hotcue_shift": "As shift (SHIFT layer applies to the FX section while in HOTCUE mode).",
+        "midi": "Unit is in MIDI mode (SHIFT+HOTCUE, HOTCUE LED green): the control stops driving Traktor natively and sends MIDI as defined by the Controller Editor template; Traktor only reacts if a Generic MIDI mapping exists.",
+        "sample_deck": "Filter on/off of the sample slot whose knob sits above it.",
+        "sample_deck_shift": "Not described."
+      },
+      "led": "Lit when the slot/parameter button is on (inferred). Brightness from TSI LED.Brightness (on, 100) / LED.Brightness.Off (dim off-state, 10).",
+      "target": "FX unit of this side. 1st X1: FX Unit 2; 2nd X1: FX Unit 4 (requires 4 FX Units; baseline TSI has Status.'4 FX Units'=0, so behaviour of the 2nd unit's FX section with 2 FX units is an open question).",
+      "traktor_cmd": "FX Unit > Effect 2 On (Group) / Button 2 (Single); shift: Effect 2 Selector",
+      "midi": "unknown until hardware capture (the manual's MIDI tables are images). Hint: Controller Editor's Serato template file SSL2.2_X1.xml uses ch1 CC 13 for this position; assume the factory X1 template matches but verify.",
+      "harvesta": {
+        "command_exists": false,
+        "evidence": "fx.rs:1674 (FxUnit.slot_on) / fx.rs:1672 (FxUnit.b); fx.rs:2083 (select)",
+        "gap": "State exists; no Ctl entries for FX slot on/param buttons, no 'next effect' step, and no X1 FX preset table (Traktor's 'Kontrol X1 - Presets'). No controller input path at all: Cargo.toml [dependencies] (lines 6-11) has no MIDI/HID/USB crate and Controller Manager offers only the keyboard (ui_controller.rs:364 'Generic MIDI' disabled).",
+        "coverage": "state only (engine field, no command)"
+      }
+    },
+    {
+      "id": "right.fx.btn3",
+      "physical": "Right FX block, 3 button (backlit push button), paired with the knob above it.",
+      "per_layer": {
+        "normal": "Group FX mode: effect slot 3 on/off. Single FX mode: parameter button 3 of the selected effect (momentary or toggle depending on the effect).",
+        "shift": "Group mode: select next effect in the FX list into slot 3. Single mode: select the effect labelled for button 3 (re-assignable; Traktor offers to install the 'Kontrol X1 FX presets' on first connect). For reference the LE 2 table lists SHIFT+1 Delay, SHIFT+2 Reverb, SHIFT+ON Flanger.",
+        "hotcue": "Same as normal: HOTCUE mode only re-purposes the 16 bottom buttons.",
+        "hotcue_shift": "As shift (SHIFT layer applies to the FX section while in HOTCUE mode).",
+        "midi": "Unit is in MIDI mode (SHIFT+HOTCUE, HOTCUE LED green): the control stops driving Traktor natively and sends MIDI as defined by the Controller Editor template; Traktor only reacts if a Generic MIDI mapping exists.",
+        "sample_deck": "Filter on/off of the sample slot whose knob sits above it.",
+        "sample_deck_shift": "Not described."
+      },
+      "led": "Lit when the slot/parameter button is on (inferred). Brightness from TSI LED.Brightness (on, 100) / LED.Brightness.Off (dim off-state, 10).",
+      "target": "FX unit of this side. 1st X1: FX Unit 2; 2nd X1: FX Unit 4 (requires 4 FX Units; baseline TSI has Status.'4 FX Units'=0, so behaviour of the 2nd unit's FX section with 2 FX units is an open question).",
+      "traktor_cmd": "FX Unit > Effect 3 On (Group) / Button 3 (Single); shift: Effect 3 Selector",
+      "midi": "unknown until hardware capture (the manual's MIDI tables are images). Hint: Controller Editor's Serato template file SSL2.2_X1.xml uses ch1 CC 15 for this position; assume the factory X1 template matches but verify.",
+      "harvesta": {
+        "command_exists": false,
+        "evidence": "fx.rs:1674 (FxUnit.slot_on) / fx.rs:1672 (FxUnit.b); fx.rs:2083 (select)",
+        "gap": "State exists; no Ctl entries for FX slot on/param buttons, no 'next effect' step, and no X1 FX preset table (Traktor's 'Kontrol X1 - Presets'). No controller input path at all: Cargo.toml [dependencies] (lines 6-11) has no MIDI/HID/USB crate and Controller Manager offers only the keyboard (ui_controller.rs:364 'Generic MIDI' disabled).",
+        "coverage": "state only (engine field, no command)"
+      }
+    },
+    {
+      "id": "right.assign.fx1",
+      "physical": "FX assign row (below the FX block), right pair, button '1' (backlit).",
+      "per_layer": {
+        "normal": "Assign this side's deck to FX unit 1 of this X1 (toggle).",
+        "shift": "Set this side's deck as tempo/clock MASTER.",
+        "hotcue": "Same as normal: HOTCUE mode only re-purposes the 16 bottom buttons.",
+        "hotcue_shift": "As shift (manual: SNAP and QUANT stay usable in HOTCUE mode).",
+        "midi": "Unit is in MIDI mode (SHIFT+HOTCUE, HOTCUE LED green): the control stops driving Traktor natively and sends MIDI as defined by the Controller Editor template; Traktor only reacts if a Generic MIDI mapping exists.",
+        "sample_deck": "Assign FX unit 1 to this side's sample deck.",
+        "sample_deck_shift": "Not described."
+      },
+      "led": "Lit when this deck is assigned to the FX unit (inferred); no documented LED for MASTER.",
+      "target": "Deck of this side. 1st X1 (TSI DefaultMapping.1st=0 -> 'A+B'): Deck B; 2nd X1 (DefaultMapping.2nd=1 -> 'C+D'): Deck D. Other Default Setups: A+C -> left A/right C, B+D -> left B/right D, C+D (Smp) -> sample decks C/D. Pairing is bound to the unit's serial number, not USB port order. FX unit: '1' = this X1's first unit (1 or 3), '2' = second unit (2 or 4) - unit numbers on the 2nd X1 unverified.",
+      "traktor_cmd": "Mixer > FX Unit 1 On (deck assign); shift: Track Deck > Set as Tempo Master",
+      "midi": "unknown until hardware capture (the manual's MIDI tables are images). Hint: Controller Editor's Serato template file SSL2.2_X1.xml uses ch1 CC 22 for this position; assume the factory X1 template matches but verify.",
+      "harvesta": {
+        "command_exists": true,
+        "evidence": "keyboard.rs:162 + ui_controller.rs:159 (Ctl::FxUnitOn); keyboard.rs:129 + ui_controller.rs:209 (Ctl::SetMaster)",
+        "gap": "Both functions exist as commands. Missing: X1 input/LED (No LED/Out path (ui_controller.rs:527 'Add Out...' disabled).)",
+        "coverage": "command exists; only the X1 input/LED transport is missing"
+      }
+    },
+    {
+      "id": "right.assign.fx2",
+      "physical": "FX assign row (below the FX block), right pair, button '2' (backlit).",
+      "per_layer": {
+        "normal": "Assign this side's deck to FX unit 2 of this X1 (toggle).",
+        "shift": "Toggle global QUANT.",
+        "hotcue": "Same as normal: HOTCUE mode only re-purposes the 16 bottom buttons.",
+        "hotcue_shift": "As shift (manual: SNAP and QUANT stay usable in HOTCUE mode).",
+        "midi": "Unit is in MIDI mode (SHIFT+HOTCUE, HOTCUE LED green): the control stops driving Traktor natively and sends MIDI as defined by the Controller Editor template; Traktor only reacts if a Generic MIDI mapping exists.",
+        "sample_deck": "Assign FX unit 2 to this side's sample deck.",
+        "sample_deck_shift": "Not described."
+      },
+      "led": "Lit when this deck is assigned to the FX unit (inferred).",
+      "target": "Deck of this side. 1st X1 (TSI DefaultMapping.1st=0 -> 'A+B'): Deck B; 2nd X1 (DefaultMapping.2nd=1 -> 'C+D'): Deck D. Other Default Setups: A+C -> left A/right C, B+D -> left B/right D, C+D (Smp) -> sample decks C/D. Pairing is bound to the unit's serial number, not USB port order. FX unit: '1' = this X1's first unit (1 or 3), '2' = second unit (2 or 4) - unit numbers on the 2nd X1 unverified.",
+      "traktor_cmd": "Mixer > FX Unit 2 On (deck assign); shift: Global > Quant On",
+      "midi": "unknown until hardware capture (the manual's MIDI tables are images). Hint: Controller Editor's Serato template file SSL2.2_X1.xml uses ch1 CC 23 for this position; assume the factory X1 template matches but verify.",
+      "harvesta": {
+        "command_exists": true,
+        "evidence": "keyboard.rs:162 (Ctl::FxUnitOn); keyboard.rs:173 + ui_controller.rs:169 (Ctl::Quant)",
+        "gap": "Commands exist. Missing: X1 input and LED out. No controller input path at all: Cargo.toml [dependencies] (lines 6-11) has no MIDI/HID/USB crate and Controller Manager offers only the keyboard (ui_controller.rs:364 'Generic MIDI' disabled).",
+        "coverage": "command exists; only the X1 input/LED transport is missing"
+      }
+    },
+    {
+      "id": "right.browse.turn",
+      "physical": "Right BROWSE push-encoder, rotation (endless, detented; relative).",
+      "per_layer": {
+        "normal": "Scroll the browser list (selected playlist) up/down.",
+        "shift": "Seek quickly through the track loaded in this side's deck.",
+        "hotcue": "Same as normal: HOTCUE mode only re-purposes the 16 bottom buttons.",
+        "hotcue_shift": "As shift.",
+        "midi": "Unit is in MIDI mode (SHIFT+HOTCUE, HOTCUE LED green): the control stops driving Traktor natively and sends MIDI as defined by the Controller Editor template; Traktor only reacts if a Generic MIDI mapping exists.",
+        "sample_deck": "Volume of the selected sample slots (all 4 selected by default).",
+        "sample_deck_shift": "Gain of the selected sample slots."
+      },
+      "led": "No LED.",
+      "target": "Deck of this side. 1st X1 (TSI DefaultMapping.1st=0 -> 'A+B'): Deck B; 2nd X1 (DefaultMapping.2nd=1 -> 'C+D'): Deck D. Other Default Setups: A+C -> left A/right C, B+D -> left B/right D, C+D (Smp) -> sample decks C/D. Pairing is bound to the unit's serial number, not USB port order. (list scrolling is global).",
+      "traktor_cmd": "Browser > List > Select Up/Down (encoder); shift: Track Deck > Seek Position (relative)",
+      "midi": "unknown until hardware capture (the manual's MIDI tables are images). Hint: Controller Editor's Serato template file SSL2.2_X1.xml uses ch1 CC (relative 2's complement) 17 (SSL file maps only CC16 'Scroll Library Knob'; CC17 assumed) for this position; assume the factory X1 template matches but verify.",
+      "harvesta": {
+        "command_exists": true,
+        "evidence": "keyboard.rs:193-194 + ui_controller.rs:287 (Ctl::ListUp/ListDown); transport.rs:198 (seek_to)",
+        "gap": "List step exists as triggers; no relative-encoder input and no relative seek command (seek_to is absolute). keyboard.rs Kind (lines 11-20) has only State/Momentary/Trigger/Modifier: no continuous knob or relative-encoder control type. No controller input path at all: Cargo.toml [dependencies] (lines 6-11) has no MIDI/HID/USB crate and Controller Manager offers only the keyboard (ui_controller.rs:364 'Generic MIDI' disabled).",
+        "coverage": "partial (some layer functions lack a command)"
+      }
+    },
+    {
+      "id": "right.browse.push",
+      "physical": "Right BROWSE encoder push switch.",
+      "per_layer": {
+        "normal": "Load the selected track into this side's deck.",
+        "shift": "Toggle browser-maximised layout (hide decks / 'Only Browser').",
+        "hotcue": "Same as normal: HOTCUE mode only re-purposes the 16 bottom buttons.",
+        "hotcue_shift": "As shift.",
+        "midi": "Unit is in MIDI mode (SHIFT+HOTCUE, HOTCUE LED green): the control stops driving Traktor natively and sends MIDI as defined by the Controller Editor template; Traktor only reacts if a Generic MIDI mapping exists.",
+        "sample_deck": "Reset volume of the selected slots.",
+        "sample_deck_shift": "Reset gain of the selected slots to 0 dB."
+      },
+      "led": "No LED.",
+      "target": "Deck of this side. 1st X1 (TSI DefaultMapping.1st=0 -> 'A+B'): Deck B; 2nd X1 (DefaultMapping.2nd=1 -> 'C+D'): Deck D. Other Default Setups: A+C -> left A/right C, B+D -> left B/right D, C+D (Smp) -> sample decks C/D. Pairing is bound to the unit's serial number, not USB port order.",
+      "traktor_cmd": "Track Deck > Load > Load Selected; shift: Layout > Only Browser On",
+      "midi": "unknown until hardware capture (the manual's MIDI tables are images). Hint: Controller Editor's Serato template file SSL2.2_X1.xml uses ch1 CC 19 for this position; assume the factory X1 template matches but verify.",
+      "harvesta": {
+        "command_exists": true,
+        "evidence": "keyboard.rs:134 + ui_controller.rs:211 (Ctl::LoadSelected); keyboard.rs:178 + ui_controller.rs:174 (Ctl::OnlyBrowser)",
+        "gap": "Commands exist. Missing X1 input. No controller input path at all: Cargo.toml [dependencies] (lines 6-11) has no MIDI/HID/USB crate and Controller Manager offers only the keyboard (ui_controller.rs:364 'Generic MIDI' disabled).",
+        "coverage": "command exists; only the X1 input/LED transport is missing"
+      }
+    },
+    {
+      "id": "right.loop.turn",
+      "physical": "Right LOOP push-encoder, rotation (endless; relative).",
+      "per_layer": {
+        "normal": "No loop active: change the selected loop size. Loop active: resize the active loop by moving its end point.",
+        "shift": "Move the whole loop left/right in 1-beat steps.",
+        "hotcue": "Same as normal: HOTCUE mode only re-purposes the 16 bottom buttons. (manual: in HOTCUE mode use the LOOP encoder for loops since IN/OUT become hotcues).",
+        "hotcue_shift": "As shift.",
+        "midi": "Unit is in MIDI mode (SHIFT+HOTCUE, HOTCUE LED green): the control stops driving Traktor natively and sends MIDI as defined by the Controller Editor template; Traktor only reacts if a Generic MIDI mapping exists.",
+        "chords": "While LOOP IN is held: move the loop (start) in fine, non-quantised steps. While LOOP OUT is held: move the loop out point in fine steps.",
+        "sample_deck": "Halve/double loop size of the selected slots ('SIZE').",
+        "sample_deck_shift": "Temporarily speed up/slow down the selected slots."
+      },
+      "led": "No LED.",
+      "target": "Deck of this side. 1st X1 (TSI DefaultMapping.1st=0 -> 'A+B'): Deck B; 2nd X1 (DefaultMapping.2nd=1 -> 'C+D'): Deck D. Other Default Setups: A+C -> left A/right C, B+D -> left B/right D, C+D (Smp) -> sample decks C/D. Pairing is bound to the unit's serial number, not USB port order.",
+      "traktor_cmd": "Track Deck > Loop > Loop Size Selector (encoder); shift: Move > Move (Mode Loop, Size 1); chords: Move Mode Loop In / Loop Out, Size Fine",
+      "midi": "unknown until hardware capture (the manual's MIDI tables are images). Hint: Controller Editor's Serato template file SSL2.2_X1.xml uses ch1 CC (relative 2's complement) 27 for this position; assume the factory X1 template matches but verify.",
+      "harvesta": {
+        "command_exists": true,
+        "evidence": "keyboard.rs:143-144 + ui_controller.rs:240-247 (Ctl::LoopHalve/LoopDouble -> transport.rs:552 set_loop_idx resizes active loop end); transport.rs:639 (move_by Loop/LoopIn/LoopOut, MoveSize::Fine)",
+        "gap": "Size step exists; move_by exists but has no Ctl and no 'held button + encoder' chord mechanism (keyboard modifiers M1-M8 could model it). keyboard.rs Kind (lines 11-20) has only State/Momentary/Trigger/Modifier: no continuous knob or relative-encoder control type. No controller input path at all: Cargo.toml [dependencies] (lines 6-11) has no MIDI/HID/USB crate and Controller Manager offers only the keyboard (ui_controller.rs:364 'Generic MIDI' disabled).",
+        "coverage": "partial (some layer functions lack a command)"
+      }
+    },
+    {
+      "id": "right.loop.push",
+      "physical": "Right LOOP encoder push switch.",
+      "per_layer": {
+        "normal": "Set a loop of the selected size at the playhead; if a loop is active, deactivate it (any manual or auto loop).",
+        "shift": "Activate the next stored loop the playhead reaches (section 4.3.2); Pro table words it as 'toggle loop active/inactive'.",
+        "hotcue": "Same as normal: HOTCUE mode only re-purposes the 16 bottom buttons.",
+        "hotcue_shift": "As shift.",
+        "midi": "Unit is in MIDI mode (SHIFT+HOTCUE, HOTCUE LED green): the control stops driving Traktor natively and sends MIDI as defined by the Controller Editor template; Traktor only reacts if a Generic MIDI mapping exists.",
+        "sample_deck": "Reset loop size of the selected slots.",
+        "sample_deck_shift": "Sync the selected slots to master tempo."
+      },
+      "led": "No LED on the encoder; loop state is shown on IN/OUT LEDs.",
+      "target": "Deck of this side. 1st X1 (TSI DefaultMapping.1st=0 -> 'A+B'): Deck B; 2nd X1 (DefaultMapping.2nd=1 -> 'C+D'): Deck D. Other Default Setups: A+C -> left A/right C, B+D -> left B/right D, C+D (Smp) -> sample decks C/D. Pairing is bound to the unit's serial number, not USB port order.",
+      "traktor_cmd": "Track Deck > Loop > Loop Set (toggle off when active); shift: Loop > Loop Active On / Reloop",
+      "midi": "unknown until hardware capture (the manual's MIDI tables are images). Hint: Controller Editor's Serato template file SSL2.2_X1.xml uses ch1 CC 25 for this position; assume the factory X1 template matches but verify.",
+      "harvesta": {
+        "command_exists": true,
+        "evidence": "keyboard.rs:142 + ui_controller.rs:239 (Ctl::LoopSet -> transport.rs:458 start_auto_loop); keyboard.rs:141 (Ctl::LoopActive -> transport.rs:525 toggle_loop)",
+        "gap": "LoopSet never switches an active loop off; X1 push needs 'if loop_on {loop_off} else {start_auto_loop}' (transport.rs:516 loop_off exists). toggle_loop prefers a stored loop around/ahead, which matches the shift action reasonably. No controller input path at all: Cargo.toml [dependencies] (lines 6-11) has no MIDI/HID/USB crate and Controller Manager offers only the keyboard (ui_controller.rs:364 'Generic MIDI' disabled).",
+        "coverage": "partial (some layer functions lack a command)"
+      }
+    },
+    {
+      "id": "right.transport.in",
+      "physical": "Right bottom button block (4 rows x 2), IN (row 1, left); backlit button. Hotcue label 1 printed to its left.",
+      "per_layer": {
+        "normal": "Set a manual Loop In point (also the floating cue); LED lights while waiting for OUT. Pressing IN again before OUT cancels manual loop setting.",
+        "shift": "Decrease this deck's tempo (TEMPO -).",
+        "hotcue": "Hotcue 1 of this deck: empty slot -> store a cue at the playhead (on-beat with SNAP); stored -> jump to it (seamless with QUANT). A stored cue may be a loop (hotloop). By default hotcue 1 holds the track's first stored cue, usually the AutoGrid marker.",
+        "hotcue_shift": "Delete hotcue 1 (LED goes off).",
+        "midi": "Unit is in MIDI mode (SHIFT+HOTCUE, HOTCUE LED green): the control stops driving Traktor natively and sends MIDI as defined by the Controller Editor template; Traktor only reacts if a Generic MIDI mapping exists.",
+        "sample_deck": "Start playback of sample slot 1.",
+        "sample_deck_shift": "Stop a playing slot 1 / clear it if stopped."
+      },
+      "led": "Normal layer: Lit while waiting for Loop Out and while a loop is active. HOTCUE layer: lit when hotcue 1 is stored, unlit when empty. On/off brightness from TSI LED.Brightness / .Off.",
+      "target": "Deck of this side. 1st X1 (TSI DefaultMapping.1st=0 -> 'A+B'): Deck B; 2nd X1 (DefaultMapping.2nd=1 -> 'C+D'): Deck D. Other Default Setups: A+C -> left A/right C, B+D -> left B/right D, C+D (Smp) -> sample decks C/D. Pairing is bound to the unit's serial number, not USB port order.",
+      "traktor_cmd": "Loop > Loop In/Set Cue; shift: Tempo > Tempo Adjust (dec); HOTCUE layer: Cue/Loops > Select/Set+Store Hotcue 1; HOTCUE+SHIFT: Delete Hotcue 1",
+      "midi": "unknown until hardware capture (the manual's MIDI tables are images). Hint: Controller Editor's Serato template file SSL2.2_X1.xml uses ch1 CC 29 for this position; assume the factory X1 template matches but verify.",
+      "harvesta": {
+        "command_exists": true,
+        "evidence": "keyboard.rs:145 + ui_controller.rs:248 (Ctl::LoopIn -> transport.rs:562 loop_in_press); keyboard.rs:139 + ui_controller.rs:232 (Ctl::TempoDown)",
+        "gap": "No 'waiting for OUT' state (LED) and a second IN press does not cancel; loop_in_press just moves the point. Tempo step 0.01 fader units is unverified vs Traktor's Tempo Adjust step. No controller input path at all: Cargo.toml [dependencies] (lines 6-11) has no MIDI/HID/USB crate and Controller Manager offers only the keyboard (ui_controller.rs:364 'Generic MIDI' disabled). HOTCUE layer: Ctl::Hotcue(0) exists (keyboard.rs:149, ui_controller.rs:193 -> transport.rs:273 hotcue_down stores when empty, jumps when stored); delete needs transport.rs:249 hotcue_index + transport.rs:349 delete_cue, which has no Ctl.",
+        "coverage": "partial (some layer functions lack a command)"
+      }
+    },
+    {
+      "id": "right.transport.out",
+      "physical": "Right bottom button block (4 rows x 2), OUT (row 1, right); backlit button. Hotcue label 2 printed to its left (hotcue number inferred from row order; manual only fixes IN = hotcue 1).",
+      "per_layer": {
+        "normal": "After IN: set Loop Out and start the loop. Alone: start an automatic loop (section 4.3 says 4 bars, Pro table says 4 beats - verify).",
+        "shift": "Increase this deck's tempo (TEMPO +).",
+        "hotcue": "Hotcue 2 of this deck: empty slot -> store a cue at the playhead (on-beat with SNAP); stored -> jump to it (seamless with QUANT). A stored cue may be a loop (hotloop). By default hotcue 1 holds the track's first stored cue, usually the AutoGrid marker.",
+        "hotcue_shift": "Delete hotcue 2 (LED goes off).",
+        "midi": "Unit is in MIDI mode (SHIFT+HOTCUE, HOTCUE LED green): the control stops driving Traktor natively and sends MIDI as defined by the Controller Editor template; Traktor only reacts if a Generic MIDI mapping exists.",
+        "sample_deck": "Start playback of sample slot 2.",
+        "sample_deck_shift": "Stop a playing slot 2 / clear it if stopped."
+      },
+      "led": "Normal layer: Lit while a loop is active. HOTCUE layer: lit when hotcue 2 is stored, unlit when empty. On/off brightness from TSI LED.Brightness / .Off.",
+      "target": "Deck of this side. 1st X1 (TSI DefaultMapping.1st=0 -> 'A+B'): Deck B; 2nd X1 (DefaultMapping.2nd=1 -> 'C+D'): Deck D. Other Default Setups: A+C -> left A/right C, B+D -> left B/right D, C+D (Smp) -> sample decks C/D. Pairing is bound to the unit's serial number, not USB port order.",
+      "traktor_cmd": "Loop > Loop Out; shift: Tempo > Tempo Adjust (inc); HOTCUE layer: Cue/Loops > Select/Set+Store Hotcue 2; HOTCUE+SHIFT: Delete Hotcue 2",
+      "midi": "unknown until hardware capture (the manual's MIDI tables are images). Hint: Controller Editor's Serato template file SSL2.2_X1.xml uses ch1 CC 31 for this position; assume the factory X1 template matches but verify.",
+      "harvesta": {
+        "command_exists": true,
+        "evidence": "keyboard.rs:146 + ui_controller.rs:249 (Ctl::LoopOut -> transport.rs:576 loop_out_press); keyboard.rs:140 (Ctl::TempoUp)",
+        "gap": "loop_out_press without a pending IN loops from the floating cue instead of starting a fixed 4-beat/4-bar auto loop. No controller input path at all: Cargo.toml [dependencies] (lines 6-11) has no MIDI/HID/USB crate and Controller Manager offers only the keyboard (ui_controller.rs:364 'Generic MIDI' disabled). HOTCUE layer: Ctl::Hotcue(1) exists (keyboard.rs:149, ui_controller.rs:193 -> transport.rs:273 hotcue_down stores when empty, jumps when stored); delete needs transport.rs:249 hotcue_index + transport.rs:349 delete_cue, which has no Ctl.",
+        "coverage": "partial (some layer functions lack a command)"
+      }
+    },
+    {
+      "id": "right.transport.beat_back",
+      "physical": "Right bottom button block (4 rows x 2), BEAT < (row 2, left); backlit button. Hotcue label 3 printed to its left (hotcue number inferred from row order; manual only fixes IN = hotcue 1).",
+      "per_layer": {
+        "normal": "Beat jump back 1 beat.",
+        "shift": "Pitch bend down (momentary, while held).",
+        "hotcue": "Hotcue 3 of this deck: empty slot -> store a cue at the playhead (on-beat with SNAP); stored -> jump to it (seamless with QUANT). A stored cue may be a loop (hotloop). By default hotcue 1 holds the track's first stored cue, usually the AutoGrid marker.",
+        "hotcue_shift": "Delete hotcue 3 (LED goes off).",
+        "midi": "Unit is in MIDI mode (SHIFT+HOTCUE, HOTCUE LED green): the control stops driving Traktor natively and sends MIDI as defined by the Controller Editor template; Traktor only reacts if a Generic MIDI mapping exists.",
+        "sample_deck": "Start playback of sample slot 3.",
+        "sample_deck_shift": "Stop a playing slot 3 / clear it if stopped."
+      },
+      "led": "Normal layer: Mimics Traktor's phase meter together with BEAT > (regardless of the phase meter display option). HOTCUE layer: lit when hotcue 3 is stored, unlit when empty. On/off brightness from TSI LED.Brightness / .Off.",
+      "target": "Deck of this side. 1st X1 (TSI DefaultMapping.1st=0 -> 'A+B'): Deck B; 2nd X1 (DefaultMapping.2nd=1 -> 'C+D'): Deck D. Other Default Setups: A+C -> left A/right C, B+D -> left B/right D, C+D (Smp) -> sample decks C/D. Pairing is bound to the unit's serial number, not USB port order.",
+      "traktor_cmd": "Move > Beatjump (-1 beat); shift: Tempo > Tempo Bend (down); HOTCUE layer: Cue/Loops > Select/Set+Store Hotcue 3; HOTCUE+SHIFT: Delete Hotcue 3",
+      "midi": "unknown until hardware capture. Hint: SSL2.2_X1.xml places the other bottom buttons on ch1 CC 32-43 (interleaved left/right), CC 44-47 unused there; exact button order needs capture.",
+      "harvesta": {
+        "command_exists": true,
+        "evidence": "transport.rs:597 (beat_jump); keyboard.rs:137 + ui_controller.rs:195 (Ctl::TempoBendDown)",
+        "gap": "Ctl::BeatJumpBack jumps by the selected loop size (ui_controller.rs:250-252), not 1 beat; beat_jump(-1.0) needs its own command. Phase LED source exists (engine.rs:337 Deck::phase) but no LED out. No controller input path at all: Cargo.toml [dependencies] (lines 6-11) has no MIDI/HID/USB crate and Controller Manager offers only the keyboard (ui_controller.rs:364 'Generic MIDI' disabled). HOTCUE layer: Ctl::Hotcue(2) exists (keyboard.rs:149, ui_controller.rs:193 -> transport.rs:273 hotcue_down stores when empty, jumps when stored); delete needs transport.rs:249 hotcue_index + transport.rs:349 delete_cue, which has no Ctl.",
+        "coverage": "partial (some layer functions lack a command)"
+      }
+    },
+    {
+      "id": "right.transport.beat_fwd",
+      "physical": "Right bottom button block (4 rows x 2), BEAT > (row 2, right); backlit button. Hotcue label 4 printed to its left (hotcue number inferred from row order; manual only fixes IN = hotcue 1).",
+      "per_layer": {
+        "normal": "Beat jump forward 1 beat.",
+        "shift": "Pitch bend up (momentary).",
+        "hotcue": "Hotcue 4 of this deck: empty slot -> store a cue at the playhead (on-beat with SNAP); stored -> jump to it (seamless with QUANT). A stored cue may be a loop (hotloop). By default hotcue 1 holds the track's first stored cue, usually the AutoGrid marker.",
+        "hotcue_shift": "Delete hotcue 4 (LED goes off).",
+        "midi": "Unit is in MIDI mode (SHIFT+HOTCUE, HOTCUE LED green): the control stops driving Traktor natively and sends MIDI as defined by the Controller Editor template; Traktor only reacts if a Generic MIDI mapping exists.",
+        "sample_deck": "Start playback of sample slot 4.",
+        "sample_deck_shift": "Stop a playing slot 4 / clear it if stopped."
+      },
+      "led": "Normal layer: Phase-meter mimic (with BEAT <). HOTCUE layer: lit when hotcue 4 is stored, unlit when empty. On/off brightness from TSI LED.Brightness / .Off.",
+      "target": "Deck of this side. 1st X1 (TSI DefaultMapping.1st=0 -> 'A+B'): Deck B; 2nd X1 (DefaultMapping.2nd=1 -> 'C+D'): Deck D. Other Default Setups: A+C -> left A/right C, B+D -> left B/right D, C+D (Smp) -> sample decks C/D. Pairing is bound to the unit's serial number, not USB port order.",
+      "traktor_cmd": "Move > Beatjump (+1 beat); shift: Tempo > Tempo Bend (up); HOTCUE layer: Cue/Loops > Select/Set+Store Hotcue 4; HOTCUE+SHIFT: Delete Hotcue 4",
+      "midi": "unknown until hardware capture. Hint: SSL2.2_X1.xml places the other bottom buttons on ch1 CC 32-43 (interleaved left/right), CC 44-47 unused there; exact button order needs capture.",
+      "harvesta": {
+        "command_exists": true,
+        "evidence": "transport.rs:597 (beat_jump); keyboard.rs:138 + ui_controller.rs:196 (Ctl::TempoBendUp)",
+        "gap": "Same as BEAT <: fixed 1-beat jump command missing; no LED out. No controller input path at all: Cargo.toml [dependencies] (lines 6-11) has no MIDI/HID/USB crate and Controller Manager offers only the keyboard (ui_controller.rs:364 'Generic MIDI' disabled). HOTCUE layer: Ctl::Hotcue(3) exists (keyboard.rs:149, ui_controller.rs:193 -> transport.rs:273 hotcue_down stores when empty, jumps when stored); delete needs transport.rs:249 hotcue_index + transport.rs:349 delete_cue, which has no Ctl.",
+        "coverage": "partial (some layer functions lack a command)"
+      }
+    },
+    {
+      "id": "right.transport.cue",
+      "physical": "Right bottom button block (4 rows x 2), CUE | REL (row 3, left); backlit button. Hotcue label 5 printed to its left (hotcue number inferred from row order; manual only fixes IN = hotcue 1).",
+      "per_layer": {
+        "normal": "Internal playback: CDJ-style CUE - while playing, return to the floating cue and stop; while stopped set the cue / hold to play from it (section 4.4 phrases it as set floating cue, press again to return and stop). Timecode: switch to relative mode.",
+        "shift": "Jump to track start (|<).",
+        "hotcue": "Hotcue 5 of this deck: empty slot -> store a cue at the playhead (on-beat with SNAP); stored -> jump to it (seamless with QUANT). A stored cue may be a loop (hotloop). By default hotcue 1 holds the track's first stored cue, usually the AutoGrid marker.",
+        "hotcue_shift": "Delete hotcue 5 (LED goes off).",
+        "midi": "Unit is in MIDI mode (SHIFT+HOTCUE, HOTCUE LED green): the control stops driving Traktor natively and sends MIDI as defined by the Controller Editor template; Traktor only reacts if a Generic MIDI mapping exists.",
+        "sample_deck": "Retrigger sample slot 1 from its start.",
+        "sample_deck_shift": "Select sample slot 1."
+      },
+      "led": "Normal layer: Lit when a floating cue point is set. HOTCUE layer: lit when hotcue 5 is stored, unlit when empty. On/off brightness from TSI LED.Brightness / .Off.",
+      "target": "Deck of this side. 1st X1 (TSI DefaultMapping.1st=0 -> 'A+B'): Deck B; 2nd X1 (DefaultMapping.2nd=1 -> 'C+D'): Deck D. Other Default Setups: A+C -> left A/right C, B+D -> left B/right D, C+D (Smp) -> sample decks C/D. Pairing is bound to the unit's serial number, not USB port order.",
+      "traktor_cmd": "Transport > Cue; timecode: Playback Mode Relative; shift: Seek Position 0 / Jump to Track Start; HOTCUE layer: Cue/Loops > Select/Set+Store Hotcue 5; HOTCUE+SHIFT: Delete Hotcue 5",
+      "midi": "unknown until hardware capture. Hint: SSL2.2_X1.xml places the other bottom buttons on ch1 CC 32-43 (interleaved left/right), CC 44-47 unused there; exact button order needs capture.",
+      "harvesta": {
+        "command_exists": true,
+        "evidence": "keyboard.rs:126 + ui_controller.rs:187-188 (Ctl::Cue -> transport.rs:125 cue_down/cue_up); transport.rs:189 (jump_to_start)",
+        "gap": "Cue behaviour matches. jump_to_start has no Ctl. No timecode (REL) mode in Harvesta. No controller input path at all: Cargo.toml [dependencies] (lines 6-11) has no MIDI/HID/USB crate and Controller Manager offers only the keyboard (ui_controller.rs:364 'Generic MIDI' disabled). HOTCUE layer: Ctl::Hotcue(4) exists (keyboard.rs:149, ui_controller.rs:193 -> transport.rs:273 hotcue_down stores when empty, jumps when stored); delete needs transport.rs:249 hotcue_index + transport.rs:349 delete_cue, which has no Ctl.",
+        "coverage": "partial (some layer functions lack a command)"
+      }
+    },
+    {
+      "id": "right.transport.cup",
+      "physical": "Right bottom button block (4 rows x 2), CUP | ABS (row 3, right); backlit button. Hotcue label 6 printed to its left (hotcue number inferred from row order; manual only fixes IN = hotcue 1).",
+      "per_layer": {
+        "normal": "Internal playback: jump to the floating cue and play. Timecode: switch to absolute mode.",
+        "shift": "Jump to the next stored cue point (CUE >).",
+        "hotcue": "Hotcue 6 of this deck: empty slot -> store a cue at the playhead (on-beat with SNAP); stored -> jump to it (seamless with QUANT). A stored cue may be a loop (hotloop). By default hotcue 1 holds the track's first stored cue, usually the AutoGrid marker.",
+        "hotcue_shift": "Delete hotcue 6 (LED goes off).",
+        "midi": "Unit is in MIDI mode (SHIFT+HOTCUE, HOTCUE LED green): the control stops driving Traktor natively and sends MIDI as defined by the Controller Editor template; Traktor only reacts if a Generic MIDI mapping exists.",
+        "sample_deck": "Retrigger sample slot 2 from its start.",
+        "sample_deck_shift": "Select sample slot 2."
+      },
+      "led": "Normal layer: Flashes in tempo with the beat while playing (manual note under CUP). HOTCUE layer: lit when hotcue 6 is stored, unlit when empty. On/off brightness from TSI LED.Brightness / .Off.",
+      "target": "Deck of this side. 1st X1 (TSI DefaultMapping.1st=0 -> 'A+B'): Deck B; 2nd X1 (DefaultMapping.2nd=1 -> 'C+D'): Deck D. Other Default Setups: A+C -> left A/right C, B+D -> left B/right D, C+D (Smp) -> sample decks C/D. Pairing is bound to the unit's serial number, not USB port order.",
+      "traktor_cmd": "Transport > CUP (Cue Play); timecode: Playback Mode Absolute; shift: Cue/Loops > Jump to Next Cue/Loop; HOTCUE layer: Cue/Loops > Select/Set+Store Hotcue 6; HOTCUE+SHIFT: Delete Hotcue 6",
+      "midi": "unknown until hardware capture. Hint: SSL2.2_X1.xml places the other bottom buttons on ch1 CC 32-43 (interleaved left/right), CC 44-47 unused there; exact button order needs capture.",
+      "harvesta": {
+        "command_exists": true,
+        "evidence": "keyboard.rs:127 + ui_controller.rs:189-190 (Ctl::Cup -> transport.rs:150); keyboard.rs:151 + ui_controller.rs:255 (Ctl::NextCue)",
+        "gap": "Commands exist; no timecode ABS mode; beat-flash LED needs engine.rs:337 phase -> LED out (missing). No controller input path at all: Cargo.toml [dependencies] (lines 6-11) has no MIDI/HID/USB crate and Controller Manager offers only the keyboard (ui_controller.rs:364 'Generic MIDI' disabled). HOTCUE layer: Ctl::Hotcue(5) exists (keyboard.rs:149, ui_controller.rs:193 -> transport.rs:273 hotcue_down stores when empty, jumps when stored); delete needs transport.rs:249 hotcue_index + transport.rs:349 delete_cue, which has no Ctl.",
+        "coverage": "command exists; only the X1 input/LED transport is missing"
+      }
+    },
+    {
+      "id": "right.transport.play",
+      "physical": "Right bottom button block (4 rows x 2), PLAY (row 4, left); backlit button. Hotcue label 7 printed to its left (hotcue number inferred from row order; manual only fixes IN = hotcue 1).",
+      "per_layer": {
+        "normal": "Play/pause this deck.",
+        "shift": "Toggle key lock (KEY).",
+        "hotcue": "Hotcue 7 of this deck: empty slot -> store a cue at the playhead (on-beat with SNAP); stored -> jump to it (seamless with QUANT). A stored cue may be a loop (hotloop). By default hotcue 1 holds the track's first stored cue, usually the AutoGrid marker.",
+        "hotcue_shift": "Delete hotcue 7 (LED goes off).",
+        "midi": "Unit is in MIDI mode (SHIFT+HOTCUE, HOTCUE LED green): the control stops driving Traktor natively and sends MIDI as defined by the Controller Editor template; Traktor only reacts if a Generic MIDI mapping exists.",
+        "sample_deck": "Retrigger sample slot 3 from its start.",
+        "sample_deck_shift": "Select sample slot 3."
+      },
+      "led": "Normal layer: Lit while playing (inferred). HOTCUE layer: lit when hotcue 7 is stored, unlit when empty. On/off brightness from TSI LED.Brightness / .Off.",
+      "target": "Deck of this side. 1st X1 (TSI DefaultMapping.1st=0 -> 'A+B'): Deck B; 2nd X1 (DefaultMapping.2nd=1 -> 'C+D'): Deck D. Other Default Setups: A+C -> left A/right C, B+D -> left B/right D, C+D (Smp) -> sample decks C/D. Pairing is bound to the unit's serial number, not USB port order.",
+      "traktor_cmd": "Transport > Play/Pause; shift: Key > Keylock On; HOTCUE layer: Cue/Loops > Select/Set+Store Hotcue 7; HOTCUE+SHIFT: Delete Hotcue 7",
+      "midi": "unknown until hardware capture. Hint: SSL2.2_X1.xml places the other bottom buttons on ch1 CC 32-43 (interleaved left/right), CC 44-47 unused there; exact button order needs capture.",
+      "harvesta": {
+        "command_exists": true,
+        "evidence": "keyboard.rs:125 + ui_controller.rs:144 (Ctl::PlayPause); keyboard.rs:130 + ui_controller.rs:151 (Ctl::KeyLock)",
+        "gap": "Commands exist. No controller input path at all: Cargo.toml [dependencies] (lines 6-11) has no MIDI/HID/USB crate and Controller Manager offers only the keyboard (ui_controller.rs:364 'Generic MIDI' disabled). HOTCUE layer: Ctl::Hotcue(6) exists (keyboard.rs:149, ui_controller.rs:193 -> transport.rs:273 hotcue_down stores when empty, jumps when stored); delete needs transport.rs:249 hotcue_index + transport.rs:349 delete_cue, which has no Ctl.",
+        "coverage": "command exists; only the X1 input/LED transport is missing"
+      }
+    },
+    {
+      "id": "right.transport.sync",
+      "physical": "Right bottom button block (4 rows x 2), SYNC (row 4, right); backlit button. Hotcue label 8 printed to its left (hotcue number inferred from row order; manual only fixes IN = hotcue 1).",
+      "per_layer": {
+        "normal": "Sync this deck to the master tempo.",
+        "shift": "Tap tempo for the deck (guides Autogrid / sets BPM) (TAP).",
+        "hotcue": "Hotcue 8 of this deck: empty slot -> store a cue at the playhead (on-beat with SNAP); stored -> jump to it (seamless with QUANT). A stored cue may be a loop (hotloop). By default hotcue 1 holds the track's first stored cue, usually the AutoGrid marker.",
+        "hotcue_shift": "Delete hotcue 8 (LED goes off).",
+        "midi": "Unit is in MIDI mode (SHIFT+HOTCUE, HOTCUE LED green): the control stops driving Traktor natively and sends MIDI as defined by the Controller Editor template; Traktor only reacts if a Generic MIDI mapping exists.",
+        "sample_deck": "Retrigger sample slot 4 from its start.",
+        "sample_deck_shift": "Select sample slot 4."
+      },
+      "led": "Normal layer: Lit while sync is on (inferred). HOTCUE layer: lit when hotcue 8 is stored, unlit when empty. On/off brightness from TSI LED.Brightness / .Off.",
+      "target": "Deck of this side. 1st X1 (TSI DefaultMapping.1st=0 -> 'A+B'): Deck B; 2nd X1 (DefaultMapping.2nd=1 -> 'C+D'): Deck D. Other Default Setups: A+C -> left A/right C, B+D -> left B/right D, C+D (Smp) -> sample decks C/D. Pairing is bound to the unit's serial number, not USB port order.",
+      "traktor_cmd": "Transport > Sync On; shift: Grid > Tap (BPM tap, name to verify); HOTCUE layer: Cue/Loops > Select/Set+Store Hotcue 8; HOTCUE+SHIFT: Delete Hotcue 8",
+      "midi": "unknown until hardware capture. Hint: SSL2.2_X1.xml places the other bottom buttons on ch1 CC 32-43 (interleaved left/right), CC 44-47 unused there; exact button order needs capture.",
+      "harvesta": {
+        "command_exists": true,
+        "evidence": "keyboard.rs:128 + ui_controller.rs:145 (Ctl::Sync); ui_deck.rs:1086 (GRID page tap via grid.rs:322 tap_bpm)",
+        "gap": "Sync exists. Deck tap exists only as a GRID-page UI button: no Ctl (keyboard has only Master Clock 'Beat Tap', ui_controller.rs:276). No controller input path at all: Cargo.toml [dependencies] (lines 6-11) has no MIDI/HID/USB crate and Controller Manager offers only the keyboard (ui_controller.rs:364 'Generic MIDI' disabled). HOTCUE layer: Ctl::Hotcue(7) exists (keyboard.rs:149, ui_controller.rs:193 -> transport.rs:273 hotcue_down stores when empty, jumps when stored); delete needs transport.rs:249 hotcue_index + transport.rs:349 delete_cue, which has no Ctl.",
+        "coverage": "partial (some layer functions lack a command)"
+      }
+    },
+    {
+      "id": "shift",
+      "physical": "SHIFT button (single, centre of the unit between the two sides; position to confirm), backlit.",
+      "per_layer": {
+        "normal": "Modifier: gives every button and encoder its secondary (printed) function. Hold (gate) by default; Preferences 'Page/Layer Switches' can make it a toggle (TSI ModMode.Shift=0 -> Hold).",
+        "shift": "(is the SHIFT layer)",
+        "hotcue": "Still the modifier; with HOTCUE active, SHIFT + lit hotcue deletes it.",
+        "hotcue_shift": "(is the HOTCUE+SHIFT layer)",
+        "midi": "In MIDI mode SHIFT is handled by the Controller Editor template (shift page); SHIFT+HOTCUE leaves MIDI mode.",
+        "sample_deck": "Modifier for the sample-deck secondary functions.",
+        "sample_deck_shift": "(is that layer)"
+      },
+      "led": "Lit while active (inferred).",
+      "target": "Unit-local: affects only the X1 it is on (each unit carries its own SHIFT).",
+      "traktor_cmd": "Modifier #n (Traktor's X1 pre-mapping uses an internal modifier; exact modifier number unknown)",
+      "midi": "unknown until hardware capture (no SSL CC; in native mode it is a raw button bit).",
+      "harvesta": {
+        "command_exists": true,
+        "evidence": "keyboard.rs:458-466 (Kind::Modifier with Hold/Toggle/Direct), keyboard.rs:249 (Mode)",
+        "gap": "Modifier mechanism exists in keyboard mappings only; must be per-device (two X1s need separate SHIFT state). No controller input path at all: Cargo.toml [dependencies] (lines 6-11) has no MIDI/HID/USB crate and Controller Manager offers only the keyboard (ui_controller.rs:364 'Generic MIDI' disabled).",
+        "coverage": "partial (some layer functions lack a command)"
+      }
+    },
+    {
+      "id": "hotcue",
+      "physical": "HOTCUE / MIDI button (single, centre; position to confirm), backlit, two LED colours (white, green).",
+      "per_layer": {
+        "normal": "Enter/leave HOTCUE mode: the 16 bottom buttons become hotcues 1-8 for each side's deck. Toggle by default (TSI ModMode.Hotcue=1 -> Toggle; Preferences can make it Hold/gate).",
+        "shift": "SHIFT+HOTCUE: switch this unit to MIDI mode and back (only if Preferences 'Enable MIDI mode via Shift+Hotcue' is on; TSI Midi.Disable=0 -> enabled).",
+        "hotcue": "Press again to return to normal transport layer.",
+        "hotcue_shift": "SHIFT+HOTCUE switches to MIDI mode.",
+        "midi": "SHIFT+HOTCUE returns to native mode; LED stays green while in MIDI mode.",
+        "sample_deck": "Not described for the Sample Deck mapping.",
+        "sample_deck_shift": "SHIFT+HOTCUE still toggles MIDI mode (inferred; it is device-level)."
+      },
+      "led": "Native normal: unlit. Native HOTCUE mode: white. MIDI mode: always green.",
+      "target": "Unit-local mode switch; MIDI mode is per unit (one X1 can be native while the other is MIDI).",
+      "traktor_cmd": "Modifier (page) #n in the X1 pre-mapping; MIDI-mode switch is device firmware/driver level, not a Traktor command",
+      "midi": "unknown until hardware capture.",
+      "harvesta": {
+        "command_exists": true,
+        "evidence": "keyboard.rs:458-466 (Modifier, Mode::Toggle)",
+        "gap": "Toggle-page modifier concept exists (keyboard only). MIDI-mode switching has no meaning in Harvesta unless it implements the NI MIDI translation; LED colour states need an output path. No controller input path at all: Cargo.toml [dependencies] (lines 6-11) has no MIDI/HID/USB crate and Controller Manager offers only the keyboard (ui_controller.rs:364 'Generic MIDI' disabled).",
+        "coverage": "partial (some layer functions lack a command)"
+      }
+    }
+  ],
+  "open_questions": [
+    "Exact USB descriptors: confirm VID 0x17CC / PID 0x2305, read iSerialNumber of each unit and whether the two units' serials differ (needed to tell them apart).",
+    "Does the X1 MK1 enumerate as HID, vendor-specific bulk/interrupt, or caiaq-style endpoints on Windows 11 with and without the NI driver? Is an NI X1 MK1 driver still available/signed for Windows 11 x64?",
+    "Native (NHL) input report layout: byte offsets of the 8 knob values and their real resolution (12-bit?), the 4 encoder counters (4-bit nibble wrap?), and the 40 button bits -> physical button mapping.",
+    "Output (LED) reports: report IDs, one byte per LED or bitfield, brightness range, which buttons have bi-colour LEDs (HOTCUE white/green; others?) and each button's LED colour.",
+    "Does the device need a host 'hello'/init sequence before it reports or lights LEDs, and does it stream continuously or on change only?",
+    "Knob calibration: raw min/centre/max values per knob, and where Traktor stores the recalibration result (not in the baseline TSI).",
+    "MIDI mode: actual factory CC/note numbers and channel per control incl. SHIFT page; whether MIDI mode works without NI Hardware Service running; whether LEDs respond to MIDI input.",
+    "Physical placement: FX block grid (2x2 per unit vs row of 4), location of SHIFT and HOTCUE, left/right order of PLAY vs SYNC and CUE vs CUP, and the hotcue number printed beside each bottom button (only IN = hotcue 1 is documented).",
+    "OUT alone: 4-beat (Pro table) or 4-bar (section 4.3) automatic loop in Traktor Pro 4?",
+    "SHIFT+LOOP push in TP4: 'activate next stored loop' (section 4.3.2) or plain loop active toggle (Pro table)?",
+    "Group FX mode: does the ON button do anything, and does SHIFT+ON step effect slot 1? Single FX mode: which effects are bound to SHIFT+1/2/3 (X1 FX presets) in TP4?",
+    "Second X1 FX section with only 2 FX units (baseline): does it drive units 1/2 too, or nothing? With 4 units: does it address units 3/4?",
+    "A+C / B+D setups: which side gets which deck and which FX units?",
+    "LED behaviour not stated in the manual: PLAY, SYNC, KEY, FX ON/1-3, assign buttons, SHIFT; and whether MASTER/SNAP/QUANT states are shown under SHIFT.",
+    "Encoder acceleration: does Traktor scale browse/seek speed with turn velocity? Step size of SHIFT+BROWSE seek and of TEMPO +/- in TP4.",
+    "Beat-flash and phase-meter LED timing (on beat 1 only or every beat; how BEAT </> encode phase offset).",
+    "Behaviour when both units are in the same deck pair or when one unit is unplugged mid-set (does Traktor re-pair by serial on reconnect?)."
+  ],
+  "user_setup": {
+    "decided": "2026-11-04: the user chose their current live Traktor 3.11.1 layout for the Harvesta test.",
+    "units": [
+      {
+        "order": "1st",
+        "serial": "KOQMMTS7",
+        "DefaultMapping": 2,
+        "decks": "A+C",
+        "left": "A",
+        "right": "C"
+      },
+      {
+        "order": "2nd",
+        "serial": "MX0P8RO2",
+        "DefaultMapping": 3,
+        "decks": "B+D",
+        "left": "B",
+        "right": "D"
+      }
+    ],
+    "db2_channels_left_to_right": [
+      "A",
+      "C",
+      "B",
+      "D"
+    ],
+    "usb_output_pairs": {
+      "A": "1/2",
+      "C": "3/4",
+      "B": "5/6",
+      "D": "7/8"
+    },
+    "other_settings": {
+      "ModMode.Shift": 0,
+      "ModMode.Hotcue": 1,
+      "LED.Brightness": 100,
+      "LED.Brightness.Off": 10,
+      "Midi.Disable": 0
+    },
+    "source": "reference/baseline/laptop/traktor-3.11.1/Traktor Settings.tsi; see reference/baseline/laptop/traktor-setup.md",
+    "note": "The per-control 'target' texts below describe the generic A+B / C+D case; for this user apply the A+C / B+D rows."
+  }
+}

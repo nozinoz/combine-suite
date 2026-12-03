@@ -1,0 +1,8 @@
+# RUN cov3. Question: does a keyboard play (Shift+Q = deck C, Shift+P = deck D) reach a covered deck and get refused? Loaded: B=a1 (plays), C=a2 (stopped), Large on A open.
+# Driver: LARGE at t=45; real-Shift Q at t=100 (kd A0, key q, ku A0); frame; second key at t=130; SMALL at t=160.
+# PROOF OF ARRIVAL needs an app log line for the key event (ask DEV): without it the run only shows 'stopped' and proves nothing.
+t=0.1 flavor A loop
+t=0.3 volume A 1.0
+t=0.3 volume B 0.4
+t=0.3 volume C 0.4
+t=1 play B

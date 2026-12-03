@@ -1,0 +1,9 @@
+V2-C7 Crate shared performance data (crate-record.md task T7). Private measurement folder.
+Crates, from the local cargo cache (crates.io):
+- rusqlite 0.32.1 (MIT, bundled SQLite: public domain), as V2-C1
+- blake3 1.8.7 (CC0-1.0 OR Apache-2.0), as V2-C5
+- symphonia 0.6.1 with its mp3, flac, wav, pcm parts (MPL-2.0), the decoder Harvesta 1 already uses. Its demuxer source (symphonia-bundle-mp3 demuxer.rs) was READ to learn its LAME tag rule (CRC span, which encoders are checked, CRC 0 accepted); none of it is copied.
+Path dependencies on my own V2-C4 (crate_schema) and V2-C5 (crate_identity) crates. C5's LAME CRC check was corrected here (the CRC covers the frame up to the CRC field, not always 190 bytes); C5's 10 tests still pass.
+ffmpeg 9.0.2 (gyan.dev full build, already on the mini PC) encoded the synthetic fixtures (libmp3lame) and decoded them as the second reference. Only on synthetic signals.
+No GPL code. No Harvesta code (track.rs's Traktor timeline and reference/parity/grid-sync-verify.md were read as facts).
+Audio read: results/cp1-fixtures (synthetic, made here) and C:\Users\nosta\HarvestaTestAudio (the Traktor test copy, 213 MP3s): READ-ONLY, the head bytes only (bin/class_scan.rs), size and modified time checked unchanged on every file (0 changed). Nothing read from carbon-music-stage.

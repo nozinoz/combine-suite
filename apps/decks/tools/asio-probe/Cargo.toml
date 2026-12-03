@@ -1,0 +1,22 @@
+[package]
+name = "asio-probe"
+version = "0.1.0"
+edition = "2021"
+description = "Standalone probe: can cpal open the Xone:DB2's 8 ASIO output channels?"
+publish = false
+
+[features]
+# `asio` needs the Steinberg ASIO SDK + libclang at build time (see README.md).
+# Build with --no-default-features to type-check / test against WASAPI without them.
+default = ["asio"]
+asio = ["cpal/asio"]
+
+[dependencies]
+cpal = { version = "0.18.2", default-features = true }
+
+# Standalone: not part of the app/ workspace.
+[workspace]
+
+# windows-gnu fix for asio-sys's generated bindings: see vendor/asio-sys/VENDORED.md
+[patch.crates-io]
+asio-sys = { path = "../../vendor/asio-sys" }

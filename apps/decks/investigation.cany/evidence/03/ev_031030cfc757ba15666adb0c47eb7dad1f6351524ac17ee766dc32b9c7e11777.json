@@ -1,0 +1,45 @@
+{
+  "id": "ev_031030cfc757ba15666adb0c47eb7dad1f6351524ac17ee766dc32b9c7e11777",
+  "subject": {
+    "kind": "pe",
+    "sha256": "004adb3f0cc5112f08a779ca578b9d2815c6ebf8dc883c0b93b45adee1527333",
+    "name": "Traktor Pro 4.exe"
+  },
+  "operation": "native_function_pseudocode",
+  "params": {
+    "function": "0x1405d2a00"
+  },
+  "result": {
+    "engine": "ghidra",
+    "entry": "0x1405d2a00",
+    "function": "FUN_1405d2a00",
+    "pseudo_code": "\r\n/* WARNING: Function: __security_check_cookie replaced with injection: security_check_cookie */\r\n/* WARNING: Globals starting with '_' overlap smaller symbols at the same address */\r\n\r\nvoid FUN_1405d2a00(undefined8 *param_1)\r\n\r\n{\r\n  longlong *plVar1;\r\n  int *piVar2;\r\n  undefined8 *puVar3;\r\n  int iVar4;\r\n  longlong lVar5;\r\n  longlong *plVar6;\r\n  undefined8 *puVar7;\r\n  longlong *plVar8;\r\n  undefined8 uVar9;\r\n  void *_Memory;\r\n  longlong *plVar10;\r\n  undefined1 auStack_98 [32];\r\n  undefined4 local_78;\r\n  longlong *local_68;\r\n  undefined8 *local_60;\r\n  undefined8 *local_58;\r\n  void *local_50;\r\n  undefined8 uStack_48;\r\n  undefined8 local_40;\r\n  ulonglong uStack_38;\r\n  ulonglong local_30;\r\n  \r\n  local_30 = DAT_161afaf80 ^ (ulonglong)auStack_98;\r\n  *param_1 = IAppBaseSink::vftable;\r\n  local_58 = param_1;\r\n  FUN_140d01c00(param_1 + 1,&DAT_161999650,&DAT_161999650,0);\r\n  param_1[0x1f] = MixerDeckElementInterface::vftable;\r\n  FUN_1406649f0(param_1 + 0x20,0);\r\n  *param_1 = LoopRecorder::vftable;\r\n  param_1[1] = LoopRecorder::vftable;\r\n  param_1[0x1f] = LoopRecorder::vftable;\r\n  puVar3 = param_1 + 0x2f;\r\n  local_60 = puVar3;\r\n  local_68 = (longlong *)FUN_142a0eb50(0x10);\r\n  plVar10 = (longlong *)0x0;\r\n  plVar6 = plVar10;\r\n  if (local_68 != (longlong *)0x0) {\r\n    plVar6 = (longlong *)FUN_140664580(local_68);\r\n  }\r\n  *puVar3 = plVar6;\r\n  param_1[0x30] = 0;\r\n  puVar7 = (undefined8 *)FUN_1405d2860(&local_68,plVar6);\r\n  plVar8 = local_68;\r\n  uVar9 = param_1[0x30];\r\n  param_1[0x30] = *puVar7;\r\n  *puVar7 = uVar9;\r\n  if (local_68 != (longlong *)0x0) {\r\n    LOCK();\r\n    plVar1 = local_68 + 1;\r\n    lVar5 = *plVar1;\r\n    *(int *)plVar1 = (int)*plVar1 + -1;\r\n    UNLOCK();\r\n    if ((int)lVar5 == 1) {\r\n      (**(code **)(*local_68 + 8))(local_68);\r\n      LOCK();\r\n      piVar2 = (int *)((longlong)plVar8 + 0xc);\r\n      iVar4 = *piVar2;\r\n      *piVar2 = *piVar2 + -1;\r\n      UNLOCK();\r\n      if (iVar4 == 1) {\r\n        (**(code **)(*plVar8 + 0x10))(plVar8);\r\n      }\r\n    }\r\n  }\r\n  FUN_140539780(puVar3,plVar6,plVar6);\r\n  *(undefined4 *)(param_1 + 0x31) = 0;\r\n  param_1[0x37] = 0;\r\n  param_1[0x38] = 0;\r\n  puVar3 = param_1 + 0x39;\r\n  local_60 = puVar3;\r\n  plVar8 = (longlong *)FUN_142a0eb50(0x830);\r\n  plVar6 = plVar10;\r\n  local_68 = plVar8;\r\n  if (plVar8 != (longlong *)0x0) {\r\n    local_78 = 1;\r\n    FUN_1405f7980(plVar8,&DAT_161999670,&DAT_161999650,param_1 + 1);\r\n    *plVar8 = (longlong)LoopPlayer::vftable;\r\n    plVar8[0x3d] = (longlong)LoopPlayer::vftable;\r\n    plVar8[0x5b] = (longlong)LoopPlayer::vftable;\r\n    plVar8[0x6c] = (longlong)LoopPlayer::vftable;\r\n    plVar8[0x6e] = (longlong)LoopPlayer::vftable;\r\n    FUN_140cd7e10(plVar8 + 0x103);\r\n    FUN_14066bb50(plVar8 + 0x5b,0);\r\n    *plVar8 = (longlong)DeathNoteObservable<LoopPlayer>::vftable;\r\n    plVar8[0x3d] = (longlong)DeathNoteObservable<LoopPlayer>::vftable;\r\n    plVar8[0x5b] = (longlong)DeathNoteObservable<LoopPlayer>::vftable;\r\n    plVar8[0x6c] = (longlong)DeathNoteObservable<LoopPlayer>::vftable;\r\n    plVar8[0x6e] = (longlong)DeathNoteObservable<LoopPlayer>::vftable;\r\n    uVar9 = FUN_140c2a850();\r\n    FUN_140c2adc0(uVar9,plVar8);\r\n    plVar6 = plVar8;\r\n  }\r\n  *puVar3 = plVar6;\r\n  param_1[0x3a] = 0;\r\n  puVar7 = (undefined8 *)FUN_1405d27a0(&local_68,plVar6);\r\n  plVar8 = local_68;\r\n  uVar9 = param_1[0x3a];\r\n  param_1[0x3a] = *puVar7;\r\n  *puVar7 = uVar9;\r\n  if (local_68 != (longlong *)0x0) {\r\n    LOCK();\r\n    plVar1 = local_68 + 1;\r\n    lVar5 = *plVar1;\r\n    *(int *)plVar1 = (int)*plVar1 + -1;\r\n    UNLOCK();\r\n    if ((int)lVar5 == 1) {\r\n      (**(code **)(*local_68 + 8))(local_68);\r\n      LOCK();\r\n      piVar2 = (int *)((longlong)plVar8 + 0xc);\r\n      iVar4 = *piVar2;\r\n      *piVar2 = *piVar2 + -1;\r\n      UNLOCK();\r\n      if (iVar4 == 1) {\r\n        (**(code **)(*plVar8 + 0x10))(plVar8);\r\n      }\r\n    }\r\n  }\r\n  FUN_140539780(puVar3,plVar6,plVar6);\r\n  puVar3 = param_1 + 0x3b;\r\n  local_60 = puVar3;\r\n  plVar6 = (longlong *)FUN_142a0eb50(0x218);\r\n  local_68 = plVar6;\r\n  if (plVar6 != (longlong *)0x0) {\r\n    local_40 = _DAT_143172170;\r\n    uStack_38 = _UNK_143172178;\r\n    local_50 = (void *)s_Audio_Sampler_14317bb78._0_8_;\r\n    uStack_48 = (ulonglong)CONCAT14(s_Audio_Sampler_14317bb78[0xc],s_Audio_Sampler_14317bb78._8_4_);\r\n    FUN_1406644f0(plVar6,&local_50,&DAT_161999650);\r\n    if (0xf < uStack_38) {\r\n      _Memory = local_50;\r\n      if ((0xfff < uStack_38 + 1) &&\r\n         (_Memory = *(void **)((longlong)local_50 + -8),\r\n         0x1f < (ulonglong)((longlong)local_50 + (-8 - (longlong)_Memory)))) {\r\n                    /* WARNING: Subroutine does not return */\r\n        _invalid_parameter_noinfo_noreturn();\r\n      }\r\n      free(_Memory);\r\n    }\r\n    local_40 = _DAT_14316b8d0;\r\n    uStack_38 = _UNK_14316b8d8;\r\n    local_50 = (void *)((ulonglong)local_50 & 0xffffffffffffff00);\r\n    *plVar6 = (longlong)AudioSampler::vftable;\r\n    plVar6[0x3d] = 0;\r\n    plVar6[0x3e] = 0;\r\n    plVar6[0x3f] = 0;\r\n    plVar6[0x40] = 0;\r\n    *(undefined1 *)(plVar6 + 0x41) = 0;\r\n    *(undefined4 *)((longlong)plVar6 + 0x20c) = 0;\r\n    *(undefined4 *)(plVar6 + 0x42) = 0x20;\r\n    plVar10 = plVar6;\r\n  }\r\n  *puVar3 = plVar10;\r\n  param_1[0x3c] = 0;\r\n  puVar7 = (undefined8 *)FUN_1405d2800(&local_68,plVar10);\r\n  plVar6 = local_68;\r\n  uVar9 = param_1[0x3c];\r\n  param_1[0x3c] = *puVar7;\r\n  *puVar7 = uVar9;\r\n  if (local_68 != (longlong *)0x0) {\r\n    LOCK();\r\n    plVar8 = local_68 + 1;\r\n    lVar5 = *plVar8;\r\n    *(int *)plVar8 = (int)*plVar8 + -1;\r\n    UNLOCK();\r\n    if ((int)lVar5 == 1) {\r\n      (**(code **)(*local_68 + 8))(local_68);\r\n      LOCK();\r\n      piVar2 = (int *)((longlong)plVar6 + 0xc);\r\n      iVar4 = *piVar2;\r\n      *piVar2 = *piVar2 + -1;\r\n      UNLOCK();\r\n      if (iVar4 == 1) {\r\n        (**(code **)(*plVar6 + 0x10))(plVar6);\r\n      }\r\n    }\r\n  }\r\n  FUN_140539780(puVar3,plVar10,plVar10);\r\n  param_1[0x3d] = 0;\r\n  param_1[0x3e] = 0;\r\n  param_1[0x3f] = 0;\r\n  param_1[0x40] = 0;\r\n  FUN_140c23b80((longlong)param_1 + 0x20c);\r\n  *(undefined1 *)((longlong)param_1 + 0x22c) = 0;\r\n  param_1[0x29] = 0;\r\n  param_1[0x28] = 0;\r\n  param_1[0x26] = 0;\r\n  param_1[0x27] = 0;\r\n  *(undefined1 *)(param_1 + 0x41) = 0;\r\n  *(undefined4 *)(param_1 + 0x2a) = 0;\r\n  *(undefined4 *)((longlong)param_1 + 0x18c) = 0;\r\n  *(undefined4 *)(param_1 + 0x2b) = 1;\r\n  if (*(int *)(param_1 + 0x2c) != 0) {\r\n    *(undefined4 *)(param_1 + 0x2c) = 0;\r\n    if ((code *)param_1[0x26] != (code *)0x0) {\r\n      (*(code *)param_1[0x26])(param_1,0,param_1[0x27]);\r\n    }\r\n  }\r\n  *(undefined4 *)((longlong)param_1 + 0x164) = 0;\r\n  if (DAT_1619994c0 - 1U < 0x20) {\r\n    *(int *)(param_1 + 0x2e) = DAT_1619994c0;\r\n  }\r\n  *(undefined4 *)((longlong)param_1 + 0x16c) = *(undefined4 *)(param_1 + 0x2e);\r\n  *(undefined4 *)((longlong)param_1 + 0x174) = 0;\r\n  param_1[0x36] = 0;\r\n  param_1[0x32] = 0;\r\n  param_1[0x33] = 0;\r\n  param_1[0x34] = 0;\r\n  *(undefined4 *)(param_1 + 0x35) = 0;\r\n  *(undefined2 *)((longlong)param_1 + 0x169) = 0;\r\n  *(undefined1 *)(param_1 + 0x2d) = 0;\r\n  *(undefined4 *)((longlong)param_1 + 0x154) = 0;\r\n  *(undefined1 *)((longlong)param_1 + 0x15c) = 0;\r\n}\r\n\r\n",
+    "signature": "void FUN_1405d2a00(undefined8 *param_1);"
+  },
+  "summary": "Pseudo-C for FUN_1405d2a00 from the Deep engine (221 lines).",
+  "confidence": "derived",
+  "authority": "original-files",
+  "environment": {
+    "clean_room": false,
+    "engine": "ghidra",
+    "engine_version": "12.1.4",
+    "host": "windows-x86_64"
+  },
+  "limitations": [
+    {
+      "code": "deep_engine",
+      "message": "the pseudo-C comes from the external Deep engine (Ghidra), not the original source"
+    }
+  ],
+  "coverage": {
+    "status": "unknown"
+  },
+  "locations": [
+    {
+      "kind": "address",
+      "value": "0x1405d2a00"
+    }
+  ],
+  "links": [],
+  "carries_target_content": true
+}

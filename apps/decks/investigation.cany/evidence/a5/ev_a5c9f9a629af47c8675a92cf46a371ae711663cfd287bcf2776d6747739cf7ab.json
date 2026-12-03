@@ -1,0 +1,97 @@
+{
+  "id": "ev_a5c9f9a629af47c8675a92cf46a371ae711663cfd287bcf2776d6747739cf7ab",
+  "subject": {
+    "kind": "pe",
+    "sha256": "004adb3f0cc5112f08a779ca578b9d2815c6ebf8dc883c0b93b45adee1527333",
+    "name": "Traktor Pro 4.exe"
+  },
+  "operation": "native_strings_find",
+  "params": {
+    "case_sensitive": false,
+    "limit": 60,
+    "mode": "regex",
+    "offset": 0,
+    "pattern": "^(3/16|3/8|1/32|4/4|2/4|16 bars|8 bars|16 BARS)$"
+  },
+  "result": {
+    "matches": [
+      {
+        "address": "0x143ff2504",
+        "references": [
+          {
+            "from": "0x1404be8bb",
+            "function": "sub_1404be800"
+          },
+          {
+            "from": "0x1404bef69",
+            "function": "sub_1404bef00"
+          },
+          {
+            "from": "0x1404bf14b",
+            "function": "sub_1404bf090"
+          },
+          {
+            "from": "0x1404bf2eb",
+            "function": "sub_1404bf230"
+          },
+          {
+            "from": "0x1404bf589",
+            "function": "sub_1404bf520"
+          }
+        ],
+        "section": ".rdata",
+        "text": "3/16"
+      },
+      {
+        "address": "0x143ff2514",
+        "references": [
+          {
+            "from": "0x1404beaa5",
+            "function": "sub_1404be9a0"
+          },
+          {
+            "from": "0x1404bf047",
+            "function": "sub_1404bef00"
+          },
+          {
+            "from": "0x1404bf3c9",
+            "function": "sub_1404bf230"
+          },
+          {
+            "from": "0x1404bf667",
+            "function": "sub_1404bf520"
+          },
+          {
+            "from": "0x1404dbbe3",
+            "function": "sub_1404dbb50"
+          }
+        ],
+        "section": ".rdata",
+        "text": "1/32"
+      }
+    ],
+    "total": 2
+  },
+  "summary": "2 strings match \"^(3/16|3/8|1/32|4/4|2/4|16 bars|8 bars|16 BARS)$\".",
+  "confidence": "observed",
+  "authority": "original-files",
+  "environment": {
+    "clean_room": false,
+    "engine": "builtin",
+    "engine_version": "0.3.0",
+    "host": "windows-x86_64"
+  },
+  "limitations": [
+    {
+      "code": "data_sections_only",
+      "message": "only strings stored in the file are searched (absence is not proof)"
+    }
+  ],
+  "coverage": {
+    "status": "complete",
+    "examined": 2,
+    "total": 2
+  },
+  "locations": [],
+  "links": []
+}

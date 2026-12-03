@@ -1,0 +1,167 @@
+{
+  "id": "ev_eef0bcade89ef1ef24e4580c54384d97cbd917a6d3073df16c4592790bd09da8",
+  "subject": {
+    "kind": "pe",
+    "sha256": "004adb3f0cc5112f08a779ca578b9d2815c6ebf8dc883c0b93b45adee1527333",
+    "name": "Traktor Pro 4.exe"
+  },
+  "operation": "native_strings_find",
+  "params": {
+    "case_sensitive": true,
+    "limit": 80,
+    "mode": "regex",
+    "offset": 0,
+    "pattern": "^(Delay|Reverb|Flanger|Gater|Beatmasher 2|Phaser|Filter:LFO|Filter|Bouncer|Tape Delay|Iceverb|Reverse Grain|Transpose Stretch|Ringmodulator|Digital LoFi|Mulholland Drive|Formant Filter|Peak Filter|Delay T3|Reverb T3|Beat Slicer|Bass-o-Matic|Polar Wind|Dark Matter|Turntable FX|Auto Bouncer|Ramp Delay|Filter:Pulse)$"
+  },
+  "result": {
+    "matches": [
+      {
+        "address": "0x14317656c",
+        "references": [
+          {
+            "from": "0x1405a2b89",
+            "function": "sub_1405a2b10"
+          },
+          {
+            "from": "0x1405a2d69",
+            "function": "sub_1405a2b10"
+          }
+        ],
+        "section": ".rdata",
+        "text": "Gater"
+      },
+      {
+        "address": "0x143176578",
+        "references": [
+          {
+            "from": "0x1405a2bd9",
+            "function": "sub_1405a2b10"
+          }
+        ],
+        "section": ".rdata",
+        "text": "Delay T3"
+      },
+      {
+        "address": "0x1431765c0",
+        "references": [
+          {
+            "from": "0x1405a2dab",
+            "function": "sub_1405a2b10"
+          }
+        ],
+        "section": ".rdata",
+        "text": "Beatmasher 2"
+      },
+      {
+        "address": "0x1431765d0",
+        "references": [
+          {
+            "from": "0x1405a2dfb",
+            "function": "sub_1405a2b10"
+          },
+          {
+            "from": "0x140f584c0",
+            "function": "sub_140f575a0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "Delay"
+      },
+      {
+        "address": "0x1431766a8",
+        "references": [
+          {
+            "from": "0x1405a3599",
+            "function": "sub_1405a2b10"
+          }
+        ],
+        "section": ".rdata",
+        "text": "Mulholland Drive"
+      },
+      {
+        "address": "0x1431766c0",
+        "references": [
+          {
+            "from": "0x1405a35e9",
+            "function": "sub_1405a2b10"
+          }
+        ],
+        "section": ".rdata",
+        "text": "Transpose Stretch"
+      },
+      {
+        "address": "0x143176718",
+        "references": [
+          {
+            "from": "0x1405a37b4",
+            "function": "sub_1405a2b10"
+          }
+        ],
+        "section": ".rdata",
+        "text": "Ramp Delay"
+      },
+      {
+        "address": "0x143176728",
+        "references": [
+          {
+            "from": "0x1405a3804",
+            "function": "sub_1405a2b10"
+          }
+        ],
+        "section": ".rdata",
+        "text": "Auto Bouncer"
+      },
+      {
+        "address": "0x143176738",
+        "references": [
+          {
+            "from": "0x1405a3854",
+            "function": "sub_1405a2b10"
+          }
+        ],
+        "section": ".rdata",
+        "text": "Bouncer"
+      },
+      {
+        "address": "0x143176770",
+        "references": [
+          {
+            "from": "0x1405a3a57",
+            "function": "sub_1405a2b10"
+          }
+        ],
+        "section": ".rdata",
+        "text": "Bass-o-Matic"
+      },
+      {
+        "address": "0x14322b0c3",
+        "references": [],
+        "section": ".rdata",
+        "text": "Filter"
+      }
+    ],
+    "total": 11
+  },
+  "summary": "11 strings match \"^(Delay|Reverb|Flanger|Gater|Beatmasher 2|Phaser|Filter:LFO|Filter|Bouncer|Tape Delay|Iceverb|Reverse Grain|Transpose Stretch|Ringmodulator|Digital LoFi|Mulholland Drive|Formant Filter|Peak Filter|Delay T3|Reverb T3|Beat Slicer|Bass-o-Matic|Polar Wind|Dark Matter|Turntable FX|Auto Bouncer|Ramp Delay|Filter:Pulse)$\".",
+  "confidence": "observed",
+  "authority": "original-files",
+  "environment": {
+    "clean_room": false,
+    "engine": "builtin",
+    "engine_version": "0.3.0",
+    "host": "windows-x86_64"
+  },
+  "limitations": [
+    {
+      "code": "data_sections_only",
+      "message": "only strings stored in the file are searched (absence is not proof)"
+    }
+  ],
+  "coverage": {
+    "status": "complete",
+    "examined": 11,
+    "total": 11
+  },
+  "locations": [],
+  "links": []
+}

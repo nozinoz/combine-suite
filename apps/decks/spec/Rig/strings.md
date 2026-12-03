@@ -1,0 +1,235 @@
+# Rig: visible strings, word for word (reading order, one per line)
+
+Source: Rig.dc.html, canvas GHSzThEjakcNLbQXewEs8g, live v23 (3 Dec). The board is the standard. Copy only; nothing here was changed.
+
+## Strings
+
+- The whole rig as one entry (HV-289)
+- The user decided on 2 Dec that the rig is one entry: the two X1 MK1, the Xone:DB2 as MIDI, a Samsung tablet and the keyboard. A rig has its own preferred views. It is easy to copy and add to, and easy to switch back.
+- 1 · In the Layout Manager, the Mapping column becomes one Rig per layout
+- The rig is one entry: all five devices go together. The drop-down lists the rigs the user has saved.
+- Preferences
+- Audio Setup
+- Output Routing
+- Input Routing
+- External Sync
+- Timecode Setup
+- Loading
+- Transport
+- Decks Layout
+- Track Decks
+- Remix Decks
+- Mixer
+- Maximizer
+- Global Settings
+- Effects
+- Mix Recorder
+- Loop Recorder
+- Streaming
+- Broadcasting
+- Browser Details
+- Layout Manager
+- File Management
+- Analyze Options
+- Controller Manager
+- Personal Layouts
+- Nr
+- Name
+- Type
+- Skin
+- Rig
+- 0
+- Essential
+- 2Deck
+- keep
+- keep
+- 1
+- Extended
+- 4Deck
+- keep
+- keep
+- 3 (Active)
+- Mixer
+- 2Deck
+- keep
+- Booth rig
+- 6
+- Vinyl home
+- 2Deck
+- Full record
+- Booth rig
+- 7
+- Club night
+- 4Deck
+- keep
+- Booth rig copy
+- Add...
+- Remove
+- Duplicate
+- Move Up
+- Move Down
+- Skin
+- Full record
+- ▾
+- Rig
+- Booth rig (5 controllers)
+- ▾
+- The Rig column names the whole set of controllers, not one mapping. Keep current leaves the rig as it is.
+- Reset Settings to Default
+- Import
+- Export
+- Close
+- 2 · The rig as one entry, in the Controller Manager
+- The user's current rig counts the two X1s, the DB2, the tablet and the keyboard: five. A rig with one controller is the same entry with one row. The preferred views belong to the rig.
+- Preferences
+- Audio Setup
+- Output Routing
+- Input Routing
+- External Sync
+- Timecode Setup
+- Loading
+- Transport
+- Decks Layout
+- Track Decks
+- Remix Decks
+- Mixer
+- Maximizer
+- Global Settings
+- Effects
+- Mix Recorder
+- Loop Recorder
+- Streaming
+- Broadcasting
+- Browser Details
+- Layout Manager
+- File Management
+- Analyze Options
+- Controller Manager
+- Rigs
+- Booth rig
+- + New rig
+- Booth rig
+- in use
+- original
+- Copy this rig
+- + Add controller
+- X1 MK1
+- left
+- USB
+- X1 MK1
+- right
+- USB
+- Xone:DB2
+- as MIDI
+- USB
+- Samsung tablet
+- screen
+- network
+- Computer keyboard
+- keys
+- built in
+- Preferred views
+- Layout
+- Mixer
+- Skin
+- Full record
+- Decks
+- 2 decks
+- One entry for all five: two X1 MK1 (left and right), the Xone:DB2 as MIDI, the Samsung tablet and the keyboard. It remembers its own views.
+- Reset Settings to Default
+- Import
+- Export
+- Close
+- 3 · Copy the rig, add a controller, carry on
+- The user's steps: copy the rig profile, add a component, carry on. Three steps; nothing leaves the original.
+- 1
+- Copy this rig
+- One button on the rig. The copy has the same five controllers and the same views.
+- Booth rig
+- original
+- in use
+- Copy this rig
+- + Add controller
+- X1 MK1
+- left
+- USB
+- X1 MK1
+- right
+- USB
+- Xone:DB2
+- as MIDI
+- USB
+- Samsung tablet
+- screen
+- network
+- Computer keyboard
+- keys
+- built in
+- Preferred views
+- Layout
+- Mixer
+- Skin
+- Full record
+- Decks
+- 2 decks
+- 2
+- Name it and add a controller
+- The copy is named "Booth rig copy" at first. "+ Add controller" lists devices that are plugged in and not yet in this rig. Nothing changes in the original.
+- Add a controller
+- Plugged in and not in this rig:
+- Mixtrack Pro FX
+- USB
+- found
+- Add
+- MIDI keyboard
+- USB
+- found
+- Add
+- 3
+- Carry on
+- The copy now holds six. Its views start as the original's and can be changed on their own.
+- Booth rig copy
+- new copy
+- in use
+- Copy this rig
+- + Add controller
+- X1 MK1
+- left
+- USB
+- X1 MK1
+- right
+- USB
+- Xone:DB2
+- as MIDI
+- USB
+- Samsung tablet
+- screen
+- network
+- Computer keyboard
+- keys
+- built in
+- Mixtrack Pro FX
+- extra deck
+- USB
+- Preferred views
+- Layout
+- Mixer
+- Skin
+- Full record
+- Decks
+- 2 decks
+- 4 · One step back to the original rig
+- The rig menu in the header shows the rig in use. "Switch back to
+- " returns to it in one step: its controllers and its views.
+- File
+- View
+- Help
+- Harvesta
+- Layout: Mixer ▾
+- Rig: Booth rig copy ▾
+- Booth rig copy
+- in use
+- Booth rig
+- original
+- ↩ Switch back to Booth rig
+- The original stays as it was; switching back does not delete the copy.

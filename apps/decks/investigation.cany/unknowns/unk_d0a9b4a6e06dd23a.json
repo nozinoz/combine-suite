@@ -1,0 +1,22 @@
+{
+  "id": "unk_d0a9b4a6e06dd23a",
+  "revision": 4,
+  "question": "How many dB of boost and cut do the 3-band EQ knobs give, and at what frequencies do the bands split (Classic EQ)?",
+  "severity": "medium",
+  "domain": "mixer",
+  "status": "resolved",
+  "probes": [
+    "Find the DSP code for the EQ type enum (Classic, P600, NUO, P800, Z ISO, Xone, Ladder; names referenced in sub_140583e40) and read its gain table and filter coefficients"
+  ],
+  "evidence_for": [
+    "ev_e9537fa5b97a929e6176b87278fbb39b5bd88d144b0cfa33ad3c838771e2cc69",
+    "ev_e6c7facdfbb6035aced113352601f658b32b61d5a2bc48321c3daa01806bc317",
+    "ev_3f97ec13f7f4053d23e2decbb8dfc786c0421c59359e751c045e31182861f56d",
+    "ev_da095dd9664fcc190c1e5a60ed733036caafb1531f56a6a57653e45fae654004",
+    "ev_72af4a843ecf2c3a54f2e4871e0f8e9bea655d48266a3ef91a4f5fca8d7a23ee",
+    "ev_730bda9f0e7c31a624faaf8d49131e8fd38b1925b69a7eaec4d6dcf86c9eae29",
+    "ev_8f9b54771d3efd566ce642c16be375779056203e65b01a75d507ed1d80108f3e"
+  ],
+  "evidence_against": [],
+  "resolution": "Decompiled. EQClassic (function table 0x143ff2aa0) is two cascaded state-variable filters with damping 2 (sub_140dbcbb0), with coefficients 3298.575/sr and 6597.15/sr (sub_140dbcb70), about 525 Hz and 1050 Hz. The band gains come from the 1/60-octave table 2^(i/60-20) (sub_1404de380) indexed by 239.17882x+1080.41064 below centre and 119.58941x+1140.20532 above (sub_140dbce10). The mid gain is doubled, a kill gives gain 0 (sub_140dbd050), and gains glide over 128 samples (sub_140dbd1e0). Applied twice, that gives -24 dB to +12 dB, matching the person. Now implemented in orig_dsp.rs."
+}

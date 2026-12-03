@@ -1,0 +1,429 @@
+# LayoutManager: visible strings, word for word (reading order, one per line)
+
+Source: Main.dc.html, canvas GHSzThEjakcNLbQXewEs8g, live v23 (3 Dec). The board is the standard. Copy only; nothing here was changed.
+
+## Strings
+
+- HV-289: Layout Manager with an optional skin and mapping per layout (Harvesta)
+- Candidate, for your curation
+- HV-289
+- Harvesta only. Two neutral variants; nothing is chosen. Replaces the earlier A/B/C board.
+- What the code gives (integ-1.2)
+- layouts.rs: a personal layout has name, base layout, deck sizes, deck count, global section, mixer layout and deck view. setups.rs: a setup has mode, deck count, Skin (full, four, mixer) and the whole controller mapping. Here each layout gains an optional Skin and an optional mapping; none means keep current. No separate setup list, no picker.
+- V1 · Skin and Mapping as list columns, edited below the list (704 x 540)
+- The list keeps Nr, Name, Type and adds the two values; the two drop-downs sit under the buttons for the selected row.
+- Preferences
+- Audio Setup
+- Output Routing
+- Input Routing
+- External Sync
+- Timecode Setup
+- Loading
+- Transport
+- Decks Layout
+- Track Decks
+- Remix Decks
+- Mixer
+- Maximizer
+- Global Settings
+- Effects
+- Mix Recorder
+- Loop Recorder
+- Streaming
+- Broadcasting
+- Browser Details
+- Layout Manager
+- File Management
+- Analyze Options
+- Controller Manager
+- ▾ Layout Manager
+- Change Name
+- Vinyl home
+- Rename
+- Personal Layouts
+- Nr
+- Name
+- Type
+- Skin
+- Mapping
+- 0
+- Essential
+- 2Deck
+- keep
+- keep
+- 1
+- Extended
+- 4Deck
+- keep
+- keep
+- 2
+- Browser
+- 2Deck
+- keep
+- keep
+- 3 (Active)
+- Mixer
+- 2Deck
+- keep
+- X1 MK1 x2
+- 4
+- Parallel
+- 2Deck
+- keep
+- keep
+- 5
+- Preparation
+- 1Deck
+- keep
+- keep
+- 6
+- Vinyl home
+- 2Deck
+- Full record
+- X1 MK1 x2
+- 7
+- Club night
+- 4Deck
+- keep
+- Mixon 4
+- Add...
+- Remove
+- Duplicate
+- Move Up
+- Move Down
+- Skin
+- Full record
+- ▾
+- Keep current, or set the Vinyl skin look
+- Controller mapping
+- X1 MK1 x2
+- ▾
+- Keep current, or load this mapping
+- Picking this layout in the header menu switches its decks, skin and mapping together. Keep current leaves that part as it is.
+- Reset Settings to Default
+- Import
+- Export
+- Close
+- V1 · in the app at 1000 x 800
+- The window as the app draws it.
+- File
+- View
+- Help
+- Harvesta
+- Mixer
+- ▾
+- Preferences
+- Audio Setup
+- Output Routing
+- Input Routing
+- External Sync
+- Timecode Setup
+- Loading
+- Transport
+- Decks Layout
+- Track Decks
+- Remix Decks
+- Mixer
+- Maximizer
+- Global Settings
+- Effects
+- Mix Recorder
+- Loop Recorder
+- Streaming
+- Broadcasting
+- Browser Details
+- Layout Manager
+- File Management
+- Analyze Options
+- Controller Manager
+- ▾ Layout Manager
+- Change Name
+- Vinyl home
+- Rename
+- Personal Layouts
+- Nr
+- Name
+- Type
+- Skin
+- Mapping
+- 0
+- Essential
+- 2Deck
+- keep
+- keep
+- 1
+- Extended
+- 4Deck
+- keep
+- keep
+- 2
+- Browser
+- 2Deck
+- keep
+- keep
+- 3 (Active)
+- Mixer
+- 2Deck
+- keep
+- X1 MK1 x2
+- 4
+- Parallel
+- 2Deck
+- keep
+- keep
+- 5
+- Preparation
+- 1Deck
+- keep
+- keep
+- 6
+- Vinyl home
+- 2Deck
+- Full record
+- X1 MK1 x2
+- 7
+- Club night
+- 4Deck
+- keep
+- Mixon 4
+- Add...
+- Remove
+- Duplicate
+- Move Up
+- Move Down
+- Skin
+- Full record
+- ▾
+- Keep current, or set the Vinyl skin look
+- Controller mapping
+- X1 MK1 x2
+- ▾
+- Keep current, or load this mapping
+- Picking this layout in the header menu switches its decks, skin and mapping together. Keep current leaves that part as it is.
+- Reset Settings to Default
+- Import
+- Export
+- Close
+- V2 · Two drop-downs above the list, the list shows dots (704 x 540)
+- The list stays almost as today; a dot in S and M shows which layouts set a skin or a mapping.
+- Preferences
+- Audio Setup
+- Output Routing
+- Input Routing
+- External Sync
+- Timecode Setup
+- Loading
+- Transport
+- Decks Layout
+- Track Decks
+- Remix Decks
+- Mixer
+- Maximizer
+- Global Settings
+- Effects
+- Mix Recorder
+- Loop Recorder
+- Streaming
+- Broadcasting
+- Browser Details
+- Layout Manager
+- File Management
+- Analyze Options
+- Controller Manager
+- ▾ Layout Manager
+- Change Name
+- Vinyl home
+- Rename
+- Skin
+- Full record
+- ▾
+- Keep current, or set the Vinyl skin look
+- Controller mapping
+- X1 MK1 x2
+- ▾
+- Keep current, or load this mapping
+- Personal Layouts
+- Nr
+- Name
+- Type
+- S
+- M
+- 0
+- Essential
+- 2Deck
+- ·
+- ·
+- 1
+- Extended
+- 4Deck
+- ·
+- ·
+- 2
+- Browser
+- 2Deck
+- ·
+- ·
+- 3 (Active)
+- Mixer
+- 2Deck
+- ·
+- ●
+- 4
+- Parallel
+- 2Deck
+- ·
+- ·
+- 5
+- Preparation
+- 1Deck
+- ·
+- ·
+- 6
+- Vinyl home
+- 2Deck
+- ●
+- ●
+- 7
+- Club night
+- 4Deck
+- ·
+- ●
+- Add...
+- Remove
+- Duplicate
+- Move Up
+- Move Down
+- S = skin set · M = mapping set
+- Picking this layout in the header menu switches its decks, skin and mapping together. Keep current leaves that part as it is.
+- Reset Settings to Default
+- Import
+- Export
+- Close
+- V2 · in the app at 1000 x 800
+- File
+- View
+- Help
+- Harvesta
+- Mixer
+- ▾
+- Preferences
+- Audio Setup
+- Output Routing
+- Input Routing
+- External Sync
+- Timecode Setup
+- Loading
+- Transport
+- Decks Layout
+- Track Decks
+- Remix Decks
+- Mixer
+- Maximizer
+- Global Settings
+- Effects
+- Mix Recorder
+- Loop Recorder
+- Streaming
+- Broadcasting
+- Browser Details
+- Layout Manager
+- File Management
+- Analyze Options
+- Controller Manager
+- ▾ Layout Manager
+- Change Name
+- Vinyl home
+- Rename
+- Skin
+- Full record
+- ▾
+- Keep current, or set the Vinyl skin look
+- Controller mapping
+- X1 MK1 x2
+- ▾
+- Keep current, or load this mapping
+- Personal Layouts
+- Nr
+- Name
+- Type
+- S
+- M
+- 0
+- Essential
+- 2Deck
+- ·
+- ·
+- 1
+- Extended
+- 4Deck
+- ·
+- ·
+- 2
+- Browser
+- 2Deck
+- ·
+- ·
+- 3 (Active)
+- Mixer
+- 2Deck
+- ·
+- ●
+- 4
+- Parallel
+- 2Deck
+- ·
+- ·
+- 5
+- Preparation
+- 1Deck
+- ·
+- ·
+- 6
+- Vinyl home
+- 2Deck
+- ●
+- ●
+- 7
+- Club night
+- 4Deck
+- ·
+- ●
+- Add...
+- Remove
+- Duplicate
+- Move Up
+- Move Down
+- S = skin set · M = mapping set
+- Picking this layout in the header menu switches its decks, skin and mapping together. Keep current leaves that part as it is.
+- Reset Settings to Default
+- Import
+- Export
+- Close
+- Skin drop-down open
+- The Vinyl skin has three looks (full record, 4 records, mixer panel); these are its saved choices.
+- Skin
+- Full record
+- ▾
+- Keep current
+- Vinyl: standard
+- Vinyl: full record
+- Vinyl: 4 records
+- Vinyl: with mixer
+- Mapping drop-down open
+- The mappings already on the Controller Manager page.
+- Mapping
+- X1 MK1 x2
+- ▾
+- Keep current
+- X1 MK1 x2
+- Mixon 4 (learned)
+- Keyboard
+- Skin on a non-Vinyl layout
+- Only a Vinyl layout has a skin; here the drop-down is off and says why.
+- Skin
+- Keep current
+- ▾
+- Vinyl layouts only
+- After picking from the header menu
+- One line in the status bar says what switched.
+- ✓ Vinyl home: 2 decks, Full record, X1 MK1 x2 mapped.

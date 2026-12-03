@@ -1,0 +1,114 @@
+# ControllerEditor: visible strings, word for word (reading order, one per line)
+
+Source: Main.dc.html, canvas GkNuSPTNgeFrkc2yUpf481, v 1796032965-b301 (3 Dec). The board is the standard. Copy only; nothing here was changed.
+
+## Strings
+
+- HV-285: controller editor with a picture (Harvesta)
+- Candidate, for your curation
+- HV-285
+- HV-083
+- Harvesta only. Options for the user; nothing is chosen. Image boxes are placeholders.
+- How the editor opens
+- A
+- B
+- A
+- The edit pencil on a row opens the editor for that controller.
+- B
+- "Set up by learning…" from the HV-283 note on a Supported or Unrecognised row opens the editor already in learn mode.
+- Real 1.1.2 Controller Manager (C:\HvCapture\dev1-shots\hv283-704x540-badges.png). Tags are drawn over it; the Mixtrack Pro FX is not in this screenshot, so the tags sit on other rows.
+- The editor, with a picture: click a control to map it or see it
+- Mixtrack Pro FX as the case. The right panel shows the selected control's MIDI message and assigned function.
+- Controller editor · Numark Mixtrack Pro FX
+- ×
+- Layer
+- Normal
+- Shift
+- Deck 3/4
+- Press a real control and its twin lights.
+- maker image · Numark Mixtrack Pro FX (placeholder, from the maker)
+- Deck 1 · Play/Pause
+- Message
+- Note On · channel 1 · note 11
+- Function
+- Deck 1 · play/pause
+- With Shift
+- Deck 1 · cue (play from start)
+- Light
+- follows play state
+- Change function…
+- Learn
+- Clear
+- Show as list
+- Test all controls
+- Close
+- Picture sources
+- Placeholders only; no hardware is drawn here.
+- P1 · A maker image
+- maker image · Numark Mixtrack Pro FX (placeholder, from the maker)
+- P2 · His image
+- his image · his own photo or artwork, scaled only (placeholder)
+- Same hotspots on either picture. Dashed = a control, solid = the one selected. Where each hotspot sits comes from the controller's layout file.
+- What a selected control shows
+- The four states of the right panel.
+- S1 · Nothing selected
+- Click a control on the picture, or press it on the controller: its twin lights here.
+- S2 · A control selected
+- Deck 1 · Play/Pause
+- Message
+- Note On · channel 1 · note 11
+- Function
+- Deck 1 · play/pause
+- With Shift
+- Deck 1 · cue (play from start)
+- Light
+- follows play state
+- Change function…
+- Learn
+- Clear
+- S3 · Learning
+- Deck 1 · Play/Pause
+- Waiting… press the control on the controller. Press Esc to stop.
+- Cancel
+- S4 · Mapped
+- Deck 1 · Play/Pause
+- ✓ mapped
+- Message
+- Note On · channel 1 · note 11
+- Function
+- Deck 1 · play/pause
+- With Shift
+- Deck 1 · cue (play from start)
+- Light
+- follows play state
+- Change function…
+- Learn
+- Clear
+- No picture: a plain control list
+- Same panel without a picture; "Build my layout…" is the unknown-controller path.
+- Controller editor · Numark Mixtrack Pro FX
+- No picture for this controller. Here are its controls as a list; you can add your own image later.
+- Control
+- Message
+- Function
+- Deck 1 · Play/Pause
+- Note On · ch 1 · 11
+- Deck 1 play/pause
+- Deck 1 · Cue
+- Note On · ch 1 · 12
+- Deck 1 cue
+- Deck 1 · Jog (touch)
+- Note On · ch 1 · 54
+- Deck 1 jog touch
+- Crossfader
+- CC · ch 1 · 8
+- Crossfader
+- Browse knob
+- CC · ch 1 · 1
+- Browse
+- Pad 1
+- Note On · ch 5 · 20
+- Hot cue 1
+- Learn
+- Build my layout…
+- Add my image…

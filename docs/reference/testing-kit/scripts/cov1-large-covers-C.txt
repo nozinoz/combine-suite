@@ -1,0 +1,9 @@
+# RUN cov1. Question: does a covered deck C refuse a scripted play while Large (deck A) is open? Loaded: B=a1 (plays), C=a2 (stopped).
+# Driver: LARGE clicked at t=45-60; frame of Large open at t=90; script play C at t=180 (must read stopped at t=180 and after); SMALL at t=200; frame of C.
+# Pass: every sample t>=180 reads C stopped, never 'playing'; notice shown; C -03:05 after SMALL.
+t=0.1 flavor A loop
+t=0.3 volume A 1.0
+t=0.3 volume B 0.4
+t=0.3 volume C 0.4
+t=1 play B
+t=180 play C

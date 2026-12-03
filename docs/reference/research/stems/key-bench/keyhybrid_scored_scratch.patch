@@ -1,0 +1,177 @@
+diff --git a/app/src/keyhybrid.rs b/app/src/keyhybrid.rs
+index 82bbcbd6..f75a20ab 100644
+--- a/app/src/keyhybrid.rs
++++ b/app/src/keyhybrid.rs
+@@ -134,6 +134,106 @@ fn classify(chroma: &[f64; BANDS]) -> Option<u8> {
+     best.1
+ }
+ 
++pub fn analyse_n(data: &[f32], sr: u32, n: usize) -> Option<[f64; BANDS]> {
++    let decim = ((sr as f64 / TARGET_RATE).round() as usize).max(1);
++    let rate = sr as f64 / decim as f64;
++    if band_freq(BANDS - 1) * 1.05 > rate / 2.0 {
++        return None; // a rate too low for the top band
++    }
++    let total = data.len() / 2 / decim;
++    if total < n * 2 {
++        return None;
++    }
++    // the kernel: for each band the FFT bins under a Hann-shaped window, normalised and scaled by the band's frequency
++    let q = STRETCH * (2f64.powf(1.0 / 12.0) - 1.0);
++    let mut kernel: Vec<(usize, Vec<f64>)> = Vec::with_capacity(BANDS);
++    for b in 0..BANDS {
++        let centre = band_freq(b) * n as f64 / rate;
++        let width = centre * q;
++        let begin = centre - width / 2.0;
++        let end = begin + width;
++        let first = begin.ceil() as usize;
++        let (mut w, mut sum, mut bin) = (Vec::new(), 0.0, first);
++        while bin as f64 <= end.floor() && bin < n / 2 {
++            let c = 1.0 - (2.0 * std::f64::consts::PI * (bin as f64 - begin) / width).cos();
++            sum += c;
++            w.push(c);
++            bin += 1;
++        }
++        if sum > 0.0 {
++            for x in w.iter_mut() {
++                *x = *x / sum * band_freq(b);
++            }
++        }
++        kernel.push((first, w));
++    }
++    let win: Vec<f64> = (0..n)
++        .map(|i| {
++            let (x, nn) = (i as f64, (n - 1) as f64);
++            0.42 - 0.5 * (2.0 * std::f64::consts::PI * x / nn).cos() + 0.08 * (4.0 * std::f64::consts::PI * x / nn).cos()
++        })
++        .collect();
++    let (from, to) = (total / 20, total - total / 20 - n);
++    let count = FRAMES.min((to - from) / (n / 2)).max(1);
++    let step = if count > 1 { (to - from) / (count - 1) } else { 0 };
++    let fft = FftPlanner::<f64>::new().plan_fft_forward(n);
++    let mut buf = vec![Complex::new(0.0, 0.0); n];
++    let mut chroma = [0.0f64; BANDS];
++    for k in 0..count {
++        let s = from + k * step;
++        for i in 0..n {
++            let at = (s + i) * decim * 2;
++            let mut v = 0.0;
++            for d in 0..decim {
++                v += 0.5 * (data[at + 2 * d] + data[at + 2 * d + 1]) as f64;
++            }
++            buf[i] = Complex::new(v / decim as f64 * win[i], 0.0);
++        }
++        fft.process(&mut buf);
++        for (b, (first, w)) in kernel.iter().enumerate() {
++            let mut sum = 0.0;
++            for (j, wj) in w.iter().enumerate() {
++                sum += buf[first + j].norm() * wj;
++            }
++            chroma[b] += sum / count as f64;
++        }
++    }
++    Some(chroma)
++}
++
++/// SCRATCH (HV-190 key bench): best, second best (other key) cosine score and the key.
++pub fn classify_scored(chroma: &[f64; BANDS]) -> Option<(u8, f64, f64)> {
++    let in_norm: f64 = chroma.iter().map(|v| v * v).sum();
++    if in_norm <= 0.0 || !in_norm.is_finite() {
++        return None;
++    }
++    let mut all: Vec<(f64, u8)> = Vec::new();
++    for i in 0..SEMITONES {
++        for (minor, prof) in [(false, &MAJOR), (true, &MINOR)] {
++            let (mut dot, mut pn) = (0.0, 0.0);
++            for o in 0..OCTAVES {
++                for k in 0..SEMITONES {
++                    let tonic = ((9 + i) % 12) as i64;
++                    let p = prof[((k as i64 - tonic).rem_euclid(12)) as usize] * OCTAVE_WEIGHTS[o];
++                    dot += chroma[o * SEMITONES + k] * p;
++                    pn += p * p;
++                }
++            }
++            let pc = ((9 + i) % 12) as u8;
++            all.push((dot / (pn.sqrt() * in_norm.sqrt()), if minor { 12 + pc } else { pc }));
++        }
++    }
++    all.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap());
++    Some((all[0].1, all[0].0, all[1].0))
++}
++
++/// SCRATCH: a flatness number for the chroma (1 = flat/noise-like, small = peaky/tonal).
++pub fn chroma_flatness(chroma: &[f64; BANDS]) -> f64 {
++    let am = chroma.iter().sum::<f64>() / BANDS as f64;
++    let gm = (chroma.iter().map(|v| (v + 1e-12).ln()).sum::<f64>() / BANDS as f64).exp();
++    gm / am.max(1e-12)
++}
++
+ #[cfg(test)]
+ mod tests {
+     use super::*;
+@@ -229,4 +329,65 @@ mod tests {
+         assert_eq!(detect(&short, 44100), None);
+         assert_eq!(crate::track::detect_key(&short, 44100), crate::keydetect::detect(&short, 44100, &crate::keydetect::KeyOpts::default()));
+     }
++
++    /// SCRATCH key bench: KB_DIR holds <track>.f32 (stereo interleaved, 44.1 kHz); writes a CSV to KB_OUT.
++    #[test]
++    #[ignore]
++    fn zz_key_bench() {
++        let dir = std::env::var("KB_DIR").unwrap();
++        let mut out = String::from("track,bars,bpm,place,secs,song_key,shipped16,v16,best16,sec16,flat16,v8,best8,sec8,flat8,v4,best4,sec4,flat4,rms_db,eq_checked
++");
++        let sr = 44100u32;
++        let mut mism = 0usize; let mut checked = 0usize;
++        let mut files: Vec<_> = std::fs::read_dir(&dir).unwrap().filter_map(|e| e.ok()).filter(|e| e.path().extension().is_some_and(|x| x == "f32")).collect();
++        files.sort_by_key(|e| e.path());
++        for f in files {
++            let raw = std::fs::read(f.path()).unwrap();
++            let song: Vec<f32> = raw.chunks_exact(4).map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect();
++            let name = f.path().file_stem().unwrap().to_string_lossy().replace(',', " ");
++            let song_key = detect(&song, sr).map(|k| k as i32).unwrap_or(-1);
++            let frames = song.len() / 2;
++            for &bars in &[1usize, 2, 4, 8] {
++                for &bpm in &[90.0f64, 110.0, 125.0, 140.0, 160.0, 175.0] {
++                    let len = ((bars * 4) as f64 * 60.0 / bpm * sr as f64) as usize;
++                    for (pi, frac) in [0.25f64, 0.5, 0.75].iter().enumerate() {
++                        let mut a = (frames as f64 * frac) as usize;
++                        let mut tries = 0;
++                        let rms = |a: usize| -> f64 {
++                            let e = (a + len).min(frames);
++                            let s: f64 = song[2 * a..2 * e].iter().map(|v| (*v as f64) * (*v as f64)).sum();
++                            10.0 * (s / ((e - a) * 2).max(1) as f64 + 1e-12).log10()
++                        };
++                        while a + len < frames && rms(a) < -45.0 && tries < 40 { a += sr as usize; tries += 1; }
++                        if a + len >= frames { continue; }
++                        let clip = &song[2 * a..2 * (a + len)];
++                        let r = rms(a);
++                        let tile = |min_secs: f64| -> Vec<f32> {
++                            let need = (min_secs * sr as f64) as usize * 2;
++                            let mut v = Vec::with_capacity(need.max(clip.len()));
++                            while v.len() < need.max(clip.len()) { v.extend_from_slice(clip); }
++                            v
++                        };
++                        // shipped detector, untouched, on the clip as it is (None when it is too short)
++                        let shipped = detect(clip, sr).map(|k| k as i32).unwrap_or(-1);
++                        let c16 = tile(7.6);
++                        let sc = |d: &[f32], n: usize| -> (i32, f64, f64, f64) {
++                            match analyse_n(d, sr, n).and_then(|c| classify_scored(&c).map(|(k, b, s)| (k as i32, b, s, chroma_flatness(&c)))) { Some(x) => x, None => (-1, 0.0, 0.0, 0.0) }
++                        };
++                        let (v16, b16, s16, f16) = sc(&c16, FRAME);
++                        let (v8, b8, s8, f8) = sc(&tile(3.9), 8192);
++                        let (v4, b4, s4, f4) = sc(&tile(2.0), 4096);
++                        // the check against the shipped detector: same input (a clip already long enough) gives the same key
++                        let secs = len as f64 / sr as f64;
++                        let mut chk = 0;
++                        if clip.len() == c16.len() { checked += 1; chk = 1; if shipped != v16 { mism += 1; } }
++                        out += &format!("{name},{bars},{bpm},{pi},{secs:.2},{song_key},{shipped},{v16},{b16:.4},{s16:.4},{f16:.4},{v8},{b8:.4},{s8:.4},{f8:.4},{v4},{b4:.4},{s4:.4},{f4:.4},{r:.1},{chk}
++");
++                    }
++                }
++            }
++        }
++        std::fs::write(std::env::var("KB_OUT").unwrap(), out).unwrap();
++        eprintln!("KEYBENCH_CHECK shipped-vs-scored identical on {} of {} untiled clips", checked - mism, checked);
++    }
+ }

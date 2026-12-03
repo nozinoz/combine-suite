@@ -1,0 +1,143 @@
+{
+  "id": "ev_8ab370b2a0bd600e058b56474de6383cdbd8caf024454d80081bb872859d3995",
+  "subject": {
+    "kind": "pe",
+    "sha256": "004adb3f0cc5112f08a779ca578b9d2815c6ebf8dc883c0b93b45adee1527333",
+    "name": "Traktor Pro 4.exe"
+  },
+  "operation": "native_strings_find",
+  "params": {
+    "case_sensitive": false,
+    "limit": 30,
+    "mode": "regex",
+    "offset": 0,
+    "pattern": "(?i)(x-?fader|crossfader).*(curve|sharp|slope)|Mixer\\.Crossfader|XFaderCurve|crossfade.?curve"
+  },
+  "result": {
+    "matches": [
+      {
+        "address": "0x1431773a8",
+        "references": [
+          {
+            "from": "0x14058512e",
+            "function": "sub_140583e40"
+          }
+        ],
+        "section": ".rdata",
+        "text": "X-Fader Curve"
+      },
+      {
+        "address": "0x14318d070",
+        "references": [
+          {
+            "from": "0x1406b0305",
+            "function": "sub_1406a77e0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "xfader.curve"
+      },
+      {
+        "address": "0x143194a50",
+        "references": [
+          {
+            "from": "0x1406df353",
+            "function": "sub_1406debc0"
+          },
+          {
+            "from": "0x1406e8f7a",
+            "function": "sub_1406e4e60"
+          },
+          {
+            "from": "0x1406ee7f1",
+            "function": "sub_1406edc60"
+          },
+          {
+            "from": "0x140966022",
+            "function": "sub_140962f40"
+          }
+        ],
+        "section": ".rdata",
+        "text": "mixer.xfader.curve"
+      },
+      {
+        "address": "0x1431c36a8",
+        "references": [
+          {
+            "from": "0x1408e2626",
+            "function": "sub_1408e1110"
+          }
+        ],
+        "section": ".rdata",
+        "text": "XFader Curve"
+      },
+      {
+        "address": "0x1431cb8e0",
+        "references": [
+          {
+            "from": "0x140965fd1",
+            "function": "sub_140962f40"
+          }
+        ],
+        "section": ".rdata",
+        "text": "Mixer.Crossfader.Position"
+      },
+      {
+        "address": "0x1431cb900",
+        "references": [
+          {
+            "from": "0x14096600f",
+            "function": "sub_140962f40"
+          }
+        ],
+        "section": ".rdata",
+        "text": "Mixer.Crossfader.Curve"
+      },
+      {
+        "address": "0x1431d5fe0",
+        "references": [
+          {
+            "from": "0x1409fd68a",
+            "function": "sub_1409fba70"
+          }
+        ],
+        "section": ".rdata",
+        "text": "Crossfader Curve"
+      },
+      {
+        "address": "0x1431db528",
+        "references": [
+          {
+            "from": "0x140a284cf",
+            "function": "sub_140a203e0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "IDS_MIXER_CROSSFADER_SHARPNESS"
+      }
+    ],
+    "total": 8
+  },
+  "summary": "8 strings match \"(?i)(x-?fader|crossfader).*(curve|sharp|slope)|Mixer\\.Crossfader|XFaderCurve|crossfade.?curve\".",
+  "confidence": "observed",
+  "authority": "original-files",
+  "environment": {
+    "clean_room": false,
+    "engine": "builtin",
+    "engine_version": "0.3.0",
+    "host": "windows-x86_64"
+  },
+  "limitations": [
+    {
+      "code": "data_sections_only",
+      "message": "only strings stored in the file are searched (absence is not proof)"
+    }
+  ],
+  "coverage": {
+    "status": "complete",
+    "examined": 8,
+    "total": 8
+  },
+  "locations": [],
+  "links": []
+}

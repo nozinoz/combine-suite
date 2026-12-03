@@ -1,0 +1,238 @@
+{
+  "id": "ev_c37348126c23fe9b6e0d6496165d5c1238884bcdf4fa99de4948cdcc68a3c709",
+  "subject": {
+    "kind": "pe",
+    "sha256": "004adb3f0cc5112f08a779ca578b9d2815c6ebf8dc883c0b93b45adee1527333",
+    "name": "Traktor Pro 4.exe"
+  },
+  "operation": "native_strings_find",
+  "params": {
+    "case_sensitive": false,
+    "limit": 80,
+    "mode": "regex",
+    "offset": 0,
+    "pattern": "^(Classic|Ladder|NUO|P800|Wide|6%|8%|10%|16%|35%|50%|100%|Fade In|Fade Out|Load|Grid|Cue)$"
+  },
+  "result": {
+    "matches": [
+      {
+        "address": "0x14316ec74",
+        "references": [
+          {
+            "from": "0x140510514",
+            "function": "sub_14050ed90"
+          },
+          {
+            "from": "0x140510d35",
+            "function": "sub_14050ed90"
+          },
+          {
+            "from": "0x1406c29f3",
+            "function": "sub_1406c2920"
+          }
+        ],
+        "section": ".rdata",
+        "text": "Load"
+      },
+      {
+        "address": "0x1431733d0",
+        "references": [
+          {
+            "from": "0x14042161f",
+            "function": "sub_1404215f0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "Load"
+      },
+      {
+        "address": "0x143173f00",
+        "references": [
+          {
+            "from": "0x14055d044",
+            "function": "sub_14055bc70"
+          }
+        ],
+        "section": ".rdata",
+        "text": "load"
+      },
+      {
+        "address": "0x143177328",
+        "references": [
+          {
+            "from": "0x140584ca1",
+            "function": "sub_140583e40"
+          },
+          {
+            "from": "0x14058b66e",
+            "function": "sub_140583e40"
+          }
+        ],
+        "section": ".rdata",
+        "text": "Classic"
+      },
+      {
+        "address": "0x143177b58",
+        "references": [
+          {
+            "from": "0x14058b79a",
+            "function": "sub_140583e40"
+          }
+        ],
+        "section": ".rdata",
+        "text": "P800"
+      },
+      {
+        "address": "0x143177b70",
+        "references": [
+          {
+            "from": "0x14058b8d6",
+            "function": "sub_140583e40"
+          }
+        ],
+        "section": ".rdata",
+        "text": "Ladder"
+      },
+      {
+        "address": "0x14318cf98",
+        "references": [
+          {
+            "from": "0x1406aeed6",
+            "function": "sub_1406a77e0"
+          },
+          {
+            "from": "0x1406b1c5e",
+            "function": "sub_1406a77e0"
+          },
+          {
+            "from": "0x14077612e",
+            "function": "sub_140774c10"
+          }
+        ],
+        "section": ".rdata",
+        "text": "load"
+      },
+      {
+        "address": "0x1431b3848",
+        "references": [
+          {
+            "from": "0x1407f248e",
+            "function": "sub_1407f1b70"
+          }
+        ],
+        "section": ".rdata",
+        "text": "Load"
+      },
+      {
+        "address": "0x1431c39f8",
+        "references": [
+          {
+            "from": "0x1408e9db0",
+            "function": "sub_1408e1110"
+          },
+          {
+            "from": "0x140910244",
+            "function": "sub_1409097a0"
+          },
+          {
+            "from": "0x14091a2dd",
+            "function": "sub_140916680"
+          },
+          {
+            "from": "0x1409acb31",
+            "function": "sub_1409aa490"
+          },
+          {
+            "from": "0x1409b2abc",
+            "function": "sub_1409aa490"
+          },
+          {
+            "from": "0x1409b6e19",
+            "function": "sub_1409b4740"
+          },
+          {
+            "from": "0x1409bbdf6",
+            "function": "sub_1409b4740"
+          },
+          {
+            "from": "0x1409fd1b9",
+            "function": "sub_1409fba70"
+          },
+          {
+            "from": "0x1409fea11",
+            "function": "sub_1409fba70"
+          },
+          {
+            "from": "0x140b41b49",
+            "function": "sub_140b41920"
+          }
+        ],
+        "section": ".rdata",
+        "text": "Load"
+      },
+      {
+        "address": "0x1431d8460",
+        "references": [
+          {
+            "from": "0x140a1c18b",
+            "function": "sub_140a1b550"
+          }
+        ],
+        "section": ".rdata",
+        "text": "Grid"
+      },
+      {
+        "address": "0x143218290",
+        "references": [
+          {
+            "from": "0x140c163e0",
+            "function": "sub_140c16220"
+          }
+        ],
+        "section": ".rdata",
+        "text": "Grid"
+      },
+      {
+        "address": "0x14321ed14",
+        "references": [],
+        "section": ".rdata",
+        "text": "100%"
+      },
+      {
+        "address": "0x14322a8d5",
+        "references": [],
+        "section": ".rdata",
+        "text": "Load"
+      },
+      {
+        "address": "0x14322a8da",
+        "references": [],
+        "section": ".rdata",
+        "text": "Grid"
+      }
+    ],
+    "total": 14
+  },
+  "summary": "14 strings match \"^(Classic|Ladder|NUO|P800|Wide|6%|8%|10%|16%|35%|50%|100%|Fade In|Fade Out|Load|Grid|Cue)$\".",
+  "confidence": "observed",
+  "authority": "original-files",
+  "environment": {
+    "clean_room": false,
+    "engine": "builtin",
+    "engine_version": "0.3.0",
+    "host": "windows-x86_64"
+  },
+  "limitations": [
+    {
+      "code": "data_sections_only",
+      "message": "only strings stored in the file are searched (absence is not proof)"
+    }
+  ],
+  "coverage": {
+    "status": "complete",
+    "examined": 14,
+    "total": 14
+  },
+  "locations": [],
+  "links": []
+}

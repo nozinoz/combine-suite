@@ -1,0 +1,156 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Loop Deck, Extra large</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Ubuntu:wght@400;500&display=swap">
+<style>
+body{margin:0}
+button{font:inherit;cursor:pointer;padding:0}
+</style>
+</helmet>
+<div style="width: 634px; height: 640px; box-sizing: border-box; padding: 6px; background: #181818; font-family: Ubuntu, system-ui, sans-serif; color: #afafaf; display: flex; flex-direction: column; gap: 4px">
+<div style="display: flex; align-items: center; gap: 6px; height: 24px">
+<button style="height: 20px; padding: 0 10px; background: #262626; border: 0; border-radius: 1px; color: #448bf6; font-size: 12px">SYNC</button>
+<button style="height: 20px; padding: 0 10px; background: #262626; border: 0; border-radius: 1px; color: #ffffff; font-size: 12px">MASTER</button>
+<button style="height: 20px; padding: 0 7px; background: #262626; border: 1px solid {{accent}}; border-radius: 1px; color: {{accent}}; font-size: 11px; margin-left: 6px">FX1 2/5</button>
+<button style="height: 20px; padding: 0 7px; background: #262626; border: 0; border-radius: 1px; color: #ffffff; font-size: 11px">FX2</button>
+<span style="font-size: 11px; color: #afafaf; margin-left: 8px">Beat Sync &#160; 116.0 bpm &#160; key 3d &#160; bar 3 of 4</span>
+<span style="flex: 1"></span>
+<span style="font-size: 10px; color: #afafaf">Loop length</span>
+<button style="width: 22px; height: 18px; background: #262626; border: 0; border-radius: 1px; color: #ffffff; font-size: 10px">4</button>
+<button style="width: 22px; height: 18px; background: #262626; border: 0; border-radius: 1px; color: #ffffff; font-size: 10px">8</button>
+<button style="width: 22px; height: 18px; background: #262626; border: 0; border-radius: 1px; color: #448bf6; font-size: 10px">16</button>
+<button style="width: 22px; height: 18px; background: #262626; border: 0; border-radius: 1px; color: #ffffff; font-size: 10px">32</button>
+<span style="font-size: 22px; font-weight: 500; color: {{accent}}; margin-left: 6px">A</span>
+</div>
+<div style="flex: 1; min-height: 0; background: #121212; display: flex; flex-direction: column; padding: 2px 6px 4px">
+<div style="display: flex; align-items: center; gap: 4px; height: 16px">
+<span style="flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 10px; color: {{accent}}">LOOP DECK A &#160; one cycle = 16 beats &#160; loops hold 2.1 MB</span>
+<button style="width: 34px; height: 13px; background: #262626; border: 0; border-radius: 1px; color: #ffffff; font-size: 9.5px">MINI</button>
+<button style="width: 40px; height: 13px; background: #262626; border: 0; border-radius: 1px; color: #ffffff; font-size: 9.5px">SMALL</button>
+<button style="width: 40px; height: 13px; background: #262626; border: 0; border-radius: 1px; color: #448bf6; font-size: 9.5px">LARGE</button></div>
+<div style="display: flex; height: 16px; margin: 0 212px 0 184px; align-items: flex-end">
+<sc-for list="{{ruler}}" as="t" hint-placeholder-count="16">
+<span style="flex: 1; font-size: 8.5px; line-height: 10px; color: {{t.c}}; border-left: 1px solid {{t.line}}; height: {{t.h}}px; padding-left: 2px; box-sizing: border-box">{{t.label}}</span>
+</sc-for>
+</div>
+<div style="position: relative; display: flex; flex-direction: column">
+<sc-for list="{{loops}}" as="item" hint-placeholder-count="8">
+<sc-if value="{{item.filled}}" hint-placeholder-val="{{ true }}">
+<div style="display: grid; grid-template-columns: 176px minmax(0, 1fr) 204px; column-gap: 8px; align-items: center; height: {{rowH}}px; background: {{item.rowBg}}; border-top: 1px solid #1c1c1c; box-sizing: border-box">
+<div style="min-width: 0; display: flex; flex-direction: column; gap: 2px">
+<div style="display: flex; gap: 6px; align-items: baseline"><span style="width: 12px; font-size: 12px; color: {{accent}}">{{item.num}}</span><span style="flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: {{nameSize}}px; color: #e2e2e2">{{item.name}}</span></div>
+<span style="padding-left: 18px; font-size: {{metaSize}}px; color: #afafaf; white-space: nowrap">{{item.line2}}</span>
+<span style="padding-left: 18px; font-size: {{metaSize}}px; color: #8a8a8a; white-space: nowrap">{{item.line3}}</span>
+</div>
+<div style="position: relative; height: {{laneH}}px; background: #0c0c0c; display: flex; align-items: center; gap: 1px">
+<sc-for list="{{item.bars}}" as="b" hint-placeholder-count="84">
+<span style="flex: 1; height: {{b.h}}%; background: {{item.barC}}; opacity: {{b.o}}; display: block"></span>
+</sc-for>
+<span style="position: absolute; top: 1px; right: 3px; padding: 0 3px; font-size: 9px; line-height: 12px; color: {{item.stateC}}; background: rgba(12,12,12,0.85)">{{item.stateShort}}</span>
+<span style="position: absolute; top: 0; bottom: 0; left: {{item.startPct}}%; width: 2px; background: {{accent}}"></span>
+<span style="position: absolute; top: 0; bottom: 0; left: {{item.endPct}}%; width: 2px; background: {{accent}}"></span>
+<span style="position: absolute; top: 0; bottom: 0; left: 25%; width: 1px; background: #323232"></span>
+<span style="position: absolute; top: 0; bottom: 0; left: 50%; width: 1px; background: #323232"></span>
+<span style="position: absolute; top: 0; bottom: 0; left: 75%; width: 1px; background: #323232"></span>
+</div>
+<div style="display: flex; flex-direction: column; gap: 5px">
+<div style="display: flex; gap: 3px">
+<button style="flex: 1; height: {{btnH}}px; background: #262626; border: 0; border-radius: 1px; color: {{item.recC}}; font-size: 9.5px">REC</button>
+<button style="flex: 1.2; height: {{btnH}}px; background: #262626; border: 0; border-radius: 1px; color: {{item.playC}}; font-size: 9.5px">{{item.playText}}</button>
+<button style="flex: 1.2; height: {{btnH}}px; background: #262626; border: 0; border-radius: 1px; color: #ffffff; font-size: 9.5px">UNDO</button>
+<button style="flex: 1; height: {{btnH}}px; background: #262626; border: 0; border-radius: 1px; color: #ff6b6b; font-size: 9.5px">DEL</button>
+<button style="flex: 1; height: {{btnH}}px; background: #262626; border: 0; border-radius: 1px; color: #ffffff; font-size: 9.5px">LIST</button>
+</div>
+<div style="display: flex; gap: 4px; align-items: center">
+<span style="display: flex; flex-direction: column; align-items: center; width: 32px"><svg role="img" aria-label="Volume" width="{{knob}}" height="{{knob}}" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.5" fill="#262626" stroke="#448bf6" stroke-width="1.5"></circle><line x1="8" y1="8" x2="8" y2="2.5" stroke="#ffffff" stroke-width="1.6" transform="rotate({{item.rot}} 8 8)"></line></svg><span style="font-size: 8.5px; line-height: 10px; color: #afafaf">VOL</span></span>
+<span style="display: flex; flex-direction: column; align-items: center; width: 32px"><svg role="img" aria-label="Loop start trim" width="{{knob}}" height="{{knob}}" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.5" fill="#262626" stroke="{{accent}}" stroke-width="1.5"></circle><line x1="8" y1="8" x2="8" y2="2.5" stroke="#ffffff" stroke-width="1.6" transform="rotate({{item.sRot}} 8 8)"></line></svg><span style="font-size: 8.5px; line-height: 10px; color: #afafaf">START</span></span>
+<span style="display: flex; flex-direction: column; align-items: center; width: 32px"><svg role="img" aria-label="Loop end trim" width="{{knob}}" height="{{knob}}" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.5" fill="#262626" stroke="{{accent}}" stroke-width="1.5"></circle><line x1="8" y1="8" x2="8" y2="2.5" stroke="#ffffff" stroke-width="1.6" transform="rotate({{item.eRot}} 8 8)"></line></svg><span style="font-size: 8.5px; line-height: 10px; color: #afafaf">END</span></span>
+<span style="flex: 1"></span>
+<button style="height: 16px; padding: 0 5px; background: #262626; border: 0; border-radius: 1px; color: {{item.fx1C}}; font-size: 9px">FX1</button>
+<button style="height: 16px; padding: 0 5px; background: #262626; border: 0; border-radius: 1px; color: #ffffff; font-size: 9px">FX2</button>
+<button style="height: 16px; padding: 0 5px; background: #262626; border: 0; border-radius: 1px; color: #ffffff; font-size: 9px">MUTE</button>
+</div>
+</div>
+</div>
+</sc-if>
+<sc-if value="{{item.empty}}" hint-placeholder-val="{{ false }}">
+<div style="display: grid; grid-template-columns: 176px minmax(0, 1fr) 204px; column-gap: 8px; align-items: center; height: {{rowH}}px; border-top: 1px solid #1c1c1c; box-sizing: border-box">
+<div style="display: flex; gap: 6px; align-items: baseline"><span style="width: 12px; font-size: 12px; color: {{accent}}">{{item.num}}</span><span style="font-size: {{nameSize}}px; color: #8a8a8a">empty</span></div>
+<div style="height: {{laneH}}px; border: 1px dashed #323232; box-sizing: border-box; display: flex; align-items: center; justify-content: center; font-size: {{metaSize}}px; color: #8a8a8a">REC records 16 beats, starting on the bar</div>
+<div style="display: flex; gap: 3px">
+<button style="flex: 1; height: {{btnH}}px; background: #262626; border: 0; border-radius: 1px; color: #ffffff; font-size: 9.5px">REC</button>
+<button style="flex: 1; height: {{btnH}}px; background: #262626; border: 0; border-radius: 1px; color: #ffffff; font-size: 9.5px">LIST</button>
+<span style="flex: 3.4"></span>
+</div>
+</div>
+</sc-if>
+</sc-for>
+<span style="position: absolute; top: -6px; bottom: 0; left: calc(184px + (100% - 396px) * 0.56); width: 2px; background: #ffffff"></span>
+</div>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"rowH":{"editor":"range","default":64,"min":50,"max":68,"step":1,"unit":"px","section":"Sizes"},"laneH":{"editor":"range","default":42,"min":20,"max":60,"step":1,"unit":"px","section":"Sizes"},"btnH":{"editor":"range","default":18,"min":13,"max":26,"step":1,"unit":"px","section":"Sizes"},"knob":{"editor":"range","default":22,"min":14,"max":30,"step":1,"unit":"px","section":"Sizes"},"nameSize":{"editor":"range","default":12,"min":9,"max":16,"step":0.5,"unit":"px","section":"Text"},"metaSize":{"editor":"range","default":10,"min":8,"max":13,"step":0.5,"unit":"px","section":"Text"},"accent":{"editor":"color","default":"#fa7242","section":"Colour"},"$preview":{"width":634,"height":640}}'>
+class Component extends DCLogic {
+  loops(selected) {
+    const base = [
+      { n: 'Morning two', k: '3d', len: 16, st: 'playing', lv: 80, src: 'Main', anchor: 0 },
+      { n: 'Loop 24 Nov 04:11 116 BPM', k: '3d', len: 8, st: 'playing', lv: 70, src: 'Deck B', anchor: 4 },
+      { n: 'Bass riff', k: '4m', len: 4, st: 'loading at next bar', lv: 60, src: 'Main', anchor: 0 },
+      { n: 'Drums take', k: '-', len: 16, st: 'recording', lv: 90, src: 'Ext', anchor: 0 },
+      { n: 'Pad wash', k: '7d', len: 8, st: 'stopped', lv: 50, src: 'Deck A', anchor: 0 },
+      null, null, null];
+    const col = { playing: '#bdf164', 'loading at next bar': '#f0c040', recording: '#ff6b6b', stopped: '#afafaf' };
+    const short = { playing: 'playing', 'loading at next bar': 'next bar', recording: 'recording', stopped: 'stopped' };
+    const P = 0.56, CYC = 16, N = 84;
+    return base.map((l, i) => {
+      if (!l) return { num: i + 1, empty: true, filled: false };
+      let s = i * 7 + 3;
+      const rnd = () => { s = (s * 9301 + 49297) % 233280; return s / 233280; };
+      const shape = Array.from({ length: 48 }, () => 16 + Math.round(rnd() * 80));
+      const bars = Array.from({ length: N }, (_, j) => {
+        const rel = j / N * CYC - l.anchor;
+        const ph = (((rel % l.len) + l.len) % l.len) / l.len;
+        let o = rel >= 0 && rel < l.len ? 1 : 0.4;
+        if (l.st === 'stopped') o = o * 0.55;
+        if (l.st === 'recording' && j / N > P) o = 0;
+        return { h: shape[Math.floor(ph * 48) % 48], o: o };
+      });
+      const playing = l.st === 'playing';
+      const reps = CYC / l.len;
+      return {
+        num: i + 1, filled: true, empty: false, name: l.n, bars: bars,
+        line2: l.k + ' · 116 BPM · ' + l.len + ' beats' + (reps > 1 ? ' ×' + reps : ''),
+        line3: 'from bar ' + (l.anchor / 4 + 1) + ' · source ' + l.src,
+        stateShort: short[l.st], stateC: col[l.st], lv: l.lv, rot: Math.round(-135 + l.lv * 2.7), sRot: i === 1 ? 40 : 0, eRot: i === 1 ? -30 : 0,
+        startPct: Math.round(l.anchor / CYC * 1000) / 10, endPct: Math.min(99.3, Math.round((l.anchor + l.len) / CYC * 1000) / 10),
+        barC: l.st === 'recording' ? '#ff6b6b' : '#bdf164', fx1C: i === 1 || i === 2 ? '#fa7242' : '#ffffff',
+        recC: l.st === 'recording' ? '#ff5a5a' : '#ffffff',
+        playC: playing ? '#14c30d' : '#ffffff', playText: playing ? 'STOP' : 'PLAY',
+        rowBg: i === selected ? 'rgba(50,50,50,0.45)' : 'transparent'
+      };
+    });
+  }
+  renderVals() {
+    const p = this.props;
+    const ruler = Array.from({ length: 16 }, (_, b) => ({
+      label: String(b + 1), c: b % 4 === 0 ? '#e2e2e2' : '#8a8a8a',
+      line: b % 4 === 0 ? '#afafaf' : '#323232', h: b % 4 === 0 ? 14 : 10
+    }));
+    return {
+      loops: this.loops(1), ruler: ruler,
+      rowH: p.rowH ?? 64, laneH: p.laneH ?? 42, btnH: p.btnH ?? 18, knob: p.knob ?? 20,
+      nameSize: p.nameSize ?? 12, metaSize: p.metaSize ?? 10, accent: p.accent ?? '#fa7242'
+    };
+  }
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,42 @@
+{
+  "id": "ev_9800a21ac2cb8e568405a046d90d9c18010900c6c494dd6a75ee3b249dec068b",
+  "subject": {
+    "kind": "pe",
+    "sha256": "004adb3f0cc5112f08a779ca578b9d2815c6ebf8dc883c0b93b45adee1527333",
+    "name": "Traktor Pro 4.exe"
+  },
+  "operation": "native_bytes_show",
+  "params": {
+    "address": "0x143177b00",
+    "length": 128
+  },
+  "result": {
+    "address": "0x143177b00",
+    "ascii": "Loop Out....Group...Single......Pattern Player..Send....Insert..Post Fader..P600....NUO.P800....Z ISO...Xone....Ladder..HotCue %",
+    "file_offset": 51863296,
+    "hex": "4c6f6f70204f75740000000047726f757000000053696e676c650000000000005061747465726e20506c61796572000053656e6400000000496e736572740000506f7374204661646572000050363030000000004e554f0050383030000000005a2049534f000000586f6e65000000004c61646465720000486f744375652025",
+    "length": 128
+  },
+  "summary": "128 bytes at 0x143177b00.",
+  "confidence": "observed",
+  "authority": "original-files",
+  "environment": {
+    "clean_room": false,
+    "engine": "builtin",
+    "engine_version": "0.3.0",
+    "host": "windows-x86_64"
+  },
+  "limitations": [],
+  "coverage": {
+    "status": "complete",
+    "examined": 128,
+    "total": 128
+  },
+  "locations": [
+    {
+      "kind": "address",
+      "value": "0x143177b00"
+    }
+  ],
+  "links": []
+}

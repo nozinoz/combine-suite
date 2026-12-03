@@ -1,0 +1,4946 @@
+{
+  "id": "ev_c2b1127fda58785df20b8e9f4e999b57b88e05d3856c16e71a0c9ca1f4acff03",
+  "subject": {
+    "kind": "pe",
+    "sha256": "004adb3f0cc5112f08a779ca578b9d2815c6ebf8dc883c0b93b45adee1527333",
+    "name": "Traktor Pro 4.exe"
+  },
+  "operation": "native_strings_find",
+  "params": {
+    "case_sensitive": false,
+    "limit": 150,
+    "mode": "regex",
+    "offset": 0,
+    "pattern": "^(Mixer\\.|Transport\\.(Snap|Quant|Cue|Mouse|Key|Beat|Play)|Master|Loading\\.|Decks?\\.)"
+  },
+  "result": {
+    "matches": [
+      {
+        "address": "0x143169cd0",
+        "references": [
+          {
+            "from": "0x14049e1cd",
+            "function": "sub_14049dfe0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "masterin"
+      },
+      {
+        "address": "0x143169ce8",
+        "references": [
+          {
+            "from": "0x140419e3c",
+            "function": "sub_140419e10"
+          },
+          {
+            "from": "0x14041b02c",
+            "function": "sub_14041b000"
+          },
+          {
+            "from": "0x14041cc5c",
+            "function": "sub_14041cc30"
+          },
+          {
+            "from": "0x14041df6c",
+            "function": "sub_14041df40"
+          },
+          {
+            "from": "0x14041f21c",
+            "function": "sub_14041f1f0"
+          },
+          {
+            "from": "0x1404204ac",
+            "function": "sub_140420480"
+          },
+          {
+            "from": "0x14042344c",
+            "function": "sub_140423420"
+          },
+          {
+            "from": "0x1404262ec",
+            "function": "sub_1404262c0"
+          },
+          {
+            "from": "0x14042757c",
+            "function": "sub_140427550"
+          },
+          {
+            "from": "0x140428e9c",
+            "function": "sub_140428e70"
+          },
+          {
+            "from": "0x14042a75c",
+            "function": "sub_14042a730"
+          },
+          {
+            "from": "0x14042b86c",
+            "function": "sub_14042b840"
+          },
+          {
+            "from": "0x14042d15c",
+            "function": "sub_14042d130"
+          },
+          {
+            "from": "0x14042e60c",
+            "function": "sub_14042e5e0"
+          },
+          {
+            "from": "0x14042fabc",
+            "function": "sub_14042fa90"
+          },
+          {
+            "from": "0x14043258c",
+            "function": "sub_140432560"
+          },
+          {
+            "from": "0x140433abc",
+            "function": "sub_140433a90"
+          },
+          {
+            "from": "0x140434cac",
+            "function": "sub_140434c80"
+          },
+          {
+            "from": "0x140435d1c",
+            "function": "sub_140435cf0"
+          },
+          {
+            "from": "0x140436ecc",
+            "function": "sub_140436ea0"
+          },
+          {
+            "from": "0x14043803c",
+            "function": "sub_140438010"
+          },
+          {
+            "from": "0x14043931c",
+            "function": "sub_1404392f0"
+          },
+          {
+            "from": "0x14043a5ac",
+            "function": "sub_14043a580"
+          },
+          {
+            "from": "0x14043b86c",
+            "function": "sub_14043b840"
+          },
+          {
+            "from": "0x14043c97c",
+            "function": "sub_14043c950"
+          },
+          {
+            "from": "0x14043db4c",
+            "function": "sub_14043db20"
+          },
+          {
+            "from": "0x14043f16c",
+            "function": "sub_14043f140"
+          },
+          {
+            "from": "0x14044044c",
+            "function": "sub_140440420"
+          },
+          {
+            "from": "0x14044181c",
+            "function": "sub_1404417f0"
+          },
+          {
+            "from": "0x140442acc",
+            "function": "sub_140442aa0"
+          },
+          {
+            "from": "0x140443d6c",
+            "function": "sub_140443d40"
+          },
+          {
+            "from": "0x14044503c",
+            "function": "sub_140445010"
+          }
+        ],
+        "section": ".rdata",
+        "text": "mastering_dsp.co"
+      },
+      {
+        "address": "0x143169d08",
+        "references": [
+          {
+            "from": "0x140419aec",
+            "function": "sub_140419ac0"
+          },
+          {
+            "from": "0x14041acdc",
+            "function": "sub_14041acb0"
+          },
+          {
+            "from": "0x14041c90c",
+            "function": "sub_14041c8e0"
+          },
+          {
+            "from": "0x14041dc1c",
+            "function": "sub_14041dbf0"
+          },
+          {
+            "from": "0x14041eecc",
+            "function": "sub_14041eea0"
+          },
+          {
+            "from": "0x14042015c",
+            "function": "sub_140420130"
+          },
+          {
+            "from": "0x140422a7c",
+            "function": "sub_140422a50"
+          },
+          {
+            "from": "0x140425f9c",
+            "function": "sub_140425f70"
+          },
+          {
+            "from": "0x14042722c",
+            "function": "sub_140427200"
+          },
+          {
+            "from": "0x140428b4c",
+            "function": "sub_140428b20"
+          },
+          {
+            "from": "0x14042a40c",
+            "function": "sub_14042a3e0"
+          },
+          {
+            "from": "0x14042b51c",
+            "function": "sub_14042b4f0"
+          },
+          {
+            "from": "0x14042ce0c",
+            "function": "sub_14042cde0"
+          },
+          {
+            "from": "0x14042e2bc",
+            "function": "sub_14042e290"
+          },
+          {
+            "from": "0x14042f76c",
+            "function": "sub_14042f740"
+          },
+          {
+            "from": "0x14043202c",
+            "function": "sub_140432000"
+          },
+          {
+            "from": "0x14043376c",
+            "function": "sub_140433740"
+          },
+          {
+            "from": "0x14043495c",
+            "function": "sub_140434930"
+          },
+          {
+            "from": "0x1404359cc",
+            "function": "sub_1404359a0"
+          },
+          {
+            "from": "0x140436b7c",
+            "function": "sub_140436b50"
+          },
+          {
+            "from": "0x140437cec",
+            "function": "sub_140437cc0"
+          },
+          {
+            "from": "0x140438fbc",
+            "function": "sub_140438f90"
+          },
+          {
+            "from": "0x14043a25c",
+            "function": "sub_14043a230"
+          },
+          {
+            "from": "0x14043b51c",
+            "function": "sub_14043b4f0"
+          },
+          {
+            "from": "0x14043c62c",
+            "function": "sub_14043c600"
+          },
+          {
+            "from": "0x14043d7fc",
+            "function": "sub_14043d7d0"
+          },
+          {
+            "from": "0x14043ee1c",
+            "function": "sub_14043edf0"
+          },
+          {
+            "from": "0x1404400fc",
+            "function": "sub_1404400d0"
+          },
+          {
+            "from": "0x14044121c",
+            "function": "sub_1404411f0"
+          },
+          {
+            "from": "0x14044277c",
+            "function": "sub_140442750"
+          },
+          {
+            "from": "0x140443a1c",
+            "function": "sub_1404439f0"
+          },
+          {
+            "from": "0x140444cec",
+            "function": "sub_140444cc0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "mastering_dsp.co"
+      },
+      {
+        "address": "0x143169d30",
+        "references": [
+          {
+            "from": "0x1404199dc",
+            "function": "sub_1404199b0"
+          },
+          {
+            "from": "0x14041abcc",
+            "function": "sub_14041aba0"
+          },
+          {
+            "from": "0x14041c7fc",
+            "function": "sub_14041c7d0"
+          },
+          {
+            "from": "0x14041db0c",
+            "function": "sub_14041dae0"
+          },
+          {
+            "from": "0x14041edbc",
+            "function": "sub_14041ed90"
+          },
+          {
+            "from": "0x14042004c",
+            "function": "sub_140420020"
+          },
+          {
+            "from": "0x14042286c",
+            "function": "sub_140422840"
+          },
+          {
+            "from": "0x140425e8c",
+            "function": "sub_140425e60"
+          },
+          {
+            "from": "0x14042711c",
+            "function": "sub_1404270f0"
+          },
+          {
+            "from": "0x140428a3c",
+            "function": "sub_140428a10"
+          },
+          {
+            "from": "0x14042a2fc",
+            "function": "sub_14042a2d0"
+          },
+          {
+            "from": "0x14042b40c",
+            "function": "sub_14042b3e0"
+          },
+          {
+            "from": "0x14042ccfc",
+            "function": "sub_14042ccd0"
+          },
+          {
+            "from": "0x14042e1ac",
+            "function": "sub_14042e180"
+          },
+          {
+            "from": "0x14042f65c",
+            "function": "sub_14042f630"
+          },
+          {
+            "from": "0x140431f1c",
+            "function": "sub_140431ef0"
+          },
+          {
+            "from": "0x14043365c",
+            "function": "sub_140433630"
+          },
+          {
+            "from": "0x14043484c",
+            "function": "sub_140434820"
+          },
+          {
+            "from": "0x1404358bc",
+            "function": "sub_140435890"
+          },
+          {
+            "from": "0x140436a6c",
+            "function": "sub_140436a40"
+          },
+          {
+            "from": "0x140437bdc",
+            "function": "sub_140437bb0"
+          },
+          {
+            "from": "0x140438eac",
+            "function": "sub_140438e80"
+          },
+          {
+            "from": "0x14043a14c",
+            "function": "sub_14043a120"
+          },
+          {
+            "from": "0x14043b40c",
+            "function": "sub_14043b3e0"
+          },
+          {
+            "from": "0x14043c51c",
+            "function": "sub_14043c4f0"
+          },
+          {
+            "from": "0x14043d6ec",
+            "function": "sub_14043d6c0"
+          },
+          {
+            "from": "0x14043ed0c",
+            "function": "sub_14043ece0"
+          },
+          {
+            "from": "0x14043ffec",
+            "function": "sub_14043ffc0"
+          },
+          {
+            "from": "0x14044110c",
+            "function": "sub_1404410e0"
+          },
+          {
+            "from": "0x14044266c",
+            "function": "sub_140442640"
+          },
+          {
+            "from": "0x14044390c",
+            "function": "sub_1404438e0"
+          },
+          {
+            "from": "0x140444bdc",
+            "function": "sub_140444bb0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "mastering_dsp.co"
+      },
+      {
+        "address": "0x143169d58",
+        "references": [
+          {
+            "from": "0x140419cc8",
+            "function": "sub_140419ca0"
+          },
+          {
+            "from": "0x14041aeb8",
+            "function": "sub_14041ae90"
+          },
+          {
+            "from": "0x14041cae8",
+            "function": "sub_14041cac0"
+          },
+          {
+            "from": "0x14041ddf8",
+            "function": "sub_14041ddd0"
+          },
+          {
+            "from": "0x14041f0a8",
+            "function": "sub_14041f080"
+          },
+          {
+            "from": "0x140420338",
+            "function": "sub_140420310"
+          },
+          {
+            "from": "0x140423038",
+            "function": "sub_140423010"
+          },
+          {
+            "from": "0x140426178",
+            "function": "sub_140426150"
+          },
+          {
+            "from": "0x140427408",
+            "function": "sub_1404273e0"
+          },
+          {
+            "from": "0x140428d28",
+            "function": "sub_140428d00"
+          },
+          {
+            "from": "0x14042a5e8",
+            "function": "sub_14042a5c0"
+          },
+          {
+            "from": "0x14042b6f8",
+            "function": "sub_14042b6d0"
+          },
+          {
+            "from": "0x14042cfe8",
+            "function": "sub_14042cfc0"
+          },
+          {
+            "from": "0x14042e498",
+            "function": "sub_14042e470"
+          },
+          {
+            "from": "0x14042f948",
+            "function": "sub_14042f920"
+          },
+          {
+            "from": "0x140432418",
+            "function": "sub_1404323f0"
+          },
+          {
+            "from": "0x140433948",
+            "function": "sub_140433920"
+          },
+          {
+            "from": "0x140434b38",
+            "function": "sub_140434b10"
+          },
+          {
+            "from": "0x140435ba8",
+            "function": "sub_140435b80"
+          },
+          {
+            "from": "0x140436d58",
+            "function": "sub_140436d30"
+          },
+          {
+            "from": "0x140437ec8",
+            "function": "sub_140437ea0"
+          },
+          {
+            "from": "0x140439198",
+            "function": "sub_140439170"
+          },
+          {
+            "from": "0x14043a438",
+            "function": "sub_14043a410"
+          },
+          {
+            "from": "0x14043b6f8",
+            "function": "sub_14043b6d0"
+          },
+          {
+            "from": "0x14043c808",
+            "function": "sub_14043c7e0"
+          },
+          {
+            "from": "0x14043d9d8",
+            "function": "sub_14043d9b0"
+          },
+          {
+            "from": "0x14043eff8",
+            "function": "sub_14043efd0"
+          },
+          {
+            "from": "0x1404402d8",
+            "function": "sub_1404402b0"
+          },
+          {
+            "from": "0x1404413f8",
+            "function": "sub_1404413d0"
+          },
+          {
+            "from": "0x140442958",
+            "function": "sub_140442930"
+          },
+          {
+            "from": "0x140443bf8",
+            "function": "sub_140443bd0"
+          },
+          {
+            "from": "0x140444ec8",
+            "function": "sub_140444ea0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "mastering_dsp.co"
+      },
+      {
+        "address": "0x143169d80",
+        "references": [
+          {
+            "from": "0x140419f05",
+            "function": "sub_140419ee0"
+          },
+          {
+            "from": "0x14041b0f5",
+            "function": "sub_14041b0d0"
+          },
+          {
+            "from": "0x14041cd25",
+            "function": "sub_14041cd00"
+          },
+          {
+            "from": "0x14041e035",
+            "function": "sub_14041e010"
+          },
+          {
+            "from": "0x14041f2e5",
+            "function": "sub_14041f2c0"
+          },
+          {
+            "from": "0x140420575",
+            "function": "sub_140420550"
+          },
+          {
+            "from": "0x140423975",
+            "function": "sub_140423950"
+          },
+          {
+            "from": "0x1404263b5",
+            "function": "sub_140426390"
+          },
+          {
+            "from": "0x140427645",
+            "function": "sub_140427620"
+          },
+          {
+            "from": "0x140428f65",
+            "function": "sub_140428f40"
+          },
+          {
+            "from": "0x14042a825",
+            "function": "sub_14042a800"
+          },
+          {
+            "from": "0x14042b935",
+            "function": "sub_14042b910"
+          },
+          {
+            "from": "0x14042d225",
+            "function": "sub_14042d200"
+          },
+          {
+            "from": "0x14042e6d5",
+            "function": "sub_14042e6b0"
+          },
+          {
+            "from": "0x14042fb85",
+            "function": "sub_14042fb60"
+          },
+          {
+            "from": "0x140432655",
+            "function": "sub_140432630"
+          },
+          {
+            "from": "0x140433b85",
+            "function": "sub_140433b60"
+          },
+          {
+            "from": "0x140434d75",
+            "function": "sub_140434d50"
+          },
+          {
+            "from": "0x140435de5",
+            "function": "sub_140435dc0"
+          },
+          {
+            "from": "0x140436f95",
+            "function": "sub_140436f70"
+          },
+          {
+            "from": "0x140438105",
+            "function": "sub_1404380e0"
+          },
+          {
+            "from": "0x1404393e5",
+            "function": "sub_1404393c0"
+          },
+          {
+            "from": "0x14043a675",
+            "function": "sub_14043a650"
+          },
+          {
+            "from": "0x14043b935",
+            "function": "sub_14043b910"
+          },
+          {
+            "from": "0x14043ca45",
+            "function": "sub_14043ca20"
+          },
+          {
+            "from": "0x14043dc15",
+            "function": "sub_14043dbf0"
+          },
+          {
+            "from": "0x14043f235",
+            "function": "sub_14043f210"
+          },
+          {
+            "from": "0x140440515",
+            "function": "sub_1404404f0"
+          },
+          {
+            "from": "0x1404418e5",
+            "function": "sub_1404418c0"
+          },
+          {
+            "from": "0x140442b95",
+            "function": "sub_140442b70"
+          },
+          {
+            "from": "0x140443e35",
+            "function": "sub_140443e10"
+          },
+          {
+            "from": "0x140445105",
+            "function": "sub_1404450e0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "mastering_dsp.co"
+      },
+      {
+        "address": "0x143169da8",
+        "references": [
+          {
+            "from": "0x14041a585",
+            "function": "sub_14041a560"
+          },
+          {
+            "from": "0x14041b6b5",
+            "function": "sub_14041b690"
+          },
+          {
+            "from": "0x14041d3b5",
+            "function": "sub_14041d390"
+          },
+          {
+            "from": "0x14041e6b5",
+            "function": "sub_14041e690"
+          },
+          {
+            "from": "0x14041f965",
+            "function": "sub_14041f940"
+          },
+          {
+            "from": "0x140420bf5",
+            "function": "sub_140420bd0"
+          },
+          {
+            "from": "0x140424935",
+            "function": "sub_140424910"
+          },
+          {
+            "from": "0x140426a35",
+            "function": "sub_140426a10"
+          },
+          {
+            "from": "0x140427cd5",
+            "function": "sub_140427cb0"
+          },
+          {
+            "from": "0x1404295e5",
+            "function": "sub_1404295c0"
+          },
+          {
+            "from": "0x14042ade5",
+            "function": "sub_14042adc0"
+          },
+          {
+            "from": "0x14042bfb5",
+            "function": "sub_14042bf90"
+          },
+          {
+            "from": "0x14042d8a5",
+            "function": "sub_14042d880"
+          },
+          {
+            "from": "0x14042ed55",
+            "function": "sub_14042ed30"
+          },
+          {
+            "from": "0x140430145",
+            "function": "sub_140430120"
+          },
+          {
+            "from": "0x140432f15",
+            "function": "sub_140432ef0"
+          },
+          {
+            "from": "0x140434205",
+            "function": "sub_1404341e0"
+          },
+          {
+            "from": "0x140435335",
+            "function": "sub_140435310"
+          },
+          {
+            "from": "0x1404363a5",
+            "function": "sub_140436380"
+          },
+          {
+            "from": "0x1404375b5",
+            "function": "sub_140437590"
+          },
+          {
+            "from": "0x140438785",
+            "function": "sub_140438760"
+          },
+          {
+            "from": "0x140439a65",
+            "function": "sub_140439a40"
+          },
+          {
+            "from": "0x14043ad05",
+            "function": "sub_14043ace0"
+          },
+          {
+            "from": "0x14043bef5",
+            "function": "sub_14043bed0"
+          },
+          {
+            "from": "0x14043d005",
+            "function": "sub_14043cfe0"
+          },
+          {
+            "from": "0x14043e625",
+            "function": "sub_14043e600"
+          },
+          {
+            "from": "0x14043f8d5",
+            "function": "sub_14043f8b0"
+          },
+          {
+            "from": "0x140440ae5",
+            "function": "sub_140440ac0"
+          },
+          {
+            "from": "0x140441f75",
+            "function": "sub_140441f50"
+          },
+          {
+            "from": "0x140443225",
+            "function": "sub_140443200"
+          },
+          {
+            "from": "0x1404444c5",
+            "function": "sub_1404444a0"
+          },
+          {
+            "from": "0x140445785",
+            "function": "sub_140445760"
+          }
+        ],
+        "section": ".rdata",
+        "text": "mastering_dsp.co"
+      },
+      {
+        "address": "0x143169dd0",
+        "references": [
+          {
+            "from": "0x1404196f8",
+            "function": "sub_1404196d0"
+          },
+          {
+            "from": "0x14041a8e8",
+            "function": "sub_14041a8c0"
+          },
+          {
+            "from": "0x14041c518",
+            "function": "sub_14041c4f0"
+          },
+          {
+            "from": "0x14041d828",
+            "function": "sub_14041d800"
+          },
+          {
+            "from": "0x14041ead8",
+            "function": "sub_14041eab0"
+          },
+          {
+            "from": "0x14041fd68",
+            "function": "sub_14041fd40"
+          },
+          {
+            "from": "0x140421498",
+            "function": "sub_140421470"
+          },
+          {
+            "from": "0x140425ba8",
+            "function": "sub_140425b80"
+          },
+          {
+            "from": "0x140426e38",
+            "function": "sub_140426e10"
+          },
+          {
+            "from": "0x140428758",
+            "function": "sub_140428730"
+          },
+          {
+            "from": "0x14042a018",
+            "function": "sub_140429ff0"
+          },
+          {
+            "from": "0x14042b128",
+            "function": "sub_14042b100"
+          },
+          {
+            "from": "0x14042ca18",
+            "function": "sub_14042c9f0"
+          },
+          {
+            "from": "0x14042dec8",
+            "function": "sub_14042dea0"
+          },
+          {
+            "from": "0x14042f378",
+            "function": "sub_14042f350"
+          },
+          {
+            "from": "0x140430ce8",
+            "function": "sub_140430cc0"
+          },
+          {
+            "from": "0x140433378",
+            "function": "sub_140433350"
+          },
+          {
+            "from": "0x140434568",
+            "function": "sub_140434540"
+          },
+          {
+            "from": "0x1404355d8",
+            "function": "sub_1404355b0"
+          },
+          {
+            "from": "0x140436788",
+            "function": "sub_140436760"
+          },
+          {
+            "from": "0x1404378f8",
+            "function": "sub_1404378d0"
+          },
+          {
+            "from": "0x140438bc8",
+            "function": "sub_140438ba0"
+          },
+          {
+            "from": "0x140439e68",
+            "function": "sub_140439e40"
+          },
+          {
+            "from": "0x14043b128",
+            "function": "sub_14043b100"
+          },
+          {
+            "from": "0x14043c238",
+            "function": "sub_14043c210"
+          },
+          {
+            "from": "0x14043d408",
+            "function": "sub_14043d3e0"
+          },
+          {
+            "from": "0x14043ea28",
+            "function": "sub_14043ea00"
+          },
+          {
+            "from": "0x14043fd08",
+            "function": "sub_14043fce0"
+          },
+          {
+            "from": "0x140440e28",
+            "function": "sub_140440e00"
+          },
+          {
+            "from": "0x140442388",
+            "function": "sub_140442360"
+          },
+          {
+            "from": "0x140443628",
+            "function": "sub_140443600"
+          },
+          {
+            "from": "0x1404448f8",
+            "function": "sub_1404448d0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "mastering_dsp.co"
+      },
+      {
+        "address": "0x143169df0",
+        "references": [
+          {
+            "from": "0x14041a25c",
+            "function": "sub_14041a230"
+          },
+          {
+            "from": "0x14041b44c",
+            "function": "sub_14041b420"
+          },
+          {
+            "from": "0x14041d08c",
+            "function": "sub_14041d060"
+          },
+          {
+            "from": "0x14041e38c",
+            "function": "sub_14041e360"
+          },
+          {
+            "from": "0x14041f63c",
+            "function": "sub_14041f610"
+          },
+          {
+            "from": "0x1404208cc",
+            "function": "sub_1404208a0"
+          },
+          {
+            "from": "0x140423f1c",
+            "function": "sub_140423ef0"
+          },
+          {
+            "from": "0x14042670c",
+            "function": "sub_1404266e0"
+          },
+          {
+            "from": "0x1404279ac",
+            "function": "sub_140427980"
+          },
+          {
+            "from": "0x1404292bc",
+            "function": "sub_140429290"
+          },
+          {
+            "from": "0x14042ab7c",
+            "function": "sub_14042ab50"
+          },
+          {
+            "from": "0x14042bc8c",
+            "function": "sub_14042bc60"
+          },
+          {
+            "from": "0x14042d57c",
+            "function": "sub_14042d550"
+          },
+          {
+            "from": "0x14042ea2c",
+            "function": "sub_14042ea00"
+          },
+          {
+            "from": "0x14042fedc",
+            "function": "sub_14042feb0"
+          },
+          {
+            "from": "0x1404329bc",
+            "function": "sub_140432990"
+          },
+          {
+            "from": "0x140433edc",
+            "function": "sub_140433eb0"
+          },
+          {
+            "from": "0x1404350cc",
+            "function": "sub_1404350a0"
+          },
+          {
+            "from": "0x14043613c",
+            "function": "sub_140436110"
+          },
+          {
+            "from": "0x1404372ec",
+            "function": "sub_1404372c0"
+          },
+          {
+            "from": "0x14043845c",
+            "function": "sub_140438430"
+          },
+          {
+            "from": "0x14043973c",
+            "function": "sub_140439710"
+          },
+          {
+            "from": "0x14043a9dc",
+            "function": "sub_14043a9b0"
+          },
+          {
+            "from": "0x14043bc8c",
+            "function": "sub_14043bc60"
+          },
+          {
+            "from": "0x14043cd9c",
+            "function": "sub_14043cd70"
+          },
+          {
+            "from": "0x14043df6c",
+            "function": "sub_14043df40"
+          },
+          {
+            "from": "0x14043f5ac",
+            "function": "sub_14043f580"
+          },
+          {
+            "from": "0x14044087c",
+            "function": "sub_140440850"
+          },
+          {
+            "from": "0x140441c4c",
+            "function": "sub_140441c20"
+          },
+          {
+            "from": "0x140442efc",
+            "function": "sub_140442ed0"
+          },
+          {
+            "from": "0x14044419c",
+            "function": "sub_140444170"
+          },
+          {
+            "from": "0x14044545c",
+            "function": "sub_140445430"
+          }
+        ],
+        "section": ".rdata",
+        "text": "mastering_dsp.co"
+      },
+      {
+        "address": "0x143169e18",
+        "references": [
+          {
+            "from": "0x14041a058",
+            "function": "sub_14041a030"
+          },
+          {
+            "from": "0x14041b248",
+            "function": "sub_14041b220"
+          },
+          {
+            "from": "0x14041ce88",
+            "function": "sub_14041ce60"
+          },
+          {
+            "from": "0x14041e188",
+            "function": "sub_14041e160"
+          },
+          {
+            "from": "0x14041f438",
+            "function": "sub_14041f410"
+          },
+          {
+            "from": "0x1404206c8",
+            "function": "sub_1404206a0"
+          },
+          {
+            "from": "0x140423cb8",
+            "function": "sub_140423c90"
+          },
+          {
+            "from": "0x140426508",
+            "function": "sub_1404264e0"
+          },
+          {
+            "from": "0x1404277a8",
+            "function": "sub_140427780"
+          },
+          {
+            "from": "0x1404290b8",
+            "function": "sub_140429090"
+          },
+          {
+            "from": "0x14042a978",
+            "function": "sub_14042a950"
+          },
+          {
+            "from": "0x14042ba88",
+            "function": "sub_14042ba60"
+          },
+          {
+            "from": "0x14042d378",
+            "function": "sub_14042d350"
+          },
+          {
+            "from": "0x14042e828",
+            "function": "sub_14042e800"
+          },
+          {
+            "from": "0x14042fcd8",
+            "function": "sub_14042fcb0"
+          },
+          {
+            "from": "0x1404327b8",
+            "function": "sub_140432790"
+          },
+          {
+            "from": "0x140433cd8",
+            "function": "sub_140433cb0"
+          },
+          {
+            "from": "0x140434ec8",
+            "function": "sub_140434ea0"
+          },
+          {
+            "from": "0x140435f38",
+            "function": "sub_140435f10"
+          },
+          {
+            "from": "0x1404370e8",
+            "function": "sub_1404370c0"
+          },
+          {
+            "from": "0x140438258",
+            "function": "sub_140438230"
+          },
+          {
+            "from": "0x140439538",
+            "function": "sub_140439510"
+          },
+          {
+            "from": "0x14043a7d8",
+            "function": "sub_14043a7b0"
+          },
+          {
+            "from": "0x14043ba88",
+            "function": "sub_14043ba60"
+          },
+          {
+            "from": "0x14043cb98",
+            "function": "sub_14043cb70"
+          },
+          {
+            "from": "0x14043dd68",
+            "function": "sub_14043dd40"
+          },
+          {
+            "from": "0x14043f3a8",
+            "function": "sub_14043f380"
+          },
+          {
+            "from": "0x140440678",
+            "function": "sub_140440650"
+          },
+          {
+            "from": "0x140441a48",
+            "function": "sub_140441a20"
+          },
+          {
+            "from": "0x140442cf8",
+            "function": "sub_140442cd0"
+          },
+          {
+            "from": "0x140443f98",
+            "function": "sub_140443f70"
+          },
+          {
+            "from": "0x140445258",
+            "function": "sub_140445230"
+          }
+        ],
+        "section": ".rdata",
+        "text": "mastering_dsp.co"
+      },
+      {
+        "address": "0x143169e38",
+        "references": [
+          {
+            "from": "0x140419ba5",
+            "function": "sub_140419b80"
+          },
+          {
+            "from": "0x14041ad95",
+            "function": "sub_14041ad70"
+          },
+          {
+            "from": "0x14041c9c5",
+            "function": "sub_14041c9a0"
+          },
+          {
+            "from": "0x14041dcd5",
+            "function": "sub_14041dcb0"
+          },
+          {
+            "from": "0x14041ef85",
+            "function": "sub_14041ef60"
+          },
+          {
+            "from": "0x140420215",
+            "function": "sub_1404201f0"
+          },
+          {
+            "from": "0x140422e85",
+            "function": "sub_140422e60"
+          },
+          {
+            "from": "0x140426055",
+            "function": "sub_140426030"
+          },
+          {
+            "from": "0x1404272e5",
+            "function": "sub_1404272c0"
+          },
+          {
+            "from": "0x140428c05",
+            "function": "sub_140428be0"
+          },
+          {
+            "from": "0x14042a4c5",
+            "function": "sub_14042a4a0"
+          },
+          {
+            "from": "0x14042b5d5",
+            "function": "sub_14042b5b0"
+          },
+          {
+            "from": "0x14042cec5",
+            "function": "sub_14042cea0"
+          },
+          {
+            "from": "0x14042e375",
+            "function": "sub_14042e350"
+          },
+          {
+            "from": "0x14042f825",
+            "function": "sub_14042f800"
+          },
+          {
+            "from": "0x1404322f5",
+            "function": "sub_1404322d0"
+          },
+          {
+            "from": "0x140433825",
+            "function": "sub_140433800"
+          },
+          {
+            "from": "0x140434a15",
+            "function": "sub_1404349f0"
+          },
+          {
+            "from": "0x140435a85",
+            "function": "sub_140435a60"
+          },
+          {
+            "from": "0x140436c35",
+            "function": "sub_140436c10"
+          },
+          {
+            "from": "0x140437da5",
+            "function": "sub_140437d80"
+          },
+          {
+            "from": "0x140439075",
+            "function": "sub_140439050"
+          },
+          {
+            "from": "0x14043a315",
+            "function": "sub_14043a2f0"
+          },
+          {
+            "from": "0x14043b5d5",
+            "function": "sub_14043b5b0"
+          },
+          {
+            "from": "0x14043c6e5",
+            "function": "sub_14043c6c0"
+          },
+          {
+            "from": "0x14043d8b5",
+            "function": "sub_14043d890"
+          },
+          {
+            "from": "0x14043eed5",
+            "function": "sub_14043eeb0"
+          },
+          {
+            "from": "0x1404401b5",
+            "function": "sub_140440190"
+          },
+          {
+            "from": "0x1404412d5",
+            "function": "sub_1404412b0"
+          },
+          {
+            "from": "0x140442835",
+            "function": "sub_140442810"
+          },
+          {
+            "from": "0x140443ad5",
+            "function": "sub_140443ab0"
+          },
+          {
+            "from": "0x140444da5",
+            "function": "sub_140444d80"
+          }
+        ],
+        "section": ".rdata",
+        "text": "mastering_dsp.co"
+      },
+      {
+        "address": "0x143169e60",
+        "references": [
+          {
+            "from": "0x140419e85",
+            "function": "sub_140419e60"
+          },
+          {
+            "from": "0x14041b075",
+            "function": "sub_14041b050"
+          },
+          {
+            "from": "0x14041cca5",
+            "function": "sub_14041cc80"
+          },
+          {
+            "from": "0x14041dfb5",
+            "function": "sub_14041df90"
+          },
+          {
+            "from": "0x14041f265",
+            "function": "sub_14041f240"
+          },
+          {
+            "from": "0x1404204f5",
+            "function": "sub_1404204d0"
+          },
+          {
+            "from": "0x140423495",
+            "function": "sub_140423470"
+          },
+          {
+            "from": "0x140426335",
+            "function": "sub_140426310"
+          },
+          {
+            "from": "0x1404275c5",
+            "function": "sub_1404275a0"
+          },
+          {
+            "from": "0x140428ee5",
+            "function": "sub_140428ec0"
+          },
+          {
+            "from": "0x14042a7a5",
+            "function": "sub_14042a780"
+          },
+          {
+            "from": "0x14042b8b5",
+            "function": "sub_14042b890"
+          },
+          {
+            "from": "0x14042d1a5",
+            "function": "sub_14042d180"
+          },
+          {
+            "from": "0x14042e655",
+            "function": "sub_14042e630"
+          },
+          {
+            "from": "0x14042fb05",
+            "function": "sub_14042fae0"
+          },
+          {
+            "from": "0x1404325d5",
+            "function": "sub_1404325b0"
+          },
+          {
+            "from": "0x140433b05",
+            "function": "sub_140433ae0"
+          },
+          {
+            "from": "0x140434cf5",
+            "function": "sub_140434cd0"
+          },
+          {
+            "from": "0x140435d65",
+            "function": "sub_140435d40"
+          },
+          {
+            "from": "0x140436f15",
+            "function": "sub_140436ef0"
+          },
+          {
+            "from": "0x140438085",
+            "function": "sub_140438060"
+          },
+          {
+            "from": "0x140439365",
+            "function": "sub_140439340"
+          },
+          {
+            "from": "0x14043a5f5",
+            "function": "sub_14043a5d0"
+          },
+          {
+            "from": "0x14043b8b5",
+            "function": "sub_14043b890"
+          },
+          {
+            "from": "0x14043c9c5",
+            "function": "sub_14043c9a0"
+          },
+          {
+            "from": "0x14043db95",
+            "function": "sub_14043db70"
+          },
+          {
+            "from": "0x14043f1b5",
+            "function": "sub_14043f190"
+          },
+          {
+            "from": "0x140440495",
+            "function": "sub_140440470"
+          },
+          {
+            "from": "0x140441865",
+            "function": "sub_140441840"
+          },
+          {
+            "from": "0x140442b15",
+            "function": "sub_140442af0"
+          },
+          {
+            "from": "0x140443db5",
+            "function": "sub_140443d90"
+          },
+          {
+            "from": "0x140445085",
+            "function": "sub_140445060"
+          }
+        ],
+        "section": ".rdata",
+        "text": "mastering_dsp.li"
+      },
+      {
+        "address": "0x143169e78",
+        "references": [
+          {
+            "from": "0x140419b38",
+            "function": "sub_140419b10"
+          },
+          {
+            "from": "0x14041ad28",
+            "function": "sub_14041ad00"
+          },
+          {
+            "from": "0x14041c958",
+            "function": "sub_14041c930"
+          },
+          {
+            "from": "0x14041dc68",
+            "function": "sub_14041dc40"
+          },
+          {
+            "from": "0x14041ef18",
+            "function": "sub_14041eef0"
+          },
+          {
+            "from": "0x1404201a8",
+            "function": "sub_140420180"
+          },
+          {
+            "from": "0x140422ac8",
+            "function": "sub_140422aa0"
+          },
+          {
+            "from": "0x140425fe8",
+            "function": "sub_140425fc0"
+          },
+          {
+            "from": "0x140427278",
+            "function": "sub_140427250"
+          },
+          {
+            "from": "0x140428b98",
+            "function": "sub_140428b70"
+          },
+          {
+            "from": "0x14042a458",
+            "function": "sub_14042a430"
+          },
+          {
+            "from": "0x14042b568",
+            "function": "sub_14042b540"
+          },
+          {
+            "from": "0x14042ce58",
+            "function": "sub_14042ce30"
+          },
+          {
+            "from": "0x14042e308",
+            "function": "sub_14042e2e0"
+          },
+          {
+            "from": "0x14042f7b8",
+            "function": "sub_14042f790"
+          },
+          {
+            "from": "0x140432078",
+            "function": "sub_140432050"
+          },
+          {
+            "from": "0x1404337b8",
+            "function": "sub_140433790"
+          },
+          {
+            "from": "0x1404349a8",
+            "function": "sub_140434980"
+          },
+          {
+            "from": "0x140435a18",
+            "function": "sub_1404359f0"
+          },
+          {
+            "from": "0x140436bc8",
+            "function": "sub_140436ba0"
+          },
+          {
+            "from": "0x140437d38",
+            "function": "sub_140437d10"
+          },
+          {
+            "from": "0x140439008",
+            "function": "sub_140438fe0"
+          },
+          {
+            "from": "0x14043a2a8",
+            "function": "sub_14043a280"
+          },
+          {
+            "from": "0x14043b568",
+            "function": "sub_14043b540"
+          },
+          {
+            "from": "0x14043c678",
+            "function": "sub_14043c650"
+          },
+          {
+            "from": "0x14043d848",
+            "function": "sub_14043d820"
+          },
+          {
+            "from": "0x14043ee68",
+            "function": "sub_14043ee40"
+          },
+          {
+            "from": "0x140440148",
+            "function": "sub_140440120"
+          },
+          {
+            "from": "0x140441268",
+            "function": "sub_140441240"
+          },
+          {
+            "from": "0x1404427c8",
+            "function": "sub_1404427a0"
+          },
+          {
+            "from": "0x140443a68",
+            "function": "sub_140443a40"
+          },
+          {
+            "from": "0x140444d38",
+            "function": "sub_140444d10"
+          }
+        ],
+        "section": ".rdata",
+        "text": "mastering_dsp.li"
+      },
+      {
+        "address": "0x143169e98",
+        "references": [
+          {
+            "from": "0x14041a6a8",
+            "function": "sub_14041a680"
+          },
+          {
+            "from": "0x14041b7d8",
+            "function": "sub_14041b7b0"
+          },
+          {
+            "from": "0x14041d4d8",
+            "function": "sub_14041d4b0"
+          },
+          {
+            "from": "0x14041e7d8",
+            "function": "sub_14041e7b0"
+          },
+          {
+            "from": "0x14041fa88",
+            "function": "sub_14041fa60"
+          },
+          {
+            "from": "0x140420d18",
+            "function": "sub_140420cf0"
+          },
+          {
+            "from": "0x140424a58",
+            "function": "sub_140424a30"
+          },
+          {
+            "from": "0x140426b58",
+            "function": "sub_140426b30"
+          },
+          {
+            "from": "0x140427df8",
+            "function": "sub_140427dd0"
+          },
+          {
+            "from": "0x140429708",
+            "function": "sub_1404296e0"
+          },
+          {
+            "from": "0x14042af08",
+            "function": "sub_14042aee0"
+          },
+          {
+            "from": "0x14042c0d8",
+            "function": "sub_14042c0b0"
+          },
+          {
+            "from": "0x14042d9c8",
+            "function": "sub_14042d9a0"
+          },
+          {
+            "from": "0x14042ee78",
+            "function": "sub_14042ee50"
+          },
+          {
+            "from": "0x140430268",
+            "function": "sub_140430240"
+          },
+          {
+            "from": "0x140433038",
+            "function": "sub_140433010"
+          },
+          {
+            "from": "0x140434328",
+            "function": "sub_140434300"
+          },
+          {
+            "from": "0x140435458",
+            "function": "sub_140435430"
+          },
+          {
+            "from": "0x1404364c8",
+            "function": "sub_1404364a0"
+          },
+          {
+            "from": "0x1404376d8",
+            "function": "sub_1404376b0"
+          },
+          {
+            "from": "0x1404388a8",
+            "function": "sub_140438880"
+          },
+          {
+            "from": "0x140439b88",
+            "function": "sub_140439b60"
+          },
+          {
+            "from": "0x14043ae28",
+            "function": "sub_14043ae00"
+          },
+          {
+            "from": "0x14043c018",
+            "function": "sub_14043bff0"
+          },
+          {
+            "from": "0x14043d128",
+            "function": "sub_14043d100"
+          },
+          {
+            "from": "0x14043e748",
+            "function": "sub_14043e720"
+          },
+          {
+            "from": "0x14043f9f8",
+            "function": "sub_14043f9d0"
+          },
+          {
+            "from": "0x140440c08",
+            "function": "sub_140440be0"
+          },
+          {
+            "from": "0x140442098",
+            "function": "sub_140442070"
+          },
+          {
+            "from": "0x140443348",
+            "function": "sub_140443320"
+          },
+          {
+            "from": "0x1404445e8",
+            "function": "sub_1404445c0"
+          },
+          {
+            "from": "0x1404458a8",
+            "function": "sub_140445880"
+          }
+        ],
+        "section": ".rdata",
+        "text": "mastering_dsp.li"
+      },
+      {
+        "address": "0x143169eb8",
+        "references": [
+          {
+            "from": "0x140419838",
+            "function": "sub_140419810"
+          },
+          {
+            "from": "0x14041aa28",
+            "function": "sub_14041aa00"
+          },
+          {
+            "from": "0x14041c658",
+            "function": "sub_14041c630"
+          },
+          {
+            "from": "0x14041d968",
+            "function": "sub_14041d940"
+          },
+          {
+            "from": "0x14041ec18",
+            "function": "sub_14041ebf0"
+          },
+          {
+            "from": "0x14041fea8",
+            "function": "sub_14041fe80"
+          },
+          {
+            "from": "0x140421968",
+            "function": "sub_140421940"
+          },
+          {
+            "from": "0x140425ce8",
+            "function": "sub_140425cc0"
+          },
+          {
+            "from": "0x140426f78",
+            "function": "sub_140426f50"
+          },
+          {
+            "from": "0x140428898",
+            "function": "sub_140428870"
+          },
+          {
+            "from": "0x14042a158",
+            "function": "sub_14042a130"
+          },
+          {
+            "from": "0x14042b268",
+            "function": "sub_14042b240"
+          },
+          {
+            "from": "0x14042cb58",
+            "function": "sub_14042cb30"
+          },
+          {
+            "from": "0x14042e008",
+            "function": "sub_14042dfe0"
+          },
+          {
+            "from": "0x14042f4b8",
+            "function": "sub_14042f490"
+          },
+          {
+            "from": "0x140431af8",
+            "function": "sub_140431ad0"
+          },
+          {
+            "from": "0x1404334b8",
+            "function": "sub_140433490"
+          },
+          {
+            "from": "0x1404346a8",
+            "function": "sub_140434680"
+          },
+          {
+            "from": "0x140435718",
+            "function": "sub_1404356f0"
+          },
+          {
+            "from": "0x1404368c8",
+            "function": "sub_1404368a0"
+          },
+          {
+            "from": "0x140437a38",
+            "function": "sub_140437a10"
+          },
+          {
+            "from": "0x140438d08",
+            "function": "sub_140438ce0"
+          },
+          {
+            "from": "0x140439fa8",
+            "function": "sub_140439f80"
+          },
+          {
+            "from": "0x14043b268",
+            "function": "sub_14043b240"
+          },
+          {
+            "from": "0x14043c378",
+            "function": "sub_14043c350"
+          },
+          {
+            "from": "0x14043d548",
+            "function": "sub_14043d520"
+          },
+          {
+            "from": "0x14043eb68",
+            "function": "sub_14043eb40"
+          },
+          {
+            "from": "0x14043fe48",
+            "function": "sub_14043fe20"
+          },
+          {
+            "from": "0x140440f68",
+            "function": "sub_140440f40"
+          },
+          {
+            "from": "0x1404424c8",
+            "function": "sub_1404424a0"
+          },
+          {
+            "from": "0x140443768",
+            "function": "sub_140443740"
+          },
+          {
+            "from": "0x140444a38",
+            "function": "sub_140444a10"
+          }
+        ],
+        "section": ".rdata",
+        "text": "mastering_dsp.li"
+      },
+      {
+        "address": "0x143169ed8",
+        "references": [
+          {
+            "from": "0x14041a368",
+            "function": "sub_14041a340"
+          },
+          {
+            "from": "0x14041b558",
+            "function": "sub_14041b530"
+          },
+          {
+            "from": "0x14041d198",
+            "function": "sub_14041d170"
+          },
+          {
+            "from": "0x14041e498",
+            "function": "sub_14041e470"
+          },
+          {
+            "from": "0x14041f748",
+            "function": "sub_14041f720"
+          },
+          {
+            "from": "0x1404209d8",
+            "function": "sub_1404209b0"
+          },
+          {
+            "from": "0x140424028",
+            "function": "sub_140424000"
+          },
+          {
+            "from": "0x140426818",
+            "function": "sub_1404267f0"
+          },
+          {
+            "from": "0x140427ab8",
+            "function": "sub_140427a90"
+          },
+          {
+            "from": "0x1404293c8",
+            "function": "sub_1404293a0"
+          },
+          {
+            "from": "0x14042ac88",
+            "function": "sub_14042ac60"
+          },
+          {
+            "from": "0x14042bd98",
+            "function": "sub_14042bd70"
+          },
+          {
+            "from": "0x14042d688",
+            "function": "sub_14042d660"
+          },
+          {
+            "from": "0x14042eb38",
+            "function": "sub_14042eb10"
+          },
+          {
+            "from": "0x14042ffe8",
+            "function": "sub_14042ffc0"
+          },
+          {
+            "from": "0x140432ac8",
+            "function": "sub_140432aa0"
+          },
+          {
+            "from": "0x140433fe8",
+            "function": "sub_140433fc0"
+          },
+          {
+            "from": "0x1404351d8",
+            "function": "sub_1404351b0"
+          },
+          {
+            "from": "0x140436248",
+            "function": "sub_140436220"
+          },
+          {
+            "from": "0x1404373f8",
+            "function": "sub_1404373d0"
+          },
+          {
+            "from": "0x140438568",
+            "function": "sub_140438540"
+          },
+          {
+            "from": "0x140439848",
+            "function": "sub_140439820"
+          },
+          {
+            "from": "0x14043aae8",
+            "function": "sub_14043aac0"
+          },
+          {
+            "from": "0x14043bd98",
+            "function": "sub_14043bd70"
+          },
+          {
+            "from": "0x14043cea8",
+            "function": "sub_14043ce80"
+          },
+          {
+            "from": "0x14043e078",
+            "function": "sub_14043e050"
+          },
+          {
+            "from": "0x14043f6b8",
+            "function": "sub_14043f690"
+          },
+          {
+            "from": "0x140440988",
+            "function": "sub_140440960"
+          },
+          {
+            "from": "0x140441d58",
+            "function": "sub_140441d30"
+          },
+          {
+            "from": "0x140443008",
+            "function": "sub_140442fe0"
+          },
+          {
+            "from": "0x1404442a8",
+            "function": "sub_140444280"
+          },
+          {
+            "from": "0x140445568",
+            "function": "sub_140445540"
+          }
+        ],
+        "section": ".rdata",
+        "text": "mastering_dsp.li"
+      },
+      {
+        "address": "0x14316de30",
+        "references": [
+          {
+            "from": "0x140501319",
+            "function": "sub_140500630"
+          }
+        ],
+        "section": ".rdata",
+        "text": "Master Tempo Clock Send"
+      },
+      {
+        "address": "0x14316de48",
+        "references": [
+          {
+            "from": "0x1405013a1",
+            "function": "sub_140500630"
+          }
+        ],
+        "section": ".rdata",
+        "text": "Master Tempo Clock Sync MIDI"
+      },
+      {
+        "address": "0x14316de68",
+        "references": [
+          {
+            "from": "0x140501429",
+            "function": "sub_140500630"
+          }
+        ],
+        "section": ".rdata",
+        "text": "Master Tempo Beat Tap"
+      },
+      {
+        "address": "0x14316de80",
+        "references": [
+          {
+            "from": "0x1405014c3",
+            "function": "sub_140500630"
+          }
+        ],
+        "section": ".rdata",
+        "text": "Master Tempo Beat Tap Engaged"
+      },
+      {
+        "address": "0x14316dea0",
+        "references": [
+          {
+            "from": "0x14050154b",
+            "function": "sub_140500630"
+          }
+        ],
+        "section": ".rdata",
+        "text": "Master Tempo Tick"
+      },
+      {
+        "address": "0x14316deb8",
+        "references": [
+          {
+            "from": "0x1405015d3",
+            "function": "sub_140500630"
+          }
+        ],
+        "section": ".rdata",
+        "text": "Master Tempo Pitch Bend Up"
+      },
+      {
+        "address": "0x14316ded8",
+        "references": [
+          {
+            "from": "0x14050165b",
+            "function": "sub_140500630"
+          }
+        ],
+        "section": ".rdata",
+        "text": "Master Tempo Pitch Bend Down"
+      },
+      {
+        "address": "0x14316e3c8",
+        "references": [
+          {
+            "from": "0x1405039f2",
+            "function": "sub_140500630"
+          }
+        ],
+        "section": ".rdata",
+        "text": "Master Level Left"
+      },
+      {
+        "address": "0x14316e3e0",
+        "references": [
+          {
+            "from": "0x140503a29",
+            "function": "sub_140500630"
+          }
+        ],
+        "section": ".rdata",
+        "text": "Master Level Right"
+      },
+      {
+        "address": "0x14316e3f8",
+        "references": [
+          {
+            "from": "0x140503a60",
+            "function": "sub_140500630"
+          }
+        ],
+        "section": ".rdata",
+        "text": "Master Level"
+      },
+      {
+        "address": "0x14316e408",
+        "references": [
+          {
+            "from": "0x140503a97",
+            "function": "sub_140500630"
+          }
+        ],
+        "section": ".rdata",
+        "text": "Master Level Meter Left"
+      },
+      {
+        "address": "0x14316e420",
+        "references": [
+          {
+            "from": "0x140503ace",
+            "function": "sub_140500630"
+          }
+        ],
+        "section": ".rdata",
+        "text": "Master Level Meter Right"
+      },
+      {
+        "address": "0x14316e440",
+        "references": [
+          {
+            "from": "0x140503b05",
+            "function": "sub_140500630"
+          }
+        ],
+        "section": ".rdata",
+        "text": "Master Gain Reduction Meter"
+      },
+      {
+        "address": "0x14316e460",
+        "references": [
+          {
+            "from": "0x140503ba2",
+            "function": "sub_140500630"
+          }
+        ],
+        "section": ".rdata",
+        "text": "Master Limiter State"
+      },
+      {
+        "address": "0x14316e4a8",
+        "references": [
+          {
+            "from": "0x140503caa",
+            "function": "sub_140500630"
+          },
+          {
+            "from": "0x1409b4647",
+            "function": "sub_1409aa490"
+          },
+          {
+            "from": "0x1409bd984",
+            "function": "sub_1409b4740"
+          }
+        ],
+        "section": ".rdata",
+        "text": "Master Clip"
+      },
+      {
+        "address": "0x14316e4b8",
+        "references": [
+          {
+            "from": "0x140503d44",
+            "function": "sub_140500630"
+          }
+        ],
+        "section": ".rdata",
+        "text": "Master Clip Left"
+      },
+      {
+        "address": "0x14316e4d0",
+        "references": [
+          {
+            "from": "0x140503dde",
+            "function": "sub_140500630"
+          }
+        ],
+        "section": ".rdata",
+        "text": "Master Clip Right"
+      },
+      {
+        "address": "0x14316fd48",
+        "references": [
+          {
+            "from": "0x14053686f",
+            "function": "sub_1405367f0"
+          },
+          {
+            "from": "0x1409cffdd",
+            "function": "sub_1409cff60"
+          },
+          {
+            "from": "0x1409ec1ec",
+            "function": "sub_1409ec170"
+          },
+          {
+            "from": "0x140a05c31",
+            "function": "sub_140a05ba0"
+          },
+          {
+            "from": "0x140c09fb6",
+            "function": "sub_140c04fe0"
+          },
+          {
+            "from": "0x140c6532e",
+            "function": "sub_140c652a0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "Loading.Security"
+      },
+      {
+        "address": "0x14316fd68",
+        "references": [
+          {
+            "from": "0x14053691b",
+            "function": "sub_1405367f0"
+          },
+          {
+            "from": "0x140c0a076",
+            "function": "sub_140c04fe0"
+          },
+          {
+            "from": "0x140c67c85",
+            "function": "sub_140c67c00"
+          }
+        ],
+        "section": ".rdata",
+        "text": "Loading.Reset.De"
+      },
+      {
+        "address": "0x14316fd80",
+        "references": [
+          {
+            "from": "0x1405369be",
+            "function": "sub_1405367f0"
+          },
+          {
+            "from": "0x140c0a196",
+            "function": "sub_140c04fe0"
+          },
+          {
+            "from": "0x140c6543a",
+            "function": "sub_140c652a0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "Loading.Security"
+      },
+      {
+        "address": "0x14316fdb0",
+        "references": [
+          {
+            "from": "0x140536a7f",
+            "function": "sub_1405367f0"
+          },
+          {
+            "from": "0x140c0a0d6",
+            "function": "sub_140c04fe0"
+          },
+          {
+            "from": "0x140c67d10",
+            "function": "sub_140c67c00"
+          }
+        ],
+        "section": ".rdata",
+        "text": "Loading.Reset.Mi"
+      },
+      {
+        "address": "0x14316fde8",
+        "references": [
+          {
+            "from": "0x140536c02",
+            "function": "sub_1405367f0"
+          },
+          {
+            "from": "0x140c0a1f6",
+            "function": "sub_140c04fe0"
+          },
+          {
+            "from": "0x140c65591",
+            "function": "sub_140c652a0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "Loading.Advanced"
+      },
+      {
+        "address": "0x14316fe30",
+        "references": [
+          {
+            "from": "0x140536d58",
+            "function": "sub_1405367f0"
+          },
+          {
+            "from": "0x140c0aacb",
+            "function": "sub_140c04fe0"
+          },
+          {
+            "from": "0x140c0ab20",
+            "function": "sub_140c04fe0"
+          },
+          {
+            "from": "0x140c5fb07",
+            "function": "sub_140c5fa40"
+          }
+        ],
+        "section": ".rdata",
+        "text": "Mixer.CrossfadeT"
+      },
+      {
+        "address": "0x14316fe48",
+        "references": [
+          {
+            "from": "0x140536e05",
+            "function": "sub_1405367f0"
+          },
+          {
+            "from": "0x140c0a136",
+            "function": "sub_140c04fe0"
+          },
+          {
+            "from": "0x140c654d3",
+            "function": "sub_140c652a0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "Loading.Advanced"
+      },
+      {
+        "address": "0x14316fe88",
+        "references": [
+          {
+            "from": "0x140536f92",
+            "function": "sub_1405367f0"
+          },
+          {
+            "from": "0x140b504dc",
+            "function": "sub_140b50450"
+          },
+          {
+            "from": "0x140c0a880",
+            "function": "sub_140c04fe0"
+          },
+          {
+            "from": "0x140c691a6",
+            "function": "sub_140c69010"
+          }
+        ],
+        "section": ".rdata",
+        "text": "Deck.DustDetect."
+      },
+      {
+        "address": "0x1431702f0",
+        "references": [
+          {
+            "from": "0x1405154b9",
+            "function": "sub_140514590"
+          },
+          {
+            "from": "0x140c0a700",
+            "function": "sub_140c04fe0"
+          },
+          {
+            "from": "0x140c693a9",
+            "function": "sub_140c69010"
+          }
+        ],
+        "section": ".rdata",
+        "text": "Loading.Timecode"
+      },
+      {
+        "address": "0x1431705e0",
+        "references": [
+          {
+            "from": "0x14051651e",
+            "function": "sub_140514590"
+          },
+          {
+            "from": "0x140c0acb2",
+            "function": "sub_140c04fe0"
+          },
+          {
+            "from": "0x140c0da2d",
+            "function": "sub_140c04fe0"
+          },
+          {
+            "from": "0x140c63c82",
+            "function": "sub_140c63b00"
+          }
+        ],
+        "section": ".rdata",
+        "text": "Mixer.Intern.Hea"
+      },
+      {
+        "address": "0x143170600",
+        "references": [
+          {
+            "from": "0x1405165cc",
+            "function": "sub_140514590"
+          },
+          {
+            "from": "0x140c0ae9c",
+            "function": "sub_140c04fe0"
+          },
+          {
+            "from": "0x140c61202",
+            "function": "sub_140c61080"
+          }
+        ],
+        "section": ".rdata",
+        "text": "Mixer.Extern.Hea"
+      },
+      {
+        "address": "0x143170680",
+        "references": [
+          {
+            "from": "0x1405169a1",
+            "function": "sub_140514590"
+          },
+          {
+            "from": "0x140c0a5cb",
+            "function": "sub_140c04fe0"
+          },
+          {
+            "from": "0x140c699bb",
+            "function": "sub_140c69800"
+          }
+        ],
+        "section": ".rdata",
+        "text": "Transport.Played"
+      },
+      {
+        "address": "0x1431706b8",
+        "references": [
+          {
+            "from": "0x140516a55",
+            "function": "sub_140514590"
+          },
+          {
+            "from": "0x140c0a016",
+            "function": "sub_140c04fe0"
+          },
+          {
+            "from": "0x140c653b3",
+            "function": "sub_140c652a0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "Loading.Security"
+      },
+      {
+        "address": "0x143170710",
+        "references": [
+          {
+            "from": "0x140516e63",
+            "function": "sub_140514590"
+          },
+          {
+            "from": "0x140b48b6f",
+            "function": "sub_140b48930"
+          },
+          {
+            "from": "0x140b4ffe5",
+            "function": "sub_140b4ff60"
+          },
+          {
+            "from": "0x140c0a631",
+            "function": "sub_140c04fe0"
+          },
+          {
+            "from": "0x140c696e3",
+            "function": "sub_140c694a0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "Deck.Default.Zoo"
+      },
+      {
+        "address": "0x1431769c0",
+        "references": [
+          {
+            "from": "0x140581bd0",
+            "function": "sub_140581500"
+          }
+        ],
+        "section": ".rdata",
+        "text": "Master Section"
+      },
+      {
+        "address": "0x143176a50",
+        "references": [
+          {
+            "from": "0x140582b4d",
+            "function": "sub_140581500"
+          }
+        ],
+        "section": ".rdata",
+        "text": "Master PreLoopRec"
+      },
+      {
+        "address": "0x143176a68",
+        "references": [
+          {
+            "from": "0x140582bf8",
+            "function": "sub_140581500"
+          }
+        ],
+        "section": ".rdata",
+        "text": "Master B"
+      },
+      {
+        "address": "0x143176a78",
+        "references": [
+          {
+            "from": "0x140582caa",
+            "function": "sub_140581500"
+          }
+        ],
+        "section": ".rdata",
+        "text": "Master Internal Metering Buffer"
+      },
+      {
+        "address": "0x143176af0",
+        "references": [
+          {
+            "from": "0x1405831b0",
+            "function": "sub_140581500"
+          }
+        ],
+        "section": ".rdata",
+        "text": "Master C"
+      },
+      {
+        "address": "0x1431771e8",
+        "references": [
+          {
+            "from": "0x14058410b",
+            "function": "sub_140583e40"
+          }
+        ],
+        "section": ".rdata",
+        "text": "Master Tempo"
+      },
+      {
+        "address": "0x1431771f8",
+        "references": [
+          {
+            "from": "0x1405841dc",
+            "function": "sub_140583e40"
+          }
+        ],
+        "section": ".rdata",
+        "text": "Master Active Tempo"
+      },
+      {
+        "address": "0x143177210",
+        "references": [
+          {
+            "from": "0x1405842d2",
+            "function": "sub_140583e40"
+          }
+        ],
+        "section": ".rdata",
+        "text": "Master Tempo Select"
+      },
+      {
+        "address": "0x143177228",
+        "references": [
+          {
+            "from": "0x14058430f",
+            "function": "sub_140583e40"
+          }
+        ],
+        "section": ".rdata",
+        "text": "Master Tempo Slave"
+      },
+      {
+        "address": "0x143177240",
+        "references": [
+          {
+            "from": "0x1405843b5",
+            "function": "sub_140583e40"
+          }
+        ],
+        "section": ".rdata",
+        "text": "Master Clock Beat"
+      },
+      {
+        "address": "0x143177268",
+        "references": [
+          {
+            "from": "0x1405844df",
+            "function": "sub_140583e40"
+          }
+        ],
+        "section": ".rdata",
+        "text": "Master Clock Phase"
+      },
+      {
+        "address": "0x143177280",
+        "references": [
+          {
+            "from": "0x140584585",
+            "function": "sub_140583e40"
+          }
+        ],
+        "section": ".rdata",
+        "text": "Master Tempo Phase Monitor"
+      },
+      {
+        "address": "0x1431772c8",
+        "references": [
+          {
+            "from": "0x140584883",
+            "function": "sub_140583e40"
+          }
+        ],
+        "section": ".rdata",
+        "text": "Master Tempo Pitch Bend"
+      },
+      {
+        "address": "0x1431772e0",
+        "references": [
+          {
+            "from": "0x140584946",
+            "function": "sub_140583e40"
+          }
+        ],
+        "section": ".rdata",
+        "text": "Master Volume"
+      },
+      {
+        "address": "0x143177308",
+        "references": [
+          {
+            "from": "0x140584ad5",
+            "function": "sub_140583e40"
+          }
+        ],
+        "section": ".rdata",
+        "text": "Master Balance"
+      },
+      {
+        "address": "0x143183ef0",
+        "references": [
+          {
+            "from": "0x14043e29d",
+            "function": "sub_14043e240"
+          },
+          {
+            "from": "0x140c0ad75",
+            "function": "sub_140c04fe0"
+          },
+          {
+            "from": "0x140c612d2",
+            "function": "sub_140c61080"
+          }
+        ],
+        "section": ".rdata",
+        "text": "Mixer.Extern.Aut"
+      },
+      {
+        "address": "0x143183f08",
+        "references": [
+          {
+            "from": "0x14043e2ee",
+            "function": "sub_14043e240"
+          },
+          {
+            "from": "0x140c0ab83",
+            "function": "sub_140c04fe0"
+          },
+          {
+            "from": "0x140c0d899",
+            "function": "sub_140c04fe0"
+          },
+          {
+            "from": "0x140c63d52",
+            "function": "sub_140c63b00"
+          }
+        ],
+        "section": ".rdata",
+        "text": "Mixer.Intern.Aut"
+      },
+      {
+        "address": "0x143183f20",
+        "references": [
+          {
+            "from": "0x14043e342",
+            "function": "sub_14043e240"
+          },
+          {
+            "from": "0x140c0aefc",
+            "function": "sub_140c04fe0"
+          },
+          {
+            "from": "0x140c613e7",
+            "function": "sub_140c61080"
+          }
+        ],
+        "section": ".rdata",
+        "text": "Mixer.Extern.Hea"
+      },
+      {
+        "address": "0x143183f50",
+        "references": [
+          {
+            "from": "0x14043e39f",
+            "function": "sub_14043e240"
+          },
+          {
+            "from": "0x140c0ad12",
+            "function": "sub_140c04fe0"
+          },
+          {
+            "from": "0x140c63e64",
+            "function": "sub_140c63b00"
+          }
+        ],
+        "section": ".rdata",
+        "text": "Mixer.Intern.Hea"
+      },
+      {
+        "address": "0x143183f80",
+        "references": [
+          {
+            "from": "0x14043e406",
+            "function": "sub_14043e240"
+          },
+          {
+            "from": "0x140c0ae3b",
+            "function": "sub_140c04fe0"
+          },
+          {
+            "from": "0x140c61355",
+            "function": "sub_140c61080"
+          }
+        ],
+        "section": ".rdata",
+        "text": "Mixer.Extern.Lim"
+      },
+      {
+        "address": "0x143183fa0",
+        "references": [
+          {
+            "from": "0x14043e462",
+            "function": "sub_14043e240"
+          },
+          {
+            "from": "0x140c0ac49",
+            "function": "sub_140c04fe0"
+          },
+          {
+            "from": "0x140c0d920",
+            "function": "sub_140c04fe0"
+          },
+          {
+            "from": "0x140c63dd5",
+            "function": "sub_140c63b00"
+          }
+        ],
+        "section": ".rdata",
+        "text": "Mixer.Intern.Lim"
+      },
+      {
+        "address": "0x143183fc0",
+        "references": [
+          {
+            "from": "0x14043e4c5",
+            "function": "sub_14043e240"
+          },
+          {
+            "from": "0x140c0add8",
+            "function": "sub_140c04fe0"
+          },
+          {
+            "from": "0x140c6118d",
+            "function": "sub_140c61080"
+          }
+        ],
+        "section": ".rdata",
+        "text": "Mixer.Extern.Lim"
+      },
+      {
+        "address": "0x143183fe0",
+        "references": [
+          {
+            "from": "0x14043e523",
+            "function": "sub_14043e240"
+          },
+          {
+            "from": "0x140c0abe6",
+            "function": "sub_140c04fe0"
+          },
+          {
+            "from": "0x140c0d9a7",
+            "function": "sub_140c04fe0"
+          },
+          {
+            "from": "0x140c63c0d",
+            "function": "sub_140c63b00"
+          }
+        ],
+        "section": ".rdata",
+        "text": "Mixer.Intern.Lim"
+      },
+      {
+        "address": "0x143184618",
+        "references": [
+          {
+            "from": "0x140684093",
+            "function": "sub_140683f40"
+          },
+          {
+            "from": "0x140c0af5c",
+            "function": "sub_140c04fe0"
+          },
+          {
+            "from": "0x140c6147a",
+            "function": "sub_140c61080"
+          }
+        ],
+        "section": ".rdata",
+        "text": "Mixer.Extern.Mas"
+      },
+      {
+        "address": "0x143184640",
+        "references": [
+          {
+            "from": "0x1406841b4",
+            "function": "sub_140683f40"
+          },
+          {
+            "from": "0x140c0afbc",
+            "function": "sub_140c04fe0"
+          },
+          {
+            "from": "0x140c61595",
+            "function": "sub_140c61080"
+          }
+        ],
+        "section": ".rdata",
+        "text": "Mixer.Extern.FXC"
+      },
+      {
+        "address": "0x143184660",
+        "references": [
+          {
+            "from": "0x14068433a",
+            "function": "sub_1406842e0"
+          },
+          {
+            "from": "0x140c0b01c",
+            "function": "sub_140c04fe0"
+          },
+          {
+            "from": "0x140c61513",
+            "function": "sub_140c61080"
+          }
+        ],
+        "section": ".rdata",
+        "text": "Mixer.Extern.EQG"
+      },
+      {
+        "address": "0x14318b9e8",
+        "references": [
+          {
+            "from": "0x1406a79d2",
+            "function": "sub_1406a77e0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "masterclock.tempo"
+      },
+      {
+        "address": "0x14318ba00",
+        "references": [
+          {
+            "from": "0x1406a7a2c",
+            "function": "sub_1406a77e0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "masterclock.active_tempo"
+      },
+      {
+        "address": "0x14318ba20",
+        "references": [
+          {
+            "from": "0x1406a7a86",
+            "function": "sub_1406a77e0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "masterclock.mode"
+      },
+      {
+        "address": "0x14318ba38",
+        "references": [
+          {
+            "from": "0x1406a7ae0",
+            "function": "sub_1406a77e0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "masterclock.source_id"
+      },
+      {
+        "address": "0x14318bdac",
+        "references": [
+          {
+            "from": "0x1406a84b8",
+            "function": "sub_1406a77e0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "decks."
+      },
+      {
+        "address": "0x14318d058",
+        "references": [
+          {
+            "from": "0x1406b0222",
+            "function": "sub_1406a77e0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "mixer."
+      },
+      {
+        "address": "0x14318d0b0",
+        "references": [
+          {
+            "from": "0x1406b0413",
+            "function": "sub_1406a77e0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "master_volume"
+      },
+      {
+        "address": "0x14318d0e8",
+        "references": [
+          {
+            "from": "0x1406b0579",
+            "function": "sub_1406a77e0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "master.level.sum"
+      },
+      {
+        "address": "0x14318d100",
+        "references": [
+          {
+            "from": "0x1406b05d3",
+            "function": "sub_1406a77e0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "master.level.left"
+      },
+      {
+        "address": "0x14318d118",
+        "references": [
+          {
+            "from": "0x1406b062d",
+            "function": "sub_1406a77e0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "master.level.right"
+      },
+      {
+        "address": "0x14318d130",
+        "references": [
+          {
+            "from": "0x1406b0687",
+            "function": "sub_1406a77e0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "master.level.clip.sum"
+      },
+      {
+        "address": "0x14318d148",
+        "references": [
+          {
+            "from": "0x1406b06e1",
+            "function": "sub_1406a77e0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "master.level.clip.left"
+      },
+      {
+        "address": "0x14318d160",
+        "references": [
+          {
+            "from": "0x1406b073b",
+            "function": "sub_1406a77e0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "master.level.clip.right"
+      },
+      {
+        "address": "0x14318d178",
+        "references": [
+          {
+            "from": "0x1406b0795",
+            "function": "sub_1406a77e0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "master.limiter_state"
+      },
+      {
+        "address": "0x1431927b8",
+        "references": [
+          {
+            "from": "0x1406d5fc4",
+            "function": "sub_1406d5f70"
+          }
+        ],
+        "section": ".rdata",
+        "text": "mixer.ma"
+      },
+      {
+        "address": "0x1431927c8",
+        "references": [
+          {
+            "from": "0x1406d6071",
+            "function": "sub_1406d5f70"
+          }
+        ],
+        "section": ".rdata",
+        "text": "mixer.main.volum"
+      },
+      {
+        "address": "0x1431927e0",
+        "references": [
+          {
+            "from": "0x1406d60ee",
+            "function": "sub_1406d5f70"
+          },
+          {
+            "from": "0x1406db7b0",
+            "function": "sub_1406d9e00"
+          },
+          {
+            "from": "0x1406dd7ea",
+            "function": "sub_1406db960"
+          },
+          {
+            "from": "0x1406dee25",
+            "function": "sub_1406debc0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "mixer.cu"
+      },
+      {
+        "address": "0x1431927f0",
+        "references": [
+          {
+            "from": "0x1406d6177",
+            "function": "sub_1406d5f70"
+          }
+        ],
+        "section": ".rdata",
+        "text": "mixer.cu"
+      },
+      {
+        "address": "0x143192800",
+        "references": [
+          {
+            "from": "0x1406d6200",
+            "function": "sub_1406d5f70"
+          },
+          {
+            "from": "0x1406db729",
+            "function": "sub_1406d9e00"
+          },
+          {
+            "from": "0x1406dd7bd",
+            "function": "sub_1406db960"
+          },
+          {
+            "from": "0x14095defe",
+            "function": "sub_14095c840"
+          },
+          {
+            "from": "0x1409605c9",
+            "function": "sub_14095e430"
+          }
+        ],
+        "section": ".rdata",
+        "text": "mixer.xf"
+      },
+      {
+        "address": "0x143192810",
+        "references": [
+          {
+            "from": "0x1406d6290",
+            "function": "sub_1406d5f70"
+          },
+          {
+            "from": "0x1406df88c",
+            "function": "sub_1406debc0"
+          },
+          {
+            "from": "0x1409625c3",
+            "function": "sub_140960640"
+          }
+        ],
+        "section": ".rdata",
+        "text": "mixer.channels.1"
+      },
+      {
+        "address": "0x143192838",
+        "references": [
+          {
+            "from": "0x1406d6329",
+            "function": "sub_1406d5f70"
+          },
+          {
+            "from": "0x1406df8e9",
+            "function": "sub_1406debc0"
+          },
+          {
+            "from": "0x140962600",
+            "function": "sub_140960640"
+          }
+        ],
+        "section": ".rdata",
+        "text": "mixer.channels.1"
+      },
+      {
+        "address": "0x143192860",
+        "references": [
+          {
+            "from": "0x1406d63c2",
+            "function": "sub_1406d5f70"
+          },
+          {
+            "from": "0x1406db5f7",
+            "function": "sub_1406d9e00"
+          },
+          {
+            "from": "0x1406dd157",
+            "function": "sub_1406db960"
+          },
+          {
+            "from": "0x1406dfaff",
+            "function": "sub_1406debc0"
+          },
+          {
+            "from": "0x1406e3e02",
+            "function": "sub_1406e1d30"
+          },
+          {
+            "from": "0x1406e82e2",
+            "function": "sub_1406e4e60"
+          },
+          {
+            "from": "0x1406ee841",
+            "function": "sub_1406edc60"
+          },
+          {
+            "from": "0x14095e37a",
+            "function": "sub_14095c840"
+          },
+          {
+            "from": "0x14095fe66",
+            "function": "sub_14095e430"
+          },
+          {
+            "from": "0x14096276e",
+            "function": "sub_140960640"
+          },
+          {
+            "from": "0x14096576a",
+            "function": "sub_140962f40"
+          }
+        ],
+        "section": ".rdata",
+        "text": "mixer.channels.1"
+      },
+      {
+        "address": "0x143192878",
+        "references": [
+          {
+            "from": "0x1406d6457",
+            "function": "sub_1406d5f70"
+          },
+          {
+            "from": "0x1406db59d",
+            "function": "sub_1406d9e00"
+          },
+          {
+            "from": "0x1406dd0fd",
+            "function": "sub_1406db960"
+          },
+          {
+            "from": "0x1406df835",
+            "function": "sub_1406debc0"
+          },
+          {
+            "from": "0x1406e3c70",
+            "function": "sub_1406e1d30"
+          },
+          {
+            "from": "0x1406e8168",
+            "function": "sub_1406e4e60"
+          },
+          {
+            "from": "0x1406ede34",
+            "function": "sub_1406edc60"
+          },
+          {
+            "from": "0x14095e249",
+            "function": "sub_14095c840"
+          },
+          {
+            "from": "0x14095fdec",
+            "function": "sub_14095e430"
+          },
+          {
+            "from": "0x140962586",
+            "function": "sub_140960640"
+          },
+          {
+            "from": "0x14096557a",
+            "function": "sub_140962f40"
+          }
+        ],
+        "section": ".rdata",
+        "text": "mixer.channels.1"
+      },
+      {
+        "address": "0x143192890",
+        "references": [
+          {
+            "from": "0x1406d64de",
+            "function": "sub_1406d5f70"
+          },
+          {
+            "from": "0x1406db4b8",
+            "function": "sub_1406d9e00"
+          },
+          {
+            "from": "0x1406dd018",
+            "function": "sub_1406db960"
+          },
+          {
+            "from": "0x1406de4a3",
+            "function": "sub_1406dda00"
+          },
+          {
+            "from": "0x1406df946",
+            "function": "sub_1406debc0"
+          },
+          {
+            "from": "0x1406e3d0c",
+            "function": "sub_1406e1d30"
+          },
+          {
+            "from": "0x1406e81fb",
+            "function": "sub_1406e4e60"
+          },
+          {
+            "from": "0x1406eded0",
+            "function": "sub_1406edc60"
+          },
+          {
+            "from": "0x14095e286",
+            "function": "sub_14095c840"
+          },
+          {
+            "from": "0x14095fcf8",
+            "function": "sub_14095e430"
+          },
+          {
+            "from": "0x14096263d",
+            "function": "sub_140960640"
+          },
+          {
+            "from": "0x140965634",
+            "function": "sub_140962f40"
+          }
+        ],
+        "section": ".rdata",
+        "text": "mixer.channels.1"
+      },
+      {
+        "address": "0x1431928b0",
+        "references": [
+          {
+            "from": "0x1406d6555",
+            "function": "sub_1406d5f70"
+          },
+          {
+            "from": "0x1406db508",
+            "function": "sub_1406d9e00"
+          },
+          {
+            "from": "0x1406dd068",
+            "function": "sub_1406db960"
+          },
+          {
+            "from": "0x1406de4f3",
+            "function": "sub_1406dda00"
+          },
+          {
+            "from": "0x1406df99d",
+            "function": "sub_1406debc0"
+          },
+          {
+            "from": "0x1406e3d3c",
+            "function": "sub_1406e1d30"
+          },
+          {
+            "from": "0x1406e8228",
+            "function": "sub_1406e4e60"
+          },
+          {
+            "from": "0x1406edf69",
+            "function": "sub_1406edc60"
+          },
+          {
+            "from": "0x14095e2c3",
+            "function": "sub_14095c840"
+          },
+          {
+            "from": "0x14095fd35",
+            "function": "sub_14095e430"
+          },
+          {
+            "from": "0x14096267a",
+            "function": "sub_140960640"
+          },
+          {
+            "from": "0x140965672",
+            "function": "sub_140962f40"
+          }
+        ],
+        "section": ".rdata",
+        "text": "mixer.channels.1"
+      },
+      {
+        "address": "0x1431928c8",
+        "references": [
+          {
+            "from": "0x1406d65cc",
+            "function": "sub_1406d5f70"
+          },
+          {
+            "from": "0x1406db543",
+            "function": "sub_1406d9e00"
+          },
+          {
+            "from": "0x1406dd0a3",
+            "function": "sub_1406db960"
+          },
+          {
+            "from": "0x1406de543",
+            "function": "sub_1406dda00"
+          },
+          {
+            "from": "0x1406df9f4",
+            "function": "sub_1406debc0"
+          },
+          {
+            "from": "0x1406e3d6c",
+            "function": "sub_1406e1d30"
+          },
+          {
+            "from": "0x1406e8255",
+            "function": "sub_1406e4e60"
+          },
+          {
+            "from": "0x1406ee013",
+            "function": "sub_1406edc60"
+          },
+          {
+            "from": "0x14095e300",
+            "function": "sub_14095c840"
+          },
+          {
+            "from": "0x14095fd72",
+            "function": "sub_14095e430"
+          },
+          {
+            "from": "0x1409626b7",
+            "function": "sub_140960640"
+          },
+          {
+            "from": "0x1409656b0",
+            "function": "sub_140962f40"
+          }
+        ],
+        "section": ".rdata",
+        "text": "mixer.channels.1"
+      },
+      {
+        "address": "0x1431928e0",
+        "references": [
+          {
+            "from": "0x1406d6643",
+            "function": "sub_1406d5f70"
+          },
+          {
+            "from": "0x1406db570",
+            "function": "sub_1406d9e00"
+          },
+          {
+            "from": "0x1406dd0d0",
+            "function": "sub_1406db960"
+          },
+          {
+            "from": "0x1406de5e3",
+            "function": "sub_1406dda00"
+          },
+          {
+            "from": "0x1406dfb5c",
+            "function": "sub_1406debc0"
+          },
+          {
+            "from": "0x1406e3e38",
+            "function": "sub_1406e1d30"
+          },
+          {
+            "from": "0x1406e8378",
+            "function": "sub_1406e4e60"
+          },
+          {
+            "from": "0x1406ee167",
+            "function": "sub_1406edc60"
+          },
+          {
+            "from": "0x14095e3b7",
+            "function": "sub_14095c840"
+          },
+          {
+            "from": "0x14095fdaf",
+            "function": "sub_14095e430"
+          },
+          {
+            "from": "0x1409627ab",
+            "function": "sub_140960640"
+          },
+          {
+            "from": "0x1409657a8",
+            "function": "sub_140962f40"
+          }
+        ],
+        "section": ".rdata",
+        "text": "mixer.channels.1"
+      },
+      {
+        "address": "0x1431928f8",
+        "references": [
+          {
+            "from": "0x1406d66ba",
+            "function": "sub_1406d5f70"
+          },
+          {
+            "from": "0x1406db62a",
+            "function": "sub_1406d9e00"
+          },
+          {
+            "from": "0x1406dd187",
+            "function": "sub_1406db960"
+          },
+          {
+            "from": "0x1406dfbb3",
+            "function": "sub_1406debc0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "mixer.channels.1.level_meter"
+      },
+      {
+        "address": "0x143192918",
+        "references": [
+          {
+            "from": "0x1406d6737",
+            "function": "sub_1406d5f70"
+          },
+          {
+            "from": "0x1406dd1ba",
+            "function": "sub_1406db960"
+          },
+          {
+            "from": "0x1406dfaa2",
+            "function": "sub_1406debc0"
+          },
+          {
+            "from": "0x14095fea3",
+            "function": "sub_14095e430"
+          },
+          {
+            "from": "0x140962731",
+            "function": "sub_140960640"
+          }
+        ],
+        "section": ".rdata",
+        "text": "mixer.channels.1.channel_fx.on"
+      },
+      {
+        "address": "0x143192938",
+        "references": [
+          {
+            "from": "0x1406d67ae",
+            "function": "sub_1406d5f70"
+          },
+          {
+            "from": "0x1406db5ca",
+            "function": "sub_1406d9e00"
+          },
+          {
+            "from": "0x1406dd12a",
+            "function": "sub_1406db960"
+          },
+          {
+            "from": "0x1406dfa4b",
+            "function": "sub_1406debc0"
+          },
+          {
+            "from": "0x14095e33d",
+            "function": "sub_14095c840"
+          },
+          {
+            "from": "0x14095fe29",
+            "function": "sub_14095e430"
+          },
+          {
+            "from": "0x1409626f4",
+            "function": "sub_140960640"
+          }
+        ],
+        "section": ".rdata",
+        "text": "mixer.channels.1.channel_fx.amount"
+      },
+      {
+        "address": "0x143192960",
+        "references": [
+          {
+            "from": "0x1406d6825",
+            "function": "sub_1406d5f70"
+          },
+          {
+            "from": "0x1406dfcc4",
+            "function": "sub_1406debc0"
+          },
+          {
+            "from": "0x140962825",
+            "function": "sub_140960640"
+          }
+        ],
+        "section": ".rdata",
+        "text": "mixer.channels.2.deck_fx_assign.1"
+      },
+      {
+        "address": "0x143192988",
+        "references": [
+          {
+            "from": "0x1406d689f",
+            "function": "sub_1406d5f70"
+          },
+          {
+            "from": "0x1406dfd21",
+            "function": "sub_1406debc0"
+          },
+          {
+            "from": "0x140962862",
+            "function": "sub_140960640"
+          }
+        ],
+        "section": ".rdata",
+        "text": "mixer.channels.2.deck_fx_assign.2"
+      },
+      {
+        "address": "0x1431929b0",
+        "references": [
+          {
+            "from": "0x1406d68f2",
+            "function": "sub_1406d5f70"
+          },
+          {
+            "from": "0x1406dd2f8",
+            "function": "sub_1406db960"
+          },
+          {
+            "from": "0x1406dff37",
+            "function": "sub_1406debc0"
+          },
+          {
+            "from": "0x1406e4094",
+            "function": "sub_1406e1d30"
+          },
+          {
+            "from": "0x1406e861d",
+            "function": "sub_1406e4e60"
+          },
+          {
+            "from": "0x1406ee894",
+            "function": "sub_1406edc60"
+          },
+          {
+            "from": "0x14096004e",
+            "function": "sub_14095e430"
+          },
+          {
+            "from": "0x1409629d0",
+            "function": "sub_140960640"
+          },
+          {
+            "from": "0x1409659d6",
+            "function": "sub_140962f40"
+          }
+        ],
+        "section": ".rdata",
+        "text": "mixer.channels.2.cue"
+      },
+      {
+        "address": "0x1431929c8",
+        "references": [
+          {
+            "from": "0x1406d6945",
+            "function": "sub_1406d5f70"
+          },
+          {
+            "from": "0x1406dd29e",
+            "function": "sub_1406db960"
+          },
+          {
+            "from": "0x1406dfc6d",
+            "function": "sub_1406debc0"
+          },
+          {
+            "from": "0x1406e3f1a",
+            "function": "sub_1406e1d30"
+          },
+          {
+            "from": "0x1406e84a3",
+            "function": "sub_1406e4e60"
+          },
+          {
+            "from": "0x1406ee3d5",
+            "function": "sub_1406edc60"
+          },
+          {
+            "from": "0x14095ffd4",
+            "function": "sub_14095e430"
+          },
+          {
+            "from": "0x1409627e8",
+            "function": "sub_140960640"
+          },
+          {
+            "from": "0x1409657e6",
+            "function": "sub_140962f40"
+          }
+        ],
+        "section": ".rdata",
+        "text": "mixer.channels.2.gain"
+      },
+      {
+        "address": "0x1431929e0",
+        "references": [
+          {
+            "from": "0x1406d6995",
+            "function": "sub_1406d5f70"
+          },
+          {
+            "from": "0x1406dd1ea",
+            "function": "sub_1406db960"
+          },
+          {
+            "from": "0x1406de633",
+            "function": "sub_1406dda00"
+          },
+          {
+            "from": "0x1406dfd7e",
+            "function": "sub_1406debc0"
+          },
+          {
+            "from": "0x1406e3fad",
+            "function": "sub_1406e1d30"
+          },
+          {
+            "from": "0x1406e8536",
+            "function": "sub_1406e4e60"
+          },
+          {
+            "from": "0x1406ee44c",
+            "function": "sub_1406edc60"
+          },
+          {
+            "from": "0x14095fee0",
+            "function": "sub_14095e430"
+          },
+          {
+            "from": "0x14096289f",
+            "function": "sub_140960640"
+          },
+          {
+            "from": "0x1409658a0",
+            "function": "sub_140962f40"
+          }
+        ],
+        "section": ".rdata",
+        "text": "mixer.channels.2.eq.high"
+      },
+      {
+        "address": "0x143192a00",
+        "references": [
+          {
+            "from": "0x1406d69e5",
+            "function": "sub_1406d5f70"
+          },
+          {
+            "from": "0x1406dd217",
+            "function": "sub_1406db960"
+          },
+          {
+            "from": "0x1406de683",
+            "function": "sub_1406dda00"
+          },
+          {
+            "from": "0x1406dfdd5",
+            "function": "sub_1406debc0"
+          },
+          {
+            "from": "0x1406e3fda",
+            "function": "sub_1406e1d30"
+          },
+          {
+            "from": "0x1406e8563",
+            "function": "sub_1406e4e60"
+          },
+          {
+            "from": "0x1406ee4c3",
+            "function": "sub_1406edc60"
+          },
+          {
+            "from": "0x14095ff1d",
+            "function": "sub_14095e430"
+          },
+          {
+            "from": "0x1409628dc",
+            "function": "sub_140960640"
+          },
+          {
+            "from": "0x1409658de",
+            "function": "sub_140962f40"
+          }
+        ],
+        "section": ".rdata",
+        "text": "mixer.channels.2.eq.mid"
+      },
+      {
+        "address": "0x143192a18",
+        "references": [
+          {
+            "from": "0x1406d6a35",
+            "function": "sub_1406d5f70"
+          },
+          {
+            "from": "0x1406dd244",
+            "function": "sub_1406db960"
+          },
+          {
+            "from": "0x1406de6d3",
+            "function": "sub_1406dda00"
+          },
+          {
+            "from": "0x1406dfe2c",
+            "function": "sub_1406debc0"
+          },
+          {
+            "from": "0x1406e4007",
+            "function": "sub_1406e1d30"
+          },
+          {
+            "from": "0x1406e8590",
+            "function": "sub_1406e4e60"
+          },
+          {
+            "from": "0x1406ee53a",
+            "function": "sub_1406edc60"
+          },
+          {
+            "from": "0x14095ff5a",
+            "function": "sub_14095e430"
+          },
+          {
+            "from": "0x140962919",
+            "function": "sub_140960640"
+          },
+          {
+            "from": "0x14096591c",
+            "function": "sub_140962f40"
+          }
+        ],
+        "section": ".rdata",
+        "text": "mixer.channels.2.eq.low"
+      },
+      {
+        "address": "0x143192a30",
+        "references": [
+          {
+            "from": "0x1406d6a85",
+            "function": "sub_1406d5f70"
+          },
+          {
+            "from": "0x1406dd271",
+            "function": "sub_1406db960"
+          },
+          {
+            "from": "0x1406de773",
+            "function": "sub_1406dda00"
+          },
+          {
+            "from": "0x1406dff94",
+            "function": "sub_1406debc0"
+          },
+          {
+            "from": "0x1406e40c7",
+            "function": "sub_1406e1d30"
+          },
+          {
+            "from": "0x1406e86b3",
+            "function": "sub_1406e4e60"
+          },
+          {
+            "from": "0x1406ee628",
+            "function": "sub_1406edc60"
+          },
+          {
+            "from": "0x14095ff97",
+            "function": "sub_14095e430"
+          },
+          {
+            "from": "0x140962a0d",
+            "function": "sub_140960640"
+          },
+          {
+            "from": "0x140965a14",
+            "function": "sub_140962f40"
+          }
+        ],
+        "section": ".rdata",
+        "text": "mixer.channels.2.volume"
+      },
+      {
+        "address": "0x143192a48",
+        "references": [
+          {
+            "from": "0x1406d6ad5",
+            "function": "sub_1406d5f70"
+          },
+          {
+            "from": "0x1406dd328",
+            "function": "sub_1406db960"
+          },
+          {
+            "from": "0x1406dffeb",
+            "function": "sub_1406debc0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "mixer.channels.2.level_meter"
+      },
+      {
+        "address": "0x143192a68",
+        "references": [
+          {
+            "from": "0x1406d6b2b",
+            "function": "sub_1406d5f70"
+          },
+          {
+            "from": "0x1406dd35b",
+            "function": "sub_1406db960"
+          },
+          {
+            "from": "0x1406dfeda",
+            "function": "sub_1406debc0"
+          },
+          {
+            "from": "0x14096008b",
+            "function": "sub_14095e430"
+          },
+          {
+            "from": "0x140962993",
+            "function": "sub_140960640"
+          }
+        ],
+        "section": ".rdata",
+        "text": "mixer.channels.2.channel_fx.on"
+      },
+      {
+        "address": "0x143192a88",
+        "references": [
+          {
+            "from": "0x1406d6b7e",
+            "function": "sub_1406d5f70"
+          },
+          {
+            "from": "0x1406dd2cb",
+            "function": "sub_1406db960"
+          },
+          {
+            "from": "0x1406dfe83",
+            "function": "sub_1406debc0"
+          },
+          {
+            "from": "0x140960011",
+            "function": "sub_14095e430"
+          },
+          {
+            "from": "0x140962956",
+            "function": "sub_140960640"
+          }
+        ],
+        "section": ".rdata",
+        "text": "mixer.channels.2.channel_fx.amount"
+      },
+      {
+        "address": "0x143192ab0",
+        "references": [
+          {
+            "from": "0x1406d6bce",
+            "function": "sub_1406d5f70"
+          },
+          {
+            "from": "0x1406db65d",
+            "function": "sub_1406d9e00"
+          },
+          {
+            "from": "0x1406dd6cd",
+            "function": "sub_1406db960"
+          },
+          {
+            "from": "0x1406df607",
+            "function": "sub_1406debc0"
+          },
+          {
+            "from": "0x14095dd62",
+            "function": "sub_14095c840"
+          },
+          {
+            "from": "0x140960498",
+            "function": "sub_14095e430"
+          },
+          {
+            "from": "0x140962418",
+            "function": "sub_140960640"
+          }
+        ],
+        "section": ".rdata",
+        "text": "mixer.channel_fx.fx1"
+      },
+      {
+        "address": "0x143192ac8",
+        "references": [
+          {
+            "from": "0x1406d6c21",
+            "function": "sub_1406d5f70"
+          },
+          {
+            "from": "0x1406db690",
+            "function": "sub_1406d9e00"
+          },
+          {
+            "from": "0x1406dd6fd",
+            "function": "sub_1406db960"
+          },
+          {
+            "from": "0x1406df664",
+            "function": "sub_1406debc0"
+          },
+          {
+            "from": "0x14095ddc9",
+            "function": "sub_14095c840"
+          },
+          {
+            "from": "0x1409604d5",
+            "function": "sub_14095e430"
+          },
+          {
+            "from": "0x140962455",
+            "function": "sub_140960640"
+          }
+        ],
+        "section": ".rdata",
+        "text": "mixer.channel_fx.fx2"
+      },
+      {
+        "address": "0x143192ae0",
+        "references": [
+          {
+            "from": "0x1406d6c74",
+            "function": "sub_1406d5f70"
+          },
+          {
+            "from": "0x1406db6c3",
+            "function": "sub_1406d9e00"
+          },
+          {
+            "from": "0x1406dd72d",
+            "function": "sub_1406db960"
+          },
+          {
+            "from": "0x1406df6c1",
+            "function": "sub_1406debc0"
+          },
+          {
+            "from": "0x14095de30",
+            "function": "sub_14095c840"
+          },
+          {
+            "from": "0x140960512",
+            "function": "sub_14095e430"
+          },
+          {
+            "from": "0x140962492",
+            "function": "sub_140960640"
+          }
+        ],
+        "section": ".rdata",
+        "text": "mixer.channel_fx.fx3"
+      },
+      {
+        "address": "0x143192af8",
+        "references": [
+          {
+            "from": "0x1406d6cc7",
+            "function": "sub_1406d5f70"
+          },
+          {
+            "from": "0x1406db6f6",
+            "function": "sub_1406d9e00"
+          },
+          {
+            "from": "0x1406dd75d",
+            "function": "sub_1406db960"
+          },
+          {
+            "from": "0x1406df71e",
+            "function": "sub_1406debc0"
+          },
+          {
+            "from": "0x14095de97",
+            "function": "sub_14095c840"
+          },
+          {
+            "from": "0x14096054f",
+            "function": "sub_14095e430"
+          },
+          {
+            "from": "0x1409624cf",
+            "function": "sub_140960640"
+          }
+        ],
+        "section": ".rdata",
+        "text": "mixer.channel_fx.fx4"
+      },
+      {
+        "address": "0x143192b10",
+        "references": [
+          {
+            "from": "0x1406d6d1a",
+            "function": "sub_1406d5f70"
+          },
+          {
+            "from": "0x1406dd78d",
+            "function": "sub_1406db960"
+          },
+          {
+            "from": "0x1406df77b",
+            "function": "sub_1406debc0"
+          },
+          {
+            "from": "0x14096058c",
+            "function": "sub_14095e430"
+          },
+          {
+            "from": "0x14096250c",
+            "function": "sub_140960640"
+          }
+        ],
+        "section": ".rdata",
+        "text": "mixer.channel_fx.filter"
+      },
+      {
+        "address": "0x143192b28",
+        "references": [
+          {
+            "from": "0x1406d6d6c",
+            "function": "sub_1406d5f70"
+          },
+          {
+            "from": "0x1406db7dd",
+            "function": "sub_1406d9e00"
+          }
+        ],
+        "section": ".rdata",
+        "text": "mixer.mi"
+      },
+      {
+        "address": "0x1431937c0",
+        "references": [
+          {
+            "from": "0x1406db22c",
+            "function": "sub_1406d9e00"
+          },
+          {
+            "from": "0x14095e033",
+            "function": "sub_14095c840"
+          }
+        ],
+        "section": ".rdata",
+        "text": "mixer.channels.0.eq.high"
+      },
+      {
+        "address": "0x1431937e0",
+        "references": [
+          {
+            "from": "0x1406db27c",
+            "function": "sub_1406d9e00"
+          },
+          {
+            "from": "0x14095e09a",
+            "function": "sub_14095c840"
+          }
+        ],
+        "section": ".rdata",
+        "text": "mixer.channels.0.eq.mid"
+      },
+      {
+        "address": "0x1431937f8",
+        "references": [
+          {
+            "from": "0x1406db2cc",
+            "function": "sub_1406d9e00"
+          },
+          {
+            "from": "0x14095e101",
+            "function": "sub_14095c840"
+          }
+        ],
+        "section": ".rdata",
+        "text": "mixer.channels.0.eq.low"
+      },
+      {
+        "address": "0x143193810",
+        "references": [
+          {
+            "from": "0x1406db31c",
+            "function": "sub_1406d9e00"
+          },
+          {
+            "from": "0x14095e20b",
+            "function": "sub_14095c840"
+          }
+        ],
+        "section": ".rdata",
+        "text": "mixer.channels.0.volume"
+      },
+      {
+        "address": "0x143193828",
+        "references": [
+          {
+            "from": "0x1406db36c",
+            "function": "sub_1406d9e00"
+          },
+          {
+            "from": "0x14095dfcc",
+            "function": "sub_14095c840"
+          }
+        ],
+        "section": ".rdata",
+        "text": "mixer.channels.0.gain"
+      },
+      {
+        "address": "0x143193840",
+        "references": [
+          {
+            "from": "0x1406db3bc",
+            "function": "sub_1406d9e00"
+          },
+          {
+            "from": "0x14095e168",
+            "function": "sub_14095c840"
+          }
+        ],
+        "section": ".rdata",
+        "text": "mixer.channels.0.channel_fx.amount"
+      },
+      {
+        "address": "0x143193868",
+        "references": [
+          {
+            "from": "0x1406db40c",
+            "function": "sub_1406d9e00"
+          },
+          {
+            "from": "0x14095e1ba",
+            "function": "sub_14095c840"
+          }
+        ],
+        "section": ".rdata",
+        "text": "mixer.channels.0.cue"
+      },
+      {
+        "address": "0x143193880",
+        "references": [
+          {
+            "from": "0x1406db462",
+            "function": "sub_1406d9e00"
+          }
+        ],
+        "section": ".rdata",
+        "text": "mixer.channels.0.level_meter"
+      },
+      {
+        "address": "0x1431938a0",
+        "references": [
+          {
+            "from": "0x1406db756",
+            "function": "sub_1406d9e00"
+          },
+          {
+            "from": "0x14095df65",
+            "function": "sub_14095c840"
+          }
+        ],
+        "section": ".rdata",
+        "text": "mixer.samples"
+      },
+      {
+        "address": "0x1431938b0",
+        "references": [
+          {
+            "from": "0x1406db783",
+            "function": "sub_1406d9e00"
+          }
+        ],
+        "section": ".rdata",
+        "text": "mixer.samples_led"
+      },
+      {
+        "address": "0x143193f18",
+        "references": [
+          {
+            "from": "0x1406dd38b",
+            "function": "sub_1406db960"
+          },
+          {
+            "from": "0x1406de7c3",
+            "function": "sub_1406dda00"
+          },
+          {
+            "from": "0x1406e01b6",
+            "function": "sub_1406debc0"
+          },
+          {
+            "from": "0x1406e423c",
+            "function": "sub_1406e1d30"
+          },
+          {
+            "from": "0x1406e886f",
+            "function": "sub_1406e4e60"
+          },
+          {
+            "from": "0x1409600c8",
+            "function": "sub_14095e430"
+          },
+          {
+            "from": "0x140962b01",
+            "function": "sub_140960640"
+          },
+          {
+            "from": "0x140965b0c",
+            "function": "sub_140962f40"
+          }
+        ],
+        "section": ".rdata",
+        "text": "mixer.channels.3.eq.high"
+      },
+      {
+        "address": "0x143193f38",
+        "references": [
+          {
+            "from": "0x1406dd3b8",
+            "function": "sub_1406db960"
+          },
+          {
+            "from": "0x1406de813",
+            "function": "sub_1406dda00"
+          },
+          {
+            "from": "0x1406e020d",
+            "function": "sub_1406debc0"
+          },
+          {
+            "from": "0x1406e4269",
+            "function": "sub_1406e1d30"
+          },
+          {
+            "from": "0x1406e889c",
+            "function": "sub_1406e4e60"
+          },
+          {
+            "from": "0x140960105",
+            "function": "sub_14095e430"
+          },
+          {
+            "from": "0x140962b3e",
+            "function": "sub_140960640"
+          },
+          {
+            "from": "0x140965b4a",
+            "function": "sub_140962f40"
+          }
+        ],
+        "section": ".rdata",
+        "text": "mixer.channels.3.eq.mid"
+      },
+      {
+        "address": "0x143193f50",
+        "references": [
+          {
+            "from": "0x1406dd3e5",
+            "function": "sub_1406db960"
+          },
+          {
+            "from": "0x1406de863",
+            "function": "sub_1406dda00"
+          },
+          {
+            "from": "0x1406e0264",
+            "function": "sub_1406debc0"
+          },
+          {
+            "from": "0x1406e4296",
+            "function": "sub_1406e1d30"
+          },
+          {
+            "from": "0x1406e88c9",
+            "function": "sub_1406e4e60"
+          },
+          {
+            "from": "0x140960142",
+            "function": "sub_14095e430"
+          },
+          {
+            "from": "0x140962b7b",
+            "function": "sub_140960640"
+          },
+          {
+            "from": "0x140965b88",
+            "function": "sub_140962f40"
+          }
+        ],
+        "section": ".rdata",
+        "text": "mixer.channels.3.eq.low"
+      },
+      {
+        "address": "0x143193f68",
+        "references": [
+          {
+            "from": "0x1406dd412",
+            "function": "sub_1406db960"
+          },
+          {
+            "from": "0x1406de903",
+            "function": "sub_1406dda00"
+          },
+          {
+            "from": "0x1406e03cc",
+            "function": "sub_1406debc0"
+          },
+          {
+            "from": "0x1406e4356",
+            "function": "sub_1406e1d30"
+          },
+          {
+            "from": "0x1406e89ec",
+            "function": "sub_1406e4e60"
+          },
+          {
+            "from": "0x14096017f",
+            "function": "sub_14095e430"
+          },
+          {
+            "from": "0x140962c6f",
+            "function": "sub_140960640"
+          },
+          {
+            "from": "0x140965c80",
+            "function": "sub_140962f40"
+          }
+        ],
+        "section": ".rdata",
+        "text": "mixer.channels.3.volume"
+      },
+      {
+        "address": "0x143193f80",
+        "references": [
+          {
+            "from": "0x1406dd43f",
+            "function": "sub_1406db960"
+          },
+          {
+            "from": "0x1406e00a5",
+            "function": "sub_1406debc0"
+          },
+          {
+            "from": "0x1406e41a9",
+            "function": "sub_1406e1d30"
+          },
+          {
+            "from": "0x1406e87dc",
+            "function": "sub_1406e4e60"
+          },
+          {
+            "from": "0x1409601bc",
+            "function": "sub_14095e430"
+          },
+          {
+            "from": "0x140962a4a",
+            "function": "sub_140960640"
+          },
+          {
+            "from": "0x140965a52",
+            "function": "sub_140962f40"
+          }
+        ],
+        "section": ".rdata",
+        "text": "mixer.channels.3.gain"
+      },
+      {
+        "address": "0x143193f98",
+        "references": [
+          {
+            "from": "0x1406dd46c",
+            "function": "sub_1406db960"
+          },
+          {
+            "from": "0x1406e02bb",
+            "function": "sub_1406debc0"
+          },
+          {
+            "from": "0x1409601f9",
+            "function": "sub_14095e430"
+          },
+          {
+            "from": "0x140962bb8",
+            "function": "sub_140960640"
+          }
+        ],
+        "section": ".rdata",
+        "text": "mixer.channels.3.channel_fx.amount"
+      },
+      {
+        "address": "0x143193fc0",
+        "references": [
+          {
+            "from": "0x1406dd499",
+            "function": "sub_1406db960"
+          },
+          {
+            "from": "0x1406e036f",
+            "function": "sub_1406debc0"
+          },
+          {
+            "from": "0x1406e4323",
+            "function": "sub_1406e1d30"
+          },
+          {
+            "from": "0x1406e8956",
+            "function": "sub_1406e4e60"
+          },
+          {
+            "from": "0x140960236",
+            "function": "sub_14095e430"
+          },
+          {
+            "from": "0x140962c32",
+            "function": "sub_140960640"
+          },
+          {
+            "from": "0x140965c42",
+            "function": "sub_140962f40"
+          }
+        ],
+        "section": ".rdata",
+        "text": "mixer.channels.3.cue"
+      },
+      {
+        "address": "0x143193fd8",
+        "references": [
+          {
+            "from": "0x1406dd4c9",
+            "function": "sub_1406db960"
+          },
+          {
+            "from": "0x1406e0423",
+            "function": "sub_1406debc0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "mixer.channels.3.level_meter"
+      },
+      {
+        "address": "0x143193ff8",
+        "references": [
+          {
+            "from": "0x1406dd4fc",
+            "function": "sub_1406db960"
+          },
+          {
+            "from": "0x1406e0312",
+            "function": "sub_1406debc0"
+          },
+          {
+            "from": "0x140960273",
+            "function": "sub_14095e430"
+          },
+          {
+            "from": "0x140962bf5",
+            "function": "sub_140960640"
+          }
+        ],
+        "section": ".rdata",
+        "text": "mixer.channels.3.channel_fx.on"
+      },
+      {
+        "address": "0x143194018",
+        "references": [
+          {
+            "from": "0x1406dd52c",
+            "function": "sub_1406db960"
+          },
+          {
+            "from": "0x1406de953",
+            "function": "sub_1406dda00"
+          },
+          {
+            "from": "0x1406e05ee",
+            "function": "sub_1406debc0"
+          },
+          {
+            "from": "0x1406e44cb",
+            "function": "sub_1406e1d30"
+          },
+          {
+            "from": "0x1406e8ba8",
+            "function": "sub_1406e4e60"
+          },
+          {
+            "from": "0x1409602b0",
+            "function": "sub_14095e430"
+          },
+          {
+            "from": "0x140962d63",
+            "function": "sub_140960640"
+          },
+          {
+            "from": "0x140965d78",
+            "function": "sub_140962f40"
+          }
+        ],
+        "section": ".rdata",
+        "text": "mixer.channels.4.eq.high"
+      },
+      {
+        "address": "0x143194038",
+        "references": [
+          {
+            "from": "0x1406dd559",
+            "function": "sub_1406db960"
+          },
+          {
+            "from": "0x1406de9a3",
+            "function": "sub_1406dda00"
+          },
+          {
+            "from": "0x1406e0645",
+            "function": "sub_1406debc0"
+          },
+          {
+            "from": "0x1406e44f8",
+            "function": "sub_1406e1d30"
+          },
+          {
+            "from": "0x1406e8bd5",
+            "function": "sub_1406e4e60"
+          },
+          {
+            "from": "0x1409602ed",
+            "function": "sub_14095e430"
+          },
+          {
+            "from": "0x140962da0",
+            "function": "sub_140960640"
+          },
+          {
+            "from": "0x140965db6",
+            "function": "sub_140962f40"
+          }
+        ],
+        "section": ".rdata",
+        "text": "mixer.channels.4.eq.mid"
+      },
+      {
+        "address": "0x143194050",
+        "references": [
+          {
+            "from": "0x1406dd586",
+            "function": "sub_1406db960"
+          },
+          {
+            "from": "0x1406de9f3",
+            "function": "sub_1406dda00"
+          },
+          {
+            "from": "0x1406e069c",
+            "function": "sub_1406debc0"
+          },
+          {
+            "from": "0x1406e4525",
+            "function": "sub_1406e1d30"
+          },
+          {
+            "from": "0x1406e8c02",
+            "function": "sub_1406e4e60"
+          },
+          {
+            "from": "0x14096032a",
+            "function": "sub_14095e430"
+          },
+          {
+            "from": "0x140962ddd",
+            "function": "sub_140960640"
+          },
+          {
+            "from": "0x140965df4",
+            "function": "sub_140962f40"
+          }
+        ],
+        "section": ".rdata",
+        "text": "mixer.channels.4.eq.low"
+      },
+      {
+        "address": "0x143194068",
+        "references": [
+          {
+            "from": "0x1406dd5b3",
+            "function": "sub_1406db960"
+          },
+          {
+            "from": "0x1406dea93",
+            "function": "sub_1406dda00"
+          },
+          {
+            "from": "0x1406e0804",
+            "function": "sub_1406debc0"
+          },
+          {
+            "from": "0x1406e45e5",
+            "function": "sub_1406e1d30"
+          },
+          {
+            "from": "0x1406e8d25",
+            "function": "sub_1406e4e60"
+          },
+          {
+            "from": "0x140960367",
+            "function": "sub_14095e430"
+          },
+          {
+            "from": "0x140962ed1",
+            "function": "sub_140960640"
+          },
+          {
+            "from": "0x140965eec",
+            "function": "sub_140962f40"
+          }
+        ],
+        "section": ".rdata",
+        "text": "mixer.channels.4.volume"
+      },
+      {
+        "address": "0x143194080",
+        "references": [
+          {
+            "from": "0x1406dd5e0",
+            "function": "sub_1406db960"
+          },
+          {
+            "from": "0x1406e04dd",
+            "function": "sub_1406debc0"
+          },
+          {
+            "from": "0x1406e4438",
+            "function": "sub_1406e1d30"
+          },
+          {
+            "from": "0x1406e8b15",
+            "function": "sub_1406e4e60"
+          },
+          {
+            "from": "0x1409603a4",
+            "function": "sub_14095e430"
+          },
+          {
+            "from": "0x140962cac",
+            "function": "sub_140960640"
+          },
+          {
+            "from": "0x140965cbe",
+            "function": "sub_140962f40"
+          }
+        ],
+        "section": ".rdata",
+        "text": "mixer.channels.4.gain"
+      },
+      {
+        "address": "0x143194098",
+        "references": [
+          {
+            "from": "0x1406dd60d",
+            "function": "sub_1406db960"
+          },
+          {
+            "from": "0x1406e06f3",
+            "function": "sub_1406debc0"
+          },
+          {
+            "from": "0x1409603e1",
+            "function": "sub_14095e430"
+          },
+          {
+            "from": "0x140962e1a",
+            "function": "sub_140960640"
+          }
+        ],
+        "section": ".rdata",
+        "text": "mixer.channels.4.channel_fx.amount"
+      },
+      {
+        "address": "0x1431940c0",
+        "references": [
+          {
+            "from": "0x1406dd63a",
+            "function": "sub_1406db960"
+          },
+          {
+            "from": "0x1406e07a7",
+            "function": "sub_1406debc0"
+          },
+          {
+            "from": "0x1406e45b2",
+            "function": "sub_1406e1d30"
+          },
+          {
+            "from": "0x1406e8c8f",
+            "function": "sub_1406e4e60"
+          },
+          {
+            "from": "0x14096041e",
+            "function": "sub_14095e430"
+          },
+          {
+            "from": "0x140962e94",
+            "function": "sub_140960640"
+          },
+          {
+            "from": "0x140965eae",
+            "function": "sub_140962f40"
+          }
+        ],
+        "section": ".rdata",
+        "text": "mixer.channels.4.cue"
+      },
+      {
+        "address": "0x1431940d8",
+        "references": [
+          {
+            "from": "0x1406dd66a",
+            "function": "sub_1406db960"
+          },
+          {
+            "from": "0x1406e0844",
+            "function": "sub_1406debc0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "mixer.channels.4.level_meter"
+      },
+      {
+        "address": "0x1431940f8",
+        "references": [
+          {
+            "from": "0x1406dd69d",
+            "function": "sub_1406db960"
+          },
+          {
+            "from": "0x1406e074a",
+            "function": "sub_1406debc0"
+          },
+          {
+            "from": "0x14096045b",
+            "function": "sub_14095e430"
+          },
+          {
+            "from": "0x140962e57",
+            "function": "sub_140960640"
+          }
+        ],
+        "section": ".rdata",
+        "text": "mixer.channels.4.channel_fx.on"
+      },
+      {
+        "address": "0x143194118",
+        "references": [
+          {
+            "from": "0x1406dd817",
+            "function": "sub_1406db960"
+          }
+        ],
+        "section": ".rdata",
+        "text": "mixer.input_mode"
+      },
+      {
+        "address": "0x143194130",
+        "references": [
+          {
+            "from": "0x1406dd84a",
+            "function": "sub_1406db960"
+          }
+        ],
+        "section": ".rdata",
+        "text": "mixer.ext"
+      }
+    ],
+    "total": 307
+  },
+  "summary": "307 strings match \"^(Mixer\\.|Transport\\.(Snap|Quant|Cue|Mouse|Key|Beat|Play)|Master|Loading\\.|Decks?\\.)\".",
+  "confidence": "observed",
+  "authority": "original-files",
+  "environment": {
+    "clean_room": false,
+    "engine": "builtin",
+    "engine_version": "0.3.0",
+    "host": "windows-x86_64"
+  },
+  "limitations": [
+    {
+      "code": "data_sections_only",
+      "message": "only strings stored in the file are searched (absence is not proof)"
+    }
+  ],
+  "coverage": {
+    "status": "partial",
+    "examined": 150,
+    "total": 307,
+    "next_offset": 150
+  },
+  "locations": [],
+  "links": []
+}

@@ -1,0 +1,109 @@
+sr,file,class,tag_frame,lame_delay,lame_padding,crc_ok,decoder,lag_start,lag_mid,lag_end,corr_mid,len_minus_orig,plain_to_cp1,all_frames_to_cp1
+44100,cbr,c,true,576,1584,true,symphonia gapless,0,0,0,0.831,0,1105,2257
+44100,cbr,c,true,576,1584,true,symphonia plain,1105,1105,1105,0.831,2160,1105,2257
+44100,cbr,c,true,576,1584,true,ffmpeg,0,0,0,0.831,0,1105,2257
+44100,cbr,c,true,576,1584,true,cp1 (ours),0,0,0,0.831,0,1105,2257
+44100,vbr,c,true,576,1584,true,symphonia gapless,0,0,0,0.857,0,1105,2257
+44100,vbr,c,true,576,1584,true,symphonia plain,1105,1105,1105,0.857,2160,1105,2257
+44100,vbr,c,true,576,1584,true,ffmpeg,0,0,0,0.857,0,1105,2257
+44100,vbr,c,true,576,1584,true,cp1 (ours),0,0,0,0.857,0,1105,2257
+44100,notag,a,false,-,-,-,symphonia gapless,1105,1105,1105,0.831,1008,0,0
+44100,notag,a,false,-,-,-,symphonia plain,1105,1105,1105,0.831,2160,0,0
+44100,notag,a,false,-,-,-,ffmpeg,1105,1105,1105,0.831,2160,0,0
+44100,notag,a,false,-,-,-,cp1 (ours),1105,1105,1105,0.831,2160,0,0
+44100,lame,b,true,576,1584,true,symphonia gapless,0,0,0,0.831,0,1105,2257
+44100,lame,b,true,576,1584,true,symphonia plain,1105,1105,1105,0.831,2160,1105,2257
+44100,lame,b,true,576,1584,true,ffmpeg,0,0,0,0.831,0,1105,2257
+44100,lame,b,true,576,1584,true,cp1 (ours),0,0,0,0.831,0,1105,2257
+44100,lame-badcrc,c,true,576,1584,false,symphonia gapless,1105,1105,1105,0.831,2160,1105,2257
+44100,lame-badcrc,c,true,576,1584,false,symphonia plain,1105,1105,1105,0.831,2160,1105,2257
+44100,lame-badcrc,c,true,576,1584,false,ffmpeg,0,0,0,0.831,0,1105,2257
+44100,lame-badcrc,c,true,576,1584,false,cp1 (ours),0,0,0,0.831,0,1105,2257
+44100,lame-crc0,c,true,576,1584,false,symphonia gapless,0,0,0,0.831,0,1105,2257
+44100,lame-crc0,c,true,576,1584,false,symphonia plain,1105,1105,1105,0.831,2160,1105,2257
+44100,lame-crc0,c,true,576,1584,false,ffmpeg,0,0,0,0.831,0,1105,2257
+44100,lame-crc0,c,true,576,1584,false,cp1 (ours),0,0,0,0.831,0,1105,2257
+44100,lavc-badcrc,c,true,576,1584,false,symphonia gapless,0,0,0,0.831,0,1105,2257
+44100,lavc-badcrc,c,true,576,1584,false,symphonia plain,1105,1105,1105,0.831,2160,1105,2257
+44100,lavc-badcrc,c,true,576,1584,false,ffmpeg,0,0,0,0.831,0,1105,2257
+44100,lavc-badcrc,c,true,576,1584,false,cp1 (ours),0,0,0,0.831,0,1105,2257
+44100,lame-delay+100,b,true,676,1584,true,symphonia gapless,-100,-100,-100,0.831,-100,1205,2357
+44100,lame-delay+100,b,true,676,1584,true,symphonia plain,1105,1105,1105,0.831,2160,1205,2357
+44100,lame-delay+100,b,true,676,1584,true,ffmpeg,-100,-100,-100,0.831,-100,1205,2357
+44100,lame-delay+100,b,true,676,1584,true,cp1 (ours),-100,-100,-100,0.831,-100,1205,2357
+44100,info-nolame,c,true,-,-,-,symphonia gapless,1105,1105,1105,0.831,2160,0,1152
+44100,info-nolame,c,true,-,-,-,symphonia plain,1105,1105,1105,0.831,2160,0,1152
+44100,info-nolame,c,true,-,-,-,ffmpeg,1105,1105,1105,0.831,2160,0,1152
+44100,info-nolame,c,true,-,-,-,cp1 (ours),1105,1105,1105,0.831,2160,0,1152
+48000,cbr,c,true,576,960,true,symphonia gapless,0,0,0,0.793,0,1105,2257
+48000,cbr,c,true,576,960,true,symphonia plain,1105,1105,1105,0.793,1536,1105,2257
+48000,cbr,c,true,576,960,true,ffmpeg,0,0,0,0.793,0,1105,2257
+48000,cbr,c,true,576,960,true,cp1 (ours),0,0,0,0.793,0,1105,2257
+48000,vbr,c,true,576,960,true,symphonia gapless,0,0,0,0.784,0,1105,2257
+48000,vbr,c,true,576,960,true,symphonia plain,1105,1105,1105,0.784,1536,1105,2257
+48000,vbr,c,true,576,960,true,ffmpeg,0,0,0,0.784,0,1105,2257
+48000,vbr,c,true,576,960,true,cp1 (ours),0,0,0,0.784,0,1105,2257
+48000,notag,a,false,-,-,-,symphonia gapless,1105,1105,1105,0.793,1536,0,0
+48000,notag,a,false,-,-,-,symphonia plain,1105,1105,1105,0.793,1536,0,0
+48000,notag,a,false,-,-,-,ffmpeg,1105,1105,1105,0.793,1536,0,0
+48000,notag,a,false,-,-,-,cp1 (ours),1105,1105,1105,0.793,1536,0,0
+48000,lame,b,true,576,960,true,symphonia gapless,0,0,0,0.793,0,1105,2257
+48000,lame,b,true,576,960,true,symphonia plain,1105,1105,1105,0.793,1536,1105,2257
+48000,lame,b,true,576,960,true,ffmpeg,0,0,0,0.793,0,1105,2257
+48000,lame,b,true,576,960,true,cp1 (ours),0,0,0,0.793,0,1105,2257
+48000,lame-badcrc,c,true,576,960,false,symphonia gapless,1105,1105,1105,0.793,1536,1105,2257
+48000,lame-badcrc,c,true,576,960,false,symphonia plain,1105,1105,1105,0.793,1536,1105,2257
+48000,lame-badcrc,c,true,576,960,false,ffmpeg,0,0,0,0.793,0,1105,2257
+48000,lame-badcrc,c,true,576,960,false,cp1 (ours),0,0,0,0.793,0,1105,2257
+48000,lame-crc0,c,true,576,960,false,symphonia gapless,0,0,0,0.793,0,1105,2257
+48000,lame-crc0,c,true,576,960,false,symphonia plain,1105,1105,1105,0.793,1536,1105,2257
+48000,lame-crc0,c,true,576,960,false,ffmpeg,0,0,0,0.793,0,1105,2257
+48000,lame-crc0,c,true,576,960,false,cp1 (ours),0,0,0,0.793,0,1105,2257
+48000,lavc-badcrc,c,true,576,960,false,symphonia gapless,0,0,0,0.793,0,1105,2257
+48000,lavc-badcrc,c,true,576,960,false,symphonia plain,1105,1105,1105,0.793,1536,1105,2257
+48000,lavc-badcrc,c,true,576,960,false,ffmpeg,0,0,0,0.793,0,1105,2257
+48000,lavc-badcrc,c,true,576,960,false,cp1 (ours),0,0,0,0.793,0,1105,2257
+48000,lame-delay+100,b,true,676,960,true,symphonia gapless,-100,-100,-100,0.793,-100,1205,2357
+48000,lame-delay+100,b,true,676,960,true,symphonia plain,1105,1105,1105,0.793,1536,1205,2357
+48000,lame-delay+100,b,true,676,960,true,ffmpeg,-100,-100,-100,0.793,-100,1205,2357
+48000,lame-delay+100,b,true,676,960,true,cp1 (ours),-100,-100,-100,0.793,-100,1205,2357
+48000,info-nolame,c,true,-,-,-,symphonia gapless,1105,1105,1105,0.793,1536,0,1152
+48000,info-nolame,c,true,-,-,-,symphonia plain,1105,1105,1105,0.793,1536,0,1152
+48000,info-nolame,c,true,-,-,-,ffmpeg,1105,1105,1105,0.793,1536,0,1152
+48000,info-nolame,c,true,-,-,-,cp1 (ours),1105,1105,1105,0.793,1536,0,1152
+22050,cbr,c,true,576,1080,false,symphonia gapless,0,0,0,0.478,0,1105,1681
+22050,cbr,c,true,576,1080,false,symphonia plain,1105,1105,1105,0.478,1656,1105,1681
+22050,cbr,c,true,576,1080,false,ffmpeg,0,0,0,0.478,0,1105,1681
+22050,cbr,c,true,576,1080,false,cp1 (ours),0,0,0,0.478,0,1105,1681
+22050,vbr,c,true,576,1080,false,symphonia gapless,0,0,0,0.915,0,1105,1681
+22050,vbr,c,true,576,1080,false,symphonia plain,1105,1105,1105,0.915,1656,1105,1681
+22050,vbr,c,true,576,1080,false,ffmpeg,0,0,0,0.915,0,1105,1681
+22050,vbr,c,true,576,1080,false,cp1 (ours),0,0,0,0.915,0,1105,1681
+22050,notag,a,false,-,-,-,symphonia gapless,1105,1105,1105,0.478,1656,0,0
+22050,notag,a,false,-,-,-,symphonia plain,1105,1105,1105,0.478,1656,0,0
+22050,notag,a,false,-,-,-,ffmpeg,1105,1105,1105,0.478,1656,0,0
+22050,notag,a,false,-,-,-,cp1 (ours),1105,1105,1105,0.478,1656,0,0
+22050,lame,b,true,576,1080,true,symphonia gapless,0,0,0,0.478,0,1105,1681
+22050,lame,b,true,576,1080,true,symphonia plain,1105,1105,1105,0.478,1656,1105,1681
+22050,lame,b,true,576,1080,true,ffmpeg,0,0,0,0.478,0,1105,1681
+22050,lame,b,true,576,1080,true,cp1 (ours),0,0,0,0.478,0,1105,1681
+22050,lame-badcrc,c,true,576,1080,false,symphonia gapless,1105,1105,1105,0.478,1656,1105,1681
+22050,lame-badcrc,c,true,576,1080,false,symphonia plain,1105,1105,1105,0.478,1656,1105,1681
+22050,lame-badcrc,c,true,576,1080,false,ffmpeg,0,0,0,0.478,0,1105,1681
+22050,lame-badcrc,c,true,576,1080,false,cp1 (ours),0,0,0,0.478,0,1105,1681
+22050,lame-crc0,c,true,576,1080,false,symphonia gapless,0,0,0,0.478,0,1105,1681
+22050,lame-crc0,c,true,576,1080,false,symphonia plain,1105,1105,1105,0.478,1656,1105,1681
+22050,lame-crc0,c,true,576,1080,false,ffmpeg,0,0,0,0.478,0,1105,1681
+22050,lame-crc0,c,true,576,1080,false,cp1 (ours),0,0,0,0.478,0,1105,1681
+22050,lavc-badcrc,c,true,576,1080,false,symphonia gapless,0,0,0,0.478,0,1105,1681
+22050,lavc-badcrc,c,true,576,1080,false,symphonia plain,1105,1105,1105,0.478,1656,1105,1681
+22050,lavc-badcrc,c,true,576,1080,false,ffmpeg,0,0,0,0.478,0,1105,1681
+22050,lavc-badcrc,c,true,576,1080,false,cp1 (ours),0,0,0,0.478,0,1105,1681
+22050,lame-delay+100,b,true,676,1080,true,symphonia gapless,-100,-100,-100,0.478,-100,1205,1781
+22050,lame-delay+100,b,true,676,1080,true,symphonia plain,1105,1105,1105,0.478,1656,1205,1781
+22050,lame-delay+100,b,true,676,1080,true,ffmpeg,-100,-100,-100,0.478,-100,1205,1781
+22050,lame-delay+100,b,true,676,1080,true,cp1 (ours),-100,-100,-100,0.478,-100,1205,1781
+22050,info-nolame,c,true,-,-,-,symphonia gapless,1105,1105,1105,0.478,1656,0,576
+22050,info-nolame,c,true,-,-,-,symphonia plain,1105,1105,1105,0.478,1656,0,576
+22050,info-nolame,c,true,-,-,-,ffmpeg,1105,1105,1105,0.478,1656,0,576
+22050,info-nolame,c,true,-,-,-,cp1 (ours),1105,1105,1105,0.478,1656,0,576

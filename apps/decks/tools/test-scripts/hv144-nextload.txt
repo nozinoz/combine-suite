@@ -1,0 +1,11 @@
+# HV-144(b) "auto gain found after a streamed load applies at the NEXT load" (DEV1, 24 Nov; parsed by a unit test, not yet run on the Yoga; needs a build with the streaming merge)
+# Run: harvesta.exe --soak 8 --dj-mode aggressive --load "A=C:\HvTest\stream\songs\long.mp3,B=<any other song>" --script hv144-nextload.txt
+# with a data copy in which long.mp3 has NO saved analysis (so the analysis lands in the background, about 25 s).
+# Expect: stream_analysis (126 bpm) at about t=28; an auto_gain line says found N dB WITHOUT the knob moving (the deck in hand keeps its knob);
+# the SECOND load of the same song at t=40 then starts with the found gain applied (Traktor's rule).
+# The log shows the gain at each load: event "auto_gain" (found after the streamed load, and at every load: the stored gain and whether the knob goes to it).
+t=0 volume A 0.0
+t=0.5 play A
+t=3.5 sync A on
+t=40 load A C:\HvTest\stream\songs\long.mp3
+t=52 end

@@ -1,0 +1,40 @@
+# Rust build output
+target/
+app/target/
+app/target-*/
+
+# Large screen recordings: copy these separately if needed
+*.mp4
+
+# Test run output from tools/laptop-run.ps1
+runs/
+
+# Claude Code agent worktrees and local settings
+.claude/
+__pycache__/
+
+# Personal bank exports kept in the folder, never to be committed
+reference/brand/CBA-Spend- CSVData.csv
+reference/brand/CBA-TS-CSVData.csv
+reference/brand/NABTransactions.csv
+
+# Citrix connection files (can hold a login ticket), never to be committed
+reference/brand/*.ica
+
+# HV-081 stems: HT-Demucs models, checkpoints and ONNX Runtime are private (unclear weights
+# licence); they live in %APPDATA%\Harvesta\models and must never be committed
+*.onnx
+*.ort
+*.th
+onnxruntime*.dll
+# the Steinberg ASIO SDK and the bindings made from it: the user's, private (never committed)
+ASIOSDK/
+asiosdk/
+ASIO-SDK*.zip
+asio_bindings.rs
+# HV-084: OpenVINO's runtime (models\openvino) is private too
+[Dd]irect[Mm][Ll]*.dll
+openvino*.dll
+tbb*.dll
+msvcp140*.dll
+vcruntime140*.dll

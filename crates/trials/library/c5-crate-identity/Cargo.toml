@@ -1,0 +1,11 @@
+[package]
+name = "crate_identity"
+version = "0.1.0"
+edition = "2021"
+description = "V2-C5: Crate track identity (crate-record.md task T4): payload readers, quick_id, audio_hash, MP3 class, background hasher, stat watcher"
+
+[dependencies]
+blake3 = "1.5"
+
+[profile.release]
+debug = false

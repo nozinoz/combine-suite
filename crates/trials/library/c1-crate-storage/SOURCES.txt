@@ -1,0 +1,6 @@
+V2-C1 Crate storage spike (crate-record.md task T1). Private measurement folder, not part of any product.
+Crates (all downloaded by cargo from crates.io, the official Rust registry, 14 Nov 2026):
+- rusqlite 0.32.1 (MIT) - https://crates.io/crates/rusqlite
+- libsqlite3-sys 0.30.1 (MIT), feature "bundled": compiles the SQLite amalgamation it ships (SQLite is public domain, https://sqlite.org/copyright.html)
+- its dependencies, all from crates.io: hashlink 0.9.1, hashbrown 0.14.5, fallible-iterator 0.3.0, fallible-streaming-iterator 0.1.9, cc 1.11.2 (and their own deps, see Cargo.lock)
+No GPL code. Synthetic data only: no music files are read.

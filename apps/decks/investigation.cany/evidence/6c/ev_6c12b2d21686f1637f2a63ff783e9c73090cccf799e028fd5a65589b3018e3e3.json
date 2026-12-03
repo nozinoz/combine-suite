@@ -1,0 +1,260 @@
+{
+  "id": "ev_6c12b2d21686f1637f2a63ff783e9c73090cccf799e028fd5a65589b3018e3e3",
+  "subject": {
+    "kind": "pe",
+    "sha256": "004adb3f0cc5112f08a779ca578b9d2815c6ebf8dc883c0b93b45adee1527333",
+    "name": "Traktor Pro 4.exe"
+  },
+  "operation": "native_strings_find",
+  "params": {
+    "case_sensitive": false,
+    "limit": 40,
+    "mode": "regex",
+    "offset": 0,
+    "pattern": "(Dual Delay|Barber|Shepard|Time Gater|Dotted Delay|Krush|ChannelFX)"
+  },
+  "result": {
+    "matches": [
+      {
+        "address": "0x1431767f8",
+        "references": [
+          {
+            "from": "0x1405a3f1b",
+            "function": "sub_1405a2b10"
+          },
+          {
+            "from": "0x1405ae7c1",
+            "function": "sub_1405ad900"
+          },
+          {
+            "from": "0x1409595ca",
+            "function": "sub_140959490"
+          },
+          {
+            "from": "0x140959c9a",
+            "function": "sub_140959b60"
+          },
+          {
+            "from": "0x14095a36a",
+            "function": "sub_14095a230"
+          },
+          {
+            "from": "0x140b4ee03",
+            "function": "sub_140b4ed90"
+          },
+          {
+            "from": "0x140c664bb",
+            "function": "sub_140c66420"
+          }
+        ],
+        "section": ".rdata",
+        "text": "Audio.ChannelFX."
+      },
+      {
+        "address": "0x143176810",
+        "references": [
+          {
+            "from": "0x1405a4026",
+            "function": "sub_1405a2b10"
+          },
+          {
+            "from": "0x1405ae8c3",
+            "function": "sub_1405ad900"
+          },
+          {
+            "from": "0x1409596ff",
+            "function": "sub_140959490"
+          },
+          {
+            "from": "0x140959dcf",
+            "function": "sub_140959b60"
+          },
+          {
+            "from": "0x14095a49f",
+            "function": "sub_14095a230"
+          },
+          {
+            "from": "0x140b4ee6b",
+            "function": "sub_140b4ed90"
+          },
+          {
+            "from": "0x140c66556",
+            "function": "sub_140c66420"
+          }
+        ],
+        "section": ".rdata",
+        "text": "Audio.ChannelFX."
+      },
+      {
+        "address": "0x143176828",
+        "references": [
+          {
+            "from": "0x1405a4131",
+            "function": "sub_1405a2b10"
+          },
+          {
+            "from": "0x1405ae9c5",
+            "function": "sub_1405ad900"
+          },
+          {
+            "from": "0x140959834",
+            "function": "sub_140959490"
+          },
+          {
+            "from": "0x140959f04",
+            "function": "sub_140959b60"
+          },
+          {
+            "from": "0x14095a5d4",
+            "function": "sub_14095a230"
+          },
+          {
+            "from": "0x140b4eed3",
+            "function": "sub_140b4ed90"
+          },
+          {
+            "from": "0x140c665f4",
+            "function": "sub_140c66420"
+          }
+        ],
+        "section": ".rdata",
+        "text": "Audio.ChannelFX."
+      },
+      {
+        "address": "0x143176840",
+        "references": [
+          {
+            "from": "0x1405a423c",
+            "function": "sub_1405a2b10"
+          },
+          {
+            "from": "0x1405aeac7",
+            "function": "sub_1405ad900"
+          },
+          {
+            "from": "0x140959969",
+            "function": "sub_140959490"
+          },
+          {
+            "from": "0x14095a039",
+            "function": "sub_140959b60"
+          },
+          {
+            "from": "0x14095a709",
+            "function": "sub_14095a230"
+          },
+          {
+            "from": "0x140b4ef37",
+            "function": "sub_140b4ed90"
+          },
+          {
+            "from": "0x140c6668f",
+            "function": "sub_140c66420"
+          }
+        ],
+        "section": ".rdata",
+        "text": "Audio.ChannelFX."
+      },
+      {
+        "address": "0x1431768a0",
+        "references": [
+          {
+            "from": "0x140599ab8",
+            "function": "sub_140599660"
+          },
+          {
+            "from": "0x140e25ae6",
+            "function": "sub_140e25a00"
+          },
+          {
+            "from": "0x140e27f8d",
+            "function": "sub_140e27ed0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "Barber P"
+      },
+      {
+        "address": "0x1431a8e20",
+        "references": [
+          {
+            "from": "0x1407b5b58",
+            "function": "sub_1407b3bf0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "ChannelFxAutoOn"
+      },
+      {
+        "address": "0x1431a9020",
+        "references": [
+          {
+            "from": "0x1407b6979",
+            "function": "sub_1407b3bf0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "SelectedChannelFX"
+      },
+      {
+        "address": "0x1431aba58",
+        "references": [],
+        "section": ".rdata",
+        "text": "QQmlListProperty<csi::qml::QtEnumChannelFxSelectSlot>"
+      },
+      {
+        "address": "0x1431aba90",
+        "references": [],
+        "section": ".rdata",
+        "text": "csi::qml::QtEnumChannelFxSelectSlot*"
+      },
+      {
+        "address": "0x1431ad5f0",
+        "references": [],
+        "section": ".rdata",
+        "text": "QQmlListProperty<csi::qml::QtTypedConnectableWithChannel<csi::mapping::adapters::ChannelFxAutoOn>>"
+      },
+      {
+        "address": "0x1431ad660",
+        "references": [],
+        "section": ".rdata",
+        "text": "csi::qml::QtTypedConnectableWithChannel<csi::mapping::adapters::ChannelFxAutoOn>*"
+      },
+      {
+        "address": "0x14322b090",
+        "references": [],
+        "section": ".rdata",
+        "text": "csi::qml::QtEnumChannelFxSelectSlot"
+      },
+      {
+        "address": "0x14322cb60",
+        "references": [],
+        "section": ".rdata",
+        "text": "csi::qml::QtEnumChannelFxSelectSlot"
+      }
+    ],
+    "total": 13
+  },
+  "summary": "13 strings match \"(Dual Delay|Barber|Shepard|Time Gater|Dotted Delay|Krush|ChannelFX)\".",
+  "confidence": "observed",
+  "authority": "original-files",
+  "environment": {
+    "clean_room": false,
+    "engine": "builtin",
+    "engine_version": "0.3.0",
+    "host": "windows-x86_64"
+  },
+  "limitations": [
+    {
+      "code": "data_sections_only",
+      "message": "only strings stored in the file are searched (absence is not proof)"
+    }
+  ],
+  "coverage": {
+    "status": "complete",
+    "examined": 13,
+    "total": 13
+  },
+  "locations": [],
+  "links": []
+}
