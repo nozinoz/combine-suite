@@ -5,6 +5,7 @@
 pub mod clean_dsp;
 pub mod dsp_pick;
 pub mod isolator;
+pub mod mixer;
 pub mod orig_dsp;
 pub mod truepeak;
 
