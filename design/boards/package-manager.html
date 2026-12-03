@@ -1,0 +1,125 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Combine Package Manager — Suite Hub</title>
+  <style>
+    :root {
+      --bg-canvas: #0E1014;
+      --bg-surface: #151820;
+      --bg-elevated: #1C202B;
+      --bg-hover: #232836;
+      --border-subtle: #262B38;
+      --border-strong: #363D4F;
+      --text-primary: #F2F4F8;
+      --text-secondary: #A0A8B8;
+      --text-muted: #687082;
+      --accent: #3B82F6;
+      --play: #22C55E;
+      --warn: #F59E0B;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background: var(--bg-canvas);
+      color: var(--text-primary);
+      font-family: Inter, "Segoe UI", sans-serif;
+      font-size: 13px;
+      padding: 24px;
+    }
+    .header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding-bottom: 16px;
+      border-bottom: 1px solid var(--border-subtle);
+      margin-bottom: 20px;
+    }
+    .header h1 { font-size: 20px; font-weight: 600; }
+    .meta { color: var(--text-secondary); font-size: 12px; margin-top: 4px; }
+    .btn {
+      background: var(--accent);
+      color: #fff;
+      border: none;
+      border-radius: 6px;
+      padding: 8px 14px;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .btn.secondary {
+      background: var(--bg-elevated);
+      border: 1px solid var(--border-strong);
+      color: var(--text-primary);
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+      gap: 12px;
+    }
+    .card {
+      background: var(--bg-surface);
+      border: 1px solid var(--border-subtle);
+      border-radius: 10px;
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .card:hover { border-color: var(--border-strong); background: var(--bg-elevated); }
+    .card-top { display: flex; justify-content: space-between; align-items: center; }
+    .card-title { font-size: 16px; font-weight: 600; }
+    .badge {
+      font-size: 11px;
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: var(--bg-hover);
+      color: var(--text-secondary);
+    }
+    .badge.installed { color: var(--play); }
+    .badge.update { color: var(--warn); }
+    .desc { color: var(--text-secondary); line-height: 1.4; min-height: 36px; }
+    .actions { display: flex; gap: 8px; margin-top: auto; }
+  </style>
+</head>
+<body>
+  <div class="header">
+    <div>
+      <h1>Combine Suite — Package Manager</h1>
+      <div class="meta">Library: C:\CrateLibrary · Engine API v1 · Offline-safe</div>
+    </div>
+    <button class="btn" onclick="alert('Checking manifest.json for updates...')">Check All Updates</button>
+  </div>
+  <div class="grid" id="grid"></div>
+  <script>
+    const components = [
+      { name: "DECKS", ver: "1.2.0", status: "installed", desc: "Live 4-deck DJ performance, stems, mixer & ASIO engine." },
+      { name: "Crate", ver: "0.0.1", status: "update", desc: "100k-track library, pre-listen, gigs & export tool." },
+      { name: "Combine Console", ver: "planned", status: "planned", desc: "Companion desk & live monitor." },
+      { name: "Trellis", ver: "planned", status: "planned", desc: "Controller cue & automation sequences." },
+      { name: "Combine Kit", ver: "planned", status: "planned", desc: "Block contract, dev host & test bench." },
+      { name: "Combine Assist", ver: "planned", status: "planned", desc: "Local MCP assistant for set prep." },
+      { name: "Combine Link", ver: "planned", status: "planned", desc: "Wired laptop-to-laptop sync." },
+      { name: "Package Manager", ver: "0.1.0", status: "installed", desc: "Unified suite installer & updater." }
+    ];
+    const grid = document.getElementById("grid");
+    components.forEach(c => {
+      const badgeClass = c.status === "installed" ? "installed" : c.status === "update" ? "update" : "";
+      const actionLabel = c.status === "installed" ? "Launch" : c.status === "update" ? "Update" : "Coming Soon";
+      const el = document.createElement("div");
+      el.className = "card";
+      el.innerHTML = `
+        <div class="card-top">
+          <div class="card-title">${c.name}</div>
+          <span class="badge ${badgeClass}">${c.ver}</span>
+        </div>
+        <div class="desc">${c.desc}</div>
+        <div class="actions">
+          <button class="btn ${c.status === 'planned' ? 'secondary' : ''}">${actionLabel}</button>
+        </div>
+      `;
+      grid.appendChild(el);
+    });
+  </script>
+</body>
+</html>

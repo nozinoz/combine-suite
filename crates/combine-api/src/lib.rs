@@ -45,6 +45,16 @@ pub enum CommandSource {
     Internal,
 }
 
+/// Low-latency controller/UI commands routed directly to the audio engine.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum ControllerCommand {
+    PlayToggle(DeckId),
+    Cue(DeckId, bool),
+    ChannelFader(DeckId, f32),
+    JogDelta(DeckId, f32),
+    StemMute(DeckId, u8, bool),
+}
+
 /// Envelope wrapping every command sent down to `combine-engine`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CommandEnvelope<T> {

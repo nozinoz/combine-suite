@@ -18,7 +18,6 @@ mod surface_guard;
 mod budgets;
 mod gpu;
 mod audio;
-mod autogrid;
 mod browser_logic;
 mod collection;
 mod cruise;
@@ -93,7 +92,7 @@ mod keyhybrid;
 mod loadcost;
 #[cfg(test)]
 mod gridprobe;
-pub use combine_engine::{clean_dsp, dsp_pick, isolator, orig_dsp, truepeak};
+pub use combine_engine::{autogrid, clean_dsp, dsp_pick, isolator, orig_dsp, truepeak};
 mod pattern;
 mod remix;
 mod outputs;

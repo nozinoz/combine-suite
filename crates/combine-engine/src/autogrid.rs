@@ -286,12 +286,12 @@ pub fn fit_grid(on: &Onsets, sr: u32, coarse_bpm: f64) -> (f64, f64) {
     (bpm, first.rem_euclid(period_frames))
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "testkit"))]
 pub fn test_kicks(bpm: f64, first: f64, ramp: f64, secs: f64, sr: u32) -> Vec<f32> {
     tests::kicks(bpm, first, ramp, secs, sr)
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "testkit"))]
 mod tests {
     use super::*;
 
@@ -401,7 +401,7 @@ mod tests {
 
 /// Test builds only (HV-012 probe): for each candidate tempo, the mean onset strength and the mean kick rise
 /// per beat of the comb at its best offset.
-#[cfg(test)]
+#[cfg(any(test, feature = "testkit"))]
 pub fn beat_strengths(on: &Onsets, sr: u32, bpms: &[f64]) -> Vec<(f64, f64)> {
     let hop_per_s = sr as f64 / HOP as f64;
     bpms.iter()

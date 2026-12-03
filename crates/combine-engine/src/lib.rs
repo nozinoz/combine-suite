@@ -2,7 +2,9 @@
 //!
 //! Boundary rule: zero `egui`, `eframe`, `cpal`, `windows-sys`, `ort`, or `cfg(windows)` in product code.
 
+pub mod autogrid;
 pub mod clean_dsp;
+pub mod cmd_ring;
 pub mod dsp_pick;
 pub mod isolator;
 pub mod mixer;
