@@ -1,5 +1,7 @@
 //! Combine Package Manager: suite manifest, component registry, and update planning.
 
+pub mod manifest;
+
 use std::fmt;
 
 /// The 8 suite components managed by the unified installer/updater.
