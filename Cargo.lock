@@ -233,6 +233,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "combine-package-manager"
+version = "0.1.0"
+dependencies = [
+ "combine-api",
+]
+
+[[package]]
 name = "combine-query"
 version = "0.1.0"
 dependencies = [
