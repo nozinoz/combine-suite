@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Crate: gig library copy, states</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#0E0F12}
+.cr{--bg:#0E0F12;--bar:#15171B;--panel:#121418;--raise:#1E2127;--hover:#1F2228;--line:#262930;--line2:#30343C;--text:#E8E9EB;--text2:#B9BDC4;--muted:#8A8F98;--accent:#4C9AFF;--accentfill:#1D3A66;--accentline:#36506F;--accenttext:#CFE2FF;--sel:#1D2A3D;--ok:#5CC98A;--oktext:#9FE0B4;--warn:#E3C06A;--warnfill:#2A2113;--warnline:#5A4520;--warntext:#F1D3A0;--danger:#F28B82;--dangerfill:#3A1E1C;--dangerline:#6A2E2A;position:relative;width:1920px;height:1080px;overflow:hidden;display:flex;flex-direction:column;background:var(--bg);color:var(--text);font-family:Inter,system-ui,sans-serif;font-size:13px;line-height:1.35}
+.cr *{box-sizing:border-box}
+.cr button{font-family:inherit}
+.btn{height:32px;padding:0 12px;border-radius:8px;border:1px solid var(--line2);background:var(--raise);color:var(--text);font-size:13px;display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
+.btn.p{background:var(--accentfill);border-color:var(--accentline);color:var(--accenttext)}
+.btn.sm{height:26px;padding:0 10px;font-size:12px;border-radius:6px}
+.btn.ic{width:32px;padding:0;justify-content:center;color:var(--text2)}
+.btn.on{background:#24303F;border-color:var(--accentline);color:#fff}
+.lbl{font-size:11px;letter-spacing:.4px;text-transform:uppercase;color:var(--muted)}
+.t1{font-size:20px;font-weight:500}.t2{font-size:15px;font-weight:500}.sub{color:var(--muted);font-size:12px}
+.chip{display:inline-flex;align-items:center;gap:6px;height:22px;padding:0 8px;border-radius:6px;background:var(--accentfill);color:var(--accenttext);font-size:12px}
+.pill{display:inline-flex;align-items:center;gap:6px;height:22px;padding:0 9px;border-radius:11px;font-size:12px;border:1px solid var(--line2);background:var(--raise);color:var(--text2)}
+.pill.warn{background:var(--warnfill);border-color:var(--warnline);color:var(--warntext)}
+.pill.bad{background:var(--dangerfill);border-color:var(--dangerline);color:#F7B8B2}
+.pill.ok{background:#16251C;border-color:#2C5A3E;color:var(--oktext)}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:16px}
+.inp{height:32px;padding:0 10px;border-radius:8px;border:1px solid var(--line2);background:var(--bg);color:var(--text);font:inherit;display:inline-flex;align-items:center;gap:6px}
+.tgl{width:34px;height:18px;border-radius:9px;background:#2A2E35;position:relative;display:inline-block;flex:none}
+.tgl i{position:absolute;top:2px;left:2px;width:14px;height:14px;border-radius:50%;background:var(--muted)}
+.tgl.on{background:var(--accentfill)}.tgl.on i{left:auto;right:2px;background:var(--accenttext)}
+.chk{width:16px;height:16px;border-radius:4px;border:1px solid var(--line2);background:var(--bg);flex:none;display:inline-flex;align-items:center;justify-content:center;font-size:11px;color:var(--accenttext)}
+.chk.on{background:var(--accentfill);border-color:var(--accentline)}
+.row{display:flex;align-items:center;gap:10px;height:34px;border-bottom:1px solid #1C1F24}
+.bar{height:6px;border-radius:3px;background:var(--line);overflow:hidden}.bar i{display:block;height:6px;background:var(--accent)}
+.th{padding:8px;font-weight:500;font-size:12px;color:#A4A8B0;border-bottom:1px solid var(--line);background:var(--bar);text-align:left}
+.td{padding:7px 8px;border-bottom:1px solid #1C1F24;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.seg{display:flex;border:1px solid var(--line2);border-radius:8px;overflow:hidden;height:32px;flex:none}
+.seg span{display:flex;align-items:center;padding:0 12px;background:var(--raise);color:var(--text);border-left:1px solid var(--line2)}
+.seg span:first-child{border-left:0}.seg span.on{background:#24303F;color:#fff}
+.nav{display:flex;align-items:center;gap:8px;height:30px;padding:0 8px;border-radius:6px;color:#D6D8DC}
+.nav.on{background:var(--sel);color:#fff}
+</style>
+</helmet>
+<div class="cr"><div style="padding:24px 40px 0;display:flex;flex-direction:column;gap:6px"><span class="t1">Gig library copy: copying, done, some files not on disk</span><span class="sub" style="line-height:1.5">Approved 2 Dec. New copy is the three lines "Copying X of Y", "Copied N of M tracks to &lt;folder&gt;" and "N not on disk, not copied". The board draws no button that starts the copy and no cancel; those are not drawn here.</span></div><div style="display:flex;gap:28px;padding:28px 40px;align-items:flex-start"><div style="width:380px;flex:none;display:flex;flex-direction:column;gap:10px"><div style="display:flex;flex-direction:column;gap:4px"><span class="t2" style="font-size:16px">Now · on the approved board</span><span class="sub" style="line-height:1.5">The card as drawn. The board has no copy action and no progress.</span></div><div style="background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:16px"><div style="border-top:1px solid var(--line);padding-top:12px;display:flex;flex-direction:column;gap:10px"><span class="t2">Gig library copy</span><span class="sub" style="line-height:1.5">All track lists, frozen for the gig laptop.</span><div style="display:grid;grid-template-columns:110px minmax(0,1fr);gap:8px 12px;font-size:12px"><span style="color:var(--muted)">Tracks</span><span>212 + 40 spares · 7.9 GB</span><span style="color:var(--muted)">Send to</span><span>Gig laptop over your network</span></div></div></div></div><div style="width:380px;flex:none;display:flex;flex-direction:column;gap:10px"><div style="display:flex;flex-direction:column;gap:4px"><span class="t2" style="font-size:16px">A · copying</span><span class="sub" style="line-height:1.5">While the copy runs: one line with the count, and a bar.</span></div><div style="background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:16px"><div style="border-top:1px solid var(--line);padding-top:12px;display:flex;flex-direction:column;gap:10px"><span class="t2">Gig library copy</span><span class="sub" style="line-height:1.5">All track lists, frozen for the gig laptop.</span><div style="display:grid;grid-template-columns:110px minmax(0,1fr);gap:8px 12px;font-size:12px"><span style="color:var(--muted)">Tracks</span><span>212 + 40 spares · 7.9 GB</span><span style="color:var(--muted)">Send to</span><span>Gig laptop over your network</span></div><div style="display:flex;flex-direction:column;gap:6px"><span>Copying 84 of 212</span><div class="bar" style="height:8px"><i style="width:40%;height:8px"></i></div></div></div></div></div><div style="width:380px;flex:none;display:flex;flex-direction:column;gap:10px"><div style="display:flex;flex-direction:column;gap:4px"><span class="t2" style="font-size:16px">B · done</span><span class="sub" style="line-height:1.5">Every track was copied: one green line with the folder.</span></div><div style="background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:16px"><div style="border-top:1px solid var(--line);padding-top:12px;display:flex;flex-direction:column;gap:10px"><span class="t2">Gig library copy</span><span class="sub" style="line-height:1.5">All track lists, frozen for the gig laptop.</span><div style="display:grid;grid-template-columns:110px minmax(0,1fr);gap:8px 12px;font-size:12px"><span style="color:var(--muted)">Tracks</span><span>212 + 40 spares · 7.9 GB</span><span style="color:var(--muted)">Send to</span><span>Gig laptop over your network</span></div><div style="display:flex;gap:8px;padding:2px 0"><span style="width:14px;color:var(--oktext)">✓</span><span style="flex:1"><span style="display:block">Copied 212 of 212 tracks to D:\Gig laptop copy</span></span></div></div></div></div><div style="width:380px;flex:none;display:flex;flex-direction:column;gap:10px"><div style="display:flex;flex-direction:column;gap:4px"><span class="t2" style="font-size:16px">C · some files not on disk</span><span class="sub" style="line-height:1.5">Some tracks have no file on disk: an amber line, and what was left out in grey.</span></div><div style="background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:16px"><div style="border-top:1px solid var(--line);padding-top:12px;display:flex;flex-direction:column;gap:10px"><span class="t2">Gig library copy</span><span class="sub" style="line-height:1.5">All track lists, frozen for the gig laptop.</span><div style="display:grid;grid-template-columns:110px minmax(0,1fr);gap:8px 12px;font-size:12px"><span style="color:var(--muted)">Tracks</span><span>212 + 40 spares · 7.9 GB</span><span style="color:var(--muted)">Send to</span><span>Gig laptop over your network</span></div><div style="display:flex;gap:8px;padding:2px 0"><span style="width:14px;color:var(--warntext)">!</span><span style="flex:1"><span style="display:block">Copied 208 of 212 tracks to D:\Gig laptop copy</span><span class="sub" style="display:block">4 not on disk, not copied</span></span></div></div></div></div></div></div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1920,"height":1080}}'>
+class Component extends DCLogic {
+  renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

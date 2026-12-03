@@ -1,0 +1,677 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Grid and cue editor</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+button{font-family:inherit}
+.tb:hover{background:#2A2E35}
+</style>
+</helmet>
+<div style="width: 100%; min-height: 450px; box-sizing: border-box; display: flex; flex-direction: column; background: #111317; color: #E8E9EB; font-family: Inter, system-ui, sans-serif; font-size: 13px; border-top: 1px solid #3A3F48">
+
+<div style="display: flex; align-items: center; gap: 12px; height: 38px; padding: 0 14px; background: #15171B; border-bottom: 1px solid #262930">
+<div aria-hidden="true" style="width: 32px; height: 4px; border-radius: 2px; background: #3A3F48"></div>
+<span style="font-weight: 500">Sample track 03</span>
+<span style="color: #B9BDC4">Artist 03</span>
+<span style="color: #8A8F98; font-size: 12px">124.00 BPM · 8A · 6:05</span>
+<span title="Changes stay in Crate. The music file is not touched." style="display: inline-flex; align-items: center; gap: 6px; color: #F1D3A0; font-size: 12px"><span style="width: 7px; height: 7px; border-radius: 50%; background: #E3A24A"></span>edited in Crate only</span>
+<div style="margin-left: auto; display: flex; gap: 8px">
+<sc-if value="{{normalMode}}" hint-placeholder-val="{{true}}">
+<button onClick="{{enterAudio}}" style="height: 28px; display: flex; align-items: center; gap: 6px; padding: 0 12px; background: #1E2127; color: #E8E9EB; border: 1px solid #36506F; border-radius: 6px; font-size: 12px"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M3 12h2l2-6 3 12 3-9 2 6 2-3h4"></path></svg>Edit audio</button>
+</sc-if>
+<button class="tb" title="Your chosen external editor, set in Preferences" style="height: 28px; padding: 0 10px; background: #1E2127; color: #E8E9EB; border: 1px solid #30343C; border-radius: 6px; font-size: 12px">Open in Audacity ▾</button>
+<sc-if value="{{normalMode}}" hint-placeholder-val="{{true}}">
+<button class="tb" style="height: 28px; padding: 0 10px; background: #1E2127; color: #E8E9EB; border: 1px solid #30343C; border-radius: 6px; font-size: 12px">Revert all</button>
+<button style="height: 28px; padding: 0 14px; background: #2F6FDB; color: #FFFFFF; border: 0; border-radius: 6px; font-size: 12px; font-weight: 500">Done</button>
+</sc-if>
+<sc-if value="{{audioMode}}" hint-placeholder-val="{{false}}">
+<span style="display: inline-flex; align-items: center; padding: 0 10px; height: 28px; background: #1D2A3D; border: 1px solid #36506F; border-radius: 6px; color: #CFE2FF; font-size: 12px">Editing audio · 3 changes not saved</span>
+<button onClick="{{exitAudio}}" class="tb" style="height: 28px; padding: 0 10px; background: #1E2127; color: #E8E9EB; border: 1px solid #30343C; border-radius: 6px; font-size: 12px">Discard</button>
+<button onClick="{{exitAudio}}" class="tb" style="height: 28px; padding: 0 10px; background: #1E2127; color: #E8E9EB; border: 1px solid #30343C; border-radius: 6px; font-size: 12px">Back to grid and cues</button>
+<button onClick="{{exitAudio}}" style="height: 28px; padding: 0 14px; background: #2F6FDB; color: #FFFFFF; border: 0; border-radius: 6px; font-size: 12px; font-weight: 500">Save as new file ▾</button>
+</sc-if>
+</div>
+</div>
+
+<sc-if value="{{audioMode}}" hint-placeholder-val="{{false}}">
+<div role="toolbar" aria-label="Audio tools" style="display: flex; align-items: center; gap: 4px; margin: 8px 14px 0; padding: 4px 6px; background: #15171B; border: 1px solid #262930; border-radius: 8px">
+<sc-for list="{{atb}}" as="g" hint-placeholder-count="5">
+<div role="group" aria-label="{{g.name}}" style="display: flex; align-items: center; gap: 2px; padding: 0 6px; border-right: {{g.sep}}">
+<sc-for list="{{g.tools}}" as="t" hint-placeholder-count="4">
+<button class="tb" aria-label="{{t.label}}" title="{{t.tip}}" style="width: 32px; height: 30px; display: flex; align-items: center; justify-content: center; background: {{t.bg}}; border: 1px solid {{t.border}}; border-radius: 5px; color: {{t.fg}}"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{t.d}}"></path></svg></button>
+</sc-for>
+</div>
+</sc-for>
+<span style="margin-left: auto; font-size: 11px; color: #8A8F98">Hover a tool for its name and key · Space plays · Ctrl+Z undoes</span>
+</div>
+</sc-if>
+<div style="margin: 8px 14px 0; border: 1px solid #262930; border-radius: 8px; overflow: hidden; background: #0B0C0F">
+<div role="img" aria-label="Whole track with trim, cue markers and the zoomed section" style="position: relative; height: 39px; display: flex; align-items: center; gap: 1px; padding: 0 2px; border-bottom: 1px solid #262930">
+<sc-for list="{{over}}" as="b" hint-placeholder-count="240">
+<span style="flex: 1; height: {{b.h}}; background: {{b.c}}"></span>
+</sc-for>
+<span style="position: absolute; left: 0; top: 0; bottom: 0; width: 0.6%; background: rgba(11,12,15,0.78); border-right: 2px solid #F28B82"></span>
+<span style="position: absolute; left: 0.8%; top: 2px; padding: 0 4px; background: #3A1E1C; color: #F7B8B2; font-size: 10px; border-radius: 3px">start 0:02</span>
+<span style="position: absolute; right: 0; top: 0; bottom: 0; width: 2%; background: rgba(11,12,15,0.78); border-left: 2px solid #F28B82"></span>
+<span style="position: absolute; right: 2.2%; top: 2px; padding: 0 4px; background: #3A1E1C; color: #F7B8B2; font-size: 10px; border-radius: 3px">end 5:58</span>
+<sc-for list="{{overCues}}" as="q" hint-placeholder-count="4">
+<span style="position: absolute; left: {{q.left}}; top: 0; bottom: 0; width: 2px; background: {{q.c}}"></span>
+</sc-for>
+<span style="position: absolute; left: {{winLeft}}; width: {{winW}}; top: 1px; bottom: 1px; border: 1px solid #E8E9EB; border-radius: 3px; background: rgba(232,233,235,0.08)"></span>
+</div>
+
+<div style="position: relative; height: 16px; color: #8A8F98; font-size: 10px; background: #0E0F12">
+<sc-for list="{{bars}}" as="g" hint-placeholder-count="5">
+<span style="position: absolute; left: {{g.left}}; top: 2px; transform: translateX(3px)">{{g.label}}</span>
+</sc-for>
+</div>
+
+<div role="img" aria-label="{{zoomAria}}" style="position: relative; height: {{zoomH}}; overflow: hidden">
+<sc-if value="{{single}}" hint-placeholder-val="{{true}}">
+<div style="position: absolute; inset: 0; display: flex; align-items: center; gap: 1px; padding: 0 1px">
+<sc-for list="{{detail}}" as="b" hint-placeholder-count="320">
+<span style="flex: 1; height: {{b.h}}; background: {{b.c}}"></span>
+</sc-for>
+</div>
+</sc-if>
+<sc-if value="{{spec}}" hint-placeholder-val="{{false}}">
+<div role="img" aria-label="Spectral view of the zoomed section: frequency over time, brighter is louder" style="position: absolute; inset: 0; display: grid; grid-template-columns: repeat(96, minmax(0, 1fr)); grid-auto-rows: minmax(0, 1fr)">
+<sc-for list="{{specCells}}" as="c" hint-placeholder-count="1536">
+<span style="background: {{c}}"></span>
+</sc-for>
+</div>
+<span style="position: absolute; left: 58%; top: 20%; width: 9%; height: 22%; border: 1px dashed #FFFFFF; background: rgba(255,255,255,0.06)"></span>
+<span style="position: absolute; left: 4px; top: 2px; font-size: 9px; color: #B9BDC4">20 kHz</span><span style="position: absolute; left: 4px; bottom: 2px; font-size: 9px; color: #B9BDC4">100 Hz</span>
+</sc-if>
+<sc-if value="{{stemView}}" hint-placeholder-val="{{false}}">
+<div style="position: absolute; inset: 0; display: flex; flex-direction: column">
+<sc-for list="{{lanes}}" as="ln" hint-placeholder-count="4">
+<div style="flex: 1; position: relative; display: flex; align-items: center; gap: 1px; padding: 0 1px; border-bottom: 1px solid #16181C">
+<sc-for list="{{ln.bars}}" as="b" hint-placeholder-count="240">
+<span style="flex: 1; height: {{b.h}}; background: {{ln.c}}"></span>
+</sc-for>
+<span style="position: absolute; left: 6px; top: 2px; font-size: 10px; color: {{ln.c}}">{{ln.label}}</span>
+</div>
+</sc-for>
+</div>
+</sc-if>
+<sc-for list="{{grid}}" as="g" hint-placeholder-count="16">
+<span style="position: absolute; left: {{g.left}}; top: 0; bottom: 0; width: {{g.w}}; background: {{g.c}}"></span>
+</sc-for>
+<sc-if value="{{showLoop}}" hint-placeholder-val="{{true}}">
+<span style="position: absolute; left: {{loopLeft}}; width: {{loopW}}; top: 0; bottom: 0; background: rgba(185,140,245,0.12); border-left: 2px solid #B98CF5; border-right: 2px solid #B98CF5"></span>
+</sc-if>
+<sc-for list="{{flags}}" as="q" hint-placeholder-count="2">
+<span style="position: absolute; left: {{q.left}}; top: 0; bottom: 0; width: 2px; background: {{q.c}}"></span>
+<span style="position: absolute; left: {{q.left}}; bottom: 4px; padding: 1px 5px; background: {{q.c}}; color: #0E0F12; font-size: 10px; font-weight: 600; border-radius: 0 3px 3px 0">{{q.n}} {{q.label}}</span>
+</sc-for>
+<sc-if value="{{audioMode}}" hint-placeholder-val="{{false}}">
+<span style="position: absolute; left: 30%; width: 25%; top: 0; bottom: 0; background: rgba(76,154,255,0.16); border-left: 1px solid #4C9AFF; border-right: 1px solid #4C9AFF"></span>
+<span style="position: absolute; left: 30%; top: 4px; transform: translateX(4px); padding: 1px 6px; background: #4C9AFF; color: #0E0F12; font-size: 10px; border-radius: 3px">Selection · drag the edges</span>
+</sc-if>
+<span style="position: absolute; left: 40%; top: 0; bottom: 0; width: 2px; background: #FF5A4E"></span>
+</div>
+
+<div style="display:flex;align-items:center;gap:10px;height:40px;padding:0 14px;background:#0F1B2E;border-top:1px solid #36506F;border-bottom:1px solid #36506F;font-size:12px"><span style="padding:2px 8px;background:#1D3A66;color:#CFE2FF;border-radius:5px">Mashup mode</span><span style="color:#B9BDC4">Sample track 03 + Sample track 12</span><span style="color:#8A8F98">project 124.00 BPM · 8A · partner +0.8% tempo, key matches</span><span style="margin-left:auto;display:flex;gap:6px"><span style="padding:5px 10px;background:#1E2127;border:1px solid #30343C;border-radius:6px">Test pair + loop</span><span style="padding:5px 10px;background:#1E2127;border:1px solid #30343C;border-radius:6px">Add partner</span><span style="padding:5px 12px;background:#2F6FDB;color:#fff;border-radius:6px;font-weight:500">Render new track…</span></span></div><div style="display:flex;align-items:center;gap:10px;height:28px;padding:0 14px;background:#15171B;font-size:12px"><span style="width:10px;height:10px;border-radius:50%;background:#E58BD1"></span><span style="font-weight:500">Sample track 12</span><span style="color:#8A8F98">partner · 123 BPM · 8A · stems ready</span><span style="margin-left:auto;color:#8A8F98">Selection tools, copy, loop and history work on these lanes too · sources untouched</span></div><div style="display:flex;height:40px;border-bottom:1px solid #16181C"><div style="width:150px;flex:none;display:flex;align-items:center;gap:6px;padding:0 10px;background:#15171B;border-right:1px solid #262930;font-size:12px"><span style="width:3px;height:20px;background:#E58BD1;border-radius:2px"></span><span style="width:8px;height:8px;border-radius:2px;background:#5CC98A"></span><span style="flex:1">Vocals</span><span style="width:22px;height:20px;border:1px solid #30343C;border-radius:4px;font-size:10px;display:flex;align-items:center;justify-content:center;background:transparent">M</span><span style="width:22px;height:20px;border:1px solid #5A4520;border-radius:4px;font-size:10px;display:flex;align-items:center;justify-content:center;background:#2A2113">S</span></div><div style="flex:1;position:relative;background:#0E0F12;background-image:repeating-linear-gradient(90deg,#1C1F24 0 1px,transparent 1px 12.5%)"><div style="position:absolute;left:50%;width:50%;top:3px;bottom:3px;border:1px solid #5CC98A;border-radius:4px;background:#5CC98A30;overflow:hidden;display:flex;align-items:flex-end;gap:1px;padding:0 4px 3px"><div style="flex:1;height:16px;background:#5CC98A;opacity:.9"></div><div style="flex:1;height:6px;background:#5CC98A;opacity:.9"></div><div style="flex:1;height:15px;background:#5CC98A;opacity:.9"></div><div style="flex:1;height:18px;background:#5CC98A;opacity:.9"></div><div style="flex:1;height:15px;background:#5CC98A;opacity:.9"></div><div style="flex:1;height:9px;background:#5CC98A;opacity:.9"></div><div style="flex:1;height:8px;background:#5CC98A;opacity:.9"></div><div style="flex:1;height:7px;background:#5CC98A;opacity:.9"></div><div style="flex:1;height:8px;background:#5CC98A;opacity:.9"></div><div style="flex:1;height:9px;background:#5CC98A;opacity:.9"></div><div style="flex:1;height:6px;background:#5CC98A;opacity:.9"></div><div style="flex:1;height:13px;background:#5CC98A;opacity:.9"></div><div style="flex:1;height:19px;background:#5CC98A;opacity:.9"></div><div style="flex:1;height:18px;background:#5CC98A;opacity:.9"></div><div style="flex:1;height:11px;background:#5CC98A;opacity:.9"></div><div style="flex:1;height:12px;background:#5CC98A;opacity:.9"></div><div style="flex:1;height:19px;background:#5CC98A;opacity:.9"></div><div style="flex:1;height:20px;background:#5CC98A;opacity:.9"></div><div style="flex:1;height:14px;background:#5CC98A;opacity:.9"></div><div style="flex:1;height:7px;background:#5CC98A;opacity:.9"></div><div style="flex:1;height:11px;background:#5CC98A;opacity:.9"></div><div style="flex:1;height:11px;background:#5CC98A;opacity:.9"></div><div style="flex:1;height:7px;background:#5CC98A;opacity:.9"></div><div style="flex:1;height:7px;background:#5CC98A;opacity:.9"></div><div style="flex:1;height:8px;background:#5CC98A;opacity:.9"></div><div style="flex:1;height:13px;background:#5CC98A;opacity:.9"></div><div style="flex:1;height:16px;background:#5CC98A;opacity:.9"></div><div style="flex:1;height:14px;background:#5CC98A;opacity:.9"></div><div style="flex:1;height:7px;background:#5CC98A;opacity:.9"></div><div style="flex:1;height:17px;background:#5CC98A;opacity:.9"></div><div style="flex:1;height:21px;background:#5CC98A;opacity:.9"></div><div style="flex:1;height:19px;background:#5CC98A;opacity:.9"></div><div style="flex:1;height:10px;background:#5CC98A;opacity:.9"></div><div style="flex:1;height:11px;background:#5CC98A;opacity:.9"></div><div style="flex:1;height:15px;background:#5CC98A;opacity:.9"></div><div style="flex:1;height:13px;background:#5CC98A;opacity:.9"></div><div style="flex:1;height:9px;background:#5CC98A;opacity:.9"></div><div style="flex:1;height:6px;background:#5CC98A;opacity:.9"></div><div style="flex:1;height:7px;background:#5CC98A;opacity:.9"></div><div style="flex:1;height:11px;background:#5CC98A;opacity:.9"></div><div style="flex:1;height:13px;background:#5CC98A;opacity:.9"></div><div style="flex:1;height:9px;background:#5CC98A;opacity:.9"></div><div style="flex:1;height:12px;background:#5CC98A;opacity:.9"></div><div style="flex:1;height:19px;background:#5CC98A;opacity:.9"></div><div style="flex:1;height:21px;background:#5CC98A;opacity:.9"></div><div style="flex:1;height:15px;background:#5CC98A;opacity:.9"></div><div style="flex:1;height:8px;background:#5CC98A;opacity:.9"></div><div style="flex:1;height:16px;background:#5CC98A;opacity:.9"></div><div style="flex:1;height:18px;background:#5CC98A;opacity:.9"></div><div style="flex:1;height:14px;background:#5CC98A;opacity:.9"></div><div style="flex:1;height:8px;background:#5CC98A;opacity:.9"></div><div style="flex:1;height:8px;background:#5CC98A;opacity:.9"></div><div style="flex:1;height:7px;background:#5CC98A;opacity:.9"></div><div style="flex:1;height:8px;background:#5CC98A;opacity:.9"></div><div style="flex:1;height:9px;background:#5CC98A;opacity:.9"></div><div style="flex:1;height:7px;background:#5CC98A;opacity:.9"></div><div style="flex:1;height:14px;background:#5CC98A;opacity:.9"></div><div style="flex:1;height:19px;background:#5CC98A;opacity:.9"></div><div style="flex:1;height:17px;background:#5CC98A;opacity:.9"></div><div style="flex:1;height:9px;background:#5CC98A;opacity:.9"></div><div style="flex:1;height:13px;background:#5CC98A;opacity:.9"></div><div style="flex:1;height:20px;background:#5CC98A;opacity:.9"></div><div style="flex:1;height:19px;background:#5CC98A;opacity:.9"></div><div style="flex:1;height:13px;background:#5CC98A;opacity:.9"></div><div style="flex:1;height:7px;background:#5CC98A;opacity:.9"></div><div style="flex:1;height:11px;background:#5CC98A;opacity:.9"></div><div style="flex:1;height:10px;background:#5CC98A;opacity:.9"></div><div style="flex:1;height:7px;background:#5CC98A;opacity:.9"></div><div style="flex:1;height:7px;background:#5CC98A;opacity:.9"></div><div style="flex:1;height:9px;background:#5CC98A;opacity:.9"></div><span style="position:absolute;left:0;top:0;bottom:0;width:5px;background:#5CC98A;border-radius:3px 0 0 3px;cursor:ew-resize"></span><span style="position:absolute;right:0;top:0;bottom:0;width:5px;background:#5CC98A;border-radius:0 3px 3px 0"></span><span style="position:absolute;left:8px;top:2px;font-size:10px;color:#E8E9EB;text-shadow:0 0 3px #000">chorus</span></div></div></div><div style="display:flex;height:40px;border-bottom:1px solid #16181C"><div style="width:150px;flex:none;display:flex;align-items:center;gap:6px;padding:0 10px;background:#15171B;border-right:1px solid #262930;font-size:12px"><span style="width:3px;height:20px;background:#E58BD1;border-radius:2px"></span><span style="width:8px;height:8px;border-radius:2px;background:#F28B82"></span><span style="flex:1">Drums</span><span style="width:22px;height:20px;border:1px solid #6A2E2A;border-radius:4px;font-size:10px;display:flex;align-items:center;justify-content:center;background:#3A1E1C">M</span><span style="width:22px;height:20px;border:1px solid #30343C;border-radius:4px;font-size:10px;display:flex;align-items:center;justify-content:center;background:transparent">S</span></div><div style="flex:1;position:relative;background:#0E0F12;background-image:repeating-linear-gradient(90deg,#1C1F24 0 1px,transparent 1px 12.5%)"><div style="position:absolute;inset:3px;background:repeating-linear-gradient(135deg,#17191e 0 6px,#101216 6px 12px);border-radius:4px"></div><div style="position:absolute;left:0%;width:100%;top:3px;bottom:3px;border:1px solid #F28B82;border-radius:4px;background:#F28B8230;overflow:hidden;display:flex;align-items:flex-end;gap:1px;padding:0 4px 3px"><div style="flex:1;height:6px;background:#F28B82;opacity:.9"></div><div style="flex:1;height:16px;background:#F28B82;opacity:.9"></div><div style="flex:1;height:20px;background:#F28B82;opacity:.9"></div><div style="flex:1;height:17px;background:#F28B82;opacity:.9"></div><div style="flex:1;height:9px;background:#F28B82;opacity:.9"></div><div style="flex:1;height:9px;background:#F28B82;opacity:.9"></div><div style="flex:1;height:10px;background:#F28B82;opacity:.9"></div><div style="flex:1;height:8px;background:#F28B82;opacity:.9"></div><div style="flex:1;height:7px;background:#F28B82;opacity:.9"></div><div style="flex:1;height:6px;background:#F28B82;opacity:.9"></div><div style="flex:1;height:11px;background:#F28B82;opacity:.9"></div><div style="flex:1;height:16px;background:#F28B82;opacity:.9"></div><div style="flex:1;height:17px;background:#F28B82;opacity:.9"></div><div style="flex:1;height:10px;background:#F28B82;opacity:.9"></div><div style="flex:1;height:12px;background:#F28B82;opacity:.9"></div><div style="flex:1;height:20px;background:#F28B82;opacity:.9"></div><div style="flex:1;height:21px;background:#F28B82;opacity:.9"></div><div style="flex:1;height:15px;background:#F28B82;opacity:.9"></div><div style="flex:1;height:7px;background:#F28B82;opacity:.9"></div><div style="flex:1;height:13px;background:#F28B82;opacity:.9"></div><div style="flex:1;height:14px;background:#F28B82;opacity:.9"></div><div style="flex:1;height:10px;background:#F28B82;opacity:.9"></div><div style="flex:1;height:7px;background:#F28B82;opacity:.9"></div><div style="flex:1;height:7px;background:#F28B82;opacity:.9"></div><div style="flex:1;height:11px;background:#F28B82;opacity:.9"></div><div style="flex:1;height:14px;background:#F28B82;opacity:.9"></div><div style="flex:1;height:12px;background:#F28B82;opacity:.9"></div><div style="flex:1;height:7px;background:#F28B82;opacity:.9"></div><div style="flex:1;height:16px;background:#F28B82;opacity:.9"></div><div style="flex:1;height:21px;background:#F28B82;opacity:.9"></div><div style="flex:1;height:19px;background:#F28B82;opacity:.9"></div><div style="flex:1;height:10px;background:#F28B82;opacity:.9"></div><div style="flex:1;height:12px;background:#F28B82;opacity:.9"></div><div style="flex:1;height:17px;background:#F28B82;opacity:.9"></div><div style="flex:1;height:16px;background:#F28B82;opacity:.9"></div><div style="flex:1;height:10px;background:#F28B82;opacity:.9"></div><div style="flex:1;height:6px;background:#F28B82;opacity:.9"></div><div style="flex:1;height:7px;background:#F28B82;opacity:.9"></div><div style="flex:1;height:8px;background:#F28B82;opacity:.9"></div><div style="flex:1;height:10px;background:#F28B82;opacity:.9"></div><div style="flex:1;height:8px;background:#F28B82;opacity:.9"></div><div style="flex:1;height:11px;background:#F28B82;opacity:.9"></div><div style="flex:1;height:18px;background:#F28B82;opacity:.9"></div><div style="flex:1;height:20px;background:#F28B82;opacity:.9"></div><div style="flex:1;height:15px;background:#F28B82;opacity:.9"></div><div style="flex:1;height:8px;background:#F28B82;opacity:.9"></div><div style="flex:1;height:17px;background:#F28B82;opacity:.9"></div><div style="flex:1;height:20px;background:#F28B82;opacity:.9"></div><div style="flex:1;height:16px;background:#F28B82;opacity:.9"></div><div style="flex:1;height:8px;background:#F28B82;opacity:.9"></div><div style="flex:1;height:9px;background:#F28B82;opacity:.9"></div><div style="flex:1;height:10px;background:#F28B82;opacity:.9"></div><div style="flex:1;height:7px;background:#F28B82;opacity:.9"></div><div style="flex:1;height:7px;background:#F28B82;opacity:.9"></div><div style="flex:1;height:7px;background:#F28B82;opacity:.9"></div><div style="flex:1;height:12px;background:#F28B82;opacity:.9"></div><div style="flex:1;height:17px;background:#F28B82;opacity:.9"></div><div style="flex:1;height:16px;background:#F28B82;opacity:.9"></div><div style="flex:1;height:9px;background:#F28B82;opacity:.9"></div><div style="flex:1;height:13px;background:#F28B82;opacity:.9"></div><div style="flex:1;height:20px;background:#F28B82;opacity:.9"></div><div style="flex:1;height:20px;background:#F28B82;opacity:.9"></div><div style="flex:1;height:14px;background:#F28B82;opacity:.9"></div><div style="flex:1;height:8px;background:#F28B82;opacity:.9"></div><div style="flex:1;height:13px;background:#F28B82;opacity:.9"></div><div style="flex:1;height:13px;background:#F28B82;opacity:.9"></div><div style="flex:1;height:9px;background:#F28B82;opacity:.9"></div><div style="flex:1;height:6px;background:#F28B82;opacity:.9"></div><div style="flex:1;height:7px;background:#F28B82;opacity:.9"></div><div style="flex:1;height:11px;background:#F28B82;opacity:.9"></div><div style="flex:1;height:14px;background:#F28B82;opacity:.9"></div><div style="flex:1;height:12px;background:#F28B82;opacity:.9"></div><div style="flex:1;height:8px;background:#F28B82;opacity:.9"></div><div style="flex:1;height:17px;background:#F28B82;opacity:.9"></div><div style="flex:1;height:21px;background:#F28B82;opacity:.9"></div><div style="flex:1;height:18px;background:#F28B82;opacity:.9"></div><div style="flex:1;height:9px;background:#F28B82;opacity:.9"></div><div style="flex:1;height:13px;background:#F28B82;opacity:.9"></div><div style="flex:1;height:17px;background:#F28B82;opacity:.9"></div><div style="flex:1;height:15px;background:#F28B82;opacity:.9"></div><div style="flex:1;height:10px;background:#F28B82;opacity:.9"></div><div style="flex:1;height:7px;background:#F28B82;opacity:.9"></div><div style="flex:1;height:7px;background:#F28B82;opacity:.9"></div><div style="flex:1;height:8px;background:#F28B82;opacity:.9"></div><div style="flex:1;height:10px;background:#F28B82;opacity:.9"></div><div style="flex:1;height:8px;background:#F28B82;opacity:.9"></div><div style="flex:1;height:12px;background:#F28B82;opacity:.9"></div><div style="flex:1;height:18px;background:#F28B82;opacity:.9"></div><div style="flex:1;height:20px;background:#F28B82;opacity:.9"></div><div style="flex:1;height:14px;background:#F28B82;opacity:.9"></div><div style="flex:1;height:9px;background:#F28B82;opacity:.9"></div><div style="flex:1;height:18px;background:#F28B82;opacity:.9"></div><div style="flex:1;height:20px;background:#F28B82;opacity:.9"></div><div style="flex:1;height:15px;background:#F28B82;opacity:.9"></div><div style="flex:1;height:8px;background:#F28B82;opacity:.9"></div><div style="flex:1;height:10px;background:#F28B82;opacity:.9"></div><div style="flex:1;height:10px;background:#F28B82;opacity:.9"></div><div style="flex:1;height:7px;background:#F28B82;opacity:.9"></div><div style="flex:1;height:7px;background:#F28B82;opacity:.9"></div><div style="flex:1;height:7px;background:#F28B82;opacity:.9"></div><div style="flex:1;height:13px;background:#F28B82;opacity:.9"></div><div style="flex:1;height:17px;background:#F28B82;opacity:.9"></div><div style="flex:1;height:16px;background:#F28B82;opacity:.9"></div><div style="flex:1;height:8px;background:#F28B82;opacity:.9"></div><div style="flex:1;height:14px;background:#F28B82;opacity:.9"></div><div style="flex:1;height:21px;background:#F28B82;opacity:.9"></div><div style="flex:1;height:20px;background:#F28B82;opacity:.9"></div><div style="flex:1;height:12px;background:#F28B82;opacity:.9"></div><div style="flex:1;height:9px;background:#F28B82;opacity:.9"></div><div style="flex:1;height:14px;background:#F28B82;opacity:.9"></div><div style="flex:1;height:13px;background:#F28B82;opacity:.9"></div><div style="flex:1;height:9px;background:#F28B82;opacity:.9"></div><div style="flex:1;height:6px;background:#F28B82;opacity:.9"></div><div style="flex:1;height:8px;background:#F28B82;opacity:.9"></div><div style="flex:1;height:12px;background:#F28B82;opacity:.9"></div><div style="flex:1;height:14px;background:#F28B82;opacity:.9"></div><div style="flex:1;height:11px;background:#F28B82;opacity:.9"></div><div style="flex:1;height:9px;background:#F28B82;opacity:.9"></div><div style="flex:1;height:18px;background:#F28B82;opacity:.9"></div><div style="flex:1;height:21px;background:#F28B82;opacity:.9"></div><div style="flex:1;height:17px;background:#F28B82;opacity:.9"></div><div style="flex:1;height:8px;background:#F28B82;opacity:.9"></div><div style="flex:1;height:14px;background:#F28B82;opacity:.9"></div><div style="flex:1;height:17px;background:#F28B82;opacity:.9"></div><div style="flex:1;height:15px;background:#F28B82;opacity:.9"></div><div style="flex:1;height:9px;background:#F28B82;opacity:.9"></div><div style="flex:1;height:7px;background:#F28B82;opacity:.9"></div><div style="flex:1;height:7px;background:#F28B82;opacity:.9"></div><div style="flex:1;height:9px;background:#F28B82;opacity:.9"></div><div style="flex:1;height:10px;background:#F28B82;opacity:.9"></div><div style="flex:1;height:7px;background:#F28B82;opacity:.9"></div><div style="flex:1;height:12px;background:#F28B82;opacity:.9"></div><div style="flex:1;height:19px;background:#F28B82;opacity:.9"></div><div style="flex:1;height:19px;background:#F28B82;opacity:.9"></div><div style="flex:1;height:12px;background:#F28B82;opacity:.9"></div><div style="flex:1;height:10px;background:#F28B82;opacity:.9"></div><div style="flex:1;height:18px;background:#F28B82;opacity:.9"></div><div style="flex:1;height:20px;background:#F28B82;opacity:.9"></div><div style="flex:1;height:14px;background:#F28B82;opacity:.9"></div><div style="flex:1;height:7px;background:#F28B82;opacity:.9"></div></div></div></div><div style="display:flex;height:40px;border-bottom:1px solid #16181C"><div style="width:150px;flex:none;display:flex;align-items:center;gap:6px;padding:0 10px;background:#15171B;border-right:1px solid #262930;font-size:12px"><span style="width:3px;height:20px;background:#E58BD1;border-radius:2px"></span><span style="width:8px;height:8px;border-radius:2px;background:#E3A24A"></span><span style="flex:1">Bass</span><span style="width:22px;height:20px;border:1px solid #30343C;border-radius:4px;font-size:10px;display:flex;align-items:center;justify-content:center;background:transparent">M</span><span style="width:22px;height:20px;border:1px solid #30343C;border-radius:4px;font-size:10px;display:flex;align-items:center;justify-content:center;background:transparent">S</span></div><div style="flex:1;position:relative;background:#0E0F12;background-image:repeating-linear-gradient(90deg,#1C1F24 0 1px,transparent 1px 12.5%)"><div style="position:absolute;left:56.25%;width:43.75%;top:3px;bottom:3px;border:1px solid #E3A24A;border-radius:4px;background:#E3A24A30;overflow:hidden;display:flex;align-items:flex-end;gap:1px;padding:0 4px 3px"><div style="flex:1;height:16px;background:#E3A24A;opacity:.9"></div><div style="flex:1;height:21px;background:#E3A24A;opacity:.9"></div><div style="flex:1;height:18px;background:#E3A24A;opacity:.9"></div><div style="flex:1;height:10px;background:#E3A24A;opacity:.9"></div><div style="flex:1;height:10px;background:#E3A24A;opacity:.9"></div><div style="flex:1;height:13px;background:#E3A24A;opacity:.9"></div><div style="flex:1;height:11px;background:#E3A24A;opacity:.9"></div><div style="flex:1;height:7px;background:#E3A24A;opacity:.9"></div><div style="flex:1;height:6px;background:#E3A24A;opacity:.9"></div><div style="flex:1;height:9px;background:#E3A24A;opacity:.9"></div><div style="flex:1;height:14px;background:#E3A24A;opacity:.9"></div><div style="flex:1;height:15px;background:#E3A24A;opacity:.9"></div><div style="flex:1;height:10px;background:#E3A24A;opacity:.9"></div><div style="flex:1;height:11px;background:#E3A24A;opacity:.9"></div><div style="flex:1;height:19px;background:#E3A24A;opacity:.9"></div><div style="flex:1;height:21px;background:#E3A24A;opacity:.9"></div><div style="flex:1;height:15px;background:#E3A24A;opacity:.9"></div><div style="flex:1;height:7px;background:#E3A24A;opacity:.9"></div><div style="flex:1;height:15px;background:#E3A24A;opacity:.9"></div><div style="flex:1;height:16px;background:#E3A24A;opacity:.9"></div><div style="flex:1;height:12px;background:#E3A24A;opacity:.9"></div><div style="flex:1;height:7px;background:#E3A24A;opacity:.9"></div><div style="flex:1;height:7px;background:#E3A24A;opacity:.9"></div><div style="flex:1;height:8px;background:#E3A24A;opacity:.9"></div><div style="flex:1;height:11px;background:#E3A24A;opacity:.9"></div><div style="flex:1;height:11px;background:#E3A24A;opacity:.9"></div><div style="flex:1;height:7px;background:#E3A24A;opacity:.9"></div><div style="flex:1;height:15px;background:#E3A24A;opacity:.9"></div><div style="flex:1;height:20px;background:#E3A24A;opacity:.9"></div><div style="flex:1;height:19px;background:#E3A24A;opacity:.9"></div><div style="flex:1;height:10px;background:#E3A24A;opacity:.9"></div><div style="flex:1;height:12px;background:#E3A24A;opacity:.9"></div><div style="flex:1;height:19px;background:#E3A24A;opacity:.9"></div><div style="flex:1;height:18px;background:#E3A24A;opacity:.9"></div><div style="flex:1;height:12px;background:#E3A24A;opacity:.9"></div><div style="flex:1;height:7px;background:#E3A24A;opacity:.9"></div><div style="flex:1;height:9px;background:#E3A24A;opacity:.9"></div><div style="flex:1;height:7px;background:#E3A24A;opacity:.9"></div><div style="flex:1;height:8px;background:#E3A24A;opacity:.9"></div><div style="flex:1;height:7px;background:#E3A24A;opacity:.9"></div><div style="flex:1;height:10px;background:#E3A24A;opacity:.9"></div><div style="flex:1;height:16px;background:#E3A24A;opacity:.9"></div><div style="flex:1;height:18px;background:#E3A24A;opacity:.9"></div><div style="flex:1;height:14px;background:#E3A24A;opacity:.9"></div><div style="flex:1;height:8px;background:#E3A24A;opacity:.9"></div><div style="flex:1;height:17px;background:#E3A24A;opacity:.9"></div><div style="flex:1;height:21px;background:#E3A24A;opacity:.9"></div><div style="flex:1;height:17px;background:#E3A24A;opacity:.9"></div><div style="flex:1;height:9px;background:#E3A24A;opacity:.9"></div><div style="flex:1;height:11px;background:#E3A24A;opacity:.9"></div><div style="flex:1;height:13px;background:#E3A24A;opacity:.9"></div><div style="flex:1;height:10px;background:#E3A24A;opacity:.9"></div><div style="flex:1;height:7px;background:#E3A24A;opacity:.9"></div><div style="flex:1;height:6px;background:#E3A24A;opacity:.9"></div><div style="flex:1;height:10px;background:#E3A24A;opacity:.9"></div><div style="flex:1;height:14px;background:#E3A24A;opacity:.9"></div><div style="flex:1;height:15px;background:#E3A24A;opacity:.9"></div><div style="flex:1;height:9px;background:#E3A24A;opacity:.9"></div><div style="flex:1;height:13px;background:#E3A24A;opacity:.9"></div><div style="flex:1;height:20px;background:#E3A24A;opacity:.9"></div><div style="flex:1;height:21px;background:#E3A24A;opacity:.9"></div></div></div></div><div style="display:flex;height:40px;border-bottom:1px solid #16181C"><div style="width:150px;flex:none;display:flex;align-items:center;gap:6px;padding:0 10px;background:#15171B;border-right:1px solid #262930;font-size:12px"><span style="width:3px;height:20px;background:#E58BD1;border-radius:2px"></span><span style="width:8px;height:8px;border-radius:2px;background:#B98CF5"></span><span style="flex:1">Other</span><span style="width:22px;height:20px;border:1px solid #30343C;border-radius:4px;font-size:10px;display:flex;align-items:center;justify-content:center;background:transparent">M</span><span style="width:22px;height:20px;border:1px solid #30343C;border-radius:4px;font-size:10px;display:flex;align-items:center;justify-content:center;background:transparent">S</span></div><div style="flex:1;position:relative;background:#0E0F12;background-image:repeating-linear-gradient(90deg,#1C1F24 0 1px,transparent 1px 12.5%)"><div style="position:absolute;left:37.5%;width:12.5%;top:3px;bottom:3px;border:1px solid #B98CF5;border-radius:4px;background:#B98CF530;overflow:hidden;display:flex;align-items:flex-end;gap:1px;padding:0 4px 3px"><div style="flex:1;height:21px;background:#B98CF5;opacity:.9"></div><div style="flex:1;height:19px;background:#B98CF5;opacity:.9"></div><div style="flex:1;height:11px;background:#B98CF5;opacity:.9"></div><div style="flex:1;height:11px;background:#B98CF5;opacity:.9"></div><div style="flex:1;height:15px;background:#B98CF5;opacity:.9"></div><div style="flex:1;height:14px;background:#B98CF5;opacity:.9"></div><div style="flex:1;height:9px;background:#B98CF5;opacity:.9"></div><div style="flex:1;height:6px;background:#B98CF5;opacity:.9"></div><div style="flex:1;height:7px;background:#B98CF5;opacity:.9"></div><div style="flex:1;height:11px;background:#B98CF5;opacity:.9"></div><div style="flex:1;height:13px;background:#B98CF5;opacity:.9"></div><div style="flex:1;height:9px;background:#B98CF5;opacity:.9"></div><div style="flex:1;height:11px;background:#B98CF5;opacity:.9"></div><div style="flex:1;height:19px;background:#B98CF5;opacity:.9"></div><div style="flex:1;height:21px;background:#B98CF5;opacity:.9"></div><div style="flex:1;height:15px;background:#B98CF5;opacity:.9"></div><div style="flex:1;height:7px;background:#B98CF5;opacity:.9"></div><span style="position:absolute;left:0;top:0;bottom:0;width:5px;background:#B98CF5;border-radius:3px 0 0 3px;cursor:ew-resize"></span><span style="position:absolute;right:0;top:0;bottom:0;width:5px;background:#B98CF5;border-radius:0 3px 3px 0"></span></div><div style="position:absolute;left:75%;width:25%;top:3px;bottom:3px;border:1px solid #B98CF5;border-radius:4px;background:#B98CF530;overflow:hidden;display:flex;align-items:flex-end;gap:1px;padding:0 4px 3px"><div style="flex:1;height:19px;background:#B98CF5;opacity:.9"></div><div style="flex:1;height:11px;background:#B98CF5;opacity:.9"></div><div style="flex:1;height:11px;background:#B98CF5;opacity:.9"></div><div style="flex:1;height:17px;background:#B98CF5;opacity:.9"></div><div style="flex:1;height:16px;background:#B98CF5;opacity:.9"></div><div style="flex:1;height:11px;background:#B98CF5;opacity:.9"></div><div style="flex:1;height:6px;background:#B98CF5;opacity:.9"></div><div style="flex:1;height:7px;background:#B98CF5;opacity:.9"></div><div style="flex:1;height:8px;background:#B98CF5;opacity:.9"></div><div style="flex:1;height:10px;background:#B98CF5;opacity:.9"></div><div style="flex:1;height:8px;background:#B98CF5;opacity:.9"></div><div style="flex:1;height:10px;background:#B98CF5;opacity:.9"></div><div style="flex:1;height:17px;background:#B98CF5;opacity:.9"></div><div style="flex:1;height:20px;background:#B98CF5;opacity:.9"></div><div style="flex:1;height:15px;background:#B98CF5;opacity:.9"></div><div style="flex:1;height:7px;background:#B98CF5;opacity:.9"></div><div style="flex:1;height:16px;background:#B98CF5;opacity:.9"></div><div style="flex:1;height:20px;background:#B98CF5;opacity:.9"></div><div style="flex:1;height:16px;background:#B98CF5;opacity:.9"></div><div style="flex:1;height:9px;background:#B98CF5;opacity:.9"></div><div style="flex:1;height:9px;background:#B98CF5;opacity:.9"></div><div style="flex:1;height:10px;background:#B98CF5;opacity:.9"></div><div style="flex:1;height:7px;background:#B98CF5;opacity:.9"></div><div style="flex:1;height:7px;background:#B98CF5;opacity:.9"></div><div style="flex:1;height:6px;background:#B98CF5;opacity:.9"></div><div style="flex:1;height:12px;background:#B98CF5;opacity:.9"></div><div style="flex:1;height:17px;background:#B98CF5;opacity:.9"></div><div style="flex:1;height:17px;background:#B98CF5;opacity:.9"></div><div style="flex:1;height:10px;background:#B98CF5;opacity:.9"></div><div style="flex:1;height:12px;background:#B98CF5;opacity:.9"></div><div style="flex:1;height:20px;background:#B98CF5;opacity:.9"></div><div style="flex:1;height:21px;background:#B98CF5;opacity:.9"></div><div style="flex:1;height:14px;background:#B98CF5;opacity:.9"></div><div style="flex:1;height:7px;background:#B98CF5;opacity:.9"></div><div style="flex:1;height:13px;background:#B98CF5;opacity:.9"></div><span style="position:absolute;right:8px;top:2px;padding:0 5px;background:#0E0F12;color:#B98CF5;border-radius:3px;font-size:10px">↻ ×4</span><span style="position:absolute;left:8px;top:2px;font-size:10px;color:#E8E9EB;text-shadow:0 0 3px #000">hook</span></div></div></div><div style="display: flex; align-items: center; gap: 6px; height: 36px; padding: 0 8px; border-top: 1px solid #262930; background: #15171B; font-size: 12px; color: #8A8F98">
+<button class="tb" aria-label="Back to start" style="width: 30px; height: 26px; background: #1E2127; border: 1px solid #30343C; color: #E8E9EB; border-radius: 5px">⏮</button>
+<button class="tb" aria-label="Beat jump back" style="width: 30px; height: 26px; background: #1E2127; border: 1px solid #30343C; color: #E8E9EB; border-radius: 5px">◀◀</button>
+<button class="tb" aria-label="Play" style="width: 40px; height: 26px; background: #1E2127; border: 1px solid #30343C; color: #E8E9EB; border-radius: 5px">▶</button>
+<button class="tb" aria-label="Beat jump forward" style="width: 30px; height: 26px; background: #1E2127; border: 1px solid #30343C; color: #E8E9EB; border-radius: 5px">▶▶</button>
+<button class="tb" style="height: 26px; padding: 0 8px; background: #1E2127; border: 1px solid #30343C; color: #E8E9EB; border-radius: 5px; font-size: 12px">Cue</button>
+<span style="margin-left: 4px">Jump</span>
+<sc-for list="{{jumps}}" as="j" hint-placeholder-count="5">
+<button onClick="{{j.pick}}" style="height: 24px; min-width: 28px; padding: 0 5px; background: {{j.bg}}; border: 1px solid #30343C; color: #E8E9EB; border-radius: 5px; font-size: 11px">{{j.label}}</button>
+</sc-for>
+<span style="margin-left: 8px; font-variant-numeric: tabular-nums; color: #E8E9EB">1:06.4</span>
+<span>bar 34.2</span>
+<div style="margin-left: auto; display: flex; align-items: center; gap: 6px">
+<sc-if value="{{noStems}}" hint-placeholder-val="{{true}}">
+<button onClick="{{separate}}" title="No stems yet: press to make high-quality stems" style="height: 26px; padding: 0 10px; background: #1E2127; border: 1px solid #36506F; color: #CFE2FF; border-radius: 5px; font-size: 12px">Stems</button>
+</sc-if>
+<sc-if value="{{working}}" hint-placeholder-val="{{false}}">
+<span style="display: inline-flex; align-items: center; gap: 6px; color: #CFE2FF">Making high-quality stems… 62%<span style="width: 80px; height: 5px; background: #262930; border-radius: 3px; overflow: hidden"><span style="display: block; width: 62%; height: 5px; background: #4C9AFF"></span></span></span>
+<button onClick="{{finish}}" class="tb" style="height: 24px; padding: 0 8px; background: #1E2127; border: 1px solid #30343C; color: #B9BDC4; border-radius: 5px; font-size: 11px">skip ahead (mock)</button>
+</sc-if>
+<sc-if value="{{hasStems}}" hint-placeholder-val="{{false}}">
+<button onClick="{{toggleStemView}}" aria-pressed="{{stemView}}" style="height: 26px; padding: 0 10px; background: {{stemBtnBg}}; border: 1px solid #30343C; color: #E8E9EB; border-radius: 5px; font-size: 12px">{{stemBtnLabel}}</button>
+</sc-if>
+<button onClick="{{toggleSpec}}" aria-pressed="{{spec}}" title="Spectral view: frequency over time" style="height: 26px; padding: 0 10px; background: {{specBg}}; border: 1px solid #30343C; color: #E8E9EB; border-radius: 5px; font-size: 12px">Spectral</button>
+<span style="width: 1px; height: 18px; background: #30343C"></span>
+<button onClick="{{zoomOut}}" aria-label="Zoom out" class="tb" style="width: 26px; height: 26px; background: none; border: 1px solid #30343C; color: #E8E9EB; border-radius: 5px; font-size: 15px">−</button>
+<span style="min-width: 64px; text-align: center; color: #B9BDC4">{{zoomLabel}}</span>
+<button onClick="{{zoomIn}}" aria-label="Zoom in" class="tb" style="width: 26px; height: 26px; background: none; border: 1px solid #30343C; color: #E8E9EB; border-radius: 5px; font-size: 15px">+</button>
+</div>
+</div>
+</div>
+
+<sc-if value="{{stemView}}" hint-placeholder-val="{{false}}">
+<div style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; margin: 6px 14px 0">
+<sc-for list="{{strips}}" as="s" hint-placeholder-count="4">
+<div style="display: flex; align-items: center; gap: 8px; height: 44px; padding: 0 8px; background: #15171B; border: 1px solid #262930; border-left: 3px solid {{s.c}}; border-radius: 0">
+<div style="display: flex; flex-direction: column; gap: 4px; width: 58px">
+<span style="font-size: 12px; font-weight: 500">{{s.label}}</span>
+<span title="Bleed from the other stems" style="display: flex; align-items: center; gap: 4px; font-size: 10px; color: {{s.bleedFg}}">bleed<span style="width: 26px; height: 4px; background: #262930; border-radius: 2px; overflow: hidden"><span style="display: block; width: {{s.bleed}}; height: 4px; background: {{s.bleedFg}}"></span></span></span>
+</div>
+<button onClick="{{s.mute}}" aria-label="Mute {{s.label}}" style="width: 24px; height: 24px; background: {{s.muteBg}}; border: 1px solid #30343C; color: #E8E9EB; border-radius: 5px; font-size: 11px">M</button>
+<button onClick="{{s.solo}}" aria-label="Solo {{s.label}}" style="width: 24px; height: 24px; background: {{s.soloBg}}; border: 1px solid #30343C; color: #E8E9EB; border-radius: 5px; font-size: 11px">S</button>
+<sc-for list="{{s.dials}}" as="d" hint-placeholder-count="4">
+<div style="display: flex; flex-direction: column; align-items: center; gap: 1px">
+<svg width="26" height="26" viewBox="0 0 26 26" role="img" aria-label="{{d.aria}}"><circle cx="13" cy="13" r="10" fill="none" stroke="#2A2E35" stroke-width="3" stroke-dasharray="47 100" transform="rotate(135 13 13)"></circle><circle cx="13" cy="13" r="10" fill="none" stroke="{{d.c}}" stroke-width="3" stroke-linecap="round" stroke-dasharray="{{d.dash}}" transform="rotate(135 13 13)"></circle></svg>
+<span style="font-size: 9px; color: #8A8F98">{{d.label}}</span>
+</div>
+</sc-for>
+</div>
+</sc-for>
+</div>
+</sc-if>
+<sc-if value="{{normalMode}}" hint-placeholder-val="{{true}}">
+<div role="tablist" aria-label="Tools" style="display: flex; gap: 4px; padding: 8px 14px 0">
+<sc-for list="{{tabs}}" as="t" hint-placeholder-count="4">
+<button role="tab" aria-selected="{{t.on}}" onClick="{{t.pick}}" style="height: 30px; padding: 0 14px; background: {{t.bg}}; color: {{t.fg}}; border: 1px solid {{t.border}}; border-bottom: 0; border-radius: 6px 6px 0 0; font-size: 12px; font-weight: 500">{{t.label}}</button>
+</sc-for>
+</div>
+<div role="tabpanel" style="margin: 0 14px 12px; padding: 10px 12px; background: #15171B; border: 1px solid #30343C; border-radius: 0 8px 8px 8px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 18px; min-height: 76px; box-sizing: border-box">
+
+<sc-if value="{{tInfo}}" hint-placeholder-val="{{false}}">
+<div style="flex: 1 1 100%; display: flex; gap: 12px">
+<div style="display: flex; flex-direction: column; gap: 4px; width: 112px; flex: none">
+<div role="img" aria-label="Song image, drop a new image here" style="width: 112px; height: 112px; box-sizing: border-box; border-radius: 6px; background: #1E2127; border: 1px dashed #4A505A; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; color: #8A8F98; font-size: 10px; text-align: center">
+<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"></rect><circle cx="9" cy="10" r="2"></circle><path d="M21 17l-5-5-9 8"></path></svg>
+Song image<br>drop an image here</div>
+<div style="display: flex; gap: 4px">
+<button class="tb" style="flex: 1; height: 22px; padding: 0; background: #1A1D22; border: 1px solid #2A2E35; color: #E8E9EB; border-radius: 4px; font-size: 10px">Add image…</button>
+<button class="tb" aria-label="Remove image" style="width: 26px; height: 22px; padding: 0; background: #1A1D22; border: 1px solid #2A2E35; color: #F28B82; border-radius: 4px; font-size: 11px">×</button>
+</div>
+<span style="font-size: 9px; color: #8A8F98; line-height: 1.3">Kept in Crate. Can be written to the file with the tags.</span>
+</div>
+<div style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px">
+<div style="display: flex; align-items: center; gap: 8px; font-size: 11px">
+<button onClick="{{toggleLookup}}" aria-pressed="{{lookOn}}" style="height: 24px; padding: 0 10px; background: {{lookBg}}; border: 1px solid #36506F; color: #CFE2FF; border-radius: 4px; font-size: 11px">Look up online</button>
+<sc-if value="{{lookOn}}" hint-placeholder-val="{{false}}">
+<sc-for list="{{lookSrc}}" as="ls" hint-placeholder-count="3">
+<button onClick="{{ls.pick}}" style="height: 24px; padding: 0 8px; background: {{ls.bg}}; border: 1px solid {{ls.border}}; color: #E8E9EB; border-radius: 4px; font-size: 11px">{{ls.label}} <span style="color: {{ls.fg}}">{{ls.conf}}</span></button>
+</sc-for>
+<button style="height: 24px; padding: 0 8px; background: #2F6FDB; border: 0; color: #FFFFFF; border-radius: 4px; font-size: 11px">Accept all empty fields</button>
+<span style="color: #8A8F98">Suggestions show beside each field; ✓ to take one</span>
+</sc-if>
+</div>
+<div style="flex: 1; min-width: 0; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px 10px">
+<sc-for list="{{fields}}" as="f" hint-placeholder-count="20">
+<div style="display: flex; align-items: center; gap: 6px; min-width: 0">
+<label for="{{f.id}}" style="width: 66px; flex: none; font-size: 11px; color: #8A8F98">{{f.label}}</label>
+<input id="{{f.id}}" value="{{f.value}}" style="flex: 1; min-width: 0; height: 24px; box-sizing: border-box; padding: 0 6px; background: #0B0C0F; color: #E8E9EB; border: 1px solid {{f.border}}; border-radius: 4px; font: inherit; font-size: 12px">
+<sc-if value="{{f.hasSug}}" hint-placeholder-val="{{false}}"><button title="Suggested from {{f.sugSrc}}" style="max-width: 46%; height: 22px; padding: 0 6px; flex: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; background: #1E2A22; border: 1px solid #2E5A3E; color: #9FE0B4; border-radius: 4px; font-size: 10px">✓ {{f.sug}}</button></sc-if>
+<sc-if value="{{f.edited}}" hint-placeholder-val="{{false}}"><span title="edited in Crate only" style="width: 7px; height: 7px; flex: none; border-radius: 50%; background: #E3A24A"></span></sc-if>
+</div>
+</sc-for>
+</div>
+</div>
+<div style="width: 250px; flex: none; padding-left: 12px; border-left: 1px solid #262930; display: grid; grid-template-columns: 82px minmax(0, 1fr); gap: 3px 8px; align-content: start; font-size: 11px">
+<span style="grid-column: 1 / -1; font-size: 12px; font-weight: 500; color: #E8E9EB; margin-bottom: 2px">File</span>
+<sc-for list="{{fileInfo}}" as="x" hint-placeholder-count="10">
+<span style="color: #8A8F98">{{x.k}}</span><span style="color: #D6D8DC; overflow: hidden; text-overflow: ellipsis; white-space: nowrap" title="{{x.v}}">{{x.v}}</span>
+</sc-for>
+<div style="grid-column: 1 / -1; display: flex; gap: 6px; margin-top: 4px">
+<button class="tb" style="height: 22px; padding: 0 8px; background: #1A1D22; border: 1px solid #2A2E35; color: #E8E9EB; border-radius: 4px; font-size: 10px">Show in folder</button>
+<button class="tb" title="A separate choice: Crate keeps edits in its own library unless you write them" style="height: 22px; padding: 0 8px; background: #1A1D22; border: 1px solid #5A4520; color: #F1D3A0; border-radius: 4px; font-size: 10px">Write tags to file…</button>
+</div>
+</div>
+</div>
+</sc-if>
+
+<sc-if value="{{tGrid}}" hint-placeholder-val="{{false}}">
+<div style="display: flex; align-items: center; gap: 6px">
+<label for="bpm" style="color: #8A8F98; font-size: 12px">BPM</label>
+<button class="tb" aria-label="BPM down 0.01" style="width: 26px; height: 28px; background: #1E2127; border: 1px solid #30343C; color: #E8E9EB; border-radius: 6px">−</button>
+<input id="bpm" value="124.00" style="width: 66px; height: 28px; box-sizing: border-box; text-align: center; background: #0B0C0F; color: #E8E9EB; border: 1px solid #3A3F48; border-radius: 6px; font: inherit">
+<button class="tb" aria-label="BPM up 0.01" style="width: 26px; height: 28px; background: #1E2127; border: 1px solid #30343C; color: #E8E9EB; border-radius: 6px">+</button>
+<button class="tb" style="height: 28px; padding: 0 10px; background: #1E2127; border: 1px solid #30343C; color: #E8E9EB; border-radius: 6px; font-size: 12px">Tap</button>
+<button class="tb" style="height: 28px; padding: 0 8px; background: #1E2127; border: 1px solid #30343C; color: #E8E9EB; border-radius: 6px; font-size: 12px">÷2</button>
+<button class="tb" style="height: 28px; padding: 0 8px; background: #1E2127; border: 1px solid #30343C; color: #E8E9EB; border-radius: 6px; font-size: 12px">×2</button>
+<button class="tb" style="height: 28px; padding: 0 8px; background: #1E2127; border: 1px solid #30343C; color: #E8E9EB; border-radius: 6px; font-size: 12px">×⅔</button>
+</div>
+<div style="display: flex; align-items: center; gap: 6px">
+<span style="color: #8A8F98; font-size: 12px">Move grid</span>
+<button class="tb" aria-label="Move grid left a lot" style="height: 28px; padding: 0 8px; background: #1E2127; border: 1px solid #30343C; color: #E8E9EB; border-radius: 6px; font-size: 12px">◀◀</button>
+<button class="tb" aria-label="Move grid left a little" style="height: 28px; padding: 0 8px; background: #1E2127; border: 1px solid #30343C; color: #E8E9EB; border-radius: 6px; font-size: 12px">◀</button>
+<button class="tb" aria-label="Move grid right a little" style="height: 28px; padding: 0 8px; background: #1E2127; border: 1px solid #30343C; color: #E8E9EB; border-radius: 6px; font-size: 12px">▶</button>
+<button class="tb" aria-label="Move grid right a lot" style="height: 28px; padding: 0 8px; background: #1E2127; border: 1px solid #30343C; color: #E8E9EB; border-radius: 6px; font-size: 12px">▶▶</button>
+<button class="tb" style="height: 28px; padding: 0 10px; background: #1E2127; border: 1px solid #30343C; color: #E8E9EB; border-radius: 6px; font-size: 12px">Downbeat here</button>
+</div>
+<div style="display: flex; align-items: center; gap: 6px">
+<button class="tb" style="height: 28px; padding: 0 10px; background: #1E2127; border: 1px solid #30343C; color: #E8E9EB; border-radius: 6px; font-size: 12px">Set marker</button>
+<button class="tb" style="height: 28px; padding: 0 10px; background: #1E2127; border: 1px solid #30343C; color: #E8E9EB; border-radius: 6px; font-size: 12px">Delete marker</button>
+<button class="tb" style="height: 28px; padding: 0 10px; background: #1E2127; border: 1px solid #30343C; color: #E8E9EB; border-radius: 6px; font-size: 12px">Re-analyse</button>
+<button onClick="{{toggleLock}}" style="height: 28px; padding: 0 10px; background: {{lockBg}}; border: 1px solid #30343C; color: #E8E9EB; border-radius: 6px; font-size: 12px">{{lockLabel}}</button>
+<button onClick="{{toggleTick}}" style="height: 28px; padding: 0 10px; background: {{tickBg}}; border: 1px solid #30343C; color: #E8E9EB; border-radius: 6px; font-size: 12px">{{tickLabel}}</button>
+</div>
+</sc-if>
+
+<sc-if value="{{tCues}}" hint-placeholder-val="{{false}}">
+<div role="note" aria-label="Cue limits in other apps" style="flex: 1 1 100%; display: flex; align-items: center; gap: 8px; font-size: 11px; color: #8A8F98">
+<span>Fits in:</span>
+<span style="padding: 1px 6px; border-radius: 4px; background: #1E2A22; color: #9FE0B4">Traktor 8 hot cues ✓</span>
+<span style="padding: 1px 6px; border-radius: 4px; background: #1E2A22; color: #9FE0B4">Serato 8 ✓</span>
+<span style="padding: 1px 6px; border-radius: 4px; background: #1E2A22; color: #9FE0B4">Engine DJ 8 ✓</span>
+<span style="padding: 1px 6px; border-radius: 4px; background: #2A2113; color: #F1D3A0" title="Loop 4 sits in a hot cue slot; Traktor counts it as a hot cue">Traktor: loop 4 uses a hot cue slot</span>
+<span>· a cue past a limit shows amber here and in exports</span>
+</div>
+<div style="display: flex; gap: 5px">
+<sc-for list="{{pads}}" as="p" hint-placeholder-count="8">
+<button onClick="{{p.pick}}" aria-label="{{p.aria}}" style="width: 40px; height: 34px; background: {{p.bg}}; border: {{p.border}}; color: {{p.fg}}; border-radius: 6px; font-size: 12px; font-weight: 600">{{p.n}}</button>
+</sc-for>
+</div>
+<div style="display: flex; align-items: center; gap: 6px">
+<label for="cuename" style="color: #8A8F98; font-size: 12px">Name</label>
+<input id="cuename" value="{{cur.label}}" style="width: 130px; height: 28px; box-sizing: border-box; padding: 0 8px; background: #0B0C0F; color: #E8E9EB; border: 1px solid #3A3F48; border-radius: 6px; font: inherit">
+<label for="cuetype" style="color: #8A8F98; font-size: 12px">Type</label>
+<select id="cuetype" style="height: 28px; background: #0B0C0F; color: #E8E9EB; border: 1px solid #3A3F48; border-radius: 6px; font: inherit">
+<option>{{cur.type}}</option><option>Cue</option><option>Fade in</option><option>Fade out</option><option>Load</option><option>Grid</option><option>Loop</option>
+</select>
+<span style="color: #8A8F98; font-size: 12px; font-variant-numeric: tabular-nums">{{cur.at}} · bar {{cur.bar}}</span>
+</div>
+<div style="display: flex; align-items: center; gap: 5px">
+<sc-for list="{{swatches}}" as="w" hint-placeholder-count="6">
+<span style="width: 18px; height: 18px; border-radius: 4px; background: {{w.c}}; outline: {{w.ring}}; outline-offset: 1px"></span>
+</sc-for>
+</div>
+<div style="display: flex; gap: 6px">
+<button class="tb" style="height: 28px; padding: 0 10px; background: #1E2127; border: 1px solid #30343C; color: #E8E9EB; border-radius: 6px; font-size: 12px">Add at playhead</button>
+<button class="tb" style="height: 28px; padding: 0 10px; background: #1E2127; border: 1px solid #30343C; color: #E8E9EB; border-radius: 6px; font-size: 12px">Snap to grid</button>
+<button class="tb" style="height: 28px; padding: 0 10px; background: #1E2127; border: 1px solid #30343C; color: #F28B82; border-radius: 6px; font-size: 12px">Delete</button>
+</div>
+</sc-if>
+
+<sc-if value="{{tLoops}}" hint-placeholder-val="{{false}}">
+<div style="display: flex; align-items: center; gap: 5px">
+<span style="color: #8A8F98; font-size: 12px; margin-right: 2px">Loop</span>
+<sc-for list="{{loops}}" as="l" hint-placeholder-count="7">
+<button onClick="{{l.pick}}" style="height: 28px; min-width: 32px; padding: 0 6px; background: {{l.bg}}; border: 1px solid #30343C; color: #E8E9EB; border-radius: 6px; font-size: 12px">{{l.label}}</button>
+</sc-for>
+<button class="tb" style="height: 28px; padding: 0 10px; background: #1E2127; border: 1px solid #30343C; color: #E8E9EB; border-radius: 6px; font-size: 12px">In</button>
+<button class="tb" style="height: 28px; padding: 0 10px; background: #1E2127; border: 1px solid #30343C; color: #E8E9EB; border-radius: 6px; font-size: 12px">Out</button>
+<button class="tb" style="height: 28px; padding: 0 10px; background: #1E2127; border: 1px solid #30343C; color: #E8E9EB; border-radius: 6px; font-size: 12px">Save as cue</button>
+</div>
+<div style="display: flex; align-items: center; gap: 6px">
+<span style="color: #8A8F98; font-size: 12px">Trim</span>
+<button class="tb" style="height: 28px; padding: 0 10px; background: #1E2127; border: 1px solid #30343C; color: #E8E9EB; border-radius: 6px; font-size: 12px">Set start here</button>
+<button class="tb" style="height: 28px; padding: 0 10px; background: #1E2127; border: 1px solid #30343C; color: #E8E9EB; border-radius: 6px; font-size: 12px">Set end here</button>
+<button class="tb" style="height: 28px; padding: 0 10px; background: #1E2127; border: 1px solid #30343C; color: #E8E9EB; border-radius: 6px; font-size: 12px">Clear trim</button>
+</div>
+<div style="display: flex; align-items: center; gap: 6px">
+<label for="gain" style="color: #8A8F98; font-size: 12px">Gain</label>
+<input id="gain" value="+1.5 dB" style="width: 70px; height: 28px; box-sizing: border-box; text-align: center; background: #0B0C0F; color: #E8E9EB; border: 1px solid #3A3F48; border-radius: 6px; font: inherit">
+<button class="tb" style="height: 28px; padding: 0 10px; background: #1E2127; border: 1px solid #30343C; color: #E8E9EB; border-radius: 6px; font-size: 12px">Auto gain</button>
+</div>
+</sc-if>
+
+<sc-if value="{{tAudio}}" hint-placeholder-val="{{false}}">
+<div style="flex: 1 1 100%; display: flex; gap: 14px; align-items: stretch">
+<div role="toolbar" aria-label="Audio edit tools" style="flex: 1; min-width: 0; display: flex; flex-wrap: wrap; gap: 10px">
+<sc-for list="{{aGroups}}" as="g" hint-placeholder-count="5">
+<div role="group" aria-label="{{g.name}}" style="display: flex; flex-direction: column; gap: 4px">
+<span style="font-size: 10px; color: #8A8F98">{{g.name}}</span>
+<div style="display: flex; gap: 4px">
+<sc-for list="{{g.tools}}" as="t" hint-placeholder-count="4">
+<button class="tb" aria-label="{{t.label}}" title="{{t.label}}" style="display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; width: 54px; height: 42px; background: #1A1D22; border: 1px solid #2A2E35; border-radius: 6px; color: #E8E9EB; font-size: 10px">
+<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{t.d}}"></path></svg>{{t.label}}</button>
+</sc-for>
+</div>
+</div>
+</sc-for>
+</div>
+<div style="width: 280px; flex: none; display: flex; flex-direction: column; gap: 5px; padding-left: 12px; border-left: 1px solid #262930; font-size: 11px">
+<span style="font-size: 12px; font-weight: 500">Selection</span>
+<span style="color: #D6D8DC">1:30.000 to 1:40.840 · 21.5 beats · drag on the waveform, snaps to beats</span>
+<span style="color: #8A8F98">Spectral view: box a sound to reduce it (-18 dB), guided by the other stems</span>
+<label style="display: flex; align-items: center; gap: 6px; color: #8A8F98">Save as <select style="flex: 1; height: 24px; background: #0B0C0F; color: #E8E9EB; border: 1px solid #3A3F48; border-radius: 4px; font: inherit; font-size: 11px"><option>New file, linked "edited from"</option><option>Replace original (backup kept)</option></select></label>
+<span style="color: #F1D3A0">3 unsaved audio changes · cues and grid follow the edit</span>
+</div>
+</div>
+</sc-if>
+
+<sc-if value="{{tFormat}}" hint-placeholder-val="{{false}}">
+<div style="flex: 1 1 100%; display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr) 210px; gap: 12px; align-items: stretch">
+
+<div style="display: flex; flex-direction: column; gap: 6px">
+<span style="font-size: 12px; font-weight: 500">Choose a target</span>
+<div role="radiogroup" aria-label="Format preset" style="display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px">
+<sc-for list="{{presets}}" as="pr" hint-placeholder-count="5">
+<button role="radio" aria-checked="{{pr.on}}" onClick="{{pr.pick}}" style="display: flex; flex-direction: column; align-items: flex-start; gap: 3px; padding: 8px; background: {{pr.bg}}; border: 1px solid {{pr.border}}; border-radius: 8px; color: #E8E9EB; text-align: left">
+<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="{{pr.c}}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{pr.d}}"></path></svg>
+<span style="font-size: 12px; font-weight: 500">{{pr.name}}</span>
+<span style="font-size: 10px; color: #A4A8B0">{{pr.sub}}</span>
+<span style="font-size: 10px; padding: 0 5px; border-radius: 3px; background: {{pr.badgeBg}}; color: {{pr.badgeFg}}">{{pr.badge}}</span>
+</button>
+</sc-for>
+</div>
+<sc-if value="{{isCustom}}" hint-placeholder-val="{{false}}">
+<div style="display: flex; align-items: center; gap: 8px; font-size: 11px">
+<label for="cfmt" style="color: #8A8F98">Format</label>
+<select id="cfmt" style="height: 24px; background: #0B0C0F; color: #E8E9EB; border: 1px solid #3A3F48; border-radius: 4px; font: inherit; font-size: 11px"><option>MP3</option><option>AAC</option><option>AIFF</option><option>WAV</option><option>FLAC</option><option>ALAC</option></select>
+<label for="cq" style="color: #8A8F98">Quality</label>
+<input id="cq" type="range" min="128" max="320" step="32" value="320" style="flex: 1">
+<span style="color: #E8E9EB; min-width: 60px">320 kbps</span>
+<label for="csr" style="color: #8A8F98">Rate</label>
+<select id="csr" style="height: 24px; background: #0B0C0F; color: #E8E9EB; border: 1px solid #3A3F48; border-radius: 4px; font: inherit; font-size: 11px"><option>44.1 kHz</option><option>48 kHz</option></select>
+</div>
+</sc-if>
+</div>
+
+<div style="display: flex; flex-direction: column; gap: 6px; padding: 8px 10px; background: #111317; border: 1px solid #262930; border-radius: 8px">
+<div style="display: flex; align-items: baseline; gap: 8px"><span style="font-size: 12px; font-weight: 500">Before and after</span><span style="margin-left: auto; font-size: 10px; color: {{fmtNoteFg}}">{{fmtVerdict}}</span></div>
+<div role="img" aria-label="{{specAria}}" style="position: relative; height: 40px; display: flex; align-items: flex-end; gap: 1px">
+<sc-for list="{{spec}}" as="b" hint-placeholder-count="44">
+<span style="flex: 1; height: {{b.h}}; background: {{b.c}}; border-radius: 1px 1px 0 0"></span>
+</sc-for>
+<span style="position: absolute; left: {{cutLeft}}; top: 0; bottom: 0; border-left: 1px dashed #F1D3A0"></span>
+</div>
+<div style="display: flex; justify-content: space-between; font-size: 9px; color: #8A8F98"><span>0 Hz</span><span>kept up to {{cutLabel}}</span><span>22 kHz</span></div>
+<div style="display: grid; grid-template-columns: 44px minmax(0, 1fr) 54px; gap: 3px 6px; align-items: center; font-size: 10px">
+<span style="color: #8A8F98">Now</span><span style="height: 6px; background: #3B82F6; border-radius: 3px; width: 100%"></span><span style="color: #D6D8DC">41.6 MB</span>
+<span style="color: #8A8F98">After</span><span style="height: 6px; background: {{afterC}}; border-radius: 3px; width: {{afterW}}"></span><span style="color: #D6D8DC">{{fmtSize}}</span>
+</div>
+</div>
+
+<div style="display: flex; flex-direction: column; gap: 6px">
+<span style="font-size: 11px; color: #D6D8DC">{{fmtOut}}</span>
+<label for="fmtsave" style="font-size: 10px; color: #8A8F98">Save as</label>
+<select id="fmtsave" style="height: 24px; background: #0B0C0F; color: #E8E9EB; border: 1px solid #3A3F48; border-radius: 4px; font: inherit; font-size: 11px"><option>New file, linked "converted from"</option><option>Ask each time</option><option>Replace original (backup kept)</option></select>
+<label for="fmtscope" style="font-size: 10px; color: #8A8F98">Apply to</label>
+<select id="fmtscope" style="height: 24px; background: #0B0C0F; color: #E8E9EB; border: 1px solid #3A3F48; border-radius: 4px; font: inherit; font-size: 11px"><option>This track</option><option>Selected tracks (12)</option><option>Playlist: 6 Dec warm-up</option></select>
+<span style="font-size: 10px; color: #8A8F98">Tags, image, cues, loops and grid carried over</span>
+<button style="height: 28px; background: #2F6FDB; border: 0; color: #FFFFFF; border-radius: 6px; font-size: 12px; font-weight: 500">Convert in background</button>
+</div>
+</div>
+</sc-if>
+
+<sc-if value="{{tStems}}" hint-placeholder-val="{{false}}">
+<div style="flex: 1 1 100%; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px">
+<sc-for list="{{stemGroups}}" as="g" hint-placeholder-count="5">
+<div style="display: flex; flex-direction: column; gap: 4px; padding: 6px 8px; background: #111317; border: 1px solid #262930; border-radius: 6px">
+<div style="display: flex; align-items: center; gap: 6px">
+<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="{{g.c}}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{g.d}}"></path></svg>
+<span style="font-size: 12px; font-weight: 500">{{g.title}}</span>
+</div>
+<span style="font-size: 10px; color: #8A8F98; line-height: 1.3">{{g.desc}}</span>
+<sc-if value="{{g.hasTargets}}" hint-placeholder-val="{{false}}">
+<div role="group" aria-label="Applies to" style="display: flex; gap: 3px">
+<sc-for list="{{targets}}" as="t" hint-placeholder-count="4">
+<button onClick="{{t.pick}}" aria-pressed="{{t.on}}" style="flex: 1; height: 20px; padding: 0; background: {{t.bg}}; border: 1px solid {{t.border}}; color: #E8E9EB; border-radius: 4px; font-size: 10px">{{t.label}}</button>
+</sc-for>
+</div>
+</sc-if>
+<sc-for list="{{g.items}}" as="b" hint-placeholder-count="3">
+<button class="tb" onClick="{{b.act}}" style="display: flex; align-items: center; gap: 6px; height: 24px; padding: 0 6px; background: #1A1D22; border: 1px solid #2A2E35; color: {{b.fg}}; border-radius: 5px; font-size: 11px; text-align: left">
+<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{b.d}}"></path></svg>
+{{b.label}}
+</button>
+</sc-for>
+</div>
+</sc-for>
+</div>
+</sc-if>
+
+</div>
+</sc-if>
+<sc-if value="{{audioMode}}" hint-placeholder-val="{{false}}">
+<div style="display: flex; align-items: center; gap: 10px; margin: 6px 14px 0; font-size: 12px">
+<span style="color: #8A8F98">Selection</span>
+<label style="display: flex; align-items: center; gap: 4px; color: #8A8F98">Start <input value="1:30.000" aria-label="Selection start" style="width: 74px; height: 24px; box-sizing: border-box; padding: 0 6px; background: #0B0C0F; color: #E8E9EB; border: 1px solid #3A3F48; border-radius: 4px; font: inherit; font-variant-numeric: tabular-nums"></label>
+<label style="display: flex; align-items: center; gap: 4px; color: #8A8F98">End <input value="1:40.840" aria-label="Selection end" style="width: 74px; height: 24px; box-sizing: border-box; padding: 0 6px; background: #0B0C0F; color: #E8E9EB; border: 1px solid #3A3F48; border-radius: 4px; font: inherit; font-variant-numeric: tabular-nums"></label>
+<label style="display: flex; align-items: center; gap: 4px; color: #8A8F98">Length <input value="10.840 s" aria-label="Selection length" style="width: 74px; height: 24px; box-sizing: border-box; padding: 0 6px; background: #0B0C0F; color: #E8E9EB; border: 1px solid #3A3F48; border-radius: 4px; font: inherit"></label>
+<span style="color: #B9BDC4">= 21.5 beats</span>
+<label style="display: flex; align-items: center; gap: 6px; color: #D6D8DC"><input type="checkbox" checked> Snap to beats</label>
+<label style="display: flex; align-items: center; gap: 6px; color: #D6D8DC"><input type="checkbox" checked> Cues and grid follow edits</label>
+</div>
+<div style="display: grid; grid-template-columns: 230px minmax(0, 1fr) 240px; gap: 10px; margin: 8px 14px 12px; min-height: 150px">
+<nav aria-label="Effects" style="background: #15171B; border: 1px solid #262930; border-radius: 8px; padding: 6px; overflow: auto">
+<sc-for list="{{fxGroups}}" as="g" hint-placeholder-count="3">
+<div style="padding: 4px 6px 2px; font-size: 10px; color: #8A8F98; letter-spacing: 0.3px">{{g.name}}</div>
+<sc-for list="{{g.items}}" as="i" hint-placeholder-count="3">
+<button onClick="{{i.pick}}" class="tb" style="width: 100%; display: flex; align-items: center; gap: 8px; height: 26px; padding: 0 8px; background: {{i.bg}}; border: 0; border-radius: 5px; color: #E8E9EB; font-size: 12px; text-align: left"><span style="width: 6px; height: 6px; border-radius: 50%; background: {{i.dot}}"></span>{{i.label}}</button>
+</sc-for>
+</sc-for>
+</nav>
+<section aria-label="Effect settings" style="display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; background: #15171B; border: 1px solid #262930; border-radius: 8px">
+<div style="display: flex; align-items: baseline; gap: 8px"><span style="font-weight: 500">{{fx.name}}</span><span style="font-size: 11px; color: #8A8F98">{{fx.desc}}</span></div>
+<div style="display: flex; gap: 16px; align-items: center">
+<svg viewBox="0 0 120 50" width="160" height="60" role="img" aria-label="Shape preview"><rect x="0" y="0" width="120" height="50" rx="4" fill="#0B0C0F"></rect><path d="{{fx.curve}}" fill="none" stroke="#7FB2FF" stroke-width="2"></path></svg>
+<div style="flex: 1; display: grid; grid-template-columns: 90px minmax(0, 1fr) 60px; gap: 6px 10px; align-items: center; font-size: 12px">
+<sc-for list="{{fx.params}}" as="pp" hint-placeholder-count="3">
+<label for="{{pp.id}}" style="color: #8A8F98">{{pp.label}}</label><input id="{{pp.id}}" type="range" min="0" max="100" value="{{pp.v}}"><span style="color: #E8E9EB">{{pp.show}}</span>
+</sc-for>
+</div>
+</div>
+<div style="display: flex; gap: 8px; margin-top: auto"><button class="tb" style="height: 30px; padding: 0 14px; background: #1E2127; border: 1px solid #30343C; color: #E8E9EB; border-radius: 6px">▶ Preview</button><button style="height: 30px; padding: 0 16px; background: #2F6FDB; border: 0; color: #FFFFFF; border-radius: 6px; font-weight: 500">Apply to selection</button><span style="align-self: center; font-size: 11px; color: #8A8F98">Applies to the selection, or the whole track if nothing is selected</span></div>
+</section>
+<section aria-label="History" style="display: flex; flex-direction: column; gap: 4px; padding: 8px 10px; background: #15171B; border: 1px solid #262930; border-radius: 8px; font-size: 12px">
+<span style="font-weight: 500; margin-bottom: 2px">History</span>
+<sc-for list="{{hist}}" as="h" hint-placeholder-count="5">
+<span style="display: flex; align-items: center; gap: 6px; color: {{h.fg}}"><span style="width: 6px; height: 6px; border-radius: 50%; background: {{h.dot}}"></span>{{h.label}}</span>
+</sc-for>
+<span style="margin-top: auto; font-size: 11px; color: #8A8F98">Click a step to go back to it</span>
+</section>
+</div>
+</sc-if>
+<sc-if value="{{hasStems}}" hint-placeholder-val="{{false}}">
+<div style="margin: -6px 14px 8px; text-align: right; font-size: 10px; color: #8A8F98">Stems separated 27 Nov · HT-Demucs · 16-bit FLAC</div>
+</sc-if>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"startWithStems":{"editor":"boolean","default":true},"$preview":{"width":1440,"height":560}}'>
+class Component extends DCLogic {
+  constructor(p) {
+    super(p);
+    const s = p.startWithStems ?? true;
+    this.state = { z: 2, cue: 1, lock: false, tick: true, jump: 2, loop: 3, tab: 0, stems: s ? 'done' : 'none', view: s, muted: {}, solo: null };
+  }
+  renderVals() {
+    const zooms = [4, 8, 16, 32, 64];
+    const N = zooms[this.state.z];
+    const start = 128;
+    const detail = [];
+    for (let i = 0; i < 320; i++) {
+      const t = i / 320 * N; const f = t - Math.floor(t);
+      const kick = Math.exp(-f * 6);
+      const hat = (Math.abs(f - 0.5) < 0.06) ? 0.35 : 0;
+      const v = Math.min(1, 0.18 + 0.72 * kick + hat * 0.6 + 0.08 * Math.sin(i * 1.7));
+      detail.push({ h: Math.round(v * 92) + '%', c: kick > 0.5 ? '#3B82F6' : (hat ? '#9CC1F5' : '#5B6B86') });
+    }
+    const grid = [];
+    for (let b = 0; b <= N; b++) {
+      const bar = (b % 4 === 0);
+      if (N >= 64 && !bar) continue;
+      grid.push({ left: (b / N * 100) + '%', w: bar ? '2px' : '1px', c: bar ? 'rgba(232,233,235,0.5)' : 'rgba(232,233,235,0.16)' });
+    }
+    const bars = [];
+    const step = N >= 32 ? 16 : 4;
+    for (let b = 0; b < N; b += step) bars.push({ left: (b / N * 100) + '%', label: 'bar ' + (33 + b / 4) });
+    const cueDefs = [
+      { n: '1', label: 'Intro', beat: 0, c: '#4C9AFF', type: 'Cue', at: '0:02.0', bar: '1.1' },
+      { n: '2', label: 'First drop', beat: 128, c: '#5CC98A', type: 'Cue', at: '1:04.0', bar: '33.1' },
+      { n: '3', label: 'Breakdown', beat: 192, c: '#E3A24A', type: 'Fade out', at: '3:12.0', bar: '49.1' },
+      { n: '4', label: 'Loop 8', beat: 136, c: '#B98CF5', type: 'Loop', at: '1:08.0', bar: '35.1' }
+    ];
+    const flags = cueDefs.filter((q) => q.beat >= start && q.beat < start + N && q.n !== '4').map((q) => ({ ...q, left: ((q.beat - start) / N * 100) + '%' }));
+    const loopIn = 136, loopLen = 8;
+    const total = 752;
+    const over = [];
+    for (let i = 0; i < 240; i++) {
+      const p = i / 240;
+      let e = 0.75;
+      if (p < 0.08) e = 0.35; else if (p > 0.5 && p < 0.62) e = 0.3; else if (p > 0.94) e = 0.3;
+      const v = e * (0.75 + 0.25 * Math.abs(Math.sin(i * 0.9)));
+      over.push({ h: Math.round(v * 92) + '%', c: (p > 0.5 && p < 0.62) ? '#5B6B86' : '#3B82F6' });
+    }
+    const overCues = cueDefs.map((q) => ({ left: (q.beat / total * 100) + '%', c: q.c }));
+    const pads = [];
+    for (let k = 0; k < 8; k++) {
+      const q = cueDefs[k]; const on = this.state.cue === k;
+      pads.push(q ? { n: q.n, aria: 'Hot cue ' + q.n + ', ' + q.label, bg: q.c, fg: '#0E0F12', border: on ? '2px solid #FFFFFF' : '2px solid transparent', pick: () => this.setState({ cue: k }) }
+                  : { n: String(k + 1), aria: 'Empty hot cue ' + (k + 1), bg: 'transparent', fg: '#8A8F98', border: '1px dashed #3A3F48', pick: () => this.setState({ cue: k }) });
+    }
+    const cq = cueDefs[this.state.cue] || { label: '', type: 'Cue', at: '–', bar: '–', c: '#4C9AFF' };
+    const swatches = ['#4C9AFF', '#5CC98A', '#E3A24A', '#B98CF5', '#F28B82', '#E8E9EB'].map((c) => ({ c, ring: c === cq.c ? '2px solid #FFFFFF' : 'none' }));
+    const jumps = ['1', '2', '4', '16', '32'].map((l, i) => ({ label: l, bg: this.state.jump === i ? '#24303F' : '#1E2127', pick: () => this.setState({ jump: i }) }));
+    const loops = ['1/2', '1', '2', '4', '8', '16', '32'].map((l, i) => ({ label: l, bg: this.state.loop === i ? '#3A2A55' : '#1E2127', pick: () => this.setState({ loop: i }) }));
+    const has = this.state.stems === 'done';
+    const stemView = has && this.state.view;
+    const stemDefs = [['drums', 'Drums', '#F28B82'], ['bass', 'Bass', '#E3A24A'], ['vocals', 'Vocals', '#5CC98A'], ['other', 'Other', '#B98CF5']];
+    const lanes = stemDefs.map((d, li) => {
+      const bb = [];
+      for (let i = 0; i < 240; i++) {
+        const t = i / 240 * N; const f = t - Math.floor(t);
+        let v;
+        if (li === 0) v = 0.12 + 0.85 * Math.exp(-f * 7);
+        else if (li === 1) v = 0.3 + 0.45 * Math.abs(Math.sin(t * Math.PI));
+        else if (li === 2) v = (Math.floor(t / 4) % 2 === 1) ? 0.25 + 0.55 * Math.abs(Math.sin(i * 0.6)) : 0.04;
+        else v = 0.28 + 0.3 * Math.abs(Math.sin(i * 0.31));
+        bb.push({ h: Math.round(v * 88) + '%' });
+      }
+      const dim = this.state.muted[d[0]] || (this.state.solo && this.state.solo !== d[0]);
+      return { label: d[1], c: dim ? '#3A3F48' : d[2], bars: bb };
+    });
+    const stems = stemDefs.map((d) => {
+      const m = !!this.state.muted[d[0]]; const so = this.state.solo === d[0];
+      return { label: d[1], c: d[2], muteBg: m ? '#5A2A2A' : '#1E2127', soloBg: so ? '#24303F' : '#1E2127',
+        mute: () => this.setState({ muted: { ...this.state.muted, [d[0]]: !m } }),
+        solo: () => this.setState({ solo: so ? null : d[0] }) };
+    });
+    const bleedV = [['18%', '#5CC98A'], ['30%', '#5CC98A'], ['64%', '#E3A24A'], ['22%', '#5CC98A']];
+    const dialV = [[0.2, 0.9, 0.1, 0.7], [0.1, 0.5, 0.0, 0.8], [0.45, 0.85, 0.35, 0.6], [0.15, 0.8, 0.0, 0.65]];
+    const dialL = ['HP', 'LP', 'Gate', 'Level'];
+    const strips = stemDefs.map((d, si) => {
+      const m = !!this.state.muted[d[0]]; const so = this.state.solo === d[0];
+      return {
+        label: d[1], c: d[2], bleed: bleedV[si][0], bleedFg: bleedV[si][1],
+        muteBg: m ? '#5A2A2A' : '#1E2127', soloBg: so ? '#24303F' : '#1E2127',
+        mute: () => this.setState({ muted: { ...this.state.muted, [d[0]]: !m } }),
+        solo: () => this.setState({ solo: so ? null : d[0] }),
+        dials: dialL.map((l, di) => ({ label: l, aria: d[1] + ' ' + l + ' ' + Math.round(dialV[si][di] * 100) + ' percent', c: d[2], dash: (Math.round(dialV[si][di] * 47 * 10) / 10) + ' 100' }))
+      };
+    });
+    const tgt = this.state.target || 'vocals';
+    const targets = stemDefs.map((d) => ({ label: d[1], on: tgt === d[0], bg: tgt === d[0] ? '#24303F' : '#1A1D22', border: tgt === d[0] ? d[2] : '#2A2E35', pick: () => this.setState({ target: d[0] }) }));
+    const tgtName = (stemDefs.find((d) => d[0] === tgt) || stemDefs[2])[1].toLowerCase();
+    const noop = () => {};
+    const it = (label, d, act, fg) => ({ label, d, act: act || noop, fg: fg || '#E8E9EB' });
+    const stemGroups = [
+      { title: 'Clean up', hasTargets: true, c: '#5CC98A', d: 'M12 3l2 5 5 2-5 2-2 5-2-5-5-2 5-2z', desc: 'Pick a stem, then remove what leaked into it', items: [it('De-bleed', 'M4 12h16M8 8l-4 4 4 4'), it('De-reverb', 'M3 12c3-6 6 6 9 0s6 6 9 0'), it('De-noise', 'M4 16l4-8 4 8 4-8 4 8')] },
+      { title: 'Rebuild', hasTargets: false, c: '#4C9AFF', d: 'M4 4h16v16H4zM12 4v16', desc: 'Separate again, or split finer', items: [it('Re-separate selection', 'M4 4h16v16H4zM9 4v16'), it('Finer split…', 'M12 4v6M12 10l-6 10M12 10l6 10'), it('Move sound to stem…', 'M5 12h14M13 6l6 6-6 6')] },
+      { title: 'Vocal', hasTargets: false, c: '#E3A24A', d: 'M12 4a3 3 0 0 1 3 3v5a3 3 0 0 1-6 0V7a3 3 0 0 1 3-3zM6 12a6 6 0 0 0 12 0M12 18v3', desc: 'Works on the vocals stem', items: [it('Pitch / key ±', 'M12 20V4M8 8l4-4 4 4'), it('Tune to 8A', 'M9 18V6l10-2v12'), it('Cut phrase', 'M6 4l12 16M18 4L6 20')] },
+      { title: 'Check', hasTargets: false, c: '#B98CF5', d: 'M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12zM12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6z', desc: 'See and hear the result', items: [it('Spectral view', 'M4 20V10M9 20V4M14 20v-8M19 20V7'), it('A/B with original', 'M4 6h7v12H4zM13 6h7v12h-7z'), it('Sum check', 'M5 12l4 4 10-10')] },
+      { title: 'Versions', hasTargets: false, c: '#A4A8B0', d: 'M12 8v4l3 2M3 12a9 9 0 1 0 3-6.7M3 4v4h4', desc: 'Version 2 · cleaned (1 earlier)', items: [it('Earlier versions…', 'M12 8v4l3 2M3 12a9 9 0 1 0 3-6.7M3 4v4h4'), it('Export stems', 'M12 4v12M7 11l5 5 5-5M5 20h14'), it('Remove stems', 'M5 7h14M9 7V4h6v3M7 7l1 13h8l1-13', () => this.setState({ stems: 'none', view: false, tab: 0 }), '#F28B82')] }
+    ];
+    const lookOn = !!this.state.look;
+    const srcI = this.state.lsrc ?? 0;
+    const sugs = [{ remixer: '', mix: 'Original Mix', album: 'Sample album', catno: 'SMP-003', producer: 'Artist 03', composer: 'Artist 03', year: '2024-05-10', trackno: '3 / 8' }, { mix: 'Original Mix', label: 'Sample label', year: '2024-05-10' }, { mix: 'Original', album: 'Sample album (Deluxe)' }][srcI];
+    const srcNames = ['Discogs', 'Beatport', 'MusicBrainz'];
+    const F = (id, label, value, edited) => { const sg = lookOn ? sugs[id] : undefined; return { id: 'f-' + id, label, value, edited: !!edited, border: edited ? '#5A4520' : '#3A3F48', hasSug: !!sg && sg !== value, sug: sg || '', sugSrc: srcNames[srcI] }; };
+    const lookSrc = [['Discogs', '96%'], ['Beatport', '88%'], ['MusicBrainz', '41% other version']].map((x, i) => ({ label: x[0], conf: x[1], fg: i === 2 ? '#F1D3A0' : '#9FE0B4', bg: srcI === i ? '#1D2A3D' : '#1A1D22', border: srcI === i ? '#4C9AFF' : '#2A2E35', pick: () => this.setState({ lsrc: i }) }));
+    const fields = [
+      F('title', 'Title', 'Sample track 03'), F('artist', 'Artist', 'Artist 03'), F('remixer', 'Remixer', ''), F('mix', 'Mix', 'Original mix'),
+      F('album', 'Album', 'Sample album'), F('label', 'Label', 'Sample label'), F('catno', 'Catalog no.', 'SMP-003'), F('producer', 'Producer', ''),
+      F('genre', 'Genre', 'Deep house', true), F('year', 'Release', '2024-05-10'), F('trackno', 'Track no.', '3 / 8'), F('composer', 'Composer', ''),
+      F('key', 'Key', '8A · A minor'), F('bpm', 'BPM', '124.00'), F('rating', 'Rating', '★★★☆☆'), F('colour', 'Colour', 'Amber'),
+      F('comment', 'Comment', 'vocal at 2:10'), F('comment2', 'Comment 2', ''), F('grouping', 'Grouping', 'Warm-up'), F('tags', 'Tags', 'vocal, groovy, sunset', true)
+    ];
+    const fileInfo = [
+      { k: 'Format', v: 'FLAC (lossless)' }, { k: 'Sample rate', v: '44.1 kHz' }, { k: 'Bit depth', v: '16-bit' }, { k: 'Bitrate', v: '912 kbps (average)' },
+      { k: 'Channels', v: 'Stereo' }, { k: 'Length', v: '6:05' }, { k: 'File size', v: '41.6 MB' },
+      { k: 'Location', v: 'D:\\Music\\Sample label\\Sample track 03.flac' }, { k: 'Added', v: '10 Nov 2026 · from Traktor' }, { k: 'Played', v: '2 times · last 22 Nov' }
+    ];
+    const presetDefs = [
+      { name: 'Club / CDJ', sub: 'Plays everywhere', fmt: 'AIFF', q: '16-bit · 44.1 kHz', size: 64.4, lossy: false, cut: 22, d: 'M3 12a9 9 0 1 0 18 0 9 9 0 1 0-18 0M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6z', c: '#4C9AFF' },
+      { name: 'Compact', sub: 'Small, high quality', fmt: 'MP3', q: '320 kbps CBR', size: 14.6, lossy: true, cut: 20, d: 'M6 2h9l5 5v15H6zM14 2v6h6', c: '#E3A24A' },
+      { name: 'Archive', sub: 'Lossless, smallest', fmt: 'FLAC', q: 'Level 8', size: 40.2, lossy: false, cut: 22, d: 'M3 7h18v13H3zM3 7l2-4h14l2 4M10 12h4', c: '#5CC98A' },
+      { name: 'Apple', sub: 'For Apple devices', fmt: 'ALAC', q: '16-bit · 44.1 kHz', size: 40.9, lossy: false, cut: 22, d: 'M12 6c2-3 6-2 6-2s0 4-3 5M8 8c-3 0-5 3-4 7s3 6 5 6 2-1 3-1 1 1 3 1 4-3 5-6c-2-1-3-3-3-5', c: '#B98CF5' },
+      { name: 'Custom', sub: 'Pick it yourself', fmt: 'MP3', q: '320 kbps', size: 14.6, lossy: true, cut: 20, d: 'M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6', c: '#A4A8B0' }
+    ];
+    const pi = this.state.preset ?? 0;
+    const pd = presetDefs[pi];
+    const presets = presetDefs.map((d, i) => ({ ...d, on: pi === i, bg: pi === i ? '#1D2A3D' : '#15171B', border: pi === i ? d.c : '#2A2E35',
+      badge: d.fmt + (d.lossy ? ' · lossy' : ' · lossless'), badgeBg: d.lossy ? '#2A2113' : '#1E2A22', badgeFg: d.lossy ? '#F1D3A0' : '#9FE0B4',
+      pick: () => this.setState({ preset: i }) }));
+    const spec = [];
+    for (let k = 0; k < 44; k++) { const f = (k + 0.5) / 44 * 22; const v = Math.max(0.08, 0.95 - f / 26 + 0.08 * Math.sin(k * 1.3)); spec.push({ h: Math.round(v * 100) + '%', c: f <= pd.cut ? '#3B82F6' : '#2A2E35' }); }
+    const fmtNote = '';
+    const fmtNoteFg = pd.lossy ? '#F1D3A0' : '#9FE0B4';
+    const specCells = [];
+    for (let r = 0; r < 16; r++) for (let c = 0; c < 96; c++) {
+      const f = 1 - r / 16; const t = c / 96 * N; const fr = t - Math.floor(t);
+      let e = f < 0.2 ? 0.2 + 0.8 * Math.exp(-fr * 6) : (f < 0.5 ? 0.3 + 0.25 * Math.abs(Math.sin(c * 0.7 + r)) : 0.1 + 0.55 * ((Math.abs(fr - 0.5) < 0.08) ? 1 : 0));
+      if (r < 2) e *= 0.3;
+      e = Math.max(0, Math.min(1, e + 0.05 * Math.sin(r * 3.1 + c * 1.7)));
+      specCells.push('rgb(' + Math.round(20 + 235 * Math.pow(e, 1.4)) + ',' + Math.round(10 + 150 * Math.pow(e, 2.2)) + ',' + Math.round(40 + 240 * (1 - e) * e) + ')');
+    }
+    const AT = (label, d) => ({ label, d });
+    const aGroups = [
+      { name: 'Edit', tools: [AT('Cut', 'M6 4l12 16M18 4L6 20'), AT('Copy', 'M8 8h12v12H8zM4 4h12v4'), AT('Paste', 'M8 4h8v4H8zM6 6H4v14h16V6h-2'), AT('Delete', 'M5 7h14M9 7V4h6v3M7 7l1 13h8l1-13'), AT('Silence', 'M4 12h16'), AT('Trim to sel.', 'M7 4v16M17 4v16M3 12h4M17 12h4')] },
+      { name: 'Level', tools: [AT('Fade in', 'M3 20L21 4'), AT('Fade out', 'M3 4l18 16'), AT('Normalise', 'M4 18h16M4 6h16M12 6v12'), AT('Gain', 'M12 4v16M6 10l6-6 6 6')] },
+      { name: 'Change', tools: [AT('Reverse', 'M20 12H4M10 6l-6 6 6 6'), AT('Pitch', 'M12 20V4M8 8l4-4 4 4'), AT('Tempo', 'M12 2a10 10 0 1 0 0 20 10 10 0 1 0 0-20M12 6v6l4 2')] },
+      { name: 'Repair', tools: [AT('Box reduce', 'M4 4h16v16H4z'), AT('Lasso', 'M12 4c5 0 8 3 8 6s-4 5-8 5-7 2-7 4'), AT('De-click', 'M4 12h4l2-6 4 12 2-6h4')] },
+      { name: 'History', tools: [AT('Undo', 'M9 14L4 9l5-5M4 9h11a5 5 0 0 1 0 10h-3'), AT('Redo', 'M15 14l5-5-5-5M20 9H9a5 5 0 0 0 0 10h3')] }
+    ];
+    const am = !!this.state.am;
+    const B = (label, key, d, on) => ({ label, tip: label + (key ? ' (' + key + ')' : ''), d, bg: on ? '#24303F' : 'transparent', border: on ? '#36506F' : 'transparent', fg: '#E8E9EB' });
+    const sepL = '1px solid #2A2E35';
+    const atb = [
+      { name: 'Play', sep: sepL, tools: [B('Play selection', 'Space', 'M7 5l12 7-12 7z'), B('Loop selection', 'L', 'M17 2l4 4-4 4M3 11V9a3 3 0 0 1 3-3h15M7 22l-4-4 4-4M21 13v2a3 3 0 0 1-3 3H3'), B('To start', 'Home', 'M6 5v14M19 5L9 12l10 7z')] },
+      { name: 'Select', sep: sepL, tools: [B('Select range', 'S', 'M4 4h4M4 4v4M20 4h-4M20 4v4M4 20h4M4 20v-4M20 20h-4M20 20v-4', true), B('Select whole bars', 'B', 'M4 6v12M10 6v12M16 6v12M22 6v12'), B('Zoom to selection', 'Ctrl+E', 'M11 4a7 7 0 1 0 0 14 7 7 0 1 0 0-14M21 21l-5-5M8 11h6')] },
+      { name: 'Edit', sep: sepL, tools: [B('Cut', 'Ctrl+X', 'M6 4l12 16M18 4L6 20'), B('Copy', 'Ctrl+C', 'M8 8h12v12H8zM4 4h12v4'), B('Paste', 'Ctrl+V', 'M8 4h8v4H8zM6 6H4v14h16V6h-2'), B('Delete', 'Del', 'M5 7h14M9 7V4h6v3M7 7l1 13h8l1-13'), B('Trim to selection', 'Ctrl+T', 'M7 4v16M17 4v16M3 12h4M17 12h4'), B('Silence', 'Ctrl+L', 'M4 12h16')] },
+      { name: 'History', sep: 'none', tools: [B('Undo', 'Ctrl+Z', 'M9 14L4 9l5-5M4 9h11a5 5 0 0 1 0 10h-3'), B('Redo', 'Ctrl+Y', 'M15 14l5-5-5-5M20 9H9a5 5 0 0 0 0 10h3')] }
+    ];
+    const fxDefs = [
+      ['Level', [['Fade in', 'Gradually raise the start of the selection', 'M4 46 C 40 46, 80 10, 116 4', [['Length', 30, '2.0 s'], ['Curve', 60, 'smooth']]], ['Fade out', 'Gradually lower the end of the selection', 'M4 4 C 40 10, 80 46, 116 46', [['Length', 40, '4.0 s'], ['Curve', 60, 'smooth']]], ['Normalise', 'Raise the level so the loudest peak hits a target', 'M4 30 L 30 14 L 60 20 L 90 10 L 116 16', [['Target', 80, '-1.0 dB'], ['Loudness', 50, '-14 LUFS']]], ['Gain', 'Make the selection louder or quieter', 'M4 25 L 116 25', [['Change', 55, '+1.5 dB']]]]],
+      ['Time and pitch', [['Tempo', 'Change speed, keep the pitch', 'M4 40 L 116 10', [['Change', 50, '0 %'], ['Quality', 80, 'high']]], ['Pitch', 'Change pitch, keep the speed', 'M4 25 C 30 5, 60 45, 116 25', [['Semitones', 50, '0'], ['Keep formants', 100, 'on']]], ['Reverse', 'Play the selection backwards', 'M116 25 L 4 25 M 14 15 L 4 25 L 14 35', []]]],
+      ['Repair', [['Noise reduction', 'Learn a noise, then remove it', 'M4 25 l6 -8 l6 14 l6 -10 l6 6 l70 0', [['Reduce by', 60, '-12 dB'], ['Sensitivity', 40, 'medium']]], ['De-click', 'Remove clicks and pops', 'M4 25 L 50 25 L 54 5 L 58 45 L 62 25 L 116 25', [['Strength', 50, 'medium']]], ['Spectral repair', 'Box a sound in the spectral view and lower it', 'M20 10 h40 v30 h-40 z', [['Reduce by', 62, '-18 dB']]]]]
+    ];
+    const fsel = this.state.fx ?? '1/0';
+    const fxGroups = fxDefs.map((g, gi) => ({ name: g[0].toUpperCase(), items: g[1].map((it, ii) => { const k = gi + '/' + ii; return { label: it[0], bg: fsel === k ? '#24303F' : 'transparent', dot: fsel === k ? '#4C9AFF' : '#3A3F48', pick: () => this.setState({ fx: k }) }; }) }));
+    const fp = fsel.split('/').map(Number); const fd = fxDefs[fp[0]][1][fp[1]];
+    const fx = { name: fd[0], desc: fd[1], curve: fd[2], params: fd[3].map((q, qi) => ({ id: 'fxp' + qi, label: q[0], v: q[1], show: q[2] })) };
+    const hist = [{ label: 'Opened Sample track 03', fg: '#8A8F98', dot: '#3A3F48' }, { label: 'Fade in 0:00-0:02', fg: '#D6D8DC', dot: '#4C9AFF' }, { label: 'Cut 1:30-1:40 (repeated bar)', fg: '#D6D8DC', dot: '#4C9AFF' }, { label: 'Normalise to -1.0 dB', fg: '#D6D8DC', dot: '#4C9AFF' }, { label: 'Not saved yet', fg: '#F1D3A0', dot: '#E3A24A' }];
+    const tabNames = has ? ['Track info', 'Beat grid', 'Cue points', 'Loops, trim and gain', 'Stems', 'Format'] : ['Track info', 'Beat grid', 'Cue points', 'Loops, trim and gain', 'Format'];
+    const tab = Math.min(this.state.tab, tabNames.length - 1);
+    const tabs = tabNames.map((l, i) => ({ label: l, on: tab === i, bg: tab === i ? '#15171B' : 'transparent', fg: tab === i ? '#E8E9EB' : '#A4A8B0', border: tab === i ? '#30343C' : 'transparent', pick: () => this.setState({ tab: i }) }));
+    return {
+      detail, grid, bars, flags: am ? [] : flags, over, overCues, pads, swatches, jumps, loops, lanes, stems, tabs, strips, targets, stemGroups, fields, fileInfo, lookOn, lookSrc, lookBg: lookOn ? '#24303F' : '#1A1D22', toggleLookup: () => this.setState({ look: !this.state.look }), presets, spec, fmtNoteFg, isCustom: pi === 4, fmtOut: pd.fmt + ' · ' + pd.q, fmtSize: pd.size + ' MB', afterW: Math.min(100, Math.round(pd.size / 41.6 * 100)) + '%', afterC: pd.lossy ? '#E3A24A' : '#5CC98A', cutLeft: Math.round(pd.cut / 22 * 100) + '%', cutLabel: pd.cut + ' kHz', fmtVerdict: pd.lossy ? 'Some detail above ' + pd.cut + ' kHz is lost' : 'Nothing lost', specAria: pd.lossy ? 'Lossy: frequencies above ' + pd.cut + ' kHz are cut' : 'Lossless: the full range is kept',
+      atb, fxGroups, fx, hist, audioMode: am, normalMode: !am, zoomH: am ? '230px' : '104px',
+      enterAudio: () => this.setState({ am: true }), exitAudio: () => this.setState({ am: false }),
+      single: !(stemView && !am) && !this.state.spec, stemView: stemView && !this.state.spec && !am, spec: !!this.state.spec, specBg: this.state.spec ? '#24303F' : '#1E2127', toggleSpec: () => this.setState({ spec: !this.state.spec }), specCells, aGroups,
+      noStems: this.state.stems === 'none' && !am, working: this.state.stems === 'working' && !am, hasStems: has && !am,
+      separate: () => this.setState({ stems: 'working' }),
+      finish: () => this.setState({ stems: 'done', view: true }),
+      removeStems: () => this.setState({ stems: 'none', view: false, tab: 0 }),
+      toggleStemView: () => this.setState({ view: !this.state.view }),
+      stemBtnLabel: stemView ? 'Stems: on' : 'Stems: off', stemBtnBg: stemView ? '#24303F' : '#1E2127',
+      zoomAria: stemView ? 'Zoomed section in stem view: drums, bass, vocals, other' : 'Zoomed section of the waveform with beat grid and cues',
+      showLoop: !am && loopIn < start + N,
+      loopLeft: ((loopIn - start) / N * 100) + '%',
+      loopW: (Math.min(loopLen, start + N - loopIn) / N * 100) + '%',
+      winLeft: (start / total * 100) + '%', winW: Math.max(0.8, N / total * 100) + '%',
+      zoomLabel: N + ' beats',
+      zoomIn: () => this.setState({ z: Math.max(0, this.state.z - 1) }),
+      zoomOut: () => this.setState({ z: Math.min(4, this.state.z + 1) }),
+      cur: cq,
+      tInfo: tabNames[tab] === 'Track info', tGrid: tabNames[tab] === 'Beat grid', tCues: tabNames[tab] === 'Cue points', tLoops: tabNames[tab] === 'Loops, trim and gain', tStems: tabNames[tab] === 'Stems', tFormat: tabNames[tab] === 'Format', tAudio: tabNames[tab] === 'Audio edit',
+      lockLabel: this.state.lock ? 'Grid locked' : 'Lock grid', lockBg: this.state.lock ? '#24303F' : '#1E2127',
+      tickLabel: this.state.tick ? 'Metronome on' : 'Metronome off', tickBg: this.state.tick ? '#24303F' : '#1E2127',
+      toggleLock: () => this.setState({ lock: !this.state.lock }),
+      toggleTick: () => this.setState({ tick: !this.state.tick })
+    };
+  }
+}
+</script>
+</body>
+</html>
