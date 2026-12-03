@@ -1,0 +1,372 @@
+//! The Preferences page (PRF-001..041): the board's eight cards in two columns, all shown at once. Every control is drawn; each one saves to `prefs.txt`
+//! (or `key-notation.txt` for the key notation) in Crate's own folder and the ones with something behind them act at once (pre-listen output and
+//! volume, the test sound, the key notation, finding editors). The key notation only changes how a key is drawn; the library is never rewritten.
+use super::{CrateApp, Page};
+use crate::keys;
+use crate::prefs_store::{self, Prefs};
+use crate::theme;
+use eframe::egui::{self, Color32, RichText};
+
+/// The sections of the aside, in the board's order; each is the title of the card it leads to. PRF-042..
+const SECTIONS: [&str; 8] = ["Harvesta and this library", "Pre-listen audio", "Stems storage", "Soulseek account", "Other devices", "External audio editor", "Import, export and mashups", "Library"];
+
+fn card(ui: &mut egui::Ui, w: f32, title: &str, sub: &str, body: impl FnOnce(&mut egui::Ui)) {
+    let shown = egui::Frame::new().fill(theme::BOARD_PANEL).stroke(egui::Stroke::new(1.0, theme::BOARD_LINE)).corner_radius(10.0).inner_margin(16.0).show(ui, |ui| {
+        ui.set_width(w - 34.0);
+        // PRF-052: the board's cards sit in a grid whose rows are 232, 282, 260 and 161 px high at 1920, in both columns
+        let h = match title {
+            "Harvesta and this library" | "Pre-listen audio" => 232.0,
+            "Stems storage" | "Soulseek account" => 282.0,
+            "Other devices" | "Import, export and mashups" => 260.0,
+            _ => 161.0,
+        };
+        ui.set_min_height(h - 34.0);
+        ui.label(RichText::new(title).size(15.0).color(theme::TEXT));
+        ui.add_space(2.0);
+        ui.label(RichText::new(sub).size(12.0).color(theme::GREY));
+        ui.add_space(12.0);
+        // the board's rows are 34 px high with 12 px between them
+        ui.spacing_mut().item_spacing = egui::vec2(8.0, 12.0);
+        ui.spacing_mut().interact_size.y = 34.0;
+        body(ui);
+    });
+    // a click on the aside's item scrolls to this card
+    let goto = egui::Id::new("prf-goto");
+    if ui.ctx().data(|d| d.get_temp::<String>(goto)).as_deref() == Some(title) {
+        ui.scroll_to_rect(shown.response.rect, Some(egui::Align::TOP));
+        ui.ctx().data_mut(|d| d.remove::<String>(goto));
+    }
+    ui.add_space(20.0);
+}
+
+fn label(ui: &mut egui::Ui, text: &str) {
+    // the board: every row's label sits in a fixed 208 px column (a long label wraps), so all the controls of a card start at the same x
+    ui.allocate_ui_with_layout(egui::vec2(208.0, 34.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+        ui.set_width(208.0);
+        ui.add(egui::Label::new(RichText::new(text).size(12.5).color(theme::TEXT_2)).wrap());
+    });
+}
+
+/// The installed Harvesta's version (`version=` in its `--build-info` line), read once; None when it is not installed.
+fn harvesta_version() -> Option<String> {
+    static V: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    V.get_or_init(|| {
+        let exe = super::mashup_page::harvesta_exe()?;
+        let out = std::process::Command::new(exe).arg("--build-info").output().ok()?;
+        String::from_utf8_lossy(&out.stdout).split_whitespace().find_map(|w| w.strip_prefix("version=").map(str::to_string))
+    })
+    .clone()
+}
+
+fn pill(ui: &mut egui::Ui, text: &str, green: bool) {
+    let col = if green { theme::OK_TEXT } else { theme::GREY };
+    let g = ui.painter().layout_no_wrap(text.to_string(), egui::FontId::proportional(11.0), col);
+    let (r, _) = ui.allocate_exact_size(egui::vec2(g.size().x + 16.0, 22.0), egui::Sense::hover());
+    ui.painter().rect_filled(r, 11.0, col.gamma_multiply(0.18));
+    ui.painter().text(r.center(), egui::Align2::CENTER_CENTER, text, egui::FontId::proportional(11.0), col);
+}
+
+pub(super) fn switch(ui: &mut egui::Ui, on: bool, id: &str) -> bool {
+    let (rect, r) = ui.allocate_exact_size(egui::vec2(36.0, 20.0), egui::Sense::click());
+    let r = r.on_hover_cursor(egui::CursorIcon::PointingHand);
+    let _ = id;
+    ui.painter().rect_filled(rect, 10.0, if on { theme::ACCENT_FILL } else { theme::BOARD_RAISE });
+    ui.painter().rect_stroke(rect, 10.0, egui::Stroke::new(1.0, if on { theme::ACCENT_FILL } else { theme::LINE2 }), egui::StrokeKind::Inside);
+    let kx = if on { rect.right() - 10.0 } else { rect.left() + 10.0 };
+    ui.painter().circle_filled(egui::pos2(kx, rect.center().y), 7.0, if on { theme::ACCENT_TEXT } else { theme::GREY });
+    r.clicked()
+}
+
+/// A drop-down row: the choice is kept under `key`; `options` are the values.
+fn pick(ui: &mut egui::Ui, p: &mut Prefs, name: &str, key: &str, width: f32, options: &[String]) {
+    ui.horizontal(|ui| {
+        label(ui, name);
+        let now = p.get(key, &options[0]).to_string();
+        let now = if options.contains(&now) { now } else { options[0].clone() };
+        let mut chosen = now.clone();
+        egui::ComboBox::from_id_salt(key).selected_text(&now).width(width).show_ui(ui, |ui| {
+            for o in options {
+                ui.selectable_value(&mut chosen, o.clone(), o);
+            }
+        });
+        if chosen != now {
+            p.set(key, &chosen);
+        }
+    });
+}
+
+fn opts(v: &[&str]) -> Vec<String> {
+    v.iter().map(|s| s.to_string()).collect()
+}
+
+impl CrateApp {
+    /// Once at start: the saved pre-listen output and volume go to the player.
+    pub(super) fn apply_prefs_once(&mut self, ctx: &egui::Context) {
+        let id = egui::Id::new("prefs-applied");
+        if ctx.data(|d| d.get_temp::<bool>(id)).unwrap_or(false) {
+            return;
+        }
+        ctx.data_mut(|d| d.insert_temp(id, true));
+        let p = Prefs::load(&self.dir);
+        self.apply_pre(&p);
+    }
+
+    fn apply_pre(&mut self, p: &Prefs) {
+        let dev = p.get("pre_output", "").to_string();
+        let vol: f32 = p.get("pre_volume", "0.8").parse().unwrap_or(0.8);
+        self.pre.configure(Some(dev).filter(|d| !d.is_empty()), vol);
+    }
+
+    /// The page: the 260 px aside of sections at the left (board: x80, the full height), then the title bar and the cards to its right.
+    pub(super) fn prefs_page_ui(&mut self, ui: &mut egui::Ui) {
+        let full = ui.max_rect();
+        let aside = egui::Rect::from_min_size(full.min, egui::vec2(260.0, full.height()));
+        let painter = ui.painter().clone();
+        painter.rect_filled(aside, 0.0, theme::BOARD_PANEL);
+        painter.vline(aside.right() - 0.5, aside.y_range(), egui::Stroke::new(1.0, theme::BOARD_LINE));
+        let sel_id = egui::Id::new("prf-section");
+        let selected = ui.ctx().data(|d| d.get_temp::<usize>(sel_id)).unwrap_or(0);
+        for (i, name) in SECTIONS.iter().enumerate() {
+            let r = egui::Rect::from_min_size(egui::pos2(aside.left() + 12.0, aside.top() + 12.0 + i as f32 * 38.0), egui::vec2(235.0, 36.0));
+            let resp = ui.interact(r, egui::Id::new(("prf-aside", i)), egui::Sense::click());
+            if i == selected {
+                painter.rect_filled(r, 6.0, theme::SEL);
+            } else if resp.hovered() {
+                painter.rect_filled(r, 6.0, theme::BOARD_RAISE);
+            }
+            painter.text(egui::pos2(r.left() + 8.0, r.center().y), egui::Align2::LEFT_CENTER, *name, egui::FontId::proportional(13.0), if i == selected { Color32::WHITE } else { Color32::from_rgb(0xD6, 0xD8, 0xDC) });
+            if resp.clicked() {
+                ui.ctx().data_mut(|d| {
+                    d.insert_temp(sel_id, i);
+                    d.insert_temp(egui::Id::new("prf-goto"), name.to_string());
+                });
+            }
+        }
+        let rest = egui::Rect::from_min_max(egui::pos2(aside.right(), full.top()), full.max);
+        ui.scope_builder(egui::UiBuilder::new().max_rect(rest), |ui| self.prefs_main_ui(ui));
+    }
+
+    fn prefs_main_ui(&mut self, ui: &mut egui::Ui) {
+        let (head, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 64.0), egui::Sense::hover());
+        ui.painter().rect_filled(head, 0.0, theme::BOARD_BAR);
+        ui.painter().hline(head.x_range(), head.bottom() - 0.5, egui::Stroke::new(1.0, theme::BOARD_LINE));
+        let title = ui.painter().layout_no_wrap("Preferences".to_string(), egui::FontId::proportional(20.0), theme::TEXT);
+        let title_w = title.size().x;
+        ui.painter().galley(egui::pos2(head.left() + 24.0, head.center().y - title.size().y / 2.0), title, theme::TEXT);
+        let sub = ui.painter().layout_no_wrap("Crate and Harvesta share one library".to_string(), egui::FontId::proportional(12.0), theme::GREY);
+        ui.painter().galley(egui::pos2(head.left() + 24.0 + title_w + 16.0, head.center().y - sub.size().y / 2.0), sub, theme::GREY);
+        let mut done = false;
+        ui.scope_builder(egui::UiBuilder::new().max_rect(egui::Rect::from_min_max(egui::pos2(head.right() - 124.0, head.top() + 16.0), egui::pos2(head.right() - 24.0, head.bottom() - 16.0))).layout(egui::Layout::right_to_left(egui::Align::Center)), |ui| {
+            let b = egui::Button::new(RichText::new("Done").size(13.0).color(theme::ACCENT_TEXT)).fill(theme::ACCENT_FILL).stroke(egui::Stroke::new(1.0, theme::ACCENT_LINE)).corner_radius(8.0).min_size(egui::vec2(57.0, 32.0)); // the board: 57 px
+            done = ui.add(b).clicked();
+        });
+        if done {
+            self.page = Page::Library;
+        }
+        let area = egui::Rect::from_min_max(egui::pos2(head.left() + 24.0, head.bottom() + 24.0), egui::pos2(head.right() - 24.0, ui.max_rect().bottom() - 8.0));
+        let gap = 20.0;
+        let card_w = ((area.width() - gap) / 2.0).max(420.0);
+        let mut p = Prefs::load(&self.dir);
+        let before = p.clone();
+        let lib_dir = self.dir.display().to_string();
+        let harvesta_live = ui.ctx().data(|d| d.get_temp::<bool>(egui::Id::new("harvesta-live"))).unwrap_or(false);
+        let mut pre_changed = false;
+        let mut test_sound = false;
+        let mut find = false;
+        ui.scope_builder(egui::UiBuilder::new().max_rect(area), |ui| {
+            let mut area = egui::ScrollArea::vertical().auto_shrink([false, false]);
+            // screenshot hook: CRATE_SHOT_SCROLL=<pixels> shows the page scrolled down
+            if let Some(y) = std::env::var("CRATE_SHOT_SCROLL").ok().and_then(|v| v.parse::<f32>().ok()) {
+                area = area.vertical_scroll_offset(y);
+            }
+            area.show(ui, |ui| {
+                ui.horizontal_top(|ui| {
+                    ui.spacing_mut().item_spacing.x = 0.0;
+                    let x0 = ui.cursor().min;
+                    // left column: Harvesta and this library, Stems storage, Other devices, External audio editor
+                    ui.vertical(|ui| {
+                        ui.set_width(card_w);
+                        card(ui, card_w, "Harvesta and this library", "Crate builds and curates your library. Harvesta loads the same library to play from, so a playlist, cue or grid changed in either one is the same everywhere.", |ui| {
+                            ui.horizontal(|ui| {
+                                label(ui, "Library");
+                                ui.label(RichText::new(&lib_dir).size(12.5).color(theme::TEXT));
+                            });
+                            ui.horizontal(|ui| {
+                                label(ui, "Harvesta");
+                                // PRF-011: the version is read once from the installed program (its --build-info line)
+                                let ver = harvesta_version();
+                                let text = match &ver {
+                                    Some(v) => format!("{v} on this laptop \u{00B7} uses this library"),
+                                    None => "not found on this laptop".to_string(),
+                                };
+                                ui.label(RichText::new(text).size(12.5).color(theme::TEXT));
+                                pill(ui, if ver.is_some() { "connected" } else { "not installed" }, ver.is_some());
+                            });
+                            ui.horizontal(|ui| {
+                                label(ui, "While Harvesta is playing");
+                                let on = p.on("while_playing", true);
+                                if switch(ui, on, "while-playing") {
+                                    p.set("while_playing", if on { "0" } else { "1" });
+                                }
+                                ui.label(RichText::new("heavy jobs pause on their own").size(11.5).color(theme::GREY));
+                            });
+                        });
+                        let limit_gb: f64 = p.get("stems_limit", "60 GB").trim_end_matches(" GB").parse().unwrap_or(60.0);
+                        let free = prefs_store::free_bytes("C:\\").map(crate::drives::free_text).unwrap_or_else(|| "unknown".into());
+                        card(ui, card_w, "Stems storage", "Stems are never made for every song. You make them yourself. Crate watches the space they use and warns you before C: fills up.", |ui| {
+                            let (bar, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 10.0), egui::Sense::hover());
+                            ui.painter().rect_filled(bar, 5.0, theme::BOARD_RAISE);
+                            // no stems exist yet, so nothing is filled; CRATE_SHOT_FIXTURE draws the board's sample reading (PRF-018), not a measurement
+                            let sample = std::env::var_os("CRATE_SHOT_FIXTURE").is_some();
+                            if sample {
+                                ui.painter().rect_filled(egui::Rect::from_min_size(bar.min, egui::vec2(bar.width() * 0.64, bar.height())), 5.0, theme::ACCENT);
+                            }
+                            ui.add_space(6.0);
+                            let line = if sample { "Stems use 38.6 GB of your 60 GB limit \u{00B7} 412 tracks have stems \u{00B7} C: has 410 GB free".to_string() } else { format!("Stems use 0 GB of your {limit_gb:.0} GB limit \u{00B7} 0 tracks have stems \u{00B7} C: has {free} free") };
+                            ui.label(RichText::new(line).size(11.5).color(theme::GREY));
+                            ui.add_space(1.0); // the board: 36 px from the reading to the first row's centre
+                            pick(ui, &mut p, "Make stems automatically", "stems_auto", 160.0, &opts(&["Never"]));
+                            pick(ui, &mut p, "Limit for stems", "stems_limit", 160.0, &opts(&["60 GB", "20 GB", "40 GB", "100 GB", "200 GB"]));
+                            pick(ui, &mut p, "Warn me at", "stems_warn", 200.0, &opts(&["80% of the limit", "70% of the limit", "90% of the limit"]));
+                        });
+                        card(ui, card_w, "Other devices", "Open another computer's library over your own network, copy tracks between them, and keep chosen playlists in sync. Nothing goes through the internet.", |ui| {
+                            // PRF-027..029: feature not built, so the rows are drawn dimmed and inert; only the test fixture shows the board's three computers, real data lists none
+                            if super::get_music_fixture::on() {
+                                for (name, pill_text, green, note) in [("Mini PC", "online", true, "4,020 tracks"), ("Carbon", "online", true, "2,870 tracks"), ("Gig laptop", "offline", false, "syncs when back on your network")] {
+                                    ui.horizontal(|ui| {
+                                        label(ui, name);
+                                        pill(ui, pill_text, green);
+                                        ui.label(RichText::new(note).size(12.0).color(theme::GREY));
+                                    });
+                                }
+                            }
+                        });
+                        card(ui, card_w, "External audio editor", "Used for \"Open in editor\" when a job is too big for Crate's built-in editing. Crate never bundles these apps.", |ui| {
+                            pick(ui, &mut p, "After editing, bring the result back as", "editor_back", 300.0, &opts(&["A new file, linked \"edited from\"", "A new file, not linked"]));
+                            // the board: a 26 px button, 12 px under the row, 11 px side padding (card 161 px)
+                            ui.spacing_mut().button_padding.x = 11.0;
+                            ui.spacing_mut().interact_size.y = 26.0;
+                            if ui.add(egui::Button::new(RichText::new("Find editors already installed on this computer").size(12.0)).fill(theme::BOARD_RAISE).stroke(egui::Stroke::new(1.0, theme::LINE2)).corner_radius(6.0).min_size(egui::vec2(0.0, 26.0))).clicked() {
+                                find = true;
+                            }
+                            let found = p.get("editors_found", "").to_string();
+                            if !found.is_empty() {
+                                ui.add_space(4.0);
+                                ui.label(RichText::new(found).size(11.5).color(theme::GREY));
+                            }
+                        });
+                    });
+                    // PRF-008: the right column starts exactly one card width and gap from the left edge, whatever the left column's content measured
+                    let right = egui::Rect::from_min_size(egui::pos2(x0.x + card_w + gap, x0.y), egui::vec2(card_w, 0.0));
+                    ui.scope_builder(egui::UiBuilder::new().max_rect(right).layout(egui::Layout::top_down(egui::Align::Min)), |ui| {
+                        ui.set_width(card_w);
+                        let devices = crate::prelisten::devices();
+                        card(ui, card_w, "Pre-listen audio", "Where Crate plays a track when you press \u{25B6} in the table or the editor. Usually your headphones.", |ui| {
+                            let mut options = vec![String::new()];
+                            options.extend(devices.iter().cloned());
+                            let now = p.get("pre_output", "").to_string();
+                            let shown = |d: &str| if d.is_empty() { "System default output".to_string() } else { d.to_string() };
+                            ui.horizontal(|ui| {
+                                label(ui, "Output");
+                                let mut chosen = if options.contains(&now) { now.clone() } else { String::new() };
+                                egui::ComboBox::from_id_salt("pre-output").selected_text(shown(&chosen)).width(340.0).show_ui(ui, |ui| {
+                                    for o in &options {
+                                        ui.selectable_value(&mut chosen, o.clone(), shown(o));
+                                    }
+                                });
+                                if chosen != now {
+                                    p.set("pre_output", &chosen);
+                                    pre_changed = true;
+                                }
+                            });
+                            ui.horizontal(|ui| {
+                                label(ui, "Volume");
+                                let mut v: f32 = p.get("pre_volume", "0.8").parse().unwrap_or(0.8);
+                                ui.spacing_mut().slider_width = 200.0;
+                                let r = ui.add(egui::Slider::new(&mut v, 0.0..=1.0).show_value(false).trailing_fill(true));
+                                let db = if v <= 0.0001 { "-\u{221E} dB".to_string() } else { format!("{:.0} dB", 20.0 * v.log10()) };
+                                ui.label(RichText::new(db).size(12.0).color(theme::GREY));
+                                if r.changed() {
+                                    p.set("pre_volume", &format!("{v:.2}"));
+                                    pre_changed = true;
+                                }
+                            });
+                            ui.horizontal(|ui| {
+                                label(ui, "Check");
+                                if ui.add(egui::Button::new(RichText::new("Play a test sound").size(12.0)).fill(theme::BOARD_RAISE).stroke(egui::Stroke::new(1.0, theme::LINE2)).corner_radius(6.0)).clicked() {
+                                    test_sound = true;
+                                }
+                            });
+                        });
+                        card(ui, card_w, "Soulseek account", "Sign in once and Crate stays connected for Get music. Your password is kept by Windows, not in Crate's files.", |ui| {
+                            ui.horizontal(|ui| {
+                                label(ui, "User name");
+                                let mut name = p.get("slsk_user", "").to_string();
+                                if name.is_empty() && std::env::var_os("CRATE_SHOT_FIXTURE").is_some() {
+                                    name = "sample_user".to_string(); // PRF-023: the board's sample name, only in the test render
+                                }
+                                let r = ui.add(egui::TextEdit::singleline(&mut name).desired_width(240.0).min_size(egui::vec2(240.0, 32.0)).vertical_align(egui::Align::Center));
+                                if r.changed() {
+                                    p.set("slsk_user", &name);
+                                }
+                            });
+                            ui.horizontal(|ui| {
+                                label(ui, "Connect when Crate starts");
+                                let on = p.on("slsk_connect", true);
+                                if switch(ui, on, "slsk-connect") {
+                                    p.set("slsk_connect", if on { "0" } else { "1" });
+                                }
+                            });
+                            pick(ui, &mut p, "Sharing", "slsk_share", 240.0, &opts(&["Share only what you choose", "Share nothing"]));
+                        });
+                        card(ui, card_w, "Import, export and mashups", "Defaults for Import, Export and Render. You can still change them each time.", |ui| {
+                            pick(ui, &mut p, "Music files on import", "imp_files", 300.0, &opts(&["Copy into the Crate library", "Leave where they are"]));
+                            pick(ui, &mut p, "Track already in Crate: cues", "imp_cues", 200.0, &opts(&["Keep both", "Keep mine", "Use the imported ones"]));
+                            pick(ui, &mut p, "Track already in Crate: grids", "imp_grids", 200.0, &opts(&["Keep mine", "Use the imported ones"]));
+                            pick(ui, &mut p, "Rendered mashups go to", "mashup_dir", 300.0, &[format!("{lib_dir}\\Mashups")]);
+                        });
+                        card(ui, card_w, "Library", "How Crate shows things in the library. This changes only what you see: your files and tags are not touched.", |ui| {
+                            ui.horizontal(|ui| {
+                                label(ui, "Key notation");
+                                let mut now = keys::current();
+                                egui::ComboBox::from_id_salt("key-notation").selected_text(now.title()).width(300.0).show_ui(ui, |ui| {
+                                    for n in keys::ALL {
+                                        ui.selectable_value(&mut now, n, n.title());
+                                    }
+                                });
+                                if now != keys::current() {
+                                    keys::set(now);
+                                    let _ = keys::save(&self.dir, now);
+                                    ui.ctx().request_repaint();
+                                }
+                            });
+                            ui.add_space(6.0);
+                            ui.label(RichText::new("The same key in each: Camelot 8A \u{00B7} Open Key 1m \u{00B7} Musical Am").size(11.0).color(theme::GREY));
+                        });
+                    });
+                });
+            });
+        });
+        let _ = (before, Color32::WHITE);
+        if pre_changed {
+            self.apply_pre(&p);
+        }
+        if find {
+            let found = prefs_store::find_editors();
+            let text = if found.is_empty() { "No audio editors found on this computer".to_string() } else { format!("Found: {}", found.iter().map(|(n, _)| *n).collect::<Vec<_>>().join(", ")) };
+            p.set("editors_found", &text);
+        }
+        if test_sound {
+            let dev = Some(p.get("pre_output", "").to_string()).filter(|d| !d.is_empty());
+            let vol: f32 = p.get("pre_volume", "0.8").parse().unwrap_or(0.8);
+            std::thread::spawn(move || {
+                if let Ok(pl) = crate::prelisten::Player::start(dev.as_deref()) {
+                    pl.set_volume(vol);
+                    pl.load(prefs_store::test_tone());
+                    pl.play();
+                    std::thread::sleep(std::time::Duration::from_millis(2300));
+                }
+            });
+        }
+    }
+}

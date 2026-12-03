@@ -1,0 +1,112 @@
+# Preferences: visible strings, word for word (reading order, one per line)
+
+Source: Preferences.dc.html, Crate canvas 94xyMZ1Zj8GB1pvbrtYVRk, live v57 (3 Dec). The board is the standard. Copy only; nothing here was changed.
+
+
+
+## Strings
+
+- Crate
+- Harvesta live · heavy jobs paused
+- This laptop · C:\CrateLibrary
+- Open Harvesta
+- ⌂
+- Home
+- ♪
+- Library
+- ⇩
+- Import
+- ⌕
+- Get music
+- ⚡
+- Organise
+- ▶
+- Gigs
+- ⇪
+- Export
+- ⚙
+- Prefs
+- Edit · View
+- Harvesta and this library
+- Pre-listen audio
+- Stems storage
+- Soulseek account
+- Other devices
+- External audio editor
+- Import, export and mashups
+- Library
+- Preferences
+- Crate and Harvesta share one library
+- Done
+- Harvesta and this library
+- Crate builds and curates your library. Harvesta loads the same library to play from, so a playlist, cue or grid changed in either one is the same everywhere.
+- Library
+- C:\CrateLibrary
+- Harvesta
+- 1.1.1 on this laptop · uses this library
+- connected
+- While Harvesta is playing
+- heavy jobs pause on their own
+- Pre-listen audio
+- Where Crate plays a track when you press ▶ in the table or the editor. Usually your headphones.
+- Output
+- Headphones: laptop headphone socket (default) ▾
+- Volume
+- -6 dB
+- Check
+- Play a test sound
+- Stems storage
+- Stems are never made for every song. You make them yourself. Crate watches the space they use and warns you before C: fills up.
+- Stems use 38.6 GB of your 60 GB limit · 412 tracks have stems · C: has 410 GB free
+- Make stems automatically
+- Never ▾
+- Limit for stems
+- 60 GB ▾
+- Warn me at
+- 80% of the limit ▾
+- Soulseek account
+- Sign in once and Crate stays connected for Get music. Your password is kept by Windows, not in Crate's files.
+- User name
+- sample_user
+- Connect when Crate starts
+- Sharing
+- Share only what you choose ▾
+- Other devices
+- Open another computer's library over your own network, copy tracks between them, and keep chosen playlists in sync. Nothing goes through the internet.
+- Mini PC
+- online
+- 4,020 tracks
+- Carbon
+- online
+- 2,870 tracks
+- Gig laptop
+- offline
+- syncs when back on your network
+- Import, export and mashups
+- Defaults for Import, Export and Render. You can still change them each time.
+- Music files on import
+- Copy into the Crate library ▾
+- Track already in Crate: cues
+- Keep both ▾
+- Track already in Crate: grids
+- Keep mine ▾
+- Rendered mashups go to
+- C:\CrateLibrary\Mashups ▾
+- External audio editor
+- Used for "Open in editor" when a job is too big for Crate's built-in editing. Crate never bundles these apps.
+- After editing, bring the result back as
+- A new file, linked "edited from" ▾
+- Find editors already installed on this computer
+- Library
+- How Crate shows things in the library. This changes only what you see: your files and tags are not touched.
+- Key notation
+- Camelot (default) ▾
+- The same key in each: Camelot 8A · Open Key 1m · Musical Am
+- Import done: 3,311 of 3,311 tracks, 0 skipped, 14 marked unverified
+- Backup made before import · 27 Nov 13:02
+- Pre-listen · nothing playing · Headphones (cue)
+
+## Accessible labels (aria-label, not drawn)
+
+- Crate mark placeholder
+- Sections

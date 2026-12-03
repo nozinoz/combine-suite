@@ -1,0 +1,151 @@
+# Import: visible strings, word for word (reading order, one per line)
+
+Source: Import.dc.html, Crate canvas 94xyMZ1Zj8GB1pvbrtYVRk, live v57 (3 Dec). The board is the standard. Copy only; nothing here was changed.
+
+
+
+## Strings
+
+- Crate
+- Harvesta live · heavy jobs paused
+- This laptop · C:\CrateLibrary
+- Open Harvesta
+- ⌂
+- Home
+- ♪
+- Library
+- ⇩
+- Import
+- ⌕
+- Get music
+- ⚡
+- Organise
+- ▶
+- Gigs
+- ⇪
+- Export
+- ⚙
+- Prefs
+- Edit · View
+- Import
+- Bring in a stick or another DJ app: cues, loops, grids, playlists and settings. The source is never changed.
+- Choose a file or folder…
+- Look again
+- 1. Source
+- Plugged-in sticks and installed apps are found for you. Pick one.
+- {{s.mark}}
+- {{s.t}}
+- {{s.s}}
+- {{s.badge}}
+- 🔒
+- Read only.
+- Crate only reads. Nothing on the stick or in {{fname}} is changed.
+- 2. What
+- Everything, or only the playlists and crates you tick. Folders keep their layout.
+- {{allMark}}
+- Everything in {{fname}}
+- {{totalText}}
+- {{rowsLabel}}
+- {{r.mark}}
+- {{r.name}}
+- {{r.n}}
+- Configuration
+- The look and feel you set up in {{fname}}.
+- ✓
+- Cue colours and names
+- ✓
+- Key display (Camelot / Open Key / classic)
+- ✓
+- Grid and quantise defaults
+- Controller mappings (saved as a note)
+- 3. How
+- Where the music files end up.
+- {{o.mark}}
+- {{o.t}}
+- {{o.s}}
+- ⓘ
+- The stick will not be there at the gig.
+- Tracks used in place stop working when it is unplugged. Copy them to keep them.
+- ✓
+- Bring cues, loops, grids, colours and ratings
+- ✓
+- Bring playlists and folders
+- ✓
+- Correct MP3 cue times (other apps count a few ms differently)
+- Bring play counts and history
+- How it reads {{fname}}
+- {{readsText}}
+- If {{fname}} is open, Crate reads a copy, so it is not disturbed.
+- 4. If a track is already in Crate
+- Matched by file, then by title and length.
+- Which music file to keep
+- {{o.mark}}
+- {{o.t}}
+- {{o.s}}
+- Better quality is judged by format first (lossless over lossy), then bitrate and sample rate. A bigger file is not always the better one.
+- The other file stays where it is; Crate never deletes music.
+- Cues and loops
+- {{o.mark}}
+- {{o.t}}
+- {{o.s}}
+- Beat grids
+- {{o.mark}}
+- {{o.t}}
+- {{o.s}}
+- Ratings, colours, comments
+- {{o.mark}}
+- {{o.t}}
+- {{o.s}}
+- Playlists with the same name
+- {{o.mark}}
+- {{o.t}}
+- {{o.s}}
+- First time with Crate? The setup guide finds your music folders.
+- Open the setup guide
+- Check before import
+- ›
+- {{totalText}} · nothing has been written yet
+- Source
+- {{srcLine}}
+- What
+- {{whatLine}}
+- New to Crate
+- {{newCount}}
+- Already in Crate
+- {{oldCount}}
+- Music files
+- {{filesLine}}
+- Time
+- {{timeLine}}
+- 🔒 read only
+- Conflicts and how they resolve
+- ●
+- {{fileConf}} tracks have a different music file
+- {{fileHow}}
+- ●
+- {{cueConf}} tracks have different cues
+- {{cueHow}}
+- ●
+- {{gridConf}} tracks have a different beat grid
+- {{gridHow}}
+- ●
+- {{plConf}} playlists share a name
+- {{plHow}}
+- Review the conflicts one by one…
+- Won't come in from {{fname}}
+- ✕
+- {{w.a}}
+- {{w.c}}
+- Import
+- Cancel
+- Cancel clears every choice back to the defaults
+- Import done: 3,311 of 3,311 tracks, 0 skipped, 14 marked unverified
+- Backup made before import · 27 Nov 13:02
+- Pre-listen · nothing playing · Headphones (cue)
+
+## Accessible labels (aria-label, not drawn)
+
+- Check before import
+- Collapse panel
+- Crate mark placeholder
+- Sections

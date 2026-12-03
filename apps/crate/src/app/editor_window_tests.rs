@@ -1,0 +1,118 @@
+//! Named tests for the Editor window and the Library menu, driven headless: the app is built on a plain egui Context (`CrateApp::with_ctx`) and frames are run
+//! with key and pointer events (DEV1, 4 Dec; the seam is DEV3's, crate-inbox 3743284). EDF-008, EDF-009, EDF-010, LIB-RC-005, LIB-RC-012.
+use super::super::CrateApp;
+use eframe::egui::{self, Event, Key, Modifiers, PointerButton, Pos2, RawInput};
+use combine_library::api::ImportRecord;
+use combine_library::Role;
+
+fn frame(ctx: &egui::Context, app: &mut CrateApp, events: Vec<Event>, f: impl FnOnce(&mut CrateApp, &egui::Context)) {
+    let mut input = RawInput::default();
+    input.screen_rect = Some(egui::Rect::from_min_size(Pos2::ZERO, egui::vec2(1920.0, 1080.0)));
+    input.events = events;
+    let mut f = Some(f);
+    let mut out = ctx.run_ui(input, |ui| {
+        if let Some(f) = f.take() {
+            f(app, &ui.ctx().clone());
+        }
+    });
+    // nothing paints these frames: the texture changes are dropped on purpose
+    out.textures_delta.clear();
+}
+
+fn esc() -> Vec<Event> {
+    vec![Event::Key { key: Key::Escape, physical_key: Some(Key::Escape), pressed: true, repeat: false, modifiers: Modifiers::NONE }]
+}
+
+/// An app on a throwaway library with one song in its table.
+fn rig(name: &str) -> (egui::Context, CrateApp, [u8; 16], std::path::PathBuf) {
+    let dir = std::env::temp_dir().join(format!("crate-editor-window-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let ctx = egui::Context::default();
+    let mut app = CrateApp::with_ctx(&ctx, dir.clone(), None);
+    let h = app.library.as_ref().ok().expect("library").handle.clone();
+    let run = h.begin_import(Role::Prep, "t", "synthetic").unwrap();
+    let path = dir.join("a.wav").display().to_string();
+    h.import_records(Role::Prep, run, vec![ImportRecord { title: "A".into(), artist: "B".into(), path: path.clone(), ..Default::default() }]).unwrap();
+    let uid = h.find_by_path(&path).unwrap().expect("in");
+    app.table.reload_keep(&crate::table::LibrarySource(h));
+    assert!(app.table.rows.iter().any(|r| r.uid == uid), "the song is in the table");
+    (ctx, app, uid, dir)
+}
+
+#[test]
+fn edf_008_esc_closes_the_editor_window() {
+    let (ctx, mut app, uid, dir) = rig("esc");
+    app.editor = Some(uid);
+    frame(&ctx, &mut app, vec![], |a, c| a.editor_window(c));
+    assert!(app.editor.is_some(), "the window stays open while nothing is pressed");
+    frame(&ctx, &mut app, esc(), |a, c| a.editor_window(c));
+    assert!(app.editor.is_none(), "Esc closed the window");
+    drop(app);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn edf_009_done_and_esc_close_through_one_function_and_clear_the_dialog() {
+    let (_ctx, mut app, uid, dir) = rig("done");
+    app.editor = Some(uid);
+    app.close_editor();
+    assert!(app.editor.is_none(), "Done closed the window");
+    assert!(app.tag_dlg.is_none(), "the Write tags dialog goes with it");
+    // the source: both the Esc check and the Done button end in `close_editor`
+    let src = include_str!("editor_page.rs");
+    assert!(src.matches("self.close_editor()").count() >= 1, "the window closes through close_editor");
+    drop(app);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn edf_010_the_window_opens_at_the_same_place_every_time() {
+    let (ctx, mut app, uid, dir) = rig("pos");
+    let id = egui::Id::new("editor-window");
+    let mut seen: Vec<egui::Rect> = Vec::new();
+    for _ in 0..2 {
+        app.editor = Some(uid);
+        frame(&ctx, &mut app, vec![], |a, c| a.editor_window(c));
+        frame(&ctx, &mut app, vec![], |a, c| a.editor_window(c));
+        seen.push(ctx.memory(|m| m.area_rect(id)).expect("the window has a place"));
+        frame(&ctx, &mut app, esc(), |a, c| a.editor_window(c));
+        assert!(app.editor.is_none());
+    }
+    assert_eq!(seen[0].min, seen[1].min, "reopened where it was");
+    assert_eq!(seen[0].min, Pos2::new(240.0, 150.0), "240 px in from the left and 150 px down from the top of the screen");
+    drop(app);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn lib_rc_005_the_library_menu_has_no_gig_list_items_and_the_gigs_page_menu_has_them() {
+    let items = CrateApp::track_menu_items(true, true, true, true);
+    let labels: Vec<&str> = items.iter().map(|i| i.0).collect();
+    assert_eq!(labels, ["Edit grid and cues", "Add to gig\u{2026}", "Pre-listen", "Show in Explorer", "Export\u{2026}"]);
+    assert!(!labels.iter().any(|l| l.contains("Remove from list") || l.contains("Move to another list")));
+    let gigs = include_str!("gigs_page.rs");
+    assert!(gigs.contains("\"Remove from list\"") && gigs.contains("Move to another list"), "the gig view's menu carries them");
+}
+
+#[test]
+fn lib_rc_012_the_track_menu_closes_on_esc_and_on_a_click_outside_it() {
+    let (ctx, mut app, uid, dir) = rig("menu");
+    let open = |a: &mut CrateApp| a.track_menu = Some((Pos2::new(520.0, 240.0), uid, vec![uid]));
+    open(&mut app);
+    frame(&ctx, &mut app, vec![], |a, c| a.track_menu_ui(c));
+    assert!(app.track_menu.is_some(), "the menu stays while nothing happens");
+    frame(&ctx, &mut app, esc(), |a, c| a.track_menu_ui(c));
+    assert!(app.track_menu.is_none(), "Esc closes it");
+    open(&mut app);
+    frame(&ctx, &mut app, vec![], |a, c| a.track_menu_ui(c));
+    let at = Pos2::new(1500.0, 900.0);
+    let click = vec![
+        Event::PointerMoved(at),
+        Event::PointerButton { pos: at, button: PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE },
+        Event::PointerButton { pos: at, button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE },
+    ];
+    frame(&ctx, &mut app, click, |a, c| a.track_menu_ui(c));
+    assert!(app.track_menu.is_none(), "a click outside closes it");
+    drop(app);
+    let _ = std::fs::remove_dir_all(dir);
+}

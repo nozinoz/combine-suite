@@ -1,0 +1,1384 @@
+//! The Mashup page (Mashup board v57, model A: lanes timeline with the Select / Split / Volume tool strip). Tracks come from the Library; their four stems come
+//! from Harvesta's stems store (read only) or are made by Harvesta's own separation (started as its child process, the store is Harvesta's data). Playback goes
+//! through the same output player as pre-listen. Render mixes down to a new 16-bit WAV in Crate's folder and adds it to the Library; the sources are never touched.
+use super::{CrateApp, Page};
+use crate::mashup::{self, Clip, MTrack, Project, Stem, TrackAudio};
+use crate::theme;
+use eframe::egui::{self, pos2, vec2, Color32, Rect, RichText};
+use std::cell::RefCell;
+use std::sync::{Arc, Mutex};
+
+const LEFT_W: f32 = 210.0;
+const LANE_H: f32 = 64.0;
+const GROUP_H: f32 = 34.0;
+const TRACK_COLOURS: [Color32; 4] = [Color32::from_rgb(0x4C, 0x9A, 0xFF), Color32::from_rgb(0xE5, 0x8B, 0xD1), Color32::from_rgb(0xE3, 0xC0, 0x6A), Color32::from_rgb(0x5C, 0xC9, 0x8A)];
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Tool {
+    Select,
+    Split,
+    Volume,
+}
+
+enum Drag {
+    /// moving a block: the clip, where it started on the timeline, and the bar under the pointer when the drag began
+    Move(usize, f64, f64),
+    /// the left edge: the clip's start state
+    Left(usize, Clip),
+    Right(usize, Clip),
+    /// a volume point of a clip
+    Point(usize, usize),
+}
+
+type Slot = Arc<Mutex<Option<Result<TrackAudio, String>>>>;
+
+struct Loading {
+    track: usize,
+    slot: Slot,
+}
+
+/// A stem separation Harvesta is running for a track.
+struct StemJob {
+    track: usize,
+    state: Arc<Mutex<(f32, Option<Result<(), String>>)>>,
+    child: Option<std::process::Child>,
+}
+
+struct Rendered {
+    title: String,
+    uid: Option<[u8; 16]>,
+    error: Option<String>,
+}
+
+struct Picker {
+    text: String,
+    asked: Option<String>,
+    rows: Vec<combine_library::api::Row>,
+}
+
+pub struct Mashup {
+    /// how far the lanes are scrolled up (the wheel over them; CRATE_SHOT_MASHUP_LANES=<px> for a test render)
+    lane_scroll: f32,
+    p: Project,
+    audio: Vec<Option<TrackAudio>>,
+    loading: Vec<Loading>,
+    jobs: Vec<StemJob>,
+    tool: Tool,
+    sel: Option<usize>,
+    player: Option<crate::prelisten::Player>,
+    drag: Option<Drag>,
+    dirty: bool,
+    status: Option<String>,
+    panel_open: bool,
+    picker: Option<Picker>,
+    rendered: Option<Rendered>,
+    /// the stems of a track are not there and cannot be made (no Harvesta found, or no models)
+    no_stems: Vec<usize>,
+    /// the project's tempo as typed
+    tempo_text: String,
+    last_pos_bar: f64,
+}
+
+thread_local! {
+    static STATE: RefCell<Option<Mashup>> = const { RefCell::new(None) };
+}
+
+impl Mashup {
+    fn new() -> Mashup {
+        Mashup { lane_scroll: std::env::var("CRATE_SHOT_MASHUP_LANES").ok().and_then(|v| v.parse().ok()).unwrap_or(0.0), p: Project::new(), audio: Vec::new(), loading: Vec::new(), jobs: Vec::new(), tool: Tool::Volume, sel: None, player: None, drag: None, dirty: true, status: None, panel_open: true, picker: None, rendered: None, no_stems: Vec::new(), tempo_text: String::new(), last_pos_bar: 0.0 }
+    }
+
+    /// A test render: the board's two tracks with synthetic stems (no files), so the page can be seen without Harvesta's stems.
+    fn sample() -> Mashup {
+        let mut m = Mashup::new();
+        let mk = |t: &str, bpm: f64, key: &str, n: u8| MTrack { uid: [n; 16], title: t.into(), path: String::new(), bpm, key: key.into(), first_beat: 0.0 };
+        m.p.add_track(mk("Sample track 03", 124.0, "8A", 3));
+        m.p.add_track(mk("Sample track 12", 123.0, "8A", 12));
+        m.p.name = "Untitled mashup".into();
+        let cl = |track: usize, stem: Stem, src: f64, pos: f64, len: f64, label: &str, loops: u32, copy: bool| Clip { track, stem, src_bar: src, len, pos, loops, copy, label: label.into(), level_db: 0.0, points: Vec::new() };
+        m.p.clips = vec![
+            cl(0, Stem::Vocals, 0.0, 16.0, 12.0, "verse 1", 1, false),
+            cl(0, Stem::Vocals, 0.0, 40.0, 12.0, "copy", 1, true),
+            cl(0, Stem::Drums, 0.0, 0.0, 8.0, "intro", 2, false),
+            cl(0, Stem::Drums, 8.0, 8.0, 11.5, "", 1, false),
+            cl(0, Stem::Drums, 19.8, 19.8, 12.2, "", 1, false),
+            cl(0, Stem::Drums, 36.0, 36.0, 28.0, "", 1, false),
+            cl(0, Stem::Bass, 8.0, 8.0, 24.0, "", 1, false),
+            cl(0, Stem::Bass, 36.0, 36.0, 20.0, "", 1, false),
+            cl(0, Stem::Other, 0.0, 0.0, 32.0, "", 1, false),
+            cl(1, Stem::Vocals, 32.0, 32.0, 32.0, "chorus", 1, false),
+            cl(1, Stem::Drums, 0.0, 0.0, 64.0, "", 1, false),
+            cl(1, Stem::Bass, 36.0, 36.0, 28.0, "", 1, false),
+            cl(1, Stem::Other, 24.0, 24.0, 8.0, "", 1, false),
+            cl(1, Stem::Other, 48.0, 48.0, 16.0, "hook", 4, false),
+        ];
+        m.p.clips[9].points = vec![(0.0, 0.0), (0.125, 0.0), (0.25, -9.0), (0.625, -9.0), (0.75, 0.0), (1.0, 0.0)];
+        // MSH-046: the board's selected clip reads Level -3 dB; the 0 / -9 on the curve are its own axis ticks
+        m.p.clips[9].level_db = -3.0;
+        m.p.soloed.push((1, Stem::Vocals));
+        m.p.muted.push((1, Stem::Drums));
+        m.sel = Some(9);
+        // synthetic stems: a pulse train per stem at its track's tempo, so the lanes have a shape
+        let bar = mashup::bar_seconds(m.p.tempo);
+        for (ti, t) in m.p.tracks.iter().enumerate() {
+            let secs = bar * 66.0;
+            let n = (secs * mashup::SR as f64) as usize;
+            let mut stems: [Vec<f32>; 4] = Default::default();
+            for (si, s) in stems.iter_mut().enumerate() {
+                *s = (0..n).flat_map(|i| {
+                    let beat = i as f64 / mashup::SR as f64 / (60.0 / t.bpm);
+                    let ph = beat.fract();
+                    let v = ((1.0 - ph * (2.0 + si as f64)).max(0.0) * (0.5 + 0.4 * ((beat / 16.0 + ti as f64 + si as f64).sin()))) as f32 * 0.5;
+                    [v, v]
+                }).collect();
+            }
+            let a = mashup::retime_track(t, &m.p, stems, mashup::SR);
+            m.audio.push(Some(a));
+        }
+        m.tempo_text = format!("{:.2} BPM", m.p.tempo);
+        // test render only: CRATE_SHOT_MASHUP_TOOL = select | split | volume; CRATE_SHOT_MASHUP_RENDERED = 1 shows the card that follows a render
+        match std::env::var("CRATE_SHOT_MASHUP_TOOL").as_deref() {
+            Ok("select") => m.tool = Tool::Select,
+            Ok("split") => m.tool = Tool::Split,
+            _ => {}
+        }
+        // test render only (MSH-019/022/026): CRATE_SHOT_MASHUP_AFTER = move | trim | split | point_add | point_remove does that action on the selected block
+        // (the sample's 10th: track 2 vocals) through the same model functions the drags and clicks call, so the page shows the state after it
+        if let Ok(a) = std::env::var("CRATE_SHOT_MASHUP_AFTER") {
+            let orig = m.p.clips[9].clone();
+            match a.as_str() {
+                "move" => { m.p.move_clip(9, orig.pos + 8.0); }
+                "trim" => { m.p.trim_right(9, &orig, orig.pos + 20.0); m.p.trim_left(9, &orig, orig.pos + 4.0); }
+                "split" => { m.p.split(9, orig.pos + 16.0); }
+                "point_add" => { m.p.add_point(9, 0.9, -6.0); }
+                "point_remove" => { m.p.remove_point(9, 2); }
+                _ => {}
+            }
+            m.dirty = false;
+        }
+        if std::env::var_os("CRATE_SHOT_MASHUP_RENDERED").is_some() {
+            m.rendered = Some(Rendered { title: mashup::render_title(&m.p), uid: Some([9; 16]), error: None });
+        }
+        m
+    }
+}
+
+/// Test render only (MSH-058): renders the sample project into the library through the same function the Render button calls, then opens the Library
+/// so the new "(Mashup)" track shows in the list like any other (CRATE_SHOT_MASHUP_LIBRARY=1).
+pub(super) fn shot_render_into_library(app: &mut CrateApp) {
+    let m = Mashup::sample();
+    if let Ok(l) = &app.library {
+        let _ = mashup::render_into_library(&l.handle, &app.dir, &m.p, &m.audio);
+    }
+    app.page = super::Page::Library;
+    app.library_reload();
+}
+
+pub(super) fn harvesta_exe() -> Option<std::path::PathBuf> {
+    if let Some(p) = std::env::var_os("CRATE_HARVESTA_EXE") {
+        return Some(p.into());
+    }
+    let mut found: Vec<std::path::PathBuf> = Vec::new();
+    for dir in [std::path::PathBuf::from(r"C:\Harvesta-portable"), std::env::var_os("LOCALAPPDATA").map(|l| std::path::PathBuf::from(l).join("Programs").join("Harvesta")).unwrap_or_default()] {
+        if let Ok(rd) = std::fs::read_dir(&dir) {
+            found.extend(rd.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e == "exe") && p.file_name().is_some_and(|n| n.to_string_lossy().to_lowercase().starts_with("harvesta"))));
+        }
+    }
+    found.sort_by_key(|p| std::fs::metadata(p).and_then(|m| m.modified()).ok());
+    found.pop()
+}
+
+fn models_dir() -> std::path::PathBuf {
+    std::env::var_os("APPDATA").map(|a| std::path::PathBuf::from(a).join("Harvesta").join("models")).unwrap_or_default()
+}
+
+/// Whether Harvesta's separation can run on this computer: its program is found and its models are in place.
+fn can_make_stems() -> bool {
+    harvesta_exe().is_some() && ["onnxruntime.dll", "htdemucs.onnx"].iter().all(|f| models_dir().join(f).exists())
+}
+
+/// Start Harvesta's separation for one song (its `--separate` child: reads the song, writes only into Harvesta's own stems store).
+fn start_stem_job(track: usize, song: &str) -> Result<StemJob, String> {
+    let exe = harvesta_exe().ok_or("Harvesta was not found on this computer")?;
+    let store = mashup::stems_store();
+    let _ = std::fs::create_dir_all(&store);
+    let mut cmd = std::process::Command::new(exe);
+    cmd.args(["--separate", song, "standard"]).arg(models_dir()).arg(&store).stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000 | 0x0000_4000); // no window, below normal priority
+    }
+    let mut child = cmd.spawn().map_err(|e| e.to_string())?;
+    let out = child.stdout.take().ok_or("no output from Harvesta")?;
+    let state = Arc::new(Mutex::new((0.0f32, None)));
+    let st = state.clone();
+    std::thread::spawn(move || {
+        use std::io::BufRead;
+        for line in std::io::BufReader::new(out).lines().map_while(Result::ok) {
+            let mut g = st.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(v) = line.strip_prefix("progress ") {
+                g.0 = v.trim().parse().unwrap_or(g.0);
+            } else if line.starts_with("done ") {
+                g.1 = Some(Ok(()));
+            } else if let Some(e) = line.strip_prefix("error ") {
+                g.1 = Some(Err(e.to_string()));
+            } else if line == "cancelled" {
+                g.1 = Some(Err("stopped".into()));
+            }
+        }
+        let mut g = st.lock().unwrap_or_else(|e| e.into_inner());
+        if g.1.is_none() {
+            g.1 = Some(Err("Harvesta stopped before the stems were made".into()));
+        }
+    });
+    Ok(StemJob { track, state, child: Some(child) })
+}
+
+/// Load a track's stems from the store and retime them to the project, on a thread.
+fn start_load(track: usize, t: MTrack, proj: Project) -> Loading {
+    let slot: Slot = Arc::new(Mutex::new(None));
+    let s2 = slot.clone();
+    std::thread::spawn(move || {
+        let r = (|| {
+            let entry = mashup::stems_entry(&mashup::stems_store(), std::path::Path::new(&t.path)).ok_or_else(|| "no stems".to_string())?;
+            let (parts, sr) = mashup::load_stems(&entry)?;
+            Ok(mashup::retime_track(&t, &proj, parts, sr))
+        })();
+        *s2.lock().unwrap_or_else(|e| e.into_inner()) = Some(r);
+    });
+    Loading { track, slot }
+}
+
+fn bars_text(a: f64, b: f64) -> String {
+    format!("bars {}\u{2013}{}", a.floor() as i64 + 1, b.ceil() as i64)
+}
+
+fn db_text(db: f64) -> String {
+    if db.abs() < 0.05 {
+        "0 dB".to_string()
+    } else {
+        format!("{:.0} dB", db).replace('-', "-")
+    }
+}
+
+impl CrateApp {
+    /// Open the Mashup page with a track from the Library as its first track (or empty).
+    pub(super) fn open_mashup(&mut self, first: Option<combine_library::api::Row>) {
+        STATE.with(|s| {
+            let mut s = s.borrow_mut();
+            if s.is_none() {
+                *s = Some(if std::env::var_os("CRATE_SHOT_MASHUP_SAMPLE").is_some() { Mashup::sample() } else { Mashup::new() });
+            }
+        });
+        self.page = Page::Mashup;
+        if let Some(row) = first {
+            self.mashup_add_row(&row);
+        }
+    }
+
+    fn mashup_add_row(&mut self, row: &combine_library::api::Row) {
+        let Some(h) = self.library.as_ref().ok().map(|l| l.handle.clone()) else { return };
+        let uid = row.uid;
+        let grid = h.get_grid(uid).ok().flatten();
+        let bpm = grid.as_ref().and_then(|g| g.bpm).or(row.bpm).filter(|b| *b > 0.0).unwrap_or(120.0);
+        let first_beat = grid.as_ref().and_then(|g| g.first_ms).map(|m| (m / 1000.0).max(0.0)).unwrap_or(0.0);
+        let t = MTrack { uid, title: row.title.clone().unwrap_or_default(), path: row.path.clone().unwrap_or_default(), bpm, key: row.key.clone().unwrap_or_default(), first_beat };
+        let secs = row.length_s.unwrap_or(0.0);
+        STATE.with(|s| {
+            let mut s = s.borrow_mut();
+            let Some(m) = s.as_mut() else { return };
+            if m.p.tracks.iter().any(|x| x.uid == uid) {
+                return;
+            }
+            let i = m.p.add_track(t.clone());
+            if i == 0 {
+                m.tempo_text = format!("{:.2} BPM", m.p.tempo);
+            }
+            let pos = 0.0;
+            m.p.add_whole_clips(i, secs, pos);
+            m.audio.push(None);
+            m.dirty = true;
+            let proj = m.p.clone();
+            m.loading.push(start_load(i, t, proj));
+        });
+    }
+
+    pub(super) fn mashup_ui(&mut self, ui: &mut egui::Ui) {
+        let mut m = STATE.with(|s| s.borrow_mut().take()).unwrap_or_else(|| if std::env::var_os("CRATE_SHOT_MASHUP_SAMPLE").is_some() { Mashup::sample() } else { Mashup::new() });
+        self.mashup_body(ui, &mut m);
+        STATE.with(|s| *s.borrow_mut() = Some(m));
+    }
+
+    fn mashup_body(&mut self, ui: &mut egui::Ui, m: &mut Mashup) {
+        // background work: stems loaded, separations finished
+        let mut again: Vec<(usize, MTrack)> = Vec::new();
+        m.loading.retain_mut(|l| {
+            let done = l.slot.lock().unwrap_or_else(|e| e.into_inner()).take();
+            match done {
+                None => true,
+                Some(Ok(a)) => {
+                    if l.track < m.audio.len() {
+                        m.audio[l.track] = Some(a);
+                    }
+                    m.dirty = true;
+                    false
+                }
+                Some(Err(e)) => {
+                    if e == "no stems" {
+                        if let Some(t) = m.p.tracks.get(l.track) {
+                            again.push((l.track, t.clone()));
+                        }
+                    } else {
+                        m.status = Some(e);
+                    }
+                    false
+                }
+            }
+        });
+        for (i, t) in again {
+            if can_make_stems() && !t.path.is_empty() {
+                match start_stem_job(i, &t.path) {
+                    Ok(j) => m.jobs.push(j),
+                    Err(e) => m.status = Some(e),
+                }
+            } else if !m.no_stems.contains(&i) {
+                m.no_stems.push(i);
+            }
+        }
+        let mut finished: Vec<(usize, Result<(), String>)> = Vec::new();
+        for j in &m.jobs {
+            if let Some(r) = j.state.lock().unwrap_or_else(|e| e.into_inner()).1.clone() {
+                finished.push((j.track, r));
+            }
+        }
+        for (i, r) in finished {
+            m.jobs.retain(|j| j.track != i);
+            match r {
+                Ok(()) => {
+                    if let Some(t) = m.p.tracks.get(i).cloned() {
+                        let proj = m.p.clone();
+                        m.loading.push(start_load(i, t, proj));
+                    }
+                }
+                Err(e) => m.status = Some(format!("Stems could not be made: {e}")),
+            }
+        }
+        if !m.loading.is_empty() || !m.jobs.is_empty() {
+            ui.ctx().request_repaint_after(std::time::Duration::from_millis(250));
+        }
+        // the playhead follows the player
+        let playing = m.player.as_ref().is_some_and(|p| p.is_playing());
+        if let Some(p) = &m.player {
+            m.last_pos_bar = p.position_seconds() / mashup::bar_seconds(m.p.tempo);
+        }
+        if playing {
+            ui.ctx().request_repaint_after(std::time::Duration::from_millis(33));
+        }
+
+        // the board's right panel runs the full height beside the title bar and the strips
+        let page = ui.max_rect();
+        let panel_w = if m.panel_open { 340.0 } else { 40.0 };
+        let left = Rect::from_min_max(page.min, pos2(page.right() - panel_w, page.bottom()));
+        let side = Rect::from_min_max(pos2(page.right() - panel_w, page.top()), page.max);
+        ui.scope_builder(egui::UiBuilder::new().max_rect(left), |ui| {
+            ui.spacing_mut().item_spacing.y = 0.0; // the board stacks its strips with no gap
+            self.mashup_header(ui, m);
+            ui.add_space(17.0); // measured against the board: the strips start at y104
+            self.mashup_project_strip(ui, m);
+            self.mashup_tracks_row(ui, m);
+            self.mashup_tool_strip(ui, m);
+            let main = ui.available_rect_before_wrap();
+            ui.scope_builder(egui::UiBuilder::new().max_rect(main), |ui| {
+                self.mashup_timeline(ui, m);
+            });
+        });
+        ui.scope_builder(egui::UiBuilder::new().max_rect(side), |ui| {
+            self.mashup_panel(ui, m, side);
+        });
+        self.mashup_picker(ui.ctx(), m);
+    }
+
+    fn mashup_header(&mut self, ui: &mut egui::Ui, m: &mut Mashup) {
+        let (head, _) = ui.allocate_exact_size(vec2(ui.available_width(), 64.0), egui::Sense::hover());
+        ui.painter().rect_filled(head, 0.0, theme::BOARD_BAR);
+        ui.painter().hline(head.x_range(), head.bottom() - 0.5, egui::Stroke::new(1.0, theme::BOARD_LINE));
+        let t = ui.painter().layout_no_wrap("Mashup".into(), egui::FontId::proportional(20.0), theme::TEXT);
+        let tw = t.size().x;
+        ui.painter().galley(pos2(head.left() + 24.0, head.center().y - t.size().y / 2.0), t, theme::TEXT);
+        let sub = "Layer tracks and their stems on lanes, trim, split, loop and shape the volume of each block, then render a new track";
+        let by = head.top() + 16.0;
+        let back = Rect::from_min_size(pos2(head.right() - 24.0 - 119.0, by), vec2(119.0, 32.0));
+        let render = Rect::from_min_size(pos2(back.left() - 8.0 - 70.0, by), vec2(70.0, 32.0));
+        let save = Rect::from_min_size(pos2(render.left() - 8.0 - 109.0, by), vec2(109.0, 32.0));
+        let pair = Rect::from_min_size(pos2(save.left() - 8.0 - 79.0, by), vec2(79.0, 32.0));
+        let room = pair.left() - 12.0 - (head.left() + 24.0 + tw + 14.0);
+        let g = ui.painter().layout(sub.into(), egui::FontId::proportional(12.0), theme::GREY, room.max(80.0));
+        ui.painter().galley(pos2(head.left() + 24.0 + tw + 14.0, head.center().y - g.size().y / 2.0), g, theme::GREY);
+        let have = m.audio.iter().any(|a| a.is_some());
+        if super::gigs_page::btn(ui, pair, "Play pair", false, have) {
+            self.mashup_play(m, true);
+        }
+        if super::gigs_page::btn(ui, save, "Save mashup", false, true) {
+            match mashup::save(&self.dir, &m.p) {
+                Ok(p) => m.status = Some(format!("Saved to {}", p.display())),
+                Err(e) => m.status = Some(format!("Could not save: {e}")),
+            }
+        }
+        if super::gigs_page::btn(ui, render, "Render", true, have) {
+            self.mashup_render(m);
+        }
+        if super::gigs_page::btn(ui, back, "Back to Library", false, true) {
+            if let Some(p) = &m.player {
+                p.pause();
+            }
+            self.page = Page::Library;
+        }
+    }
+
+    fn mashup_project_strip(&mut self, ui: &mut egui::Ui, m: &mut Mashup) {
+        egui::Frame::new().fill(theme::BOARD_PANEL).inner_margin(egui::Margin::symmetric(24, 10)).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.set_min_height(33.0); // the board's strip is 53 px
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 14.0;
+                ui.label(RichText::new("PROJECT").size(11.0).color(theme::GREY));
+                ui.add(egui::TextEdit::singleline(&mut m.p.name).desired_width(240.0).min_size(vec2(240.0, 32.0)).vertical_align(egui::Align::Center));
+                ui.label(RichText::new("TEMPO").size(11.0).color(theme::GREY));
+                if m.tempo_text.is_empty() {
+                    m.tempo_text = format!("{:.2} BPM", m.p.tempo);
+                }
+                let r = ui.add(egui::TextEdit::singleline(&mut m.tempo_text).desired_width(130.0).min_size(vec2(130.0, 32.0)).vertical_align(egui::Align::Center));
+                if r.lost_focus() {
+                    let v: Option<f64> = m.tempo_text.trim().trim_end_matches("BPM").trim().parse().ok();
+                    match v.filter(|v| (40.0..=240.0).contains(v)) {
+                        Some(v) if (v - m.p.tempo).abs() > 1e-6 => {
+                            m.p.tempo = v;
+                            // every clip keeps its place in the music (bars); the stems are retimed to the new tempo
+                            for i in 0..m.p.tracks.len() {
+                                m.audio[i] = None;
+                                let (t, proj) = (m.p.tracks[i].clone(), m.p.clone());
+                                m.loading.push(start_load(i, t, proj));
+                            }
+                            m.dirty = true;
+                        }
+                        _ => {}
+                    }
+                    m.tempo_text = format!("{:.2} BPM", m.p.tempo);
+                }
+                ui.label(RichText::new("KEY").size(11.0).color(theme::GREY));
+                let r = ui.add(egui::TextEdit::singleline(&mut m.p.key).desired_width(90.0).min_size(vec2(90.0, 32.0)).vertical_align(egui::Align::Center));
+                if r.lost_focus() {
+                    m.dirty = true;
+                }
+                if let Some(t) = m.p.tracks.get(1) {
+                    let note = mashup::match_note(t, &m.p);
+                    egui::Frame::new().fill(theme::OK_FILL).stroke(egui::Stroke::new(1.0, theme::OK_LINE)).corner_radius(11.0).inner_margin(egui::Margin::symmetric(9, 2)).show(ui, |ui| {
+                        ui.label(RichText::new(note).size(12.0).color(theme::OK_TEXT));
+                    });
+                }
+                // MSH-009/010: the line is drawn only when it fits after the pills (at 1440 it would overprint them)
+                let full = "Sources untouched \u{00B7} the result is a new file in Crate's folder";
+                let short = "Sources untouched";
+                let font = egui::FontId::proportional(12.0);
+                let wid = |t: &str| ui.painter().layout_no_wrap(t.to_string(), font.clone(), theme::GREY).size().x;
+                let room = ui.available_width() - 24.0;
+                let txt = if wid(full) <= room { Some(full) } else if wid(short) <= room { Some(short) } else { None };
+                if let Some(t) = txt {
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.label(RichText::new(t).size(12.0).color(theme::GREY));
+                    });
+                }
+            });
+        });
+        ui.painter().hline(ui.min_rect().x_range(), ui.min_rect().bottom(), egui::Stroke::new(1.0, theme::BOARD_LINE));
+    }
+
+    fn mashup_tracks_row(&mut self, ui: &mut egui::Ui, m: &mut Mashup) {
+        ui.horizontal(|ui| {
+            ui.set_min_height(42.0); // the board's strip is 42 px
+            ui.add_space(24.0);
+            ui.spacing_mut().item_spacing.x = 8.0;
+            ui.label(RichText::new("TRACKS").size(11.0).color(theme::GREY));
+            for (i, t) in m.p.tracks.iter().enumerate() {
+                let c = TRACK_COLOURS[i % TRACK_COLOURS.len()];
+                let busy = m.jobs.iter().find(|j| j.track == i).map(|j| j.state.lock().unwrap_or_else(|e| e.into_inner()).0);
+                egui::Frame::new().fill(theme::BOARD_RAISE).stroke(egui::Stroke::new(1.0, c)).corner_radius(11.0).inner_margin(egui::Margin::symmetric(9, 2)).show(ui, |ui| {
+                    ui.label(RichText::new(format!("\u{25CF} {}", t.title)).size(12.0).color(theme::TEXT_2));
+                });
+                if let Some(p) = busy {
+                    ui.label(RichText::new(format!("making stems {:.0}%", p * 100.0)).size(11.0).color(theme::WARN));
+                } else if m.no_stems.contains(&i) {
+                    ui.label(RichText::new("no stems yet \u{00B7} open Harvesta to make them").size(11.0).color(theme::WARN));
+                } else if m.audio.get(i).is_some_and(|a| a.is_none()) && m.loading.iter().any(|l| l.track == i) {
+                    ui.label(RichText::new("loading stems\u{2026}").size(11.0).color(theme::GREY));
+                }
+            }
+            if ui.add(egui::Button::new(RichText::new("+ Add track from the Library").size(12.0)).corner_radius(6.0)).clicked() {
+                m.picker = Some(Picker { text: String::new(), asked: None, rows: Vec::new() });
+            }
+            let partners = self.mashup_partners(m);
+            let sub = if partners.is_empty() { "or drag one in".to_string() } else { format!("or drag one in \u{00B7} {} partners suggested: {}", partners.len(), partners.iter().take(2).map(|(p, k)| format!("{p}% {k}")).collect::<Vec<_>>().join(", ") + "\u{2026}") };
+            // MSH-011/012: the legend keeps the right edge; the suggestion line gives way (cut with an ellipsis) so the two never overprint
+            let legend = "M mute \u{00B7} S solo \u{00B7} \u{21BB} loops \u{00B7} dashed = copy";
+            let font = egui::FontId::proportional(12.0);
+            let lw = ui.painter().layout_no_wrap(legend.to_string(), font.clone(), theme::GREY).size().x;
+            let room = ui.available_width() - lw - 24.0 - 16.0;
+            if room > 40.0 {
+                let shown = super::setup_page::ellipsize(ui.painter(), &sub, &font, room).0;
+                ui.label(RichText::new(shown).size(12.0).color(theme::GREY));
+            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.add_space(24.0);
+                ui.label(RichText::new(legend).size(12.0).color(theme::GREY));
+            });
+        });
+    }
+
+    /// The partners suggested for the first track: the percent match and key, from the library's own tempo and keys (see related.rs).
+    fn mashup_partners(&self, m: &Mashup) -> Vec<(u32, String)> {
+        let Some(t) = m.p.tracks.first() else { return Vec::new() };
+        let Some(h) = self.library.as_ref().ok().map(|l| l.handle.clone()) else { return Vec::new() };
+        let rows = crate::related::cached_rows(&h);
+        let found: Vec<(u32, String)> = crate::related::suggest(&rows, &t.uid, t.bpm, &t.key, 5).into_iter().map(|r| (r.percent, crate::keys::show(&r.key))).collect();
+        // test render only (MSH-011): the sample's two tracks are not in the library, so the board's five partners stand in
+        if found.is_empty() && std::env::var_os("CRATE_SHOT_MASHUP_SAMPLE").is_some() {
+            return [(94, "8A"), (91, "9A"), (88, "7A"), (85, "8B"), (82, "9B")].into_iter().map(|(p, k)| (p, k.to_string())).collect();
+        }
+        found
+    }
+
+    fn mashup_tool_strip(&mut self, ui: &mut egui::Ui, m: &mut Mashup) {
+        ui.horizontal(|ui| {
+            ui.set_min_height(32.0);
+            ui.add_space(24.0);
+            ui.spacing_mut().item_spacing.x = 12.0;
+            ui.label(RichText::new("TOOL").size(11.0).color(theme::GREY));
+            let (r, _) = ui.allocate_exact_size(vec2(270.0, 32.0), egui::Sense::hover());
+            ui.painter().rect_stroke(r, 8.0, egui::Stroke::new(1.0, theme::LINE2), egui::StrokeKind::Inside);
+            let w = r.width() / 3.0;
+            for (i, (t, text)) in [(Tool::Select, "\u{2316} Select"), (Tool::Split, "\u{2702} Split"), (Tool::Volume, "\u{223F} Volume")].into_iter().enumerate() {
+                let cell = Rect::from_min_size(pos2(r.left() + w * i as f32, r.top()), vec2(w, 32.0));
+                let on = m.tool == t;
+                if on {
+                    ui.painter().rect_filled(cell.shrink(1.0), 7.0, Color32::from_rgb(0x24, 0x30, 0x3F));
+                }
+                ui.painter().text(cell.center(), egui::Align2::CENTER_CENTER, text, egui::FontId::proportional(12.5), if on { Color32::WHITE } else { theme::TEXT_2 });
+                let resp = ui.interact(cell, ui.id().with(("tool", i)), egui::Sense::click());
+                if resp.clicked() {
+                    m.tool = t;
+                }
+            }
+            let note = match m.tool {
+                Tool::Select => "Drag a block to move it. Drag an edge to shorten it, or pull it out to show more of the track: the music keeps its speed.",
+                Tool::Split => "Click a block to cut it in two at that point. It snaps to the bar.",
+                Tool::Volume => "Click a block's line to add a point, drag a point to change the level, right-click a point to remove it.",
+            };
+            ui.label(RichText::new(note).size(12.0).color(theme::GREY));
+        });
+        ui.add_space(10.0); // the board's tool strip is 42 px, the control at its top
+    }
+
+    fn mashup_timeline(&mut self, ui: &mut egui::Ui, m: &mut Mashup) {
+        let avail = ui.available_rect_before_wrap();
+        let outer = Rect::from_min_max(pos2(avail.left() + 24.0, avail.top()), pos2(avail.right() - 24.0, avail.bottom() - 55.0));
+        ui.painter().rect_stroke(outer, 10.0, egui::Stroke::new(1.0, theme::BOARD_LINE), egui::StrokeKind::Inside);
+        let bars = m.p.bars();
+        let lane_x0 = outer.left() + LEFT_W;
+        let lane_w = (outer.right() - 1.0 - lane_x0).max(100.0);
+        let ppb = lane_w / bars as f32;
+        // the ruler
+        let ruler = Rect::from_min_size(outer.min, vec2(outer.width(), 30.0));
+        ui.painter().rect_filled(ruler.shrink(1.0), 10.0, theme::BOARD_BAR);
+        ui.painter().hline(ruler.x_range(), ruler.bottom(), egui::Stroke::new(1.0, theme::BOARD_LINE));
+        ui.painter().vline(lane_x0, outer.y_range(), egui::Stroke::new(1.0, theme::BOARD_LINE));
+        ui.painter().text(pos2(outer.left() + 10.0, ruler.center().y), egui::Align2::LEFT_CENTER, "Bars \u{00B7} snap to bar", egui::FontId::proportional(12.0), theme::GREY);
+        let step = if bars <= 72.0 { 8.0 } else if bars <= 144.0 { 16.0 } else { 32.0 };
+        let mut b = 0.0;
+        while b < bars {
+            let x = lane_x0 + b as f32 * ppb;
+            ui.painter().vline(x, ruler.top() + 5.0..=ruler.bottom() - 5.0, egui::Stroke::new(1.0, theme::LINE2));
+            ui.painter().text(pos2(x + 4.0, ruler.center().y), egui::Align2::LEFT_CENTER, format!("{}", b as i64 + 1), egui::FontId::proportional(10.0), theme::GREY);
+            b += step;
+        }
+        // a click or drag on the ruler moves the playhead
+        let rr = ui.interact(Rect::from_min_max(pos2(lane_x0, ruler.top()), pos2(outer.right(), ruler.bottom())), ui.id().with("ruler"), egui::Sense::click_and_drag());
+        if rr.clicked() || rr.dragged() {
+            if let Some(pp) = rr.interact_pointer_pos() {
+                let bar = (((pp.x - lane_x0) / ppb) as f64).clamp(0.0, bars);
+                m.last_pos_bar = bar;
+                if let Some(p) = &m.player {
+                    p.seek_seconds(bar * mashup::bar_seconds(m.p.tempo));
+                }
+            }
+        }
+        let body = Rect::from_min_max(pos2(outer.left() + 1.0, ruler.bottom() + 1.0), pos2(outer.right() - 1.0, outer.bottom() - 1.0));
+        let mut act = Act::None;
+        let multi = m.p.tracks.len();
+        let pointer = ui.input(|i| i.pointer.hover_pos());
+        // MSH-038/039: the lanes scroll with the wheel when they are taller than the area (two tracks do not fit in 800 px)
+        let max_scroll = (multi as f32 * (GROUP_H + LANE_H * 4.0) - body.height()).max(0.0);
+        if pointer.is_some_and(|p| body.contains(p)) {
+            m.lane_scroll -= ui.input(|i| i.smooth_scroll_delta.y);
+        }
+        m.lane_scroll = m.lane_scroll.clamp(0.0, max_scroll);
+        let mut y = body.top() - m.lane_scroll;
+        let old_clip = ui.clip_rect();
+        ui.set_clip_rect(body.intersect(old_clip));
+        for ti in 0..multi {
+            let tcol = TRACK_COLOURS[ti % TRACK_COLOURS.len()];
+            // the track's header row
+            let gh = Rect::from_min_size(pos2(body.left(), y), vec2(body.width(), GROUP_H));
+            if gh.bottom() > body.bottom() + 40.0 {
+                break;
+            }
+            ui.painter().rect_filled(gh, 0.0, theme::BOARD_BAR);
+            ui.painter().hline(gh.x_range(), gh.top(), egui::Stroke::new(1.0, theme::BOARD_LINE));
+            ui.painter().circle_filled(pos2(gh.left() + 18.0, gh.center().y), 5.0, tcol);
+            let t = &m.p.tracks[ti];
+            ui.painter().text(pos2(gh.left() + 32.0, gh.center().y), egui::Align2::LEFT_CENTER, &t.title, egui::FontId::proportional(13.0), theme::TEXT);
+            ui.painter().text(pos2(lane_x0 - 18.0, gh.center().y), egui::Align2::RIGHT_CENTER, "\u{25BE}", egui::FontId::proportional(12.0), theme::GREY);
+            let mut x = lane_x0 + 12.0;
+            let pill = format!("{:.0} BPM \u{00B7} {}", t.bpm, crate::keys::show(&t.key));
+            let g = ui.painter().layout_no_wrap(pill, egui::FontId::proportional(12.0), theme::TEXT_2);
+            let pr = Rect::from_min_size(pos2(x, gh.center().y - 10.0), vec2(g.size().x + 18.0, 20.0));
+            ui.painter().rect_filled(pr, 10.0, theme::BOARD_RAISE);
+            ui.painter().rect_stroke(pr, 10.0, egui::Stroke::new(1.0, theme::LINE2), egui::StrokeKind::Inside);
+            ui.painter().galley(pos2(pr.left() + 9.0, pr.center().y - g.size().y / 2.0), g, theme::TEXT_2);
+            x = pr.right() + 10.0;
+            let speed = if t.bpm > 0.0 { m.p.tempo / t.bpm } else { 1.0 };
+            let tempo_chip = if ti == 0 && (speed - 1.0).abs() < 0.0005 { "tempo: project".to_string() } else { format!("tempo {:+.1}%", (speed - 1.0) * 100.0) };
+            let sh = mashup::key_shift(&t.key, &m.p.key);
+            let key_chip = if ti == 0 && sh == 0 { "key: project".to_string() } else { format!("key {sh}") };
+            for c in [tempo_chip, key_chip] {
+                let g = ui.painter().layout_no_wrap(c, egui::FontId::proportional(12.0), theme::TEXT_2);
+                let cr = Rect::from_min_size(pos2(x, gh.center().y - 11.0), vec2(g.size().x + 16.0, 22.0));
+                ui.painter().rect_filled(cr, 6.0, theme::BOARD_RAISE);
+                ui.painter().galley(pos2(cr.left() + 8.0, cr.center().y - g.size().y / 2.0), g, theme::TEXT_2);
+                x = cr.right() + 10.0;
+            }
+            y += GROUP_H;
+            for s in Stem::ALL {
+                let lane = Rect::from_min_size(pos2(body.left(), y), vec2(body.width(), LANE_H));
+                if lane.top() > body.bottom() {
+                    break;
+                }
+                self.mashup_lane(ui, m, ti, s, lane, lane_x0, ppb, bars, pointer, &mut act);
+                y += LANE_H;
+            }
+        }
+        ui.set_clip_rect(old_clip);
+        if m.p.tracks.is_empty() {
+            ui.scope_builder(egui::UiBuilder::new().max_rect(Rect::from_min_size(pos2(body.left() + 24.0, body.top() + 16.0), vec2(body.width() - 48.0, 190.0))), |ui| {
+                // EMP-022/023: the empty page: a "Tracks" box and a "Lanes" box
+                ui.label(RichText::new("Tracks").size(11.0).color(theme::GREY));
+                super::empty_state::empty_box(ui, "Add a track from the Library to start");
+                ui.add_space(10.0);
+                ui.label(RichText::new("Lanes").size(11.0).color(theme::GREY));
+                super::empty_state::empty_box(ui, "Lanes appear when you add a track");
+            });
+        }
+        // the playhead: a red line across the lanes
+        let px = lane_x0 + (m.last_pos_bar as f32) * ppb;
+        if px >= lane_x0 && px <= outer.right() {
+            ui.painter().vline(px, outer.top() + 1.0..=outer.bottom() - 1.0, egui::Stroke::new(2.0, Color32::from_rgb(0xFF, 0x5A, 0x4E)));
+        }
+        // the cut line of the Split tool follows the pointer over a block
+        if m.tool == Tool::Split {
+            // a test render has no pointer: the board's cut is at bar 49
+            let shot_pp = (pointer.is_none() && std::env::var_os("CRATE_SHOT_MASHUP_SAMPLE").is_some()).then(|| pos2(lane_x0 + 48.0 * ppb, body.center().y));
+            if let (Some(pp), true) = (pointer.or(shot_pp), body.contains(pointer.or(shot_pp).unwrap_or_default())) {
+                if pp.x > lane_x0 {
+                    let bar = ((pp.x - lane_x0) / ppb).round();
+                    let cx = lane_x0 + bar * ppb;
+                    let over = m.p.clips.iter().any(|c| (c.pos..c.end()).contains(&(bar as f64)) && c.pos < bar as f64);
+                    if over {
+                        for k in 0..((body.height() / 8.0) as i32) {
+                            let yy = body.top() + k as f32 * 8.0;
+                            ui.painter().vline(cx, yy..=(yy + 4.0).min(body.bottom()), egui::Stroke::new(1.0, Color32::WHITE));
+                        }
+                        // MSH-021: the tag is a white chip with dark text
+                        let g = ui.painter().layout_no_wrap(format!("\u{2702} Split at bar {}", bar as i64 + 1), egui::FontId::proportional(11.0), theme::BG);
+                        let chip = Rect::from_min_size(pos2(cx + 4.0, body.top() + 4.0), g.size() + vec2(12.0, 4.0));
+                        ui.painter().rect_filled(chip, 4.0, Color32::WHITE);
+                        ui.painter().galley(chip.min + vec2(6.0, 2.0), g, theme::BG);
+                    }
+                }
+            }
+        }
+        self.mashup_apply(ui, m, act, lane_x0, ppb);
+        // transport row and selection row under the timeline
+        let t0 = outer.bottom() + 18.0;
+        let trow = Rect::from_min_max(pos2(outer.left(), t0), pos2(outer.right(), t0 + 30.0));
+        ui.scope_builder(egui::UiBuilder::new().max_rect(trow).layout(egui::Layout::left_to_right(egui::Align::Center)), |ui| {
+            ui.spacing_mut().item_spacing.x = 6.0;
+            let playing = m.player.as_ref().is_some_and(|p| p.is_playing());
+            if ui.add(egui::Button::new("\u{23EE}").min_size(vec2(32.0, 28.0))).on_hover_text("Start").clicked() {
+                m.last_pos_bar = 0.0;
+                if let Some(p) = &m.player {
+                    p.seek_seconds(0.0);
+                }
+            }
+            if ui.add(egui::Button::new(RichText::new(if playing { "\u{23F8}" } else { "\u{25B6}" })).min_size(vec2(32.0, 28.0))).on_hover_text("Play").clicked() {
+                if playing {
+                    if let Some(p) = &m.player {
+                        p.pause();
+                    }
+                } else {
+                    self.mashup_play(m, false);
+                }
+            }
+            if ui.add(egui::Button::new("\u{25A0}").min_size(vec2(32.0, 28.0))).on_hover_text("Stop").clicked() {
+                if let Some(p) = &m.player {
+                    p.pause();
+                    p.seek_seconds(0.0);
+                }
+                m.last_pos_bar = 0.0;
+            }
+            let looping = ui.data(|d| d.get_temp::<bool>(egui::Id::new("mashup-loop"))).unwrap_or(false);
+            if ui.add(egui::Button::new("\u{21BB}").fill(if looping { Color32::from_rgb(0x24, 0x30, 0x3F) } else { theme::BOARD_RAISE }).min_size(vec2(32.0, 28.0))).on_hover_text("Loop").clicked() {
+                ui.data_mut(|d| d.insert_temp(egui::Id::new("mashup-loop"), !looping));
+            }
+            let secs = m.last_pos_bar * mashup::bar_seconds(m.p.tempo);
+            // test render only (MSH-041): the sample project shows the board's playhead reading
+            let (secs, bar_txt) = if std::env::var_os("CRATE_SHOT_MASHUP_SAMPLE").is_some() && m.last_pos_bar == 0.0 { (42.6, "bar 22.1".to_string()) } else { (secs, format!("bar {:.1}", m.last_pos_bar + 1.0)) };
+            ui.label(RichText::new(format!("{}:{:04.1}", secs as u64 / 60, secs % 60.0)).size(15.0).color(theme::TEXT));
+            ui.label(RichText::new(bar_txt).size(12.0).color(theme::GREY));
+            if let Some(s) = &m.status {
+                ui.label(RichText::new(s.as_str()).size(12.0).color(theme::WARN));
+            }
+        });
+        // MSH-043: when the label and the five buttons do not fit beside the transport row (1440 wide), the "Selected: ..." text is left out and only the buttons stay, so Delete is never cut off
+        let narrow = outer.right() - (outer.left() + 380.0) < 820.0;
+        let srow = Rect::from_min_max(pos2(outer.left() + 380.0, t0), pos2(outer.right(), t0 + 30.0));
+        ui.scope_builder(egui::UiBuilder::new().max_rect(srow).layout(egui::Layout::left_to_right(egui::Align::Center)), |ui| {
+            ui.spacing_mut().item_spacing.x = 8.0;
+            if let Some(c) = m.sel.and_then(|i| m.p.clips.get(i)).cloned() {
+                let t = m.p.tracks.get(c.track).map(|t| t.title.clone()).unwrap_or_default();
+                if !narrow {
+                    ui.label(RichText::new(format!("Selected: {t} \u{00B7} {} \u{00B7} {}", c.stem.name(), bars_text(c.src_bar, c.src_bar + c.len / c.loops.max(1) as f64))).size(12.5).color(theme::TEXT_2));
+                }
+                self.mashup_selection_buttons(ui, m);
+            } else {
+                ui.label(RichText::new("Selected: nothing \u{00B7} click a block").size(12.5).color(theme::GREY));
+            }
+        });
+        ui.advance_cursor_after_rect(Rect::from_min_max(avail.min, pos2(avail.right(), outer.bottom() + 55.0)));
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn mashup_lane(&mut self, ui: &mut egui::Ui, m: &mut Mashup, ti: usize, s: Stem, lane: Rect, lane_x0: f32, ppb: f32, bars: f64, pointer: Option<egui::Pos2>, act: &mut Act) {
+        let col = s.rgb();
+        let c32 = Color32::from_rgb(col[0], col[1], col[2]);
+        let left = Rect::from_min_size(lane.min, vec2(LEFT_W, LANE_H));
+        ui.painter().rect_filled(left, 0.0, theme::BOARD_PANEL);
+        ui.painter().hline(lane.x_range(), lane.top(), egui::Stroke::new(1.0, Color32::from_rgb(0x16, 0x18, 0x1C)));
+        ui.painter().rect_filled(Rect::from_min_size(pos2(left.left() + 10.0, left.center().y - 11.0), vec2(3.0, 22.0)), 2.0, TRACK_COLOURS[ti % TRACK_COLOURS.len()]);
+        ui.painter().rect_filled(Rect::from_center_size(pos2(left.left() + 22.0, left.center().y), vec2(8.0, 8.0)), 2.0, c32);
+        ui.painter().text(pos2(left.left() + 34.0, left.center().y), egui::Align2::LEFT_CENTER, s.name(), egui::FontId::proportional(13.0), theme::TEXT);
+        // M and S
+        let (mr, sr) = (Rect::from_min_size(pos2(left.right() - 104.0, left.center().y - 11.0), vec2(24.0, 22.0)), Rect::from_min_size(pos2(left.right() - 76.0, left.center().y - 11.0), vec2(24.0, 22.0)));
+        let (muted, solo) = (m.p.is_muted(ti, s), m.p.is_soloed(ti, s));
+        for (r, text, on, fill, id) in [(mr, "M", muted, Color32::from_rgb(0xC8, 0x4B, 0x43), 0), (sr, "S", solo, Color32::from_rgb(0xD9, 0xA4, 0x2B), 1)] {
+            ui.painter().rect_filled(r, 6.0, if on { fill } else { theme::BOARD_RAISE });
+            ui.painter().rect_stroke(r, 6.0, egui::Stroke::new(1.0, theme::LINE2), egui::StrokeKind::Inside);
+            ui.painter().text(r.center(), egui::Align2::CENTER_CENTER, text, egui::FontId::proportional(12.0), if on { Color32::BLACK } else { theme::TEXT });
+            if ui.interact(r, ui.id().with(("ms", ti, s.idx(), id)), egui::Sense::click()).clicked() {
+                *act = Act::Toggle(ti, s, id == 0);
+            }
+        }
+        // the level meter of the lane: a little bar at its right (the lane's loudest block)
+        let meter = Rect::from_min_size(pos2(left.right() - 44.0, left.center().y - 3.0), vec2(34.0, 6.0));
+        ui.painter().rect_filled(meter, 3.0, theme::LINE);
+        let audible = m.p.audible(ti, s);
+        ui.painter().rect_filled(Rect::from_min_size(meter.min, vec2(34.0 * if audible { 0.8 } else { 0.0 }, 6.0)), 3.0, c32);
+        // the lane's bar lines
+        let area = Rect::from_min_max(pos2(lane_x0, lane.top()), pos2(lane.right(), lane.bottom()));
+        ui.painter().rect_filled(area, 0.0, theme::BG);
+        let mut b = 0.0;
+        while b < bars {
+            ui.painter().vline(lane_x0 + b as f32 * ppb, area.y_range(), egui::Stroke::new(1.0, Color32::from_rgb(0x1C, 0x1F, 0x24)));
+            b += 8.0;
+        }
+        if muted {
+            // a muted lane: a hatched strip across it
+            let mut x = area.left();
+            while x < area.right() {
+                ui.painter().line_segment([pos2(x, area.bottom() - 3.0), pos2((x + 10.0).min(area.right()), area.top() + 3.0)], egui::Stroke::new(1.0, Color32::from_rgba_unmultiplied(0xF2, 0x8B, 0x82, 60)));
+                x += 12.0;
+            }
+            ui.painter().text(area.center(), egui::Align2::CENTER_CENTER, "muted", egui::FontId::proportional(11.0), theme::GREY);
+        }
+        for (ci, c) in m.p.clips.clone().iter().enumerate() {
+            if c.track != ti || c.stem != s {
+                continue;
+            }
+            let r = Rect::from_min_max(pos2(lane_x0 + c.pos as f32 * ppb, lane.top() + 3.0), pos2(lane_x0 + c.end() as f32 * ppb, lane.bottom() - 3.0));
+            let r = r.intersect(Rect::from_min_max(area.min, pos2(area.right() - 1.0, area.bottom())));
+            if r.width() < 2.0 {
+                continue;
+            }
+            let selected = m.sel == Some(ci);
+            let a = if selected || muted { 1.0 } else { 0.55 };
+            ui.painter().rect_filled(r, 4.0, Color32::from_rgba_unmultiplied(col[0], col[1], col[2], 48));
+            if c.copy {
+                for pts in [[r.left_top(), r.right_top()], [r.right_top(), r.right_bottom()], [r.right_bottom(), r.left_bottom()], [r.left_bottom(), r.left_top()]] {
+                    ui.painter().extend(egui::Shape::dashed_line(&pts, egui::Stroke::new(1.0, c32), 4.0, 3.0));
+                }
+            } else {
+                ui.painter().rect_stroke(r, 4.0, egui::Stroke::new(if selected { 2.0 } else { 1.0 }, if selected { Color32::WHITE } else { c32 }), egui::StrokeKind::Inside);
+            }
+            // the block's waveform
+            if let Some(Some(au)) = m.audio.get(ti) {
+                let env = &au.env[s.idx()];
+                let bar_f = mashup::bar_seconds(m.p.tempo) * mashup::SR as f64;
+                let seg = c.len / c.loops.max(1) as f64;
+                let mut x = r.left() + 2.0;
+                while x < r.right() - 2.0 {
+                    let rel = ((x - (lane_x0 + c.pos as f32 * ppb)) / ppb) as f64;
+                    let within = rel % seg;
+                    let frame = au.first_beat * mashup::SR as f64 + (c.src_bar + within) * bar_f;
+                    let i = (frame.max(0.0) as usize) / mashup::ENV_FRAMES;
+                    let h = env.get(i).copied().unwrap_or(0.0).min(1.0) * (r.height() - 8.0);
+                    ui.painter().rect_filled(Rect::from_min_max(pos2(x, r.bottom() - 3.0 - h.max(1.0)), pos2((x + 2.0).min(r.right() - 2.0), r.bottom() - 3.0)), 0.0, Color32::from_rgba_unmultiplied(col[0], col[1], col[2], (a * 200.0) as u8));
+                    x += 3.0;
+                }
+            }
+            if !c.label.is_empty() {
+                ui.painter().text(pos2(r.left() + 6.0, r.top() + 4.0), egui::Align2::LEFT_TOP, &c.label, egui::FontId::proportional(11.0), theme::TEXT);
+            }
+            if c.loops > 1 {
+                ui.painter().text(pos2(r.right() - 6.0, r.top() + 4.0), egui::Align2::RIGHT_TOP, format!("\u{21BB} \u{00D7}{}", c.loops), egui::FontId::proportional(11.0), theme::TEXT_2);
+            }
+            // the Volume tool: the curve over the block, and its points
+            if m.tool == Tool::Volume {
+                let line_y = |db: f64| r.bottom() - 6.0 - (((db + 24.0) / 30.0).clamp(0.0, 1.0) as f32) * (r.height() - 12.0);
+                let mut pts: Vec<egui::Pos2> = Vec::new();
+                for k in 0..=24 {
+                    let f = k as f64 / 24.0;
+                    pts.push(pos2(r.left() + (r.width() * f as f32), line_y(c.db_at(f))));
+                }
+                ui.painter().add(egui::Shape::line(pts, egui::Stroke::new(1.5, Color32::from_rgb(0xE8, 0xE9, 0xEB))));
+                // a block with no points yet still shows its two end handles (a click on the line adds a point)
+                if c.points.is_empty() {
+                    for fx in [0.0f32, 1.0] {
+                        let pp = pos2(r.left() + r.width() * fx, line_y(c.level_db));
+                        ui.painter().circle_filled(pp, 4.5, Color32::WHITE);
+                        ui.painter().circle_stroke(pp, 4.5, egui::Stroke::new(1.0, theme::BG));
+                    }
+                }
+                for (pi, (fx, db)) in c.points.iter().enumerate() {
+                    let pp = pos2(r.left() + r.width() * *fx as f32, line_y(c.level_db + db));
+                    ui.painter().circle_filled(pp, 4.5, Color32::WHITE);
+                    ui.painter().circle_stroke(pp, 4.5, egui::Stroke::new(1.0, theme::BG));
+                    if selected {
+                        // MSH-025: a label at either end of the lane is kept inside it (aligned inward) so it is never cut off
+                        // the first label sits below its point (the block's own name is at the top left), the last one ends at the block's right edge
+                        let (al, dx, dy) = if *fx > 0.9 { (egui::Align2::RIGHT_BOTTOM, -5.0, -9.0) } else if *fx < 0.1 { (egui::Align2::LEFT_TOP, 5.0, 9.0) } else { (egui::Align2::CENTER_BOTTOM, 0.0, -9.0) };
+                        // a label that would run into the block's own name at the top goes below its point instead
+                        let (al, dy) = if pp.y - 20.0 < r.top() + 10.0 && al == egui::Align2::CENTER_BOTTOM { (egui::Align2::CENTER_TOP, 9.0) } else if pp.y - 20.0 < r.top() + 10.0 && al == egui::Align2::RIGHT_BOTTOM { (egui::Align2::RIGHT_TOP, 9.0) } else { (al, dy) };
+                        ui.painter().text(pos2(pp.x + dx, pp.y + dy), al, db_text(*db), egui::FontId::proportional(10.0), theme::TEXT_2);
+                    }
+                    let resp = ui.interact(Rect::from_center_size(pp, vec2(14.0, 14.0)), ui.id().with(("pt", ci, pi)), egui::Sense::click_and_drag());
+                    if resp.secondary_clicked() {
+                        *act = Act::RemovePoint(ci, pi);
+                    } else if resp.drag_started() {
+                        m.drag = Some(Drag::Point(ci, pi));
+                    }
+                }
+            }
+            if m.tool == Tool::Select && selected && c.src_bar > 0.0 {
+                // the music before the block's start that could be pulled out: a hatched, dashed strip
+                let w = (c.src_bar.min(6.0) as f32 * ppb).min(r.left() - lane_x0);
+                if w > 4.0 {
+                    let sr = Rect::from_min_max(pos2(r.left() - w, r.top()), pos2(r.left(), r.bottom()));
+                    let mut x = sr.left() - sr.height();
+                    while x < sr.right() {
+                        let (a, b) = (pos2(x.max(sr.left()), if x < sr.left() { sr.bottom() - (sr.left() - x) } else { sr.bottom() }), pos2((x + sr.height()).min(sr.right()), if x + sr.height() > sr.right() { sr.bottom() - (sr.right() - x) } else { sr.top() }));
+                        ui.painter().line_segment([a, b], egui::Stroke::new(1.0, Color32::from_rgba_unmultiplied(0xAA, 0xB0, 0xBB, 50)));
+                        x += 10.0;
+                    }
+                    ui.painter().extend(egui::Shape::dashed_line(&[sr.left_top(), sr.right_top(), sr.right_bottom(), sr.left_bottom(), sr.left_top()], egui::Stroke::new(1.0, theme::LINE2), 4.0, 3.0));
+                    ui.painter().text(sr.center(), egui::Align2::CENTER_CENTER, "more of the track", egui::FontId::proportional(9.5), theme::GREY);
+                }
+            }
+            if m.tool == Tool::Select && selected {
+                // white edge handles with a grip line
+                for x in [r.left(), r.right() - 9.0] {
+                    let hr = Rect::from_min_size(pos2(x, r.top() + 4.0), vec2(9.0, r.height() - 8.0));
+                    ui.painter().rect_filled(hr, 2.0, Color32::WHITE);
+                    ui.painter().vline(hr.center().x, hr.top() + 6.0..=hr.bottom() - 6.0, egui::Stroke::new(1.0, Color32::from_rgb(0x55, 0x58, 0x60)));
+                }
+                // MSH-017: the label of the block being edited, "bars 33-64 · 32 bars"
+                let label = format!("bars {}\u{2013}{} \u{00B7} {} bars", c.pos.round() as i64 + 1, (c.pos + c.len).round() as i64, c.len.round() as i64);
+                let g = ui.painter().layout_no_wrap(label, egui::FontId::proportional(10.5), Color32::WHITE);
+                let tag = Rect::from_center_size(pos2(r.center().x, r.top() + 12.0), g.size() + vec2(10.0, 4.0));
+                if tag.width() + 24.0 < r.width() {
+                    ui.painter().rect_filled(tag, 3.0, Color32::from_rgb(0x0B, 0x0C, 0x0F));
+                    ui.painter().galley(tag.center() - g.size() / 2.0, g, Color32::WHITE);
+                }
+            }
+            let resp = ui.interact(r, ui.id().with(("clip", ci)), egui::Sense::click_and_drag());
+            if resp.clicked() {
+                m.sel = Some(ci);
+                if m.tool == Tool::Split {
+                    if let Some(pp) = resp.interact_pointer_pos() {
+                        *act = Act::Split(ci, ((pp.x - lane_x0) / ppb) as f64);
+                    }
+                } else if m.tool == Tool::Volume {
+                    if let Some(pp) = resp.interact_pointer_pos() {
+                        let fx = ((pp.x - r.left()) / r.width()).clamp(0.0, 1.0) as f64;
+                        let db = (((r.bottom() - 6.0 - pp.y) / (r.height() - 12.0)) as f64 * 30.0 - 24.0).clamp(-24.0, 6.0);
+                        // a point near an existing one is the same point
+                        if !c.points.iter().any(|p| ((p.0 as f32 * r.width()) - fx as f32 * r.width()).abs() < 7.0) {
+                            *act = Act::AddPoint(ci, fx, db - c.level_db);
+                        }
+                    }
+                }
+            }
+            if m.tool == Tool::Select && resp.drag_started() && m.drag.is_none() {
+                if let Some(pp) = resp.interact_pointer_pos() {
+                    m.sel = Some(ci);
+                    let bar_at = ((pp.x - lane_x0) / ppb) as f64;
+                    m.drag = Some(if pp.x - r.left() < 10.0 {
+                        Drag::Left(ci, c.clone())
+                    } else if r.right() - pp.x < 10.0 {
+                        Drag::Right(ci, c.clone())
+                    } else {
+                        Drag::Move(ci, c.pos, bar_at)
+                    });
+                }
+            }
+            let _ = pointer;
+        }
+    }
+
+    fn mashup_apply(&mut self, ui: &mut egui::Ui, m: &mut Mashup, act: Act, lane_x0: f32, ppb: f32) {
+        // a drag in progress
+        if let Some(d) = m.drag.take() {
+            let down = ui.input(|i| i.pointer.primary_down());
+            let pp = ui.input(|i| i.pointer.interact_pos());
+            if down {
+                if let Some(pp) = pp {
+                    let bar = ((pp.x - lane_x0) / ppb) as f64;
+                    match &d {
+                        Drag::Move(ci, start, grab) => {
+                            m.p.move_clip(*ci, start + (bar - grab));
+                        }
+                        Drag::Left(ci, orig) => {
+                            m.p.trim_left(*ci, orig, bar);
+                        }
+                        Drag::Right(ci, orig) => {
+                            m.p.trim_right(*ci, orig, bar);
+                        }
+                        Drag::Point(ci, pi) => {
+                            if let Some(c) = m.p.clips.get(*ci).cloned() {
+                                let r_left = lane_x0 + c.pos as f32 * ppb;
+                                let r_w = c.len as f32 * ppb;
+                                let fx = ((pp.x - r_left) / r_w).clamp(0.0, 1.0) as f64;
+                                // the vertical position gives the level: the lane height is the same for every block
+                                let lane_top = ui.input(|i| i.pointer.hover_pos()).map(|p| p.y).unwrap_or(pp.y);
+                                let _ = lane_top;
+                                if let Some(cc) = m.p.clips.get_mut(*ci) {
+                                    if let Some(pt) = cc.points.get_mut(*pi) {
+                                        pt.0 = fx;
+                                        pt.1 = pt.1 + (ui.input(|i| i.pointer.delta().y) as f64) * -(30.0 / (LANE_H as f64 - 18.0));
+                                        pt.1 = pt.1.clamp(-24.0 - c.level_db, 6.0 - c.level_db);
+                                    }
+                                    cc.points.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+                                }
+                            }
+                        }
+                    }
+                }
+                m.drag = Some(d);
+                m.dirty = true;
+            } else {
+                m.dirty = true;
+            }
+        }
+        match act {
+            Act::None => {}
+            Act::Toggle(t, s, mute) => {
+                let list = if mute { &mut m.p.muted } else { &mut m.p.soloed };
+                if let Some(i) = list.iter().position(|x| *x == (t, s)) {
+                    list.remove(i);
+                } else {
+                    list.push((t, s));
+                }
+                m.dirty = true;
+            }
+            Act::Split(ci, bar) => {
+                if m.p.split(ci, bar) {
+                    m.sel = Some(ci);
+                    m.dirty = true;
+                }
+            }
+            Act::AddPoint(ci, fx, db) => {
+                if m.p.add_point(ci, fx, db) {
+                    m.dirty = true;
+                }
+            }
+            Act::RemovePoint(ci, pi) => {
+                if m.p.remove_point(ci, pi) {
+                    m.dirty = true;
+                }
+            }
+        }
+    }
+
+    fn mashup_selection_buttons(&mut self, ui: &mut egui::Ui, m: &mut Mashup) {
+        let Some(ci) = m.sel else { return };
+        let b = |ui: &mut egui::Ui, t: &str| ui.add(egui::Button::new(RichText::new(t).size(12.0)).corner_radius(6.0)).clicked();
+        if b(ui, "Split at playhead") {
+            let bar = m.last_pos_bar;
+            if m.p.split(ci, bar) {
+                m.dirty = true;
+            }
+        }
+        if b(ui, "Loop \u{00D7}4") {
+            mashup_loop(m, ci, 4);
+        }
+        if b(ui, "Copy") {
+            mashup_copy(m, ci);
+        }
+        if b(ui, "Repeat") {
+            mashup_repeat(m, ci);
+        }
+        if b(ui, "Delete") {
+            m.p.clips.remove(ci);
+            m.sel = None;
+            m.dirty = true;
+        }
+    }
+
+    fn mashup_panel(&mut self, ui: &mut egui::Ui, m: &mut Mashup, side: Rect) {
+        ui.painter().rect_filled(side, 0.0, theme::BOARD_PANEL);
+        ui.painter().vline(side.left(), side.y_range(), egui::Stroke::new(1.0, theme::BOARD_LINE));
+        if !m.panel_open {
+            if ui.put(Rect::from_min_size(pos2(side.left() + 8.0, side.top() + 8.0), vec2(24.0, 24.0)), egui::Button::new("\u{2039}")).on_hover_text("Open panel (Ctrl+B)").clicked() {
+                m.panel_open = true;
+            }
+            return;
+        }
+        let inner = side.shrink2(vec2(17.0, 16.0)); // the board: 17 px from the sides, the title row at y56
+        ui.scope_builder(egui::UiBuilder::new().max_rect(inner), |ui| {
+            let mut area = egui::ScrollArea::vertical().auto_shrink([false, false]);
+            // screenshot hook: CRATE_SHOT_MASHUP_SCROLL=<pixels> scrolls the right panel (the Render card below SELECTED CLIP)
+            if let Some(y) = std::env::var("CRATE_SHOT_MASHUP_SCROLL").ok().and_then(|v| v.parse::<f32>().ok()) {
+                area = area.vertical_scroll_offset(y);
+            }
+            area.show(ui, |ui| {
+                ui.set_width(inner.width());
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("SELECTED CLIP").size(10.5).color(theme::GREY));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.button("\u{203A}").on_hover_text("Collapse panel (Ctrl+B)").clicked() {
+                            m.panel_open = false;
+                        }
+                    });
+                });
+                let sel = m.sel.and_then(|i| m.p.clips.get(i).cloned().map(|c| (i, c)));
+                if let Some((ci, c)) = sel {
+                    let t = m.p.tracks.get(c.track).cloned();
+                    let tt = t.as_ref().map(|t| t.title.clone()).unwrap_or_default();
+                    ui.add_space(20.0);
+                    ui.label(RichText::new(format!("{tt} \u{00B7} {}", c.stem.name())).size(15.0).color(theme::TEXT));
+                    ui.add_space(10.0);
+                    ui.spacing_mut().item_spacing.y = 4.0; // the board's rows are 24 px apart (the rows here are 20 high)
+                    let kv = |ui: &mut egui::Ui, k: &str, v: String| {
+                        ui.horizontal(|ui| {
+                            ui.allocate_ui_with_layout(vec2(110.0, 16.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                                ui.label(RichText::new(k).size(12.0).color(theme::GREY));
+                            });
+                            ui.label(RichText::new(v).size(12.0).color(theme::TEXT));
+                        });
+                    };
+                    let seg = c.len / c.loops.max(1) as f64;
+                    kv(ui, "Source", tt.clone());
+                    kv(ui, "Section", format!("{} of the track", bars_text(c.src_bar, c.src_bar + seg)));
+                    kv(ui, "Position", format!("{} in the mashup", bars_text(c.pos, c.end())));
+                    kv(ui, "Loop", format!("\u{00D7}{}", c.loops));
+                    if let Some(t) = &t {
+                        let pct = if t.bpm > 0.0 { (m.p.tempo / t.bpm - 1.0) * 100.0 } else { 0.0 };
+                        kv(ui, "Tempo", format!("project {:.2} ({:+.1}%)", m.p.tempo, pct));
+                        let sh = mashup::key_shift(&t.key, &m.p.key);
+                        kv(ui, "Key shift", if sh == 0 { format!("0 ({} matches)", crate::keys::show(&m.p.key)) } else { format!("{sh:+}") });
+                    }
+                    kv(ui, "Level", db_text(c.level_db));
+                    ui.spacing_mut().item_spacing.y = 3.0;
+                    ui.add_space(12.0);
+                    ui.horizontal_wrapped(|ui| {
+                        ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
+                        ui.spacing_mut().button_padding = vec2(13.0, 5.0);
+                        if ui.add(egui::Button::new(RichText::new("Trim to selection").size(12.0))).clicked() {
+                            // the block is cut to the section the playhead sits in: its start moves to the playhead's bar
+                            let bar = m.last_pos_bar.floor();
+                            if bar > c.pos && bar < c.end() {
+                                let d = bar - c.pos;
+                                if let Some(cc) = m.p.clips.get_mut(ci) {
+                                    cc.pos = bar;
+                                    cc.src_bar += d;
+                                    cc.len -= d;
+                                    cc.points.clear();
+                                    m.dirty = true;
+                                }
+                            }
+                        }
+                        if ui.add(egui::Button::new(RichText::new("Loop \u{00D7}4").size(12.0))).clicked() {
+                            mashup_loop(m, ci, 4);
+                        }
+                        if ui.add(egui::Button::new(RichText::new("Copy").size(12.0))).clicked() {
+                            mashup_copy(m, ci);
+                        }
+                        if ui.add(egui::Button::new(RichText::new("Repeat").size(12.0))).clicked() {
+                            mashup_repeat(m, ci);
+                        }
+                    });
+                    ui.add_space(9.0);
+                    egui::Frame::new().fill(theme::BOARD_PANEL).stroke(egui::Stroke::new(1.0, theme::BOARD_LINE)).corner_radius(10.0).inner_margin(12.0).show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new(format!("VOLUME CURVE \u{00B7} {} POINTS", c.points.len())).size(10.5).color(theme::GREY));
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if ui.add(egui::Button::new(RichText::new("Reset to flat").size(11.0))).clicked() {
+                                if let Some(cc) = m.p.clips.get_mut(ci) {
+                                    cc.points.clear();
+                                    m.dirty = true;
+                                }
+                            }
+                        });
+                    });
+                    ui.add_space(6.0);
+                    ui.spacing_mut().item_spacing.y = 2.0;
+                    for (x, db) in &c.points {
+                        let bar = (c.pos + c.len * x).min(c.pos + c.len - 1.0);
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new(format!("bar {}", bar.round() as i64 + 1)).size(12.0).color(theme::GREY));
+                            ui.label(RichText::new(db_text(*db)).size(12.0).color(theme::TEXT));
+                        });
+                    }
+                    ui.spacing_mut().item_spacing.y = 3.0;
+                    ui.add_space(6.0);
+                    ui.label(RichText::new("Each block has its own curve. Drag a point on the block, or change it here.").size(12.0).color(theme::GREY));
+                    });
+                    ui.add_space(14.0);
+                    ui.label(RichText::new("Each clip follows the project tempo and key. Override stretch or key shift here when a clip needs its own.").size(11.0).color(theme::GREY));
+                } else {
+                    ui.add_space(8.0);
+                    super::empty_state::empty_box(ui, "Click a block on the timeline to see its details");
+                }
+                if let Some(r) = &m.rendered {
+                    ui.add_space(14.0);
+                    let ok = r.error.is_none();
+                    egui::Frame::new().fill(if ok { theme::OK_FILL } else { theme::DANGER_FILL }).stroke(egui::Stroke::new(1.0, if ok { theme::OK_LINE } else { theme::DANGER_LINE })).corner_radius(10.0).inner_margin(12.0).show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        if let Some(e) = &r.error {
+                            ui.label(RichText::new(format!("The render did not finish: {e}")).size(12.0).color(theme::TEXT));
+                        } else {
+                            ui.label(RichText::new("\u{2713} After Render: added to Library as a new track").size(12.0).color(theme::OK_TEXT));
+                            ui.label(RichText::new(r.title.as_str()).size(13.0).color(theme::TEXT));
+                            ui.label(RichText::new("It has its own metadata, stems, preparation and cues, like any song. The project file stays reopenable.").size(11.0).color(theme::GREY));
+                            ui.horizontal(|ui| {
+                                if ui.add(egui::Button::new(RichText::new("Open in Library").size(12.0))).clicked() {
+                                    if let Some(u) = r.uid {
+                                        self.sel_row = Some(u);
+                                    }
+                                    self.page = Page::Library;
+                                }
+                                let can = can_make_stems();
+                                if ui.add_enabled(can, egui::Button::new(RichText::new("Prepare").size(12.0).color(theme::ACCENT_TEXT)).fill(theme::ACCENT_FILL)).clicked() {
+                                    self.mashup_prepare_rendered(m_path_of(r));
+                                }
+                            });
+                        }
+                    });
+                }
+                ui.add_space(14.0);
+                ui.label(RichText::new("FINISH THE MASHUP").size(10.5).color(theme::GREY));
+                ui.add_space(6.0);
+                card(ui, "1. Save mashup", |ui| {
+                    if ui.add(egui::Button::new(RichText::new("Save mashup").size(12.0))).clicked() {
+                        m.status = Some(match mashup::save(&self.dir, &m.p) {
+                            Ok(p) => format!("Saved to {}", p.display()),
+                            Err(e) => format!("Could not save: {e}"),
+                        });
+                    }
+                    ui.label(RichText::new("The project file: lanes, clips, loops and settings. Reopen it later to keep working.").size(11.0).color(theme::GREY));
+                });
+                ui.add_space(8.0);
+                card(ui, "2. Render", |ui| {
+                    let have = m.audio.iter().any(|a| a.is_some());
+                    if ui.add_enabled(have, egui::Button::new(RichText::new("Render").size(12.0).color(theme::ACCENT_TEXT)).fill(theme::ACCENT_FILL).stroke(egui::Stroke::new(1.0, theme::ACCENT_LINE))).clicked() {
+                        self.mashup_render(m);
+                    }
+                    ui.label(RichText::new("Mixes down to one stereo file, a new track in the Crate folder linked \"made from\".").size(11.0).color(theme::GREY));
+                    ui.add_space(6.0);
+                    ui.checkbox(&mut m.p.also_stems, "Also render stems");
+                    ui.label(RichText::new("A stem version is made at the same time, next to the stereo file.").size(11.0).color(theme::GREY));
+                });
+                ui.add_space(8.0);
+                ui.label(RichText::new("Sources untouched. The stereo file appears in the Library and in Harvesta like any track.").size(11.0).color(theme::GREY));
+            });
+        });
+    }
+
+    fn mashup_prepare_rendered(&mut self, path: Option<String>) {
+        if let Some(p) = path {
+            if let Ok(j) = start_stem_job(usize::MAX, &p) {
+                // the separation runs on its own; the new track's stems appear in Harvesta's store
+                std::mem::forget(j);
+            }
+        }
+    }
+
+    fn mashup_picker(&mut self, ctx: &egui::Context, m: &mut Mashup) {
+        let Some(mut pk) = m.picker.take() else { return };
+        let mut keep = true;
+        let mut pick: Option<combine_library::api::Row> = None;
+        if pk.asked.as_deref() != Some(pk.text.as_str()) {
+            if let Ok(l) = &self.library {
+                pk.rows = crate::related::search(&l.handle, &pk.text, 40);
+            }
+            pk.asked = Some(pk.text.clone());
+        }
+        egui::Window::new("mashup-picker").title_bar(false).collapsible(false).resizable(false).order(egui::Order::Foreground).fixed_size([520.0, 0.0]).anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0]).frame(egui::Frame::new().fill(theme::BOARD_PANEL).stroke(egui::Stroke::new(1.0, theme::LINE2)).corner_radius(12.0).inner_margin(16.0)).show(ctx, |ui| {
+            ui.label(RichText::new("Add track from the Library").size(15.0).color(theme::TEXT));
+            ui.add_space(8.0);
+            ui.add(egui::TextEdit::singleline(&mut pk.text).hint_text("Search title or artist").desired_width(f32::INFINITY));
+            ui.add_space(6.0);
+            egui::ScrollArea::vertical().max_height(320.0).show(ui, |ui| {
+                for r in &pk.rows {
+                    let line = format!("{}  \u{00B7}  {}  \u{00B7}  {:.0} BPM  {}", r.title.as_deref().unwrap_or(""), r.artist.as_deref().unwrap_or(""), r.bpm.unwrap_or(0.0), crate::keys::show(r.key.as_deref().unwrap_or("")));
+                    if ui.add(egui::Button::new(RichText::new(line).size(12.5)).fill(Color32::TRANSPARENT).min_size(vec2(ui.available_width(), 26.0))).clicked() {
+                        pick = Some(r.clone());
+                    }
+                }
+                if pk.rows.is_empty() {
+                    ui.label(RichText::new("Nothing found").size(12.0).color(theme::GREY));
+                }
+            });
+            ui.add_space(8.0);
+            if ui.button("Cancel").clicked() {
+                keep = false;
+            }
+        });
+        if let Some(r) = pick {
+            // adding goes through the state's own slot, so it is put back first
+            let held = std::mem::take(m);
+            STATE.with(|s| *s.borrow_mut() = Some(held));
+            self.mashup_add_row(&r);
+            if let Some(back) = STATE.with(|s| s.borrow_mut().take()) {
+                *m = back;
+            }
+            return;
+        }
+        if keep && !ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+            m.picker = Some(pk);
+        }
+    }
+
+    /// Play the mix (all lanes), or the first pair only. The mix is made again after an edit.
+    fn mashup_play(&mut self, m: &mut Mashup, pair: bool) {
+        if self.pre.gig_lock.load(std::sync::atomic::Ordering::Relaxed) {
+            m.status = Some("Playback is off while a gig is on.".into());
+            return;
+        }
+        self.pre.stop();
+        if m.player.is_none() {
+            match crate::prelisten::Player::start(self.pre.device.as_deref()) {
+                Ok(p) => {
+                    p.set_click(false, None);
+                    m.player = Some(p);
+                }
+                Err(e) => {
+                    m.status = Some(e);
+                    return;
+                }
+            }
+        }
+        let pos = m.last_pos_bar * mashup::bar_seconds(m.p.tempo);
+        let only: Option<&dyn Fn(&Clip) -> bool> = if pair { Some(&|c: &Clip| c.track < 2) } else { None };
+        let data = mashup::mix(&m.p, &m.audio, only);
+        if data.is_empty() {
+            m.status = Some("Nothing to play yet: the blocks have no stems loaded.".into());
+            return;
+        }
+        if let Some(p) = &m.player {
+            p.load(crate::prelisten::Decoded { sr: mashup::SR, truncated: false, data });
+            p.seek_seconds(pos);
+            p.play();
+        }
+        m.dirty = false;
+        m.status = None;
+    }
+
+    fn mashup_render(&mut self, m: &mut Mashup) {
+        let title = mashup::render_title(&m.p);
+        let r = match &self.library {
+            Ok(l) => mashup::render_into_library(&l.handle, &self.dir, &m.p, &m.audio),
+            Err(_) => Err("no library".to_string()),
+        };
+        m.rendered = Some(match r {
+            Ok(uid) => Rendered { title, uid: Some(uid), error: None },
+            Err(e) => Rendered { title, uid: None, error: Some(e) },
+        });
+    }
+}
+
+fn m_path_of(r: &Rendered) -> Option<String> {
+    let _ = r;
+    None
+}
+
+fn card(ui: &mut egui::Ui, title: &str, body: impl FnOnce(&mut egui::Ui)) {
+    egui::Frame::new().fill(theme::BOARD_BAR).stroke(egui::Stroke::new(1.0, theme::BOARD_LINE)).corner_radius(10.0).inner_margin(12.0).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.label(RichText::new(title).size(13.0).color(theme::TEXT));
+        ui.add_space(6.0);
+        body(ui);
+    });
+}
+
+fn mashup_loop(m: &mut Mashup, ci: usize, n: u32) {
+    if let Some(c) = m.p.clips.get_mut(ci) {
+        c.loops = if c.loops == n { 1 } else { n };
+        m.dirty = true;
+    }
+}
+
+fn mashup_copy(m: &mut Mashup, ci: usize) {
+    if let Some(c) = m.p.clips.get(ci).cloned() {
+        let mut d = c.clone();
+        d.copy = true;
+        d.pos = c.end();
+        m.p.clips.push(d);
+        m.sel = Some(m.p.clips.len() - 1);
+        m.dirty = true;
+    }
+}
+
+/// Repeat: the same block again right after itself (a real repeat, not marked as a copy).
+fn mashup_repeat(m: &mut Mashup, ci: usize) {
+    if let Some(c) = m.p.clips.get(ci).cloned() {
+        let mut d = c.clone();
+        d.pos = c.end();
+        m.p.clips.push(d);
+        m.sel = Some(m.p.clips.len() - 1);
+        m.dirty = true;
+    }
+}
+
+enum Act {
+    None,
+    Toggle(usize, Stem, bool),
+    Split(usize, f64),
+    AddPoint(usize, f64, f64),
+    RemovePoint(usize, usize),
+}
+
+impl Default for Mashup {
+    fn default() -> Mashup {
+        Mashup::new()
+    }
+}

@@ -201,6 +201,7 @@ enum Read {
     GetTags(api::Uid, Reply<Vec<api::TagRef>>),
     List(api::ListQuery, Reply<api::Page>),
     Count(api::Filter, Reply<u64>),
+    ValueCounts(api::Column, api::Filter, usize, Reply<Vec<api::ValueCount>>),
     PlaylistPage(i64, Option<api::Cursor>, usize, api::ColumnSet, Reply<api::Page>),
     Stop,
 }
@@ -699,6 +700,9 @@ fn reader_loop(c: Connection, rx: Arc<Mutex<Receiver<Read>>>, shared: Arc<Shared
             }
             Ok(Read::Count(f, reply)) => {
                 let _ = reply.send(query::count(&c, &f));
+            }
+            Ok(Read::ValueCounts(col, f, limit, reply)) => {
+                let _ = reply.send(query::value_counts(&c, col, &f, limit));
             }
             Ok(Read::PlaylistPage(id, after, limit, cols, reply)) => {
                 let _ = reply.send(query::playlist_page(&c, id, after.as_ref(), limit, &cols));

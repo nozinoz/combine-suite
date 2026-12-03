@@ -1,0 +1,131 @@
+# System: visible strings, word for word (reading order, one per line)
+
+Source: System.dc.html, Crate canvas 94xyMZ1Zj8GB1pvbrtYVRk, live v57 (3 Dec). The board is the standard. Copy only; nothing here was changed.
+
+
+
+## Strings
+
+- Crate
+- Harvesta live · heavy jobs paused
+- This laptop · C:\CrateLibrary
+- Open Harvesta
+- ⌂
+- Home
+- ⋮⋮
+- ♪
+- Library
+- ⋮⋮
+- ⇩
+- Import
+- ⋮⋮
+- ⌕
+- Get music
+- ⋮⋮
+- ⚡
+- Organise
+- ⋮⋮
+- ▶
+- Gigs
+- ⋮⋮
+- ⇪
+- Export
+- ⚙
+- Prefs
+- Edit · View
+- Colour
+- bg
+- #0E0F12
+- App ground
+- bar
+- #15171B
+- Bars, table head
+- panel
+- #121418
+- Panels, sidebars
+- raise
+- #1E2127
+- Buttons, inputs
+- line
+- #262930
+- Dividers
+- line2
+- #30343C
+- Control borders
+- text
+- #E8E9EB
+- Text
+- text2
+- #B9BDC4
+- Secondary text
+- muted
+- #8A8F98
+- Labels, hints
+- accent
+- #4C9AFF
+- Accent
+- accentfill
+- #1D3A66
+- Accent fill
+- sel
+- #1D2A3D
+- Selected row
+- ok
+- #5CC98A
+- Good
+- warn
+- #E3C06A
+- Attention
+- danger
+- #F28B82
+- Problem
+- Type, space, shape
+- Page title 20 / 500
+- Section title 15 / 500
+- Body 13 / 400, Inter
+- Secondary 12 · muted on dark, 5.5:1 or better
+- Label 11, capitals
+- Crate wordmark, thin Helvetica
+- Spacing
+- 4 · 8 · 12 · 16 · 24
+- Radius
+- 6 small · 8 controls · 10 cards · 12 windows
+- Control height
+- 26 small · 32 standard · 36 search
+- Shell
+- top bar 40 · rail 80 · panel 340 · footer 36
+- Page header
+- 64, title 20, actions right
+- Controls
+- Secondary
+- Primary
+- Small
+- ≡
+- key:8A ×
+- checked
+- attention
+- problem
+- ✓
+- Checked
+- Unchecked
+- ⓘ
+- Notice, attention (amber)
+- 🔒
+- Notice, reassurance (green), e.g. read only
+- ✓
+- Choice row (one of several)
+- List
+- Columns
+- Covers
+- Grouped
+- Input with text
+- Right panels: › in the header collapses to a 40 px strip with ‹ and a vertical label. Ctrl+B toggles. Home first and Preferences last in the rail, neither hideable; right-click the rail to customise. No channel letters, no version tags in any label.
+- Import done: 3,311 of 3,311 tracks, 0 skipped, 14 marked unverified
+- Backup made before import · 27 Nov 13:02
+- Pre-listen · nothing playing · Headphones (cue)
+
+## Accessible labels (aria-label, not drawn)
+
+- Crate mark placeholder
+- Icon
+- Sections

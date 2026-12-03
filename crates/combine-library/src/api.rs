@@ -140,6 +140,13 @@ pub struct Row {
     pub colour: Option<i64>,
 }
 
+/// One value of a field with the number of songs that have it (None: the field is empty).
+#[derive(Clone, Debug, PartialEq)]
+pub struct ValueCount {
+    pub value: Option<String>,
+    pub count: u64,
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Page {
     pub rows: Vec<Row>,
@@ -179,6 +186,15 @@ pub struct ImportCue {
     /// START as the source wrote it, in milliseconds (never recomputed)
     pub pos_ms: f64,
     pub len_ms: Option<f64>,
+}
+
+/// What `add_cues` does with the cues a song already has.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CueMode {
+    /// the song's cues are kept in its history (bank "history": not hot or memory cues any more) and the given cues take their place
+    Replace,
+    /// the given cues are added as a set of their own (bank "set:<name>"); the song's own cues are untouched
+    SecondSet(String),
 }
 
 #[derive(Clone, Debug, PartialEq)]

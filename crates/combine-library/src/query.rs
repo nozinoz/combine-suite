@@ -134,6 +134,107 @@ fn playlist_lookup(c: &Connection, name: &str) -> Option<c6::compile::PlaylistRe
     .ok()
 }
 
+/// How many levels of smart lists a rule may go through: itself, a smart list it names, one that names, one more (the product limit).
+pub const SMART_LEVELS_MAX: usize = 4;
+
+/// The smart list being made or changed: (its id when it has one, its name, its new rule).
+type Over<'a> = Option<(Option<i64>, &'a str, &'a str)>;
+
+fn lookup_over(c: &Connection, over: Over, name: &str) -> Option<c6::compile::PlaylistRef> {
+    if let Some((id, n, rule)) = over {
+        if name.eq_ignore_ascii_case(n) {
+            return Some(c6::compile::PlaylistRef { id: id.unwrap_or(-1), name: n.to_string(), kind: "smart".to_string(), rule: Some(rule.to_string()) });
+        }
+    }
+    playlist_lookup(c, name)
+}
+
+fn names_in(e: &c6::Expr, out: &mut Vec<String>) {
+    match e {
+        c6::Expr::All(v) | c6::Expr::Any(v) => v.iter().for_each(|x| names_in(x, out)),
+        c6::Expr::Not(x) => names_in(x, out),
+        c6::Expr::Rule(r) => {
+            if let c6::Op::InPlaylist(n) = &r.op {
+                out.push(n.clone());
+            }
+        }
+    }
+}
+
+/// 1 for a rule that names no smart list, else one more than its deepest smart list.
+fn levels(c: &Connection, over: Over, e: &c6::Expr, guard: usize) -> usize {
+    if guard > 16 {
+        return 99;
+    }
+    let mut names = Vec::new();
+    names_in(e, &mut names);
+    let mut deepest = 0;
+    for n in names {
+        if let Some(p) = lookup_over(c, over, &n) {
+            if p.kind == "smart" {
+                if let Ok((e2, _)) = c6::parse(p.rule.as_deref().unwrap_or("")) {
+                    deepest = deepest.max(levels(c, over, &e2, guard + 1));
+                }
+            }
+        }
+    }
+    1 + deepest
+}
+
+/// A smart list's rule, checked as a whole library would see it after the change: it reads, names only lists that exist, no smart list
+/// reaches itself, and none (the changed one, or one that names it) goes more than `SMART_LEVELS_MAX` levels deep. Nothing is written.
+pub(crate) fn check_smart(c: &Connection, over: (Option<i64>, &str, &str)) -> Result<(), Refused> {
+    let over: Over = Some(over);
+    let look = |n: &str| lookup_over(c, over, n);
+    let ctx = c6::compile::Ctx { now_ms: cs::now_ms(), playlist: &look };
+    let (_, name, rule) = over.unwrap();
+    let (e, _) = c6::parse(rule).map_err(|e| bad(&format!("The rule does not read: {}", e.why)))?;
+    c6::compile::compile(&e, &ctx, Some(name)).map_err(|e| match e {
+        c6::compile::CompileError::Cycle(chain) => bad(&format!("A smart playlist cannot contain itself: {}", chain.join(" > "))),
+        c6::compile::CompileError::NoSuchPlaylist(n) => bad(&format!("There is no playlist called {n}.")),
+        other => bad(&format!("The rule cannot be used: {other:?}")),
+    })?;
+    // every smart list as it would be after the change (the changed one with its new rule)
+    let mut st = c.prepare("SELECT id, name, rule FROM playlist WHERE kind = 'smart'").map_err(storage)?;
+    let all: Vec<(i64, String, Option<String>)> = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).map_err(storage)?.filter_map(|x| x.ok()).collect();
+    let mut every: Vec<(String, String)> = all.into_iter().filter(|(id, n, _)| Some(*id) != over.unwrap().0 && !n.eq_ignore_ascii_case(name)).map(|(_, n, r)| (n, r.unwrap_or_default())).collect();
+    every.push((name.to_string(), rule.to_string()));
+    for (n, r) in every {
+        let Ok((e, _)) = c6::parse(&r) else { continue };
+        if let Err(c6::compile::CompileError::Cycle(chain)) = c6::compile::compile(&e, &ctx, Some(&n)) {
+            return Err(bad(&format!("A smart playlist cannot contain itself: {}", chain.join(" > "))));
+        }
+        let l = levels(c, over, &e, 0);
+        if l > SMART_LEVELS_MAX {
+            return Err(bad(&format!("{n} would go {l} levels deep: a smart playlist may go {SMART_LEVELS_MAX} levels (itself and {} smart lists below it).", SMART_LEVELS_MAX - 1)));
+        }
+    }
+    Ok(())
+}
+
+impl LibraryHandle {
+    /// Change a smart list's rule. Refused (nothing written) when the rule does not read, names a list that does not exist, would make a smart
+    /// list contain itself (directly or through others), or would take it, or a list that names it, past `SMART_LEVELS_MAX` levels.
+    pub fn set_playlist_rule(&self, role: Role, id: i64, rule: &str) -> Result<Saved, Refused> {
+        let rule = rule.trim().to_string();
+        self.run_value(role, move |b| {
+            let tx = b.tx();
+            let (name, kind): (String, String) = tx
+                .query_row("SELECT name, kind FROM playlist WHERE id = ?1", [id], |r| Ok((r.get(0)?, r.get(1)?)))
+                .optional()
+                .map_err(storage)?
+                .ok_or_else(|| refused(ErrorCode::NotFound, "That playlist is not in the library."))?;
+            if kind != "smart" {
+                return Err(bad("Only a smart playlist has a rule."));
+            }
+            check_smart(tx, (Some(id), &name, &rule))?;
+            let rev = b.next_rev()?;
+            tx.execute("UPDATE playlist SET rule = ?1, modified_at = ?2, rev = ?3 WHERE id = ?4", params![rule, cs::now_ms(), rev, id]).map_err(storage)?;
+            Ok(Saved { rev, to: WriteTarget::Library, count: 1 })
+        })
+    }
+}
+
 /// The WHERE condition of a filter and its numbered parameters.
 fn where_of(c: &Connection, f: &Filter) -> Result<(String, Vec<Value>), Refused> {
     let mut conds: Vec<String> = Vec::new();
@@ -299,6 +400,26 @@ pub(crate) fn count(c: &Connection, f: &Filter) -> Result<u64, Refused> {
     Ok(n as u64)
 }
 
+/// The values a field takes among the songs a filter keeps, each with its number of songs, by value (the empty ones first). Only text-like
+/// fields make sense here; `limit` caps the list.
+pub(crate) fn value_counts(c: &Connection, col: Column, f: &Filter, limit: usize) -> Result<Vec<ValueCount>, Refused> {
+    let (cond, params) = where_of(c, f)?;
+    if matches!(col, Column::Key) {
+        // a key is searched for by its musical identity (8A, Am and 1m are one key), so the groups are the same
+        let sql = format!("SELECT min(CASE WHEN r.key_index IS NOT NULL THEN nullif(r.key_text, '') END), count(*) FROM record r WHERE {cond} GROUP BY r.key_index ORDER BY r.key_index IS NOT NULL, r.key_index LIMIT {}", limit.clamp(1, 100_000));
+        let mut st = c.prepare(&sql).map_err(storage)?;
+        let rows = st.query_map(rusqlite::params_from_iter(params.iter()), |r| Ok(ValueCount { value: r.get(0)?, count: r.get::<_, i64>(1)? as u64 })).map_err(storage)?;
+        return rows.collect::<rusqlite::Result<Vec<_>>>().map_err(storage);
+    }
+    let e = col_expr(col);
+    // grouped without regard to case, as a search for the value ("genre:=house") reads it: one row per value, spelled as its first song has it
+    let k = format!("ulower(nullif(CAST({e} AS TEXT), ''))");
+    let sql = format!("SELECT min(nullif(CAST({e} AS TEXT), '')), count(*) FROM record r WHERE {cond} GROUP BY {k} ORDER BY {k} IS NOT NULL, {k} LIMIT {}", limit.clamp(1, 100_000));
+    let mut st = c.prepare(&sql).map_err(storage)?;
+    let rows = st.query_map(rusqlite::params_from_iter(params.iter()), |r| Ok(ValueCount { value: r.get(0)?, count: r.get::<_, i64>(1)? as u64 })).map_err(storage)?;
+    rows.collect::<rusqlite::Result<Vec<_>>>().map_err(storage)
+}
+
 /// The songs of a playlist in its own order (a plain list); a folder or a smart list goes through
 /// `list_page` by title. The cursor is the item position.
 pub(crate) fn playlist_page(c: &Connection, id: i64, after: Option<&Cursor>, limit: usize, cols: &ColumnSet) -> Result<Page, Refused> {
@@ -344,6 +465,9 @@ impl LibraryHandle {
     pub fn count(&self, f: Filter) -> Result<u64, Refused> {
         self.read(|r| Read::Count(f, r))
     }
+    pub fn value_counts(&self, col: Column, f: Filter, limit: usize) -> Result<Vec<ValueCount>, Refused> {
+        self.read(|r| Read::ValueCounts(col, f, limit, r))
+    }
     pub fn playlist_page(&self, id: i64, after: Option<Cursor>, limit: usize, cols: ColumnSet) -> Result<Page, Refused> {
         self.read(|r| Read::PlaylistPage(id, after, limit, cols, r))
     }
@@ -353,7 +477,7 @@ pub(crate) fn get_cues(c: &Connection, uid: &Uid) -> Result<Vec<CueView>, Refuse
     let mut st = c
         .prepare(
             "SELECT k.kind, k.slot, coalesce(k.name, ''), k.pos_frames, k.end_frames, k.pending, json_extract(k.extra, '$.pos_ms'), json_extract(k.extra, '$.len_ms'), \
-             coalesce(json_extract(k.extra, '$.unverified'), 0) FROM cue k JOIN record r ON r.id = k.record WHERE r.uid = ?1 ORDER BY k.sort_order, k.id",
+             coalesce(json_extract(k.extra, '$.unverified'), 0) FROM cue k JOIN record r ON r.id = k.record WHERE r.uid = ?1 AND coalesce(k.bank, '') != 'history' AND coalesce(k.bank, '') NOT LIKE 'set:%' ORDER BY k.sort_order, k.id",
         )
         .map_err(storage)?;
     let rows = st

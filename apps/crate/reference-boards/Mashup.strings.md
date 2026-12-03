@@ -1,0 +1,194 @@
+# Mashup: visible strings, word for word (reading order, one per line)
+
+Source: Mashup.dc.html, Crate canvas 94xyMZ1Zj8GB1pvbrtYVRk, live v57 (3 Dec). The board is the standard. Copy only; nothing here was changed.
+
+
+
+## Strings
+
+- Crate
+- Harvesta live · heavy jobs paused
+- This laptop · C:\CrateLibrary
+- Open Harvesta
+- ⌂
+- Home
+- ♪
+- Library
+- ⇩
+- Import
+- ⌕
+- Get music
+- ⚡
+- Organise
+- ▶
+- Gigs
+- ⇪
+- Export
+- ⚙
+- Prefs
+- Edit · View
+- Mashup
+- Layer tracks and their stems on lanes, trim, split, loop and shape the volume of each block, then render a new track
+- Play pair
+- Save mashup
+- Render
+- Back to Library
+- Project
+- Untitled mashup
+- Tempo
+- 124.00 BPM
+- Key
+- 8A
+- Sample track 12: +0.8% tempo, key matches
+- Sources untouched · the result is a new file in Crate's folder
+- Tracks
+- ● Sample track 03
+- ● Sample track 12
+- + Add track from the Library
+- or drag one in · 5 partners suggested: 94% 8A, 91% 9A…
+- M mute · S solo · ↻ loops · dashed = copy
+- Tool
+- ⌖ Select
+- ✂ Split
+- ∿ Volume
+- {{toolNote}}
+- Bars · snap to bar
+- 1
+- 9
+- 17
+- 25
+- 33
+- 41
+- 49
+- 57
+- Sample track 03
+- ▾
+- 124 BPM · 8A
+- tempo: project
+- key: project
+- Vocals
+- M
+- S
+- verse 1
+- copy
+- Drums
+- M
+- S
+- ↻ ×2
+- intro
+- ✂ Split at bar 49
+- Bass
+- M
+- S
+- Other
+- M
+- S
+- Sample track 12
+- ▾
+- 123 BPM · 8A
+- tempo +0.8%
+- key 0
+- Vocals
+- M
+- S
+- more of the track
+- 0 dB
+- 0 dB
+- -9 dB
+- -9 dB
+- 0 dB
+- 0 dB
+- chorus
+- bars 33–64 · 32 bars
+- Drums
+- M
+- S
+- muted
+- Bass
+- M
+- S
+- Other
+- M
+- S
+- ↻ ×4
+- hook
+- ⏮
+- ▶
+- ■
+- ↻
+- 0:42.6
+- bar 22.1
+- Selected: Sample track 12 · Vocals · bars 33–64
+- Split at playhead
+- Loop ×4
+- Copy
+- Repeat
+- Delete
+- Selected clip
+- ›
+- Sample track 12 · Vocals
+- Source
+- Sample track 12
+- Section
+- bars 33–64 of the track
+- Position
+- bars 33–64 in the mashup
+- Loop
+- ×1
+- Tempo
+- project 124.00 (+0.8%)
+- Key shift
+- 0 (8A matches)
+- Level
+- -3 dB
+- Trim to selection
+- Loop ×4
+- Copy
+- Repeat
+- Volume curve · 6 points
+- Reset to flat
+- bar 33
+- 0 dB
+- bar 37
+- 0 dB
+- bar 41
+- -9 dB
+- bar 53
+- -9 dB
+- bar 57
+- 0 dB
+- bar 64
+- 0 dB
+- Each block has its own curve. Drag a point on the block, or change it here.
+- Each clip follows the project tempo and key. Override stretch or key shift here when a clip needs its own.
+- ✓
+- After Render: added to Library as a new track
+- Sample track 03 × Sample track 12 (Mashup)
+- It has its own metadata, stems, preparation and cues, like any song. The project file stays reopenable.
+- Open in Library
+- Prepare
+- Finish the mashup
+- 1. Save mashup
+- Save mashup
+- The project file: lanes, clips, loops and settings. Reopen it later to keep working.
+- 2. Render
+- Render
+- Mixes down to one stereo file, a new track in the Crate folder linked "made from".
+- Also render stems
+- A stem version is made at the same time, next to the stereo file.
+- Sources untouched. The stereo file appears in the Library and in Harvesta like any track.
+- Import done: 3,311 of 3,311 tracks, 0 skipped, 14 marked unverified
+- Backup made before import · 27 Nov 13:02
+- Pre-listen · nothing playing · Headphones (cue)
+
+## Accessible labels (aria-label, not drawn)
+
+- Collapse panel
+- Crate mark placeholder
+- Loop
+- Play
+- Sections
+- Selected clip
+- Start
+- Stop
+- Timeline tool

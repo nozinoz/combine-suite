@@ -1,0 +1,185 @@
+# GigView: visible strings, word for word (reading order, one per line)
+
+Source: GigView.dc.html, Crate canvas 94xyMZ1Zj8GB1pvbrtYVRk, live v57 (3 Dec). The board is the standard. Copy only; nothing here was changed.
+
+
+
+## Strings
+
+- Crate
+- Harvesta live · heavy jobs paused
+- This laptop · C:\CrateLibrary
+- Open Harvesta
+- ⌂
+- Home
+- ♪
+- Library
+- ⇩
+- Import
+- ⌕
+- Get music
+- ⚡
+- Organise
+- ▶
+- Gigs
+- ⇪
+- Export
+- ⚙
+- Prefs
+- Edit · View
+- ≡ Library
+- Sample wedding and party · 6 Dec
+- ×
+- Martin and Jenna's wedding · 22 Nov
+- ×
+- +
+- Sample wedding and party
+- Upcoming · 6 Dec
+- Sample venue
+- From template: Wedding
+- Save as template
+- Save gig
+- Make gig copy
+- 12:00 – 03:00
+- the night
+- 15 h
+- four slots
+- 9
+- track lists
+- 212
+- tracks
+- 4
+- to fix
+- Energy across the night, slot by slot
+- Warm-up
+- 12:00 – 15:00
+- Afternoon
+- 15:00 – 19:00
+- Evening
+- 19:00 – 23:00
+- Peak time
+- 23:00 – 03:00
+- ⋮⋮
+- Warm-up
+- ⋯
+- 12:00 – 15:00
+- 42 tracks · BPM 118–122
+- ▸
+- Doors and arrivals
+- 24 · 1:40
+- ▸
+- Lunch background
+- 18 · 1:10
+- + Track list
+- + From rules
+- ⋮⋮
+- Afternoon
+- ⋯
+- 15:00 – 19:00
+- 30 tracks · BPM 120–124
+- ▸
+- Dinner quiet
+- 30 · 2:00
+- ▸
+- Speeches and toasts
+- 12 · 0:40
+- + Track list
+- + From rules
+- ⋮⋮
+- Evening
+- ⋯
+- 19:00 – 23:00
+- 48 tracks · BPM 122–126
+- Rename
+- Change times…
+- Move left
+- Move right
+- Duplicate slot
+- Remove slot
+- ▸
+- Party opener
+- 28 · 1:50
+- ▸
+- First dance set
+- 20 · 1:20
+- ▸
+- Floor fillers
+- 30 · 1:40
+- + Track list
+- + From rules
+- ⋮⋮
+- Peak time
+- ⋯
+- 23:00 – 03:00
+- 92 tracks · BPM 124–128
+- ▾
+- Peak hour
+- 38 · 2:30
+- 23:00
+- Sample track 10
+- 8A
+- 124
+- 23:00
+- Sample track 11
+- 8A
+- 124
+- 23:00
+- Sample track 12
+- 8A
+- 124
+- 23:00
+- Sample track 13
+- 8A
+- 124
+- ▸
+- Late melodic
+- 34 · 2:10
+- ▸
+- Closer
+- 20 · 0:30
+- + Track list
+- + From rules
+- + Add slot
+- Gig check
+- 4 to fix
+- ›
+- ✓
+- All 212 files found
+- !
+- 4 tracks unanalysed
+- BPM, key and grid missing
+- Fix
+- !
+- List "Closer" is short
+- 20 of 30 minutes
+- Fix
+- !
+- Key clash at Evening to Peak time
+- 8A into 3B
+- Fix
+- !
+- 3 tracks without cues
+- Peak hour
+- Fix
+- ✓
+- No duplicates across lists
+- ✓
+- Stems ready for 52 tracks
+- Gig library copy
+- All track lists, frozen for the gig laptop.
+- Tracks
+- 212 + 40 spares · 7.9 GB
+- Send to
+- Gig laptop over your network
+- Import done: 3,311 of 3,311 tracks, 0 skipped, 14 marked unverified
+- Backup made before import · 27 Nov 13:02
+- Pre-listen · nothing playing · Headphones (cue)
+
+## Accessible labels (aria-label, not drawn)
+
+- Collapse panel
+- Crate mark placeholder
+- Gig check
+- New gig
+- Sections
+- Slot menu

@@ -1,0 +1,948 @@
+//! Mashup: the project (tracks, stem lanes, clips), its mix, and the render. No window code here (the page is app/mashup_page.rs).
+//!
+//! The timeline is counted in bars at the project tempo; a bar is 4 beats. Every track's stems are retimed to the project tempo (and shifted in key when the keys
+//! do not match) once, when they are loaded; a clip then only picks a section of its stem by bar ("trim, not stretch": the music keeps its speed), repeats it
+//! (loops) and follows a volume curve of dB points. The mix is a plain function so it is tested with no sound device. Source files and Harvesta's stems are only
+//! read; the render is a new 16-bit WAV in Crate's folder.
+use std::path::{Path, PathBuf};
+
+pub const SR: u32 = 44_100;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Stem {
+    Vocals,
+    Drums,
+    Bass,
+    Other,
+}
+
+impl Stem {
+    /// The lane order of the board.
+    pub const ALL: [Stem; 4] = [Stem::Vocals, Stem::Drums, Stem::Bass, Stem::Other];
+    pub fn idx(self) -> usize {
+        Stem::ALL.iter().position(|s| *s == self).unwrap_or(0)
+    }
+    pub fn name(self) -> &'static str {
+        ["Vocals", "Drums", "Bass", "Other"][self.idx()]
+    }
+    /// The file name Harvesta's stem store uses.
+    pub fn file(self) -> &'static str {
+        ["vocals", "drums", "bass", "other"][self.idx()]
+    }
+    pub fn parse(s: &str) -> Option<Stem> {
+        Stem::ALL.into_iter().find(|t| t.file() == s)
+    }
+    pub fn rgb(self) -> [u8; 3] {
+        [[0x5C, 0xC9, 0x8A], [0xF2, 0x8B, 0x82], [0xE3, 0xC0, 0x6A], [0xB9, 0x8C, 0xF5]][self.idx()]
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct MTrack {
+    pub uid: [u8; 16],
+    pub title: String,
+    pub path: String,
+    pub bpm: f64,
+    pub key: String,
+    /// seconds from the start of the file to the first beat of its grid
+    pub first_beat: f64,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Clip {
+    pub track: usize,
+    pub stem: Stem,
+    /// the first bar of the track's stem that this block plays (bars of the track, 0 = its first beat)
+    pub src_bar: f64,
+    /// the length of the block on the timeline, in bars
+    pub len: f64,
+    /// where the block starts on the timeline, in bars (0 = the start)
+    pub pos: f64,
+    /// the section (len / loops bars) is played this many times to fill the block
+    pub loops: u32,
+    /// a copy of another block (drawn dashed)
+    pub copy: bool,
+    pub label: String,
+    /// the block's own level in dB
+    pub level_db: f64,
+    /// the volume curve: (place in the block 0..1, dB), in order of place; empty = flat
+    pub points: Vec<(f64, f64)>,
+}
+
+impl Clip {
+    pub fn end(&self) -> f64 {
+        self.pos + self.len
+    }
+    /// The level at a place in the block (0..1): the block's level plus the curve (linear in dB between points, held flat outside them).
+    pub fn db_at(&self, frac: f64) -> f64 {
+        let c = match self.points.as_slice() {
+            [] => 0.0,
+            [p] => p.1,
+            pts => {
+                if frac <= pts[0].0 {
+                    pts[0].1
+                } else if let Some(w) = pts.windows(2).find(|w| frac <= w[1].0) {
+                    let span = (w[1].0 - w[0].0).max(1e-9);
+                    w[0].1 + (w[1].1 - w[0].1) * (frac - w[0].0) / span
+                } else {
+                    pts[pts.len() - 1].1
+                }
+            }
+        };
+        self.level_db + c
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Project {
+    pub name: String,
+    pub tempo: f64,
+    pub key: String,
+    pub tracks: Vec<MTrack>,
+    pub clips: Vec<Clip>,
+    pub muted: Vec<(usize, Stem)>,
+    pub soloed: Vec<(usize, Stem)>,
+    /// "Also render stems"
+    pub also_stems: bool,
+}
+
+/// The length of a bar in seconds at a tempo.
+pub fn bar_seconds(tempo: f64) -> f64 {
+    240.0 / tempo.max(1.0)
+}
+
+/// Semitones to move a track so that its key fits the project's: 0 when the keys are the same or next to each other on the wheel (they mix as they are),
+/// else the shortest way to the project's key, at most 6 either way.
+pub fn key_shift(track_key: &str, project_key: &str) -> i32 {
+    let (Some((tp, tm)), Some((pp, pm))) = (crate::keys::parse(track_key), crate::keys::parse(project_key)) else { return 0 };
+    let (tn, pn) = (crate::keys::camelot(tp, tm) as i32, crate::keys::camelot(pp, pm) as i32);
+    let d = (tn - pn).rem_euclid(12);
+    let near = d == 0 || ((d == 1 || d == 11) && tm == pm);
+    if near {
+        return 0;
+    }
+    // compare the keys as the major keys with the same notes, then take the short way round
+    let eq = |pc: u8, minor: bool| if minor { (pc as i32 + 3) % 12 } else { pc as i32 };
+    let s = (eq(pp, pm) - eq(tp, tm)).rem_euclid(12);
+    if s > 6 {
+        s - 12
+    } else {
+        s
+    }
+}
+
+/// The text "+0.8% tempo, key matches" of the project strip for a track (None for the first track, which sets the project).
+pub fn match_note(t: &MTrack, p: &Project) -> String {
+    let pct = if t.bpm > 0.0 { (p.tempo / t.bpm - 1.0) * 100.0 } else { 0.0 };
+    let sh = key_shift(&t.key, &p.key);
+    let key = if sh == 0 { "key matches".to_string() } else { format!("key {sh:+} semitones") };
+    format!("{}: {pct:+.1}% tempo, {key}", t.title)
+}
+
+impl Project {
+    pub fn new() -> Project {
+        Project { name: "Untitled mashup".into(), tempo: 124.0, ..Default::default() }
+    }
+    pub fn is_muted(&self, t: usize, s: Stem) -> bool {
+        self.muted.contains(&(t, s))
+    }
+    pub fn is_soloed(&self, t: usize, s: Stem) -> bool {
+        self.soloed.contains(&(t, s))
+    }
+    /// A lane is heard when it is not muted and, if any lane is soloed, when it is one of those.
+    pub fn audible(&self, t: usize, s: Stem) -> bool {
+        !self.is_muted(t, s) && (self.soloed.is_empty() || self.is_soloed(t, s))
+    }
+    /// The timeline's length in bars: 64 at least, the last block's end rounded up to 8 otherwise.
+    pub fn bars(&self) -> f64 {
+        let end = self.clips.iter().map(Clip::end).fold(0.0, f64::max);
+        ((end / 8.0).ceil() * 8.0).max(64.0)
+    }
+    /// A new track: it takes the project's tempo and key when it is the first one.
+    pub fn add_track(&mut self, t: MTrack) -> usize {
+        if self.tracks.is_empty() {
+            if t.bpm > 0.0 {
+                self.tempo = (t.bpm * 100.0).round() / 100.0;
+            }
+            self.key = t.key.clone();
+        }
+        self.tracks.push(t);
+        self.tracks.len() - 1
+    }
+    /// A track's four stem lanes each get one block over the whole track, as long as the song is (in bars), starting at bar `pos`.
+    pub fn add_whole_clips(&mut self, track: usize, song_seconds: f64, pos: f64) {
+        let Some(t) = self.tracks.get(track) else { return };
+        let bars = ((song_seconds - t.first_beat).max(0.0) / (240.0 / t.bpm.max(1.0))).floor().max(1.0);
+        for s in Stem::ALL {
+            self.clips.push(Clip { track, stem: s, src_bar: 0.0, len: bars, pos, loops: 1, copy: false, label: String::new(), level_db: 0.0, points: Vec::new() });
+        }
+    }
+    /// MSH-019: drag a block: it starts on the bar nearest `pos` (never before the start); its length and the music in it do not change.
+    pub fn move_clip(&mut self, clip: usize, pos: f64) -> bool {
+        let Some(c) = self.clips.get_mut(clip) else { return false };
+        c.pos = pos.round().max(0.0);
+        true
+    }
+    /// MSH-019: drag a block's left edge to a bar: the block shortens or grows from the left and the music under it stays where it was
+    /// (pulling out shows more of the track: trim, not stretch). `orig` is the block as it was when the drag began.
+    pub fn trim_left(&mut self, clip: usize, orig: &Clip, to_bar: f64) -> bool {
+        let Some(c) = self.clips.get_mut(clip) else { return false };
+        let new_pos = to_bar.round().clamp(0.0, orig.end() - 1.0);
+        let src = orig.src_bar + (new_pos - orig.pos);
+        c.pos = new_pos;
+        c.len = orig.end() - new_pos;
+        c.src_bar = src.max(0.0);
+        if src < 0.0 {
+            // there is no more track before its start: the edge stops where the track begins
+            c.pos = new_pos - src;
+            c.len = orig.end() - c.pos;
+        }
+        true
+    }
+    /// MSH-019: drag a block's right edge to a bar (at least one bar long); the music keeps its place and speed.
+    pub fn trim_right(&mut self, clip: usize, orig: &Clip, to_bar: f64) -> bool {
+        let Some(c) = self.clips.get_mut(clip) else { return false };
+        c.len = (to_bar.round() - orig.pos).max(1.0);
+        true
+    }
+    /// MSH-026: a click on a block's line adds a volume point at a place in the block (0..1) with a level (dB); the points stay in order of place.
+    pub fn add_point(&mut self, clip: usize, frac: f64, db: f64) -> bool {
+        let Some(c) = self.clips.get_mut(clip) else { return false };
+        c.points.push((frac.clamp(0.0, 1.0), db));
+        c.points.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+        true
+    }
+    /// MSH-026: a right-click on a point removes it.
+    pub fn remove_point(&mut self, clip: usize, point: usize) -> bool {
+        match self.clips.get_mut(clip) {
+            Some(c) if point < c.points.len() => {
+                c.points.remove(point);
+                true
+            }
+            _ => false,
+        }
+    }
+    /// Cut a block in two at a project bar (rounded to the bar); the second half plays the rest of the same section.
+    pub fn split(&mut self, clip: usize, at_bar: f64) -> bool {
+        let at = at_bar.round();
+        let Some(c) = self.clips.get(clip).cloned() else { return false };
+        if at <= c.pos + 0.5 || at >= c.end() - 0.5 || c.loops != 1 {
+            return false;
+        }
+        let first = c.len.min(at - c.pos);
+        let frac = first / c.len;
+        let (mut a, mut b) = (c.clone(), c.clone());
+        a.len = first;
+        b.pos = at;
+        b.src_bar = c.src_bar + first;
+        b.len = c.len - first;
+        a.points = c.points.iter().filter(|p| p.0 <= frac).map(|p| (p.0 / frac, p.1)).collect();
+        b.points = c.points.iter().filter(|p| p.0 >= frac).map(|p| ((p.0 - frac) / (1.0 - frac), p.1)).collect();
+        self.clips[clip] = a;
+        self.clips.insert(clip + 1, b);
+        true
+    }
+}
+
+// ---- saving: a small text file ------------------------------------------------------------------------------------------------------------------------------
+
+fn hex(u: &[u8; 16]) -> String {
+    u.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn unhex(s: &str) -> Option<[u8; 16]> {
+    if s.len() != 32 {
+        return None;
+    }
+    let mut o = [0u8; 16];
+    for (i, b) in o.iter_mut().enumerate() {
+        *b = u8::from_str_radix(s.get(i * 2..i * 2 + 2)?, 16).ok()?;
+    }
+    Some(o)
+}
+
+/// The project file's text (tab separated lines; texts have their tabs and line breaks turned to spaces).
+pub fn to_text(p: &Project) -> String {
+    let clean = |s: &str| s.replace(['\t', '\r', '\n'], " ");
+    let mut o = String::from("crate-mashup\t1\n");
+    o += &format!("name\t{}\ntempo\t{}\nkey\t{}\nalso_stems\t{}\n", clean(&p.name), p.tempo, clean(&p.key), p.also_stems as u8);
+    for t in &p.tracks {
+        o += &format!("track\t{}\t{}\t{}\t{}\t{}\t{}\n", hex(&t.uid), clean(&t.title), clean(&t.path), t.bpm, clean(&t.key), t.first_beat);
+    }
+    for (t, s) in &p.muted {
+        o += &format!("mute\t{t}\t{}\n", s.file());
+    }
+    for (t, s) in &p.soloed {
+        o += &format!("solo\t{t}\t{}\n", s.file());
+    }
+    for c in &p.clips {
+        let pts = c.points.iter().map(|(x, d)| format!("{x}:{d}")).collect::<Vec<_>>().join(",");
+        o += &format!("clip\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n", c.track, c.stem.file(), c.src_bar, c.len, c.pos, c.loops, c.copy as u8, clean(&c.label), c.level_db, pts);
+    }
+    o
+}
+
+pub fn from_text(text: &str) -> Result<Project, String> {
+    let mut lines = text.lines();
+    if lines.next().map(|l| l.starts_with("crate-mashup")) != Some(true) {
+        return Err("this is not a Crate mashup file".into());
+    }
+    let mut p = Project::new();
+    for l in lines {
+        let f: Vec<&str> = l.split('\t').collect();
+        let num = |i: usize| f.get(i).and_then(|v| v.parse::<f64>().ok()).ok_or_else(|| format!("bad line: {l}"));
+        match f[0] {
+            "name" => p.name = f.get(1).unwrap_or(&"").to_string(),
+            "tempo" => p.tempo = num(1)?,
+            "key" => p.key = f.get(1).unwrap_or(&"").to_string(),
+            "also_stems" => p.also_stems = f.get(1) == Some(&"1"),
+            "track" => p.tracks.push(MTrack { uid: unhex(f.get(1).unwrap_or(&"")).ok_or("bad track id")?, title: f.get(2).unwrap_or(&"").to_string(), path: f.get(3).unwrap_or(&"").to_string(), bpm: num(4)?, key: f.get(5).unwrap_or(&"").to_string(), first_beat: num(6)? }),
+            "mute" | "solo" => {
+                let (t, s) = (num(1)? as usize, Stem::parse(f.get(2).unwrap_or(&"")).ok_or("bad stem")?);
+                if f[0] == "mute" {
+                    p.muted.push((t, s));
+                } else {
+                    p.soloed.push((t, s));
+                }
+            }
+            "clip" => {
+                let points = f.get(10).unwrap_or(&"").split(',').filter(|s| !s.is_empty()).filter_map(|s| s.split_once(':')).filter_map(|(a, b)| Some((a.parse().ok()?, b.parse().ok()?))).collect();
+                p.clips.push(Clip { track: num(1)? as usize, stem: Stem::parse(f.get(2).unwrap_or(&"")).ok_or("bad stem")?, src_bar: num(3)?, len: num(4)?, pos: num(5)?, loops: num(6)? as u32, copy: f.get(7) == Some(&"1"), label: f.get(8).unwrap_or(&"").to_string(), level_db: num(9)?, points });
+            }
+            _ => {}
+        }
+    }
+    if p.clips.iter().any(|c| c.track >= p.tracks.len()) {
+        return Err("a block names a track the file does not hold".into());
+    }
+    Ok(p)
+}
+
+/// Mashup projects live in Crate's folder, `Mashups\<name>.mashup`.
+pub fn projects_dir(library: &Path) -> PathBuf {
+    library.join("Mashups")
+}
+
+pub fn file_name_of(name: &str) -> String {
+    let n: String = name.chars().map(|c| if c.is_alphanumeric() || " -_()".contains(c) { c } else { '_' }).collect();
+    let n = n.trim().to_string();
+    format!("{}.mashup", if n.is_empty() { "Untitled mashup".to_string() } else { n })
+}
+
+pub fn save(library: &Path, p: &Project) -> Result<PathBuf, String> {
+    let dir = projects_dir(library);
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let path = dir.join(file_name_of(&p.name));
+    let part = path.with_extension("mashup.part");
+    std::fs::write(&part, to_text(p)).map_err(|e| e.to_string())?;
+    std::fs::rename(&part, &path).map_err(|e| e.to_string())?;
+    Ok(path)
+}
+
+pub fn load(path: &Path) -> Result<Project, String> {
+    from_text(&std::fs::read_to_string(path).map_err(|e| e.to_string())?)
+}
+
+// ---- stems: Harvesta's store, read only ---------------------------------------------------------------------------------------------------------------------
+
+/// A song's content key as Harvesta makes it (a 64-bit FNV-1a over its bytes, 8 at a time, and its length): the same song has the same key anywhere.
+pub fn content_key(file: &Path) -> Option<String> {
+    let bytes = std::fs::read(file).ok()?;
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    let mut words = bytes.chunks_exact(8);
+    for w in &mut words {
+        h ^= u64::from_le_bytes(w.try_into().unwrap_or_default());
+        h = h.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    for &b in words.remainder() {
+        h ^= b as u64;
+        h = h.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    Some(format!("{h:016x}{:012x}", bytes.len() as u64 & 0xffff_ffff_ffff))
+}
+
+/// Harvesta's stems store: its data folder's `Stems` (CRATE_STEMS_STORE overrides it, for tests).
+pub fn stems_store() -> PathBuf {
+    if let Some(p) = std::env::var_os("CRATE_STEMS_STORE") {
+        return PathBuf::from(p);
+    }
+    std::env::var_os("APPDATA").map(|a| PathBuf::from(a).join("Harvesta").join("Stems")).unwrap_or_default()
+}
+
+/// The finished stems of a song in the store (full FLAC entries; the standard mode, then the vocal-model mode), if there are any.
+pub fn stems_entry(store: &Path, song: &Path) -> Option<PathBuf> {
+    let key = content_key(song)?;
+    for mode in ["vocal-model", "standard"] {
+        let dir = store.join(format!("{key}-{mode}"));
+        let meta = std::fs::read_to_string(dir.join("stems.txt")).ok()?;
+        let ok = meta.lines().any(|l| l == format!("key={key}")) && !meta.lines().any(|l| l == "format=masks") && Stem::ALL.iter().all(|s| dir.join(format!("{}.flac", s.file())).is_file());
+        if ok {
+            return Some(dir);
+        }
+    }
+    None
+}
+
+/// Resample interleaved stereo to SR (linear: the stems are 44.1 or 48 kHz).
+fn to_rate(d: Vec<f32>, sr: u32) -> Vec<f32> {
+    if sr == SR || sr == 0 {
+        return d;
+    }
+    let n_out = (d.len() / 2) as f64 * SR as f64 / sr as f64;
+    let mut o = Vec::with_capacity(n_out as usize * 2);
+    for i in 0..n_out as usize {
+        let x = i as f64 * sr as f64 / SR as f64;
+        let (a, f) = (x as usize, (x - x.floor()) as f32);
+        let b = (a + 1).min(d.len() / 2 - 1);
+        for c in 0..2 {
+            o.push(d[a.min(d.len() / 2 - 1) * 2 + c] * (1.0 - f) + d[b * 2 + c] * f);
+        }
+    }
+    o
+}
+
+/// One track's stems, retimed to the project: stereo interleaved at SR, in the order of Stem::ALL, with where its first beat is now.
+#[derive(Clone)]
+pub struct TrackAudio {
+    pub stems: [std::sync::Arc<Vec<f32>>; 4],
+    /// seconds from the start of a stem to the first beat, after the retiming
+    pub first_beat: f64,
+    /// the song's length in seconds, after the retiming
+    pub seconds: f64,
+    /// the loudness of each stem for drawing: the peak of every ENV_FRAMES frames
+    pub env: [Vec<f32>; 4],
+}
+
+pub const ENV_FRAMES: usize = 1024;
+
+/// The peak of every ENV_FRAMES frames of a stereo stem.
+pub fn envelope(d: &[f32]) -> Vec<f32> {
+    d.chunks(ENV_FRAMES * 2).map(|c| c.iter().fold(0.0f32, |a, b| a.max(b.abs()))).collect()
+}
+
+/// Read a song's four stems and retime them to the project's tempo and key. `stems` are the four files' samples (stereo, at `sr`), in Stem::ALL order.
+pub fn retime_track(t: &MTrack, p: &Project, parts: [Vec<f32>; 4], sr: u32) -> TrackAudio {
+    let speed = if t.bpm > 0.0 { p.tempo / t.bpm } else { 1.0 };
+    let semis = key_shift(&t.key, &p.key);
+    let outs: Vec<Vec<f32>> = std::thread::scope(|sc| {
+        let hs: Vec<_> = parts.into_iter().map(|d| sc.spawn(move || retime(&to_rate(d, sr), speed, semis))).collect();
+        hs.into_iter().map(|h| h.join().unwrap_or_default()).collect()
+    });
+    let seconds = outs.iter().map(|o| o.len() / 2).max().unwrap_or(0) as f64 / SR as f64;
+    let [a, b, c, d]: [Vec<f32>; 4] = outs.try_into().unwrap_or_default();
+    // the file's stems come in the store's order; the caller passes them already in Stem::ALL order
+    let env = [&a, &b, &c, &d].map(|x| envelope(x));
+    TrackAudio { stems: [a, b, c, d].map(std::sync::Arc::new), first_beat: t.first_beat / speed, seconds, env }
+}
+
+pub fn load_stems(entry: &Path) -> Result<([Vec<f32>; 4], u32), String> {
+    let mut sr = SR;
+    let mut out: [Vec<f32>; 4] = Default::default();
+    for s in Stem::ALL {
+        let d = crate::prelisten::decode(&entry.join(format!("{}.flac", s.file())))?;
+        sr = d.sr;
+        out[s.idx()] = d.data;
+    }
+    Ok((out, sr))
+}
+
+// ---- retiming (WSOLA) ---------------------------------------------------------------------------------------------------------------------------------------
+
+/// `data` (stereo interleaved) played `speed` times faster (tempo) and `semis` semitones higher, with the tempo and the pitch changed apart.
+pub fn retime(data: &[f32], speed: f64, semis: i32) -> Vec<f32> {
+    if data.is_empty() {
+        return Vec::new();
+    }
+    let pitch = 2f64.powf(semis as f64 / 12.0);
+    let moved = if semis == 0 { data.to_vec() } else { resample_by(data, pitch) };
+    // the pitch change also changed the speed by `pitch`; the stretch makes up the difference
+    let rate = speed / pitch;
+    if (rate - 1.0).abs() < 1e-4 {
+        return moved;
+    }
+    wsola(&moved, rate)
+}
+
+fn resample_by(d: &[f32], factor: f64) -> Vec<f32> {
+    let n = d.len() / 2;
+    let n_out = (n as f64 / factor) as usize;
+    let mut o = Vec::with_capacity(n_out * 2);
+    for i in 0..n_out {
+        let x = i as f64 * factor;
+        let (a, f) = (x as usize, (x - x.floor()) as f32);
+        let a = a.min(n - 1);
+        let b = (a + 1).min(n - 1);
+        for c in 0..2 {
+            o.push(d[a * 2 + c] * (1.0 - f) + d[b * 2 + c] * f);
+        }
+    }
+    o
+}
+
+/// Waveform-similarity overlap-add: `rate` 1.02 gives a track that is 2% faster (shorter) at the same pitch.
+fn wsola(d: &[f32], rate: f64) -> Vec<f32> {
+    const N: usize = 2048;
+    const HS: usize = N / 2;
+    const TOL: isize = 384;
+    let n = d.len() / 2;
+    if n < N * 2 {
+        return resample_by(d, rate);
+    }
+    let win: Vec<f32> = (0..N).map(|i| 0.5 - 0.5 * (2.0 * std::f32::consts::PI * i as f32 / N as f32).cos()).collect();
+    // a coarse mono copy for the search (every 8th frame, the two channels summed)
+    let mono: Vec<f32> = (0..n).step_by(8).map(|i| d[i * 2] + d[i * 2 + 1]).collect();
+    let out_frames = (n as f64 / rate) as usize;
+    let mut out = vec![0.0f32; (out_frames + N) * 2];
+    let mut norm = vec![0.0f32; out_frames + N];
+    let ha = HS as f64 * rate;
+    let mut prev: isize = 0;
+    let mut k = 0usize;
+    loop {
+        let o = k * HS;
+        if o >= out_frames {
+            break;
+        }
+        let nominal = (k as f64 * ha) as isize;
+        let start = if k == 0 {
+            0
+        } else {
+            // the natural continuation of the last chosen segment is the input HS frames after it; look for the segment near `nominal` that looks most like it
+            let want = prev + HS as isize;
+            let (lo, hi) = ((nominal - TOL).max(0), (nominal + TOL).min(n as isize - N as isize));
+            if hi <= lo {
+                nominal.clamp(0, (n as isize - N as isize).max(0))
+            } else {
+                let mut best = (f32::MIN, nominal.clamp(lo, hi));
+                let m = N / 8;
+                let wbase = (want / 8) as usize;
+                let mut c = lo;
+                while c <= hi {
+                    let cb = (c / 8) as usize;
+                    if wbase + m <= mono.len() && cb + m <= mono.len() {
+                        let mut s = 0.0f32;
+                        for j in (0..m).step_by(2) {
+                            s += mono[wbase + j] * mono[cb + j];
+                        }
+                        if s > best.0 {
+                            best = (s, c);
+                        }
+                    }
+                    c += 16;
+                }
+                best.1
+            }
+        };
+        let start = start.clamp(0, (n as isize - N as isize).max(0));
+        for i in 0..N {
+            let w = win[i];
+            let (si, oi) = (start as usize + i, o + i);
+            out[oi * 2] += d[si * 2] * w;
+            out[oi * 2 + 1] += d[si * 2 + 1] * w;
+            norm[oi] += w;
+        }
+        prev = start;
+        k += 1;
+    }
+    let mut o = Vec::with_capacity(out_frames * 2);
+    for i in 0..out_frames {
+        let g = if norm[i] > 1e-3 { 1.0 / norm[i] } else { 1.0 };
+        o.push(out[i * 2] * g);
+        o.push(out[i * 2 + 1] * g);
+    }
+    o
+}
+
+// ---- the mix --------------------------------------------------------------------------------------------------------------------------------------------------
+
+fn db_gain(db: f64) -> f32 {
+    if db <= -90.0 {
+        0.0
+    } else {
+        10f64.powf(db / 20.0) as f32
+    }
+}
+
+/// Mix the project to stereo interleaved at SR. `audio[t]` is track t's retimed stems (a track with none loaded is silent). Lanes follow mute and solo (or
+/// every lane when `all_lanes`), and `only` limits the mix to one track's lanes (Play pair uses it for pairs). The result is as long as the last block.
+pub fn mix(p: &Project, audio: &[Option<TrackAudio>], only: Option<&dyn Fn(&Clip) -> bool>) -> Vec<f32> {
+    let bar = bar_seconds(p.tempo) * SR as f64;
+    let frames = (p.clips.iter().map(Clip::end).fold(0.0, f64::max) * bar).ceil() as usize;
+    let mut out = vec![0.0f32; frames * 2];
+    for c in &p.clips {
+        if !p.audible(c.track, c.stem) || only.is_some_and(|f| !f(c)) {
+            continue;
+        }
+        let Some(Some(a)) = audio.get(c.track) else { continue };
+        let stem = &a.stems[c.stem.idx()];
+        let loops = c.loops.max(1) as f64;
+        let seg = c.len / loops;
+        let seg_frames = (seg * bar) as usize;
+        if seg_frames == 0 {
+            continue;
+        }
+        let fade = 96usize.min(seg_frames / 2);
+        for k in 0..c.loops.max(1) {
+            let dst0 = ((c.pos + k as f64 * seg) * bar) as i64;
+            let src0 = ((a.first_beat * SR as f64) + c.src_bar * bar) as i64;
+            for i in 0..seg_frames {
+                let (di, si) = (dst0 + i as i64, src0 + i as i64);
+                if di < 0 || di as usize >= frames || si < 0 || (si as usize) * 2 + 1 >= stem.len() {
+                    continue;
+                }
+                let frac = ((k as f64 * seg_frames as f64) + i as f64) / (loops * seg_frames as f64);
+                let mut g = db_gain(c.db_at(frac));
+                if i < fade {
+                    g *= i as f32 / fade as f32;
+                } else if i + fade >= seg_frames {
+                    g *= (seg_frames - i) as f32 / fade as f32;
+                }
+                out[di as usize * 2] += stem[si as usize * 2] * g;
+                out[di as usize * 2 + 1] += stem[si as usize * 2 + 1] * g;
+            }
+        }
+    }
+    out
+}
+
+/// The loudest sample of a mix.
+pub fn peak(m: &[f32]) -> f32 {
+    m.iter().fold(0.0f32, |a, b| a.max(b.abs()))
+}
+
+/// 16-bit stereo WAV bytes of a mix, with TPDF dither; a mix above full scale is turned down to 0.98 first (a mix is never clipped).
+pub fn wav_bytes(m: &[f32]) -> Vec<u8> {
+    let pk = peak(m);
+    let g = if pk > 0.98 { 0.98 / pk } else { 1.0 };
+    let frames = m.len() / 2;
+    let data_len = (frames * 4) as u32;
+    let mut o = Vec::with_capacity(44 + data_len as usize);
+    o.extend_from_slice(b"RIFF");
+    o.extend_from_slice(&(36 + data_len).to_le_bytes());
+    o.extend_from_slice(b"WAVEfmt ");
+    o.extend_from_slice(&16u32.to_le_bytes());
+    o.extend_from_slice(&1u16.to_le_bytes());
+    o.extend_from_slice(&2u16.to_le_bytes());
+    o.extend_from_slice(&SR.to_le_bytes());
+    o.extend_from_slice(&(SR * 4).to_le_bytes());
+    o.extend_from_slice(&4u16.to_le_bytes());
+    o.extend_from_slice(&16u16.to_le_bytes());
+    o.extend_from_slice(b"data");
+    o.extend_from_slice(&data_len.to_le_bytes());
+    let mut s = 0x9E37_79B9_7F4A_7C15u64;
+    let mut rnd = || {
+        s ^= s << 13;
+        s ^= s >> 7;
+        s ^= s << 17;
+        (s >> 40) as f32 / (1u64 << 24) as f32
+    };
+    for v in m {
+        let q = (v * g * 32767.0 + (rnd() - rnd())).round().clamp(-32768.0, 32767.0) as i16;
+        o.extend_from_slice(&q.to_le_bytes());
+    }
+    o
+}
+
+/// MSH-058: render the project to a WAV file under `<library dir>\\Mashups\\Rendered` and list it in the Library as one new, ordinary track (its own record,
+/// "Made from: ..." in the comment); the source tracks are not touched. Returns the new track's uid.
+pub fn render_into_library(h: &combine_library::LibraryHandle, library_dir: &Path, p: &Project, audio: &[Option<TrackAudio>]) -> Result<[u8; 16], String> {
+    let title = render_title(p);
+    let mixed = mix(p, audio, None);
+    if mixed.is_empty() {
+        return Err("there is nothing to mix yet".into());
+    }
+    let dir = projects_dir(library_dir).join("Rendered");
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let stem_name: String = title.chars().map(|c| if c.is_alphanumeric() || " -_()\u{00D7}".contains(c) { c } else { '_' }).collect();
+    let path = dir.join(format!("{stem_name}.wav"));
+    std::fs::write(&path, wav_bytes(&mixed)).map_err(|e| e.to_string())?;
+    if p.also_stems {
+        let sd = dir.join(format!("{stem_name} (stems)"));
+        std::fs::create_dir_all(&sd).map_err(|e| e.to_string())?;
+        for s in Stem::ALL {
+            let only: &dyn Fn(&Clip) -> bool = &|c: &Clip| c.stem == s;
+            let part = mix(p, audio, Some(only));
+            std::fs::write(sd.join(format!("{}.wav", s.file())), wav_bytes(&part)).map_err(|e| e.to_string())?;
+        }
+    }
+    let run = h.begin_import(combine_library::Role::Prep, "Mashup render", &path.display().to_string()).map_err(|e| format!("{e:?}"))?;
+    let made_from = p.tracks.iter().map(|t| t.title.clone()).collect::<Vec<_>>().join(" + ");
+    let rec = combine_library::api::ImportRecord {
+        title: title.clone(),
+        path: path.display().to_string(),
+        original_path: path.display().to_string(),
+        bpm: Some(p.tempo),
+        key: p.key.clone(),
+        length_s: Some(mixed.len() as f64 / 2.0 / SR as f64),
+        comment: format!("Made from: {made_from}"),
+        grid: Some(combine_library::api::ImportGrid { kind: "constant".into(), bpm: p.tempo, offset_ms: 0.0, locked: false, anchors: vec![] }),
+        ..Default::default()
+    };
+    h.import_records(combine_library::Role::Prep, run, vec![rec]).map_err(|e| format!("{e:?}"))?;
+    h.find_by_path(&path.display().to_string()).map_err(|e| format!("{e:?}"))?.ok_or_else(|| "the new track was not found".to_string())
+}
+
+/// The name of the rendered track: "A × B (Mashup)" from the first two tracks.
+pub fn render_title(p: &Project) -> String {
+    match p.tracks.as_slice() {
+        [] => format!("{} (Mashup)", p.name),
+        [a] => format!("{} (Mashup)", a.title),
+        [a, b, ..] => format!("{} \u{00D7} {} (Mashup)", a.title, b.title),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sine(freq: f64, secs: f64) -> Vec<f32> {
+        (0..(secs * SR as f64) as usize).flat_map(|i| {
+            let v = (2.0 * std::f64::consts::PI * freq * i as f64 / SR as f64).sin() as f32 * 0.5;
+            [v, v]
+        }).collect()
+    }
+
+    fn track(bpm: f64, key: &str) -> MTrack {
+        MTrack { uid: [1; 16], title: "A".into(), path: "a.wav".into(), bpm, key: key.into(), first_beat: 0.0 }
+    }
+
+    fn flat(d: Vec<f32>, first_beat: f64) -> TrackAudio {
+        let seconds = d.len() as f64 / 2.0 / SR as f64;
+        let a = std::sync::Arc::new(d);
+        let env = [envelope(&a), envelope(&a), envelope(&a), envelope(&a)];
+        TrackAudio { stems: [a.clone(), a.clone(), a.clone(), a], first_beat, seconds, env }
+    }
+
+    #[test]
+    fn mashup_row_msh_save_and_open_keep_everything() {
+        let mut p = Project::new();
+        p.add_track(track(124.0, "8A"));
+        p.add_whole_clips(0, 100.0, 0.0);
+        p.clips[0].points = vec![(0.0, 0.0), (0.5, -9.0), (1.0, 0.0)];
+        p.clips[1].loops = 4;
+        p.clips[1].copy = true;
+        p.muted.push((0, Stem::Drums));
+        p.soloed.push((0, Stem::Vocals));
+        let q = from_text(&to_text(&p)).expect("reads back");
+        assert_eq!(p, q);
+        assert!(from_text("nonsense").is_err());
+    }
+
+    #[test]
+    fn a_volume_curve_is_linear_in_db_between_points_and_flat_outside() {
+        let mut c = Clip { track: 0, stem: Stem::Vocals, src_bar: 0.0, len: 32.0, pos: 0.0, loops: 1, copy: false, label: String::new(), level_db: -3.0, points: vec![(0.25, 0.0), (0.5, -9.0)] };
+        assert!((c.db_at(0.0) - -3.0).abs() < 1e-9, "before the first point: held");
+        assert!((c.db_at(0.375) - -7.5).abs() < 1e-9, "half way down");
+        assert!((c.db_at(1.0) - -12.0).abs() < 1e-9, "after the last point: held");
+        c.points.clear();
+        assert_eq!(c.db_at(0.4), -3.0);
+    }
+
+    #[test]
+    fn keys_next_to_each_other_need_no_shift_and_far_ones_take_the_short_way() {
+        assert_eq!(key_shift("8A", "8A"), 0);
+        assert_eq!(key_shift("9A", "8A"), 0);
+        assert_eq!(key_shift("8B", "8A"), 0);
+        assert_eq!(key_shift("1A", "8A").abs() <= 6, true);
+        assert_ne!(key_shift("2A", "8A"), 0);
+    }
+
+    #[test]
+    fn splitting_a_block_cuts_it_at_the_bar_and_keeps_the_music_in_place() {
+        let mut p = Project::new();
+        p.add_track(track(124.0, "8A"));
+        p.add_whole_clips(0, 100.0, 0.0);
+        let n = p.clips.len();
+        let (len, src) = (p.clips[0].len, p.clips[0].src_bar);
+        assert!(p.split(0, 10.4));
+        assert_eq!(p.clips.len(), n + 1);
+        assert_eq!((p.clips[0].pos, p.clips[0].len), (0.0, 10.0));
+        assert_eq!((p.clips[1].pos, p.clips[1].src_bar, p.clips[1].len), (10.0, src + 10.0, len - 10.0));
+        assert!(!p.split(0, 0.0), "not at the very start");
+    }
+
+    #[test]
+    fn the_mix_places_a_block_by_bar_trims_by_bar_and_follows_mute_and_solo() {
+        let bar = bar_seconds(120.0);
+        let mut p = Project::new();
+        p.tempo = 120.0;
+        p.add_track(track(120.0, "8A"));
+        p.tempo = 120.0;
+        // a 4-bar section of a constant tone; the block plays bars 1..3 of it at bar 2 of the project
+        let audio = vec![Some(flat(sine(440.0, bar * 4.0), 0.0))];
+        p.clips.push(Clip { track: 0, stem: Stem::Vocals, src_bar: 1.0, len: 2.0, pos: 2.0, loops: 1, copy: false, label: String::new(), level_db: 0.0, points: vec![] });
+        let m = mix(&p, &audio, None);
+        assert_eq!(m.len() / 2, (4.0 * bar * SR as f64).ceil() as usize);
+        let rms = |a: usize, b: usize| (m[a * 2..b * 2].iter().map(|v| v * v).sum::<f32>() / ((b - a) * 2) as f32).sqrt();
+        let bf = (bar * SR as f64) as usize;
+        assert!(rms(0, bf * 2) < 1e-6, "silent before the block");
+        assert!(rms(bf * 2 + 500, bf * 4 - 500) > 0.3, "sound in the block");
+        p.muted.push((0, Stem::Vocals));
+        assert!(peak(&mix(&p, &audio, None)) < 1e-6, "muted");
+        p.muted.clear();
+        p.soloed.push((0, Stem::Drums));
+        assert!(peak(&mix(&p, &audio, None)) < 1e-6, "another lane soloed");
+    }
+
+    #[test]
+    fn a_looped_block_repeats_its_section_to_fill_the_block() {
+        let bar = bar_seconds(120.0);
+        let mut p = Project::new();
+        p.add_track(track(120.0, "8A"));
+        p.tempo = 120.0;
+        // a rising ramp: bar 0 of the source is quiet, bar 1 is loud
+        let n = (bar * 2.0 * SR as f64) as usize;
+        let d: Vec<f32> = (0..n).flat_map(|i| { let v = if i < n / 2 { 0.1 } else { 0.8 }; [v, v] }).collect();
+        let audio = vec![Some(flat(d, 0.0))];
+        p.clips.push(Clip { track: 0, stem: Stem::Bass, src_bar: 1.0, len: 4.0, pos: 0.0, loops: 4, copy: false, label: String::new(), level_db: 0.0, points: vec![] });
+        let m = mix(&p, &audio, None);
+        let bf = (bar * SR as f64) as usize;
+        for k in 0..4 {
+            assert!(m[(k * bf + bf / 2) * 2] > 0.7, "loop {k} plays the loud bar");
+        }
+    }
+
+    #[test]
+    fn retiming_changes_the_length_by_the_tempo_and_keeps_the_pitch() {
+        let d = sine(440.0, 6.0);
+        let fast = retime(&d, 1.05, 0);
+        let want = (d.len() / 2) as f64 / 1.05;
+        assert!(((fast.len() / 2) as f64 - want).abs() < 2.0, "length {} vs {want}", fast.len() / 2);
+        // count zero crossings in the middle second: the pitch is the same as the source's
+        let zc = |x: &[f32]| x.chunks(2).map(|c| c[0]).collect::<Vec<_>>().windows(2).filter(|w| w[0] < 0.0 && w[1] >= 0.0).count();
+        let mid = |x: &[f32]| x[SR as usize * 2 * 2..SR as usize * 2 * 3].to_vec();
+        let (a, b) = (zc(&mid(&d)) as i32, zc(&mid(&fast)) as i32);
+        assert!((a - b).abs() <= 6, "{a} vs {b} crossings a second");
+        let up = retime(&d, 1.0, 12);
+        assert!(((up.len() / 2) as f64 - (d.len() / 2) as f64).abs() < 4096.0, "an octave up keeps the length");
+        assert!(zc(&mid(&up)) as i32 > 2 * a - 20, "an octave up doubles the pitch");
+    }
+
+    #[test]
+    fn the_wav_is_16_bit_stereo_and_a_hot_mix_is_turned_down() {
+        let m = vec![2.0f32, -2.0, 0.5, 0.5];
+        let w = wav_bytes(&m);
+        assert_eq!(&w[0..4], b"RIFF");
+        assert_eq!(u32::from_le_bytes(w[40..44].try_into().unwrap()), 8);
+        let s0 = i16::from_le_bytes(w[44..46].try_into().unwrap());
+        assert!(s0 > 31000 && s0 < 32767, "0.98 of full scale, not clipped: {s0}");
+    }
+
+    #[test]
+    fn the_content_key_is_the_same_for_the_same_bytes_anywhere() {
+        let dir = std::env::temp_dir().join(format!("crate-mashup-key-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (a, b) = (dir.join("a.bin"), dir.join("sub.bin"));
+        std::fs::write(&a, b"hello world, a song").unwrap();
+        std::fs::write(&b, b"hello world, a song").unwrap();
+        assert_eq!(content_key(&a), content_key(&b));
+        assert_eq!(content_key(&a).unwrap().len(), 28);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn one_track_project(secs: f64) -> (Project, Vec<Option<TrackAudio>>) {
+        let mut p = Project::new();
+        p.name = "Night mix".into();
+        p.add_track(track(124.0, "8A"));
+        p.add_whole_clips(0, secs, 0.0);
+        let audio = vec![Some(flat(sine(220.0, secs), 0.0))];
+        (p, audio)
+    }
+
+    /// MSH-019: dragging a block moves it by bars, dragging an edge trims it and the music under it stays put (pulling out shows more of the track).
+    #[test]
+    fn msh_019_dragging_moves_a_block_and_the_edges_trim_without_stretching() {
+        let mut p = Project::new();
+        p.add_track(track(124.0, "8A"));
+        p.clips.push(Clip { track: 0, stem: Stem::Drums, src_bar: 4.0, len: 20.0, pos: 8.0, loops: 1, copy: false, label: String::new(), level_db: 0.0, points: vec![] });
+        let orig = p.clips[0].clone();
+        // move: whole bars, never before the start; length and music unchanged
+        assert!(p.move_clip(0, 12.4));
+        assert_eq!((p.clips[0].pos, p.clips[0].len, p.clips[0].src_bar), (12.0, 20.0, 4.0));
+        assert!(p.move_clip(0, -5.0));
+        assert_eq!(p.clips[0].pos, 0.0);
+        p.clips[0] = orig.clone(); // each drag begins from the block as it was
+        // right edge shortens (and pulls out): the start and the music stay
+        assert!(p.trim_right(0, &orig, 14.2));
+        assert_eq!((p.clips[0].pos, p.clips[0].len, p.clips[0].src_bar), (8.0, 6.0, 4.0));
+        assert!(p.trim_right(0, &orig, 40.0));
+        assert_eq!((p.clips[0].len, p.clips[0].src_bar), (32.0, 4.0));
+        p.clips[0] = orig.clone(); // each drag begins from the block as it was
+        // left edge pushed in: the block starts later and plays the music from later (the same music at the same place)
+        assert!(p.trim_left(0, &orig, 12.0));
+        assert_eq!((p.clips[0].pos, p.clips[0].len, p.clips[0].src_bar, p.clips[0].end()), (12.0, 16.0, 8.0, 28.0));
+        p.clips[0] = orig.clone(); // each drag begins from the block as it was
+        // left edge pulled out: more of the track shows, the end stays
+        assert!(p.trim_left(0, &orig, 6.0));
+        assert_eq!((p.clips[0].pos, p.clips[0].len, p.clips[0].src_bar, p.clips[0].end()), (6.0, 22.0, 2.0, 28.0));
+        p.clips[0] = orig.clone(); // each drag begins from the block as it was
+        // pulled past the start of the track: it stops where the track begins
+        assert!(p.trim_left(0, &orig, 0.0));
+        assert_eq!((p.clips[0].pos, p.clips[0].src_bar, p.clips[0].end()), (4.0, 0.0, 28.0));
+        assert!(!p.move_clip(7, 1.0), "no such block");
+    }
+
+    /// MSH-026: a click adds a point (kept in order of place), a right-click removes one; the curve follows.
+    #[test]
+    fn msh_026_a_point_is_added_in_order_and_removed_and_the_curve_follows() {
+        let (mut p, _) = one_track_project(8.0);
+        assert!(p.clips[0].points.is_empty());
+        assert!(p.add_point(0, 0.75, -6.0));
+        assert!(p.add_point(0, 0.25, -12.0));
+        assert!(p.add_point(0, 1.4, 0.0), "a place beyond the block is held at its end");
+        assert_eq!(p.clips[0].points, vec![(0.25, -12.0), (0.75, -6.0), (1.0, 0.0)]);
+        assert!((p.clips[0].db_at(0.5) - -9.0).abs() < 1e-9, "linear in dB between the points");
+        assert!(p.remove_point(0, 0));
+        assert_eq!(p.clips[0].points, vec![(0.75, -6.0), (1.0, 0.0)]);
+        assert!((p.clips[0].db_at(0.1) - -6.0).abs() < 1e-9, "held flat before the first point");
+        assert!(!p.remove_point(0, 5), "no such point");
+        assert!(!p.add_point(9, 0.5, 0.0), "no such block");
+    }
+
+    /// MSH-058: the render is listed in the Library as one new, ordinary track; the project's own source tracks are not changed.
+    #[test]
+    fn msh_058_the_render_is_listed_in_the_library_as_an_ordinary_track() {
+        let d = std::env::temp_dir().join(format!("crate-msh058-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        let lib = crate::library::Library::open(&d.join("lib")).unwrap();
+        let (p, audio) = one_track_project(8.0);
+        let before = lib.handle.status().unwrap().records;
+        let uid = render_into_library(&lib.handle, &lib.dir, &p, &audio).unwrap();
+        assert_eq!(lib.handle.status().unwrap().records, before + 1, "one new track");
+        let rows = crate::related::search(&lib.handle, "(Mashup)", 10);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].title.as_deref(), Some(render_title(&p).as_str()), "listed by its own title, like any track");
+        assert_eq!(rows[0].uid, uid);
+        assert!(std::path::Path::new(rows[0].path.as_deref().unwrap()).is_file(), "the rendered file exists");
+        drop(lib);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// MSH-059: a saved mashup project is not a track: it is in no Library list and not in an export.
+    #[test]
+    fn msh_059_a_mashup_project_is_not_in_the_library_or_in_an_export() {
+        let d = std::env::temp_dir().join(format!("crate-msh059-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        let lib = crate::library::Library::open(&d.join("lib")).unwrap();
+        let (p, audio) = one_track_project(8.0);
+        let saved = save(&lib.dir, &p).unwrap();
+        assert!(saved.is_file());
+        render_into_library(&lib.handle, &lib.dir, &p, &audio).unwrap();
+        assert!(crate::related::search(&lib.handle, "Night mix", 10).is_empty(), "the project is no track in the Library");
+        let done = std::sync::atomic::AtomicU64::new(0);
+        let w = crate::app::export_check::run_export(&lib.handle, vec![], vec![], true, false, false, false, false, false, false, false, false, None, vec![d.join("out")], &done).unwrap();
+        let list = std::fs::read_to_string(w[0].folder.join("Playlists").join("All music.m3u8")).unwrap();
+        assert!(list.contains("(Mashup).wav"), "the render, an ordinary track, is exported");
+        assert!(!list.contains("Night mix") && !list.contains(".mashup"), "the project is not");
+        fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
+            for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+                let p = e.path();
+                if p.is_dir() { walk(&p, out) } else { out.push(p) }
+            }
+        }
+        let mut files = Vec::new();
+        walk(&d.join("out"), &mut files);
+        assert!(!files.iter().any(|f| f.extension().is_some_and(|x| x == "mashup")), "no project file in the export folder");
+        drop(lib);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+}

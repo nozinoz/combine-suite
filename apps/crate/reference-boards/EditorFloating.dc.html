@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Crate: the Editor floating over the Library</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#0E0F12}
+.cr{--bg:#0E0F12;--bar:#15171B;--panel:#121418;--raise:#1E2127;--hover:#1F2228;--line:#262930;--line2:#30343C;--text:#E8E9EB;--text2:#B9BDC4;--muted:#8A8F98;--accent:#4C9AFF;--accentfill:#1D3A66;--accentline:#36506F;--accenttext:#CFE2FF;--sel:#1D2A3D;--ok:#5CC98A;--oktext:#9FE0B4;--warn:#E3C06A;--warnfill:#2A2113;--warnline:#5A4520;--warntext:#F1D3A0;--danger:#F28B82;--dangerfill:#3A1E1C;--dangerline:#6A2E2A;position:relative;width:1920px;height:1080px;overflow:hidden;display:flex;flex-direction:column;background:var(--bg);color:var(--text);font-family:Inter,system-ui,sans-serif;font-size:13px;line-height:1.35}
+.cr *{box-sizing:border-box}
+.cr button{font-family:inherit}
+.btn{height:32px;padding:0 12px;border-radius:8px;border:1px solid var(--line2);background:var(--raise);color:var(--text);font-size:13px;display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
+.btn.p{background:var(--accentfill);border-color:var(--accentline);color:var(--accenttext)}
+.btn.sm{height:26px;padding:0 10px;font-size:12px;border-radius:6px}
+.btn.ic{width:32px;padding:0;justify-content:center;color:var(--text2)}
+.btn.on{background:#24303F;border-color:var(--accentline);color:#fff}
+.lbl{font-size:11px;letter-spacing:.4px;text-transform:uppercase;color:var(--muted)}
+.t1{font-size:20px;font-weight:500}.t2{font-size:15px;font-weight:500}.sub{color:var(--muted);font-size:12px}
+.chip{display:inline-flex;align-items:center;gap:6px;height:22px;padding:0 8px;border-radius:6px;background:var(--accentfill);color:var(--accenttext);font-size:12px}
+.pill{display:inline-flex;align-items:center;gap:6px;height:22px;padding:0 9px;border-radius:11px;font-size:12px;border:1px solid var(--line2);background:var(--raise);color:var(--text2)}
+.pill.warn{background:var(--warnfill);border-color:var(--warnline);color:var(--warntext)}
+.pill.bad{background:var(--dangerfill);border-color:var(--dangerline);color:#F7B8B2}
+.pill.ok{background:#16251C;border-color:#2C5A3E;color:var(--oktext)}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:16px}
+.inp{height:32px;padding:0 10px;border-radius:8px;border:1px solid var(--line2);background:var(--bg);color:var(--text);font:inherit;display:inline-flex;align-items:center;gap:6px}
+.tgl{width:34px;height:18px;border-radius:9px;background:#2A2E35;position:relative;display:inline-block;flex:none}
+.tgl i{position:absolute;top:2px;left:2px;width:14px;height:14px;border-radius:50%;background:var(--muted)}
+.tgl.on{background:var(--accentfill)}.tgl.on i{left:auto;right:2px;background:var(--accenttext)}
+.chk{width:16px;height:16px;border-radius:4px;border:1px solid var(--line2);background:var(--bg);flex:none;display:inline-flex;align-items:center;justify-content:center;font-size:11px;color:var(--accenttext)}
+.chk.on{background:var(--accentfill);border-color:var(--accentline)}
+.row{display:flex;align-items:center;gap:10px;height:34px;border-bottom:1px solid #1C1F24}
+.bar{height:6px;border-radius:3px;background:var(--line);overflow:hidden}.bar i{display:block;height:6px;background:var(--accent)}
+.th{padding:8px;font-weight:500;font-size:12px;color:#A4A8B0;border-bottom:1px solid var(--line);background:var(--bar);text-align:left}
+.td{padding:7px 8px;border-bottom:1px solid #1C1F24;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.seg{display:flex;border:1px solid var(--line2);border-radius:8px;overflow:hidden;height:32px;flex:none}
+.seg span{display:flex;align-items:center;padding:0 12px;background:var(--raise);color:var(--text);border-left:1px solid var(--line2)}
+.seg span:first-child{border-left:0}.seg span.on{background:#24303F;color:#fff}
+.nav{display:flex;align-items:center;gap:8px;height:30px;padding:0 8px;border-radius:6px;color:#D6D8DC}
+.nav.on{background:var(--sel);color:#fff}
+</style>
+</helmet>
+<div class="cr"><div style="position:absolute;left:0;top:0;width:1920px;height:1080px;overflow:hidden"><dc-import name="Library" hint-size="1920px,1080px"></dc-import></div><div style="position:absolute;left:0;top:0;width:1920px;height:1080px;background:rgba(5,6,8,.62)"></div><div style="position:absolute;left:240px;top:150px;width:1440px;max-height:880px;border:1px solid #3A3F48;border-radius:12px;overflow:hidden;background:#111317"><dc-import name="Editor" hint-size="100%,560px"></dc-import></div><div style="position:absolute;left:240px;top:112px;padding:4px 10px;background:rgba(21,23,27,.92);color:#B9BDC4;border:1px solid #30343C;border-radius:6px;font-size:12px">Opened from Edit grid and cues · floats over the library · Esc or Done closes it</div></div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1920,"height":1080}}'>
+class Component extends DCLogic {
+  renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

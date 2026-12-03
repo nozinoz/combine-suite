@@ -1,0 +1,254 @@
+# GigProfile: visible strings, word for word (reading order, one per line)
+
+Source: GigProfile.dc.html, Crate canvas 94xyMZ1Zj8GB1pvbrtYVRk, live v57 (3 Dec). The board is the standard. Copy only; nothing here was changed.
+
+
+
+## Strings
+
+- Crate
+- Harvesta live · heavy jobs paused
+- This laptop · C:\CrateLibrary
+- Open Harvesta
+- ⌂
+- Home
+- ♪
+- Library
+- ⇩
+- Import
+- ⌕
+- Get music
+- ⚡
+- Organise
+- ▶
+- Gigs
+- ⇪
+- Export
+- ⚙
+- Prefs
+- Edit · View
+- ≡ Library
+- Sample wedding and party · 6 Dec
+- ×
+- Martin and Jenna's wedding · 22 Nov
+- ×
+- +
+- Martin and Jenna's wedding
+- Played · 22 Nov
+- Sample venue
+- From template: Wedding
+- Export set list
+- Save as template
+- Use as basis for a new gig
+- 187
+- songs played
+- 14 h
+- in four slots
+- 8A
+- most played key
+- 124
+- average BPM
+- 00:40
+- floor at its fullest
+- 23
+- requests played
+- ⋮⋮
+- Warm-up
+- ⋯
+- 12:00 – 15:00
+- 42 tracks · BPM 118–122
+- 47 songs played
+- quiet
+- 12:00
+- Sample track 1 · Artist 1
+- 8A
+- 118
+- 12:13
+- Sample track 2 · Artist 2
+- 9A
+- 119
+- 12:26
+- Sample track 3 · Artist 3
+- 8B
+- 120
+- 12:39
+- Sample track 4 · Artist 4
+- 7A
+- 121
+- 12:52
+- Sample track 5 · Artist 5
+- 8A
+- 118
+- 13:05
+- Sample track 6 · Artist 6
+- 9A
+- 119
+- 13:18
+- Sample track 7 · Artist 7
+- 8B
+- 120
+- 13:31
+- Sample track 8 · Artist 8
+- 7A
+- 121
+- 13:44
+- Sample track 9 · Artist 9
+- 8A
+- 118
+- + 38 more
+- ⋮⋮
+- Afternoon
+- ⋯
+- 15:00 – 19:00
+- 30 tracks · BPM 120–124
+- 50 songs played
+- warm
+- 15:00
+- Sample track 21 · Artist 1
+- 8A
+- 121
+- 15:13
+- Sample track 22 · Artist 2
+- 9A
+- 122
+- 15:26
+- Sample track 23 · Artist 3
+- 8B
+- 123
+- 15:39
+- Sample track 24 · Artist 4
+- 7A
+- 124
+- 15:52
+- Sample track 25 · Artist 5
+- 8A
+- 121
+- 16:05
+- Sample track 26 · Artist 6
+- 9A
+- 122
+- 16:18
+- Sample track 27 · Artist 7
+- 8B
+- 123
+- 16:31
+- Sample track 28 · Artist 8
+- 7A
+- 124
+- 16:44
+- Sample track 29 · Artist 9
+- 8A
+- 121
+- + 41 more
+- ⋮⋮
+- Evening
+- ⋯
+- 19:00 – 23:00
+- 48 tracks · BPM 122–126
+- 58 songs played
+- full floor
+- 19:00
+- Sample track 41 · Artist 1
+- 8A
+- 124
+- 19:13
+- Sample track 42 · Artist 2
+- 9A
+- 125
+- 19:26
+- Sample track 43 · Artist 3
+- 8B
+- 126
+- 19:39
+- Sample track 44 · Artist 4
+- 7A
+- 127
+- 19:52
+- Sample track 45 · Artist 5
+- 8A
+- 124
+- 20:05
+- Sample track 46 · Artist 6
+- 9A
+- 125
+- 20:18
+- Sample track 47 · Artist 7
+- 8B
+- 126
+- 20:31
+- Sample track 48 · Artist 8
+- 7A
+- 127
+- 20:44
+- Sample track 49 · Artist 9
+- 8A
+- 124
+- + 49 more
+- ⋮⋮
+- Peak time
+- ⋯
+- 23:00 – 03:00
+- 92 tracks · BPM 124–128
+- 68 songs played
+- peak 00:40
+- 23:00
+- Sample track 61 · Artist 1
+- 8A
+- 127
+- 23:13
+- Sample track 62 · Artist 2
+- 9A
+- 128
+- 23:26
+- Sample track 63 · Artist 3
+- 8B
+- 129
+- 23:39
+- Sample track 64 · Artist 4
+- 7A
+- 130
+- 23:52
+- Sample track 65 · Artist 5
+- 8A
+- 127
+- 00:05
+- Sample track 66 · Artist 6
+- 9A
+- 128
+- 00:18
+- Sample track 67 · Artist 7
+- 8B
+- 129
+- 00:31
+- Sample track 68 · Artist 8
+- 7A
+- 130
+- 00:44
+- Sample track 69 · Artist 9
+- 8A
+- 127
+- + 59 more
+- Notes
+- saved
+- ›
+- Written after the gig, kept with the profile.
+- Floor full from 22:30. Slow start at the dinner. Three requests for older tracks; two were not in the library (now on the want list). First dance was a request.
+- Want list
+- 2 added from this gig
+- Missing at the time
+- 1 track
+- Gig laptop
+- copy 21 Nov, 7.6 GB
+- Edit notes
+- Import done: 3,311 of 3,311 tracks, 0 skipped, 14 marked unverified
+- Backup made before import · 27 Nov 13:02
+- Pre-listen · nothing playing · Headphones (cue)
+
+## Accessible labels (aria-label, not drawn)
+
+- Collapse panel
+- Crate mark placeholder
+- New gig
+- Notes
+- Sections
+- Slot menu

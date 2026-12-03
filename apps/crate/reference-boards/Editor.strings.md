@@ -1,0 +1,227 @@
+# Editor: visible strings, word for word (reading order, one per line)
+
+Source: Editor.dc.html, Crate canvas 94xyMZ1Zj8GB1pvbrtYVRk, live v57 (3 Dec). The board is the standard. Copy only; nothing here was changed.
+
+
+
+## Strings
+
+- Sample track 03
+- Artist 03
+- 124.00 BPM · 8A · 6:05
+- edited in Crate only
+- Edit audio
+- Open in Audacity ▾
+- Revert all
+- Done
+- Editing audio · 3 changes not saved
+- Discard
+- Back to grid and cues
+- Save as new file ▾
+- Hover a tool for its name and key · Space plays · Ctrl+Z undoes
+- start 0:02
+- end 5:58
+- {{g.label}}
+- 20 kHz
+- 100 Hz
+- {{ln.label}}
+- {{q.n}} {{q.label}}
+- Selection · drag the edges
+- ⏮
+- ◀◀
+- ▶
+- ▶▶
+- Cue
+- Jump
+- {{j.label}}
+- 1:06.4
+- bar 34.2
+- Stems
+- Making high-quality stems… 62%
+- skip ahead (mock)
+- {{stemBtnLabel}}
+- Spectral
+- −
+- {{zoomLabel}}
+- +
+- {{s.label}}
+- bleed
+- M
+- S
+- {{d.label}}
+- {{t.label}}
+- Song image
+- drop an image here
+- Add image…
+- ×
+- Kept in Crate. Can be written to the file with the tags.
+- Look up online
+- {{ls.label}}
+- {{ls.conf}}
+- Accept all empty fields
+- Suggestions show beside each field; ✓ to take one
+- {{f.label}}
+- ✓ {{f.sug}}
+- File
+- {{x.k}}
+- {{x.v}}
+- Show in folder
+- Write tags to file…
+- BPM
+- −
+- +
+- Tap
+- ÷2
+- ×2
+- ×⅔
+- Move grid
+- ◀◀
+- ◀
+- ▶
+- ▶▶
+- Downbeat here
+- Set marker
+- Delete marker
+- Re-analyse
+- {{lockLabel}}
+- {{tickLabel}}
+- Fits in:
+- Traktor 8 hot cues ✓
+- Serato 8 ✓
+- Engine DJ 8 ✓
+- Traktor: loop 4 uses a hot cue slot
+- · a cue past a limit shows amber here and in exports
+- {{p.n}}
+- Name
+- Type
+- {{cur.type}}
+- Cue
+- Fade in
+- Fade out
+- Load
+- Grid
+- Loop
+- {{cur.at}} · bar {{cur.bar}}
+- Add at playhead
+- Snap to grid
+- Delete
+- Loop
+- {{l.label}}
+- In
+- Out
+- Save as cue
+- Trim
+- Set start here
+- Set end here
+- Clear trim
+- Gain
+- Auto gain
+- {{g.name}}
+- {{t.label}}
+- Selection
+- 1:30.000 to 1:40.840 · 21.5 beats · drag on the waveform, snaps to beats
+- Spectral view: box a sound to reduce it (-18 dB), guided by the other stems
+- Save as
+- New file, linked "edited from"
+- Replace original (backup kept)
+- 3 unsaved audio changes · cues and grid follow the edit
+- Choose a target
+- {{pr.name}}
+- {{pr.sub}}
+- {{pr.badge}}
+- Format
+- MP3
+- AAC
+- AIFF
+- WAV
+- FLAC
+- ALAC
+- Quality
+- 320 kbps
+- Rate
+- 44.1 kHz
+- 48 kHz
+- Before and after
+- {{fmtVerdict}}
+- 0 Hz
+- kept up to {{cutLabel}}
+- 22 kHz
+- Now
+- 41.6 MB
+- After
+- {{fmtSize}}
+- {{fmtOut}}
+- Save as
+- New file, linked "converted from"
+- Ask each time
+- Replace original (backup kept)
+- Apply to
+- This track
+- Selected tracks (12)
+- Playlist: 6 Dec warm-up
+- Tags, image, cues, loops and grid carried over
+- Convert in background
+- {{g.title}}
+- {{g.desc}}
+- {{t.label}}
+- {{b.label}}
+- Selection
+- Start
+- End
+- Length
+- = 21.5 beats
+- Snap to beats
+- Cues and grid follow edits
+- {{g.name}}
+- {{i.label}}
+- {{fx.name}}
+- {{fx.desc}}
+- {{pp.label}}
+- {{pp.show}}
+- ▶ Preview
+- Apply to selection
+- Applies to the selection, or the whole track if nothing is selected
+- History
+- {{h.label}}
+- Click a step to go back to it
+- Stems separated 27 Nov · HT-Demucs · 16-bit FLAC
+
+## Accessible labels (aria-label, not drawn)
+
+- Applies to
+- Audio edit tools
+- Audio tools
+- BPM down 0.01
+- BPM up 0.01
+- Back to start
+- Beat jump back
+- Beat jump forward
+- Cue limits in other apps
+- Effect settings
+- Effects
+- Format preset
+- History
+- Move grid left a little
+- Move grid left a lot
+- Move grid right a little
+- Move grid right a lot
+- Mute {{s.label}}
+- Play
+- Remove image
+- Selection end
+- Selection length
+- Selection start
+- Shape preview
+- Solo {{s.label}}
+- Song image, drop a new image here
+- Spectral view of the zoomed section: frequency over time, brighter is louder
+- Tools
+- Whole track with trim, cue markers and the zoomed section
+- Zoom in
+- Zoom out
+- {{d.aria}}
+- {{g.name}}
+- {{p.aria}}
+- {{specAria}}
+- {{t.label}}
+- {{zoomAria}}

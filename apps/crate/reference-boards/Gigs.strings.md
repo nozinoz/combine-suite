@@ -1,0 +1,149 @@
+# Gigs: visible strings, word for word (reading order, one per line)
+
+Source: Gigs.dc.html, Crate canvas 94xyMZ1Zj8GB1pvbrtYVRk, live v57 (3 Dec). The board is the standard. Copy only; nothing here was changed.
+
+
+
+## Strings
+
+- Crate
+- Harvesta live · heavy jobs paused
+- This laptop · C:\CrateLibrary
+- Open Harvesta
+- ⌂
+- Home
+- ♪
+- Library
+- ⇩
+- Import
+- ⌕
+- Get music
+- ⚡
+- Organise
+- ▶
+- Gigs
+- ⇪
+- Export
+- ⚙
+- Prefs
+- Edit · View
+- All gigs
+- 16
+- Upcoming
+- 2
+- Past
+- 13
+- Drafts
+- 1
+- Templates
+- 4
+- Groups
+- Weddings
+- 6
+- Club nights
+- 7
+- Private parties
+- 3
+- ≡ Library
+- Sample wedding and party · 6 Dec
+- ×
+- Martin and Jenna's wedding · 22 Nov
+- ×
+- +
+- Gigs
+- Your library of gigs and templates
+- Cards
+- List
+- New from template
+- + New gig
+- Upcoming
+- Sample wedding and party
+- 6 Dec · Sample venue
+- From Wedding · 15 h · 4 slots · 212 tracks
+- 4 to fix
+- Open
+- Club night
+- 13 Dec · Sample club
+- From Club night · 6 h · 2 slots · 88 tracks
+- ready
+- Open
+- + New gig
+- Past, with every song that played
+- Martin and Jenna's wedding
+- 22 Nov · Sample venue
+- From Wedding · 14 h · 4 slots
+- 187 songs played
+- Open
+- Sample venue night
+- 8 Nov · Sample venue
+- From Club night · 5 h · 2 slots
+- 96 songs played
+- Open
+- Birthday, Sample hall
+- 25 Oct · Sample hall
+- From Birthday · 6 h · 3 slots
+- 112 songs played
+- Open
+- Garden party
+- 11 Oct · Sample garden
+- From Blank · 4 h · 1 slot
+- 60 songs played
+- Open
+- Templates
+- Wedding
+- Warm-up
+- Afternoon
+- Evening
+- Peak time
+- 4 slots · 15 h · used 6 times
+- Use template
+- Edit
+- Club night
+- Opening
+- Main
+- Closing
+- 3 slots · 6 h · used 7 times
+- Use template
+- Edit
+- Birthday
+- Arrival
+- Party
+- Late
+- 3 slots · 6 h · used 3 times
+- Use template
+- Edit
+- Blank
+- One slot
+- start from nothing
+- Use template
+- Edit
+- Selected gig
+- past
+- ›
+- Martin and Jenna's wedding
+- Date
+- 22 Nov
+- Venue
+- Sample venue
+- From template
+- Wedding
+- Played
+- 187 songs in 14 h
+- Busiest slot
+- Peak time, 71 songs
+- Most played key
+- 8A
+- Open the gig profile
+- Use as basis for a new gig
+- Save as template
+- Import done: 3,311 of 3,311 tracks, 0 skipped, 14 marked unverified
+- Backup made before import · 27 Nov 13:02
+- Pre-listen · nothing playing · Headphones (cue)
+
+## Accessible labels (aria-label, not drawn)
+
+- Collapse panel
+- Crate mark placeholder
+- New gig
+- Sections
+- Selected gig

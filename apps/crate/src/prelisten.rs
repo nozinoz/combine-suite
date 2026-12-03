@@ -1,0 +1,364 @@
+//! Pre-listen: play a song on a chosen output (the headphones) without touching Harvesta's outputs. The file is opened read-only, decoded
+//! into memory, and played from there. While a gig is on (the gig lock) it is silent. The mixing is a plain function (`fill`) so it is
+//! tested without a sound device.
+use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::Relaxed};
+use std::sync::{Arc, Mutex};
+use symphonia::core::codecs::audio::AudioDecoderOptions;
+use symphonia::core::formats::probe::Hint;
+use symphonia::core::formats::{FormatOptions, TrackType};
+use symphonia::core::io::MediaSourceStream;
+use symphonia::core::meta::MetadataOptions;
+
+/// The longest song decoded for pre-listen (20 minutes at any rate): longer ones play their first 20 minutes.
+const MAX_SECONDS: u64 = 20 * 60;
+
+pub struct Decoded {
+    pub sr: u32,
+    /// the song was longer than the pre-listen cap and only its start was decoded (its length is then not the song's)
+    pub truncated: bool,
+    /// interleaved stereo
+    pub data: Vec<f32>,
+}
+
+/// Names of the output devices, for the picker.
+#[allow(dead_code)] // for the output picker (Preferences)
+pub fn devices() -> Vec<String> {
+    match cpal::default_host().output_devices() {
+        Ok(d) => d.filter_map(|d| d.description().ok().map(|x| x.name().to_string())).collect(),
+        Err(_) => Vec::new(),
+    }
+}
+
+#[allow(dead_code)] // for the output picker (Preferences)
+pub fn default_device() -> Option<String> {
+    cpal::default_host().default_output_device().and_then(|d| d.description().ok().map(|x| x.name().to_string()))
+}
+
+/// Decode a file (read-only) to stereo f32.
+pub fn decode(path: &Path) -> Result<Decoded, String> {
+    let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
+    let mss = MediaSourceStream::new(Box::new(file), Default::default());
+    let mut hint = Hint::new();
+    if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
+        hint.with_extension(ext);
+    }
+    let mut format = symphonia::default::get_probe().probe(&hint, mss, FormatOptions::default(), MetadataOptions::default()).map_err(|e| e.to_string())?;
+    let track = format.default_track(TrackType::Audio).ok_or("no audio in this file")?;
+    let id = track.id;
+    let params = track.codec_params.as_ref().and_then(|c| c.audio()).ok_or("unsupported audio")?.clone();
+    let mut sr = params.sample_rate.unwrap_or(44100);
+    let mut dec = symphonia::default::get_codecs().make_audio_decoder(&params, &AudioDecoderOptions::default()).map_err(|e| e.to_string())?;
+    let mut data: Vec<f32> = Vec::new();
+    let mut tmp: Vec<f32> = Vec::new();
+    let mut truncated = false;
+    while let Ok(Some(p)) = format.next_packet() {
+        if p.track_id != id {
+            continue;
+        }
+        match dec.decode(&p) {
+            Ok(buf) => {
+                let ch = buf.spec().channels().count().max(1);
+                sr = buf.spec().rate();
+                tmp.resize(buf.samples_interleaved(), 0.0);
+                buf.copy_to_slice_interleaved(&mut tmp);
+                for f in tmp.chunks_exact(ch) {
+                    data.push(f[0]);
+                    data.push(if ch > 1 { f[1] } else { f[0] });
+                }
+            }
+            Err(symphonia::core::errors::Error::DecodeError(_)) => continue,
+            Err(_) => break,
+        }
+        if data.len() as u64 / 2 > sr as u64 * MAX_SECONDS {
+            truncated = true;
+            break;
+        }
+    }
+    if data.is_empty() {
+        return Err("could not decode any audio".into());
+    }
+    Ok(Decoded { sr, data, truncated })
+}
+
+/// What the sound callback and the window share.
+pub struct Shared {
+    data: Mutex<Arc<Decoded>>,
+    /// source position in frames, as the bits of an f64
+    pos: AtomicU64,
+    playing: AtomicBool,
+    /// the gig lock: silent while set (user rule 27 Nov: pre-listen is off while Harvesta plays a gig)
+    pub blocked: AtomicBool,
+    /// volume 0..1 as the bits of an f32
+    volume: AtomicU32,
+    /// the Editor's metronome: a short click on each beat of the grid (first beat and beat length in seconds, as f64 bits; length 0 = no click)
+    click_on: AtomicBool,
+    beat_first: AtomicU64,
+    beat_len: AtomicU64,
+    click_beat: std::sync::atomic::AtomicI64,
+    click_n: AtomicU32,
+}
+
+impl Shared {
+    fn new() -> Self {
+        Shared {
+            data: Mutex::new(Arc::new(Decoded { sr: 44100, truncated: false, data: Vec::new() })),
+            pos: AtomicU64::new(0f64.to_bits()),
+            playing: AtomicBool::new(false),
+            blocked: AtomicBool::new(false),
+            volume: AtomicU32::new(0.8f32.to_bits()),
+            click_on: AtomicBool::new(true),
+            beat_first: AtomicU64::new(0f64.to_bits()),
+            beat_len: AtomicU64::new(0f64.to_bits()),
+            click_beat: std::sync::atomic::AtomicI64::new(i64::MIN),
+            click_n: AtomicU32::new(u32::MAX),
+        }
+    }
+}
+
+/// Fill `out` (interleaved, `ch` channels) from the song at device rate `dev_sr`: linear resampling, volume, stops at the end, silent
+/// when blocked or paused. Returns true while the song is still playing afterwards.
+pub fn fill(sh: &Shared, out: &mut [f32], ch: usize, dev_sr: u32) -> bool {
+    out.fill(0.0);
+    if !sh.playing.load(Relaxed) || sh.blocked.load(Relaxed) {
+        return sh.playing.load(Relaxed);
+    }
+    let song = match sh.data.try_lock() {
+        Ok(g) => g.clone(),
+        Err(_) => return true,
+    };
+    let frames = song.data.len() / 2;
+    let step = song.sr as f64 / dev_sr.max(1) as f64;
+    let vol = f32::from_bits(sh.volume.load(Relaxed));
+    let mut pos = f64::from_bits(sh.pos.load(Relaxed));
+    let (bfirst, blen) = (f64::from_bits(sh.beat_first.load(Relaxed)), f64::from_bits(sh.beat_len.load(Relaxed)));
+    let click = sh.click_on.load(Relaxed) && blen > 0.0;
+    let (mut cbeat, mut cn) = (sh.click_beat.load(Relaxed), sh.click_n.load(Relaxed));
+    const CLICK_LEN: u32 = 1200;
+    for o in out.chunks_mut(ch.max(1)) {
+        let i = pos as usize;
+        if i + 1 >= frames {
+            sh.playing.store(false, Relaxed);
+            break;
+        }
+        let f = (pos - i as f64) as f32;
+        let (l0, r0, l1, r1) = (song.data[2 * i], song.data[2 * i + 1], song.data[2 * i + 2], song.data[2 * i + 3]);
+        let (l, r) = (l0 + (l1 - l0) * f, r0 + (r1 - r0) * f);
+        let mut add = 0.0f32;
+        if click {
+            let t = pos / song.sr as f64;
+            if t >= bfirst {
+                let b = ((t - bfirst) / blen).floor() as i64;
+                if b != cbeat {
+                    cbeat = b;
+                    cn = 0;
+                }
+            }
+            if cn < CLICK_LEN {
+                add = 0.35 * (std::f32::consts::TAU * 1500.0 * cn as f32 / dev_sr.max(1) as f32).sin() * (1.0 - cn as f32 / CLICK_LEN as f32);
+                cn += 1;
+            }
+        }
+        o[0] = l * vol + add;
+        if o.len() > 1 {
+            o[1] = r * vol + add;
+        }
+        pos += step;
+    }
+    sh.pos.store(pos.to_bits(), Relaxed);
+    sh.click_beat.store(cbeat, Relaxed);
+    sh.click_n.store(cn, Relaxed);
+    sh.playing.load(Relaxed)
+}
+
+pub struct Player {
+    pub shared: Arc<Shared>,
+    _stream: cpal::Stream,
+}
+
+impl Player {
+    /// Open the named output (or the default one). Nothing plays until `play`.
+    pub fn start(device: Option<&str>) -> Result<Player, String> {
+        let host = cpal::default_host();
+        let dev = match device {
+            Some(n) => host.output_devices().map_err(|e| e.to_string())?.find(|d| d.description().map(|x| x.name() == n).unwrap_or(false)).ok_or("that output is not there")?,
+            None => host.default_output_device().ok_or("no sound output")?,
+        };
+        let cfg = dev.default_output_config().map_err(|e| e.to_string())?;
+        let (ch, sr) = (cfg.channels() as usize, cfg.sample_rate());
+        let shared = Arc::new(Shared::new());
+        let sh = shared.clone();
+        let err = |e| eprintln!("pre-listen sound error: {e}");
+        let stream = match cfg.sample_format() {
+            cpal::SampleFormat::F32 => dev.build_output_stream(cfg.config(), move |d: &mut [f32], _| { fill(&sh, d, ch, sr); }, err, None),
+            cpal::SampleFormat::I16 => {
+                let mut tmp: Vec<f32> = Vec::new();
+                dev.build_output_stream(
+                    cfg.config(),
+                    move |d: &mut [i16], _| {
+                        tmp.resize(d.len(), 0.0);
+                        fill(&sh, &mut tmp, ch, sr);
+                        for (o, s) in d.iter_mut().zip(tmp.iter()) {
+                            *o = (s.clamp(-1.0, 1.0) * 32767.0) as i16;
+                        }
+                    },
+                    err,
+                    None,
+                )
+            }
+            other => return Err(format!("this output uses {other:?} samples, which pre-listen does not play yet")),
+        }
+        .map_err(|e| e.to_string())?;
+        stream.play().map_err(|e| e.to_string())?;
+        Ok(Player { shared, _stream: stream })
+    }
+
+    pub fn load(&self, song: Decoded) {
+        self.shared.playing.store(false, Relaxed);
+        *self.shared.data.lock().unwrap_or_else(|e| e.into_inner()) = Arc::new(song);
+        self.shared.pos.store(0f64.to_bits(), Relaxed);
+    }
+    pub fn play(&self) {
+        self.shared.playing.store(true, Relaxed);
+    }
+    /// The Editor's metronome: the grid to click on (first beat and beat length in seconds; None: no click) and whether it is on.
+    pub fn set_click(&self, on: bool, grid: Option<(f64, f64)>) {
+        let (f, l) = grid.unwrap_or((0.0, 0.0));
+        self.shared.click_on.store(on, Relaxed);
+        self.shared.beat_first.store(f.to_bits(), Relaxed);
+        self.shared.beat_len.store(l.to_bits(), Relaxed);
+    }
+
+    pub fn pause(&self) {
+        self.shared.playing.store(false, Relaxed);
+    }
+    pub fn seek_seconds(&self, s: f64) {
+        let sr = self.shared.data.lock().unwrap_or_else(|e| e.into_inner()).sr as f64;
+        self.shared.pos.store((s.max(0.0) * sr).to_bits(), Relaxed);
+    }
+    pub fn position_seconds(&self) -> f64 {
+        let sr = self.shared.data.lock().unwrap_or_else(|e| e.into_inner()).sr as f64;
+        f64::from_bits(self.shared.pos.load(Relaxed)) / sr
+    }
+    pub fn length_seconds(&self) -> f64 {
+        let d = self.shared.data.lock().unwrap_or_else(|e| e.into_inner());
+        (d.data.len() / 2) as f64 / d.sr.max(1) as f64
+    }
+    pub fn set_volume(&self, v: f32) {
+        self.shared.volume.store(v.clamp(0.0, 1.0).to_bits(), Relaxed);
+    }
+    pub fn is_playing(&self) -> bool {
+        self.shared.playing.load(Relaxed)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn song(sr: u32, frames: usize) -> Shared {
+        let sh = Shared::new();
+        let data: Vec<f32> = (0..frames).flat_map(|i| [i as f32 / frames as f32, -(i as f32) / frames as f32]).collect();
+        *sh.data.lock().unwrap() = Arc::new(Decoded { sr, truncated: false, data });
+        sh.volume.store(1.0f32.to_bits(), Relaxed);
+        sh
+    }
+
+    #[test]
+    fn it_plays_at_the_device_rate_stops_at_the_end_and_is_silent_when_paused() {
+        let sh = song(44100, 1000);
+        let mut out = vec![0.0f32; 20];
+        assert!(!fill(&sh, &mut out, 2, 44100), "paused: nothing plays");
+        assert!(out.iter().all(|v| *v == 0.0));
+        sh.playing.store(true, Relaxed);
+        assert!(fill(&sh, &mut out, 2, 44100));
+        assert!((out[2] - 1.0 / 1000.0).abs() < 1e-6, "frame 1 left");
+        let mut big = vec![0.0f32; 4000];
+        assert!(!fill(&sh, &mut big, 2, 44100), "ran off the end: stopped");
+        assert!(!sh.playing.load(Relaxed));
+    }
+
+    #[test]
+    fn a_slower_device_reads_the_song_slower_and_blending_is_linear() {
+        // 48 kHz device, 24 kHz song: half a source frame per device frame
+        let sh = song(24000, 1000);
+        sh.playing.store(true, Relaxed);
+        let mut out = vec![0.0f32; 6];
+        fill(&sh, &mut out, 2, 48000);
+        assert!((out[2] - 0.5 / 1000.0).abs() < 1e-6, "half way between frames 0 and 1");
+        assert!((out[4] - 1.0 / 1000.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn the_gig_lock_silences_it_and_keeps_the_place() {
+        let sh = song(44100, 1000);
+        sh.playing.store(true, Relaxed);
+        sh.blocked.store(true, Relaxed);
+        let mut out = vec![1.0f32; 8];
+        assert!(fill(&sh, &mut out, 2, 44100));
+        assert!(out.iter().all(|v| *v == 0.0), "silent while a gig is on");
+        assert_eq!(f64::from_bits(sh.pos.load(Relaxed)), 0.0, "the place is kept");
+        // a mono device gets the left channel only; volume applies
+        sh.blocked.store(false, Relaxed);
+        sh.volume.store(0.5f32.to_bits(), Relaxed);
+        sh.pos.store(500f64.to_bits(), Relaxed);
+        let mut mono = vec![0.0f32; 2];
+        fill(&sh, &mut mono, 1, 44100);
+        assert!((mono[0] - 0.25).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_wav_file_is_decoded_read_only_and_a_missing_one_is_an_error() {
+        let dir = std::env::temp_dir().join(format!("crate-prelisten-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("t.wav");
+        let n = 4410u32;
+        let mut w: Vec<u8> = Vec::new();
+        w.extend(b"RIFF");
+        w.extend((36 + n * 4).to_le_bytes());
+        w.extend(b"WAVEfmt ");
+        w.extend(16u32.to_le_bytes());
+        w.extend([1, 0, 2, 0]);
+        w.extend(44100u32.to_le_bytes());
+        w.extend((44100u32 * 4).to_le_bytes());
+        w.extend([4, 0, 16, 0]);
+        w.extend(b"data");
+        w.extend((n * 4).to_le_bytes());
+        for i in 0..n {
+            let v = ((i as f32 * 0.05).sin() * 12000.0) as i16;
+            w.extend(v.to_le_bytes());
+            w.extend(v.to_le_bytes());
+        }
+        std::fs::write(&p, &w).unwrap();
+        let before = std::fs::metadata(&p).unwrap().modified().unwrap();
+        let d = decode(&p).expect("decodes");
+        assert_eq!(d.sr, 44100);
+        assert_eq!(d.data.len() / 2, n as usize);
+        assert_eq!(std::fs::metadata(&p).unwrap().modified().unwrap(), before, "the file is not touched");
+        assert!(decode(&dir.join("nothing.wav")).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn listing_the_outputs_does_not_panic_with_or_without_a_sound_card() {
+        let _ = devices();
+        let _ = default_device();
+    }
+}
+
+/// The first load of a song for pre-listen: decode it (read-only), and hand its REAL sample rate to the library so the cue and grid positions
+/// imported as milliseconds become frames (origin offset 0 for now; they stay flagged unverified). Never while a gig is on, and never when
+/// the decode failed (nothing is converted then). Returns the decoded song and how many rows were converted.
+pub fn first_load(h: &combine_library::LibraryHandle, uid: [u8; 16], path: &Path, gig_lock: &AtomicBool) -> Result<(Decoded, usize), String> {
+    if gig_lock.load(Relaxed) {
+        return Err("pre-listen is off while a gig is on".into());
+    }
+    let song = decode(path)?;
+    let converted = h.convert_pending(combine_library::Role::Prep, uid, song.sr, 0).map_err(|e| format!("{e:?}"))?;
+    // the song's real length (exact frames at its rate): only when the whole song was decoded
+    if !song.truncated {
+        h.set_duration(combine_library::Role::Prep, uid, song.sr, (song.data.len() / 2) as i64).map_err(|e| format!("{e:?}"))?;
+    }
+    Ok((song, converted))
+}

@@ -1,0 +1,30 @@
+[package]
+name = "crate"
+version = "0.0.1"
+edition = "2021"
+description = "Crate: the library and audio-file tool of the Combine suite (first runnable window)"
+
+[dependencies]
+eframe = "0.37.0"
+combine_library = { path = "../../crates/combine-library" }
+quick-xml = "0.37"
+lofty = "0.22"
+mp3lame-encoder = "0.2"
+rusqlite = { version = "0.32", features = ["bundled"] }
+aes = "0.8"
+cbc = "0.1"
+pbkdf2 = { version = "0.12", default-features = false, features = ["hmac"] }
+sha2 = "0.10"
+cpal = "0.18.2"
+rfd = "0.17.2"
+symphonia = { version = "0.6.1", features = ["all"] }
+combine-wave = { path = "../../crates/combine-wave" }
+image = { version = "0.25.10", default-features = false, features = ["png", "jpeg"] }
+
+
+[features]
+# test builds only: `crate --headless ...` (import, gig, export with no window); not in a normal release build
+headless-test = []
+
+[profile.release]
+debug = false

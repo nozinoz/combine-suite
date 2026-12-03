@@ -1,0 +1,203 @@
+# Export: visible strings, word for word (reading order, one per line)
+
+Source: Export.dc.html, Crate canvas 94xyMZ1Zj8GB1pvbrtYVRk, live v57 (3 Dec). The board is the standard. Copy only; nothing here was changed.
+
+
+
+## Strings
+
+- Crate
+- Harvesta live · heavy jobs paused
+- This laptop · C:\CrateLibrary
+- Open Harvesta
+- ⌂
+- Home
+- ♪
+- Library
+- ⇩
+- Import
+- ⌕
+- Get music
+- ⚡
+- Organise
+- ▶
+- Gigs
+- ⇪
+- Export
+- ⚙
+- Prefs
+- Edit · View
+- Export
+- Take your library, or part of it, to another app or a USB stick. Your library is never changed.
+- Save as a preset
+- Presets
+- ▾
+- Wedding USB for CDJs
+- ×
+- Traktor, all music
+- ×
+- Serato crates
+- ×
+- Mixxx weekly
+- ×
+- Folder backup
+- ×
+- 5 of 6 saved
+- 1. Format
+- Each DJ app reads its own format.
+- {{f.mark}}
+- {{f.t}}
+- {{f.s}}
+- 2. Location
+- Where the export is written.
+- {{l.mark}}
+- {{l.t}}
+- {{l.s}}
+- USB stick
+- E:\ Gig stick (exFAT, 18 GB free) ▾
+- Folder
+- C:\GigExports\6 Dec
+- Choose…
+- 3. What
+- Whole gigs and playlists only. Open a gig with + to pick single playlists.
+- All music
+- 3,311 tracks
+- Gigs, with their playlists in order
+- −
+- –
+- Sample wedding and party, 6 Dec
+- 8 of 9 · 195
+- ✓
+- 01
+- Doors and arrivals
+- 12:00–13:40
+- ✓
+- 02
+- Lunch background
+- 13:40–14:50
+- ✓
+- 03
+- Dinner quiet
+- 16:00–18:00
+- ✓
+- 04
+- Party opener
+- 19:00–20:30
+- ✓
+- 05
+- First dance set
+- 20:30–21:50
+- ✓
+- 06
+- Floor fillers
+- 21:50–23:00
+- ✓
+- 07
+- Peak hour
+- 23:00–01:00
+- 08
+- Late melodic
+- 01:00–02:30
+- ✓
+- 09
+- Closer
+- 02:30–03:00
+- +
+- Club night, 13 Dec
+- 4 playlists · 88
+- Playlists
+- Warm-up
+- 42
+- Prep
+- 17
+- Smart playlists
+- Smart: 124-128, 4+ stars
+- 211
+- Mashups
+- Mashup projects are not exportable. The rendered track is an ordinary track and is listed with them.
+- Sample track 03 × Sample track 12 (Mashup)
+- track · 6:12
+- 4. How
+- {{copyMark}}
+- Copy the music files with it (a self-contained export pack)
+- Point at the files where they are (collection file only)
+- ✓
+- Convert files the target cannot play
+- to AIFF 16-bit (Club / CDJ)
+- to MP3 320
+- ✓
+- Include cues, loops, grids, colours and ratings
+- ✓
+- Correct MP3 cue times for this app
+- Copy stems as audio files in a folder
+- {{tagMark}}
+- Also write cues into the copied files' tags (optional)
+- ⓘ
+- {{noticeTitle}}
+- {{noticeText}}
+- How it will look in {{fname}}
+- {{rootGlyph}}
+- {{rootName}}
+- {{rootKind}}
+- ≡
+- {{pre}}01 Doors and arrivals 12:00–13:40
+- ≡
+- {{pre}}02 Lunch background 13:40–14:50
+- ≡
+- {{pre}}03 Dinner quiet 16:00–18:00
+- … 5 more numbered, timed {{childKind}}
+- ▤
+- Gig sheet
+- (one-page running order)
+- To export a few tracks, right-click them in the Library → Export or Add to playlist, then pick that playlist here.
+- Check before export
+- ›
+- 195 tracks · nothing has been written yet
+- Format
+- {{fname}}
+- What
+- Sample wedding and party · 8 of 9 playlists
+- Tracks
+- 195 · {{sizeText}}
+- Time
+- about 8 min
+- USB stick
+- E:\ Gig stick (exFAT, 18 GB free)
+- Folder
+- C:\GigExports\6 Dec
+- fits
+- Won't carry over to {{fname}}
+- ✕
+- Gig info: date, venue, notes
+- short note → Comment
+- ✕
+- Energy arc
+- ✕
+- Your notes on the gig
+- short note → Comment
+- ✕
+- Mashup projects
+- not exportable; the rendered track is
+- ✕
+- Stems
+- {{stemsText}}
+- Export
+- Cancel
+- Cancel clears every choice back to the defaults
+- Import done: 3,311 of 3,311 tracks, 0 skipped, 14 marked unverified
+- Backup made before import · 27 Nov 13:02
+- Pre-listen · nothing playing · Headphones (cue)
+
+## Accessible labels (aria-label, not drawn)
+
+- Check before export
+- Collapse
+- Collapse panel
+- Crate mark placeholder
+- Delete preset Folder backup
+- Delete preset Mixxx weekly
+- Delete preset Serato crates
+- Delete preset Traktor, all music
+- Delete preset Wedding USB for CDJs
+- Saved presets
+- Sections

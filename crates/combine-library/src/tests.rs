@@ -110,11 +110,18 @@ fn a_reader_never_sees_a_rev_older_than_one_already_acknowledged() {
     let w = {
         let (h, committed, stop) = (h.clone(), committed.clone(), stop.clone());
         std::thread::spawn(move || {
+            // stop is set on every exit path, so a failed insert ends the reader loop (and fails the test) instead of hanging it
+            struct Stop(Arc<AtomicBool>);
+            impl Drop for Stop {
+                fn drop(&mut self) {
+                    self.0.store(true, Ordering::SeqCst);
+                }
+            }
+            let _stop = Stop(stop);
             for i in 0..150 {
                 let s = h.insert_records(Role::Prep, recs(1, &format!("w{i}"))).unwrap();
                 committed.store(s.rev, Ordering::SeqCst);
             }
-            stop.store(true, Ordering::SeqCst);
         })
     };
     let mut reads = 0;
@@ -936,6 +943,7 @@ fn after_a_crate_style_import_every_raw_entry_is_stored_compressed() {
     svc.join();
 }
 include!("tests_edit.rs");
+include!("tests_d2.rs");
 include!("tests_state.rs");
 include!("tests_tags.rs");
 include!("tests_undo.rs");

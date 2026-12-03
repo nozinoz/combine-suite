@@ -251,6 +251,97 @@ impl LibraryHandle {
         Ok(v)
     }
 
+    /// Cues from another app for a song the library already has (Q-46 D2). `Replace` moves the song's present cues into its history and puts the given ones in their place; `SecondSet(name)`
+    /// adds them as a set of their own. Cues equal to the present ones (replace), or a set of that name already there (second set), change nothing. Returns the cues written. `unverified`: the
+    /// positions are not checked against the audio, as in `import_records`. One transaction; the caller makes the backup first.
+    pub fn add_cues(&self, role: Role, uid: Uid, cues: Vec<ImportCue>, mode: CueMode, unverified: bool) -> Result<usize, Refused> {
+        self.run_value(role, move |b| {
+            let tx = b.tx();
+            let id: i64 = tx.query_row("SELECT id FROM record WHERE uid = ?1", [&uid[..]], |r| r.get(0)).optional().map_err(storage)?.ok_or_else(|| refused(ErrorCode::NotFound, "That song is not in the library."))?;
+            if cues.is_empty() {
+                return Ok(0);
+            }
+            let t = cs::now_ms();
+            let set_bank = match &mode {
+                CueMode::SecondSet(n) => Some(format!("set:{n}")),
+                CueMode::Replace => None,
+            };
+            match &set_bank {
+                Some(bank) => {
+                    let n: i64 = tx.query_row("SELECT count(*) FROM cue WHERE record = ?1 AND bank = ?2", params![id, bank], |r| r.get(0)).map_err(storage)?;
+                    if n > 0 {
+                        return Ok(0);
+                    }
+                }
+                None => {
+                    // the same cues already there (as an import wrote them): nothing to replace
+                    let mut st = tx
+                        .prepare("SELECT kind, slot, json_extract(extra, '$.pos_ms') FROM cue WHERE record = ?1 AND coalesce(bank, '') != 'history' AND coalesce(bank, '') NOT LIKE 'set:%'")
+                        .map_err(storage)?;
+                    let have: Vec<(String, Option<i64>, Option<f64>)> = st.query_map([id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).map_err(storage)?.flatten().collect();
+                    let same = have.len() == cues.len() && cues.iter().all(|c| have.iter().any(|(k, s, p)| *k == c.kind && *s == c.slot && p.map_or(false, |p| (p - c.pos_ms).abs() < 1.0)));
+                    if same {
+                        return Ok(0);
+                    }
+                    let rev = b.next_rev()?;
+                    tx.execute("UPDATE cue SET bank = 'history', modified_at = ?2, rev = ?3 WHERE record = ?1 AND coalesce(bank, '') != 'history' AND coalesce(bank, '') NOT LIKE 'set:%'", params![id, t, rev]).map_err(storage)?;
+                }
+            }
+            for c in &cues {
+                let bank: Option<String> = match (&set_bank, c.slot, c.kind.as_str()) {
+                    (Some(s), _, _) => Some(s.clone()),
+                    (None, Some(_), _) => Some("hot".into()),
+                    (None, None, "cue") => Some("memory".into()),
+                    _ => None,
+                };
+                let crev = b.next_rev()?;
+                let extra = format!("{{\"pos_ms\":{},\"len_ms\":{},\"unverified\":{}}}", c.pos_ms, c.len_ms.map(|l| l.to_string()).unwrap_or_else(|| "null".into()), unverified);
+                tx.execute(
+                    "INSERT INTO cue(uid, record, kind, bank, slot, pos_frames, end_frames, pending, extra, name, created_by, modified_at, rev) VALUES (?1, ?2, ?3, ?4, ?5, NULL, NULL, 1, ?6, ?7, 'import', ?8, ?9)",
+                    params![&cs::new_uid()[..], id, c.kind, bank, c.slot, extra, c.name, t, crev],
+                )
+                .map_err(storage)?;
+            }
+            Ok(cues.len())
+        })
+    }
+
+    /// A grid from another app for a song the library already has (Q-46 D2): the song's present grid is replaced, and the old one is kept as an origin row "grid:before" of `run` (its
+    /// kind, tempo and first position as text). A song with no grid just gets this one. The same tempo and position change nothing. Returns whether the grid was written.
+    pub fn set_grid(&self, role: Role, run: i64, uid: Uid, g: ImportGrid, unverified: bool) -> Result<bool, Refused> {
+        self.run_value(role, move |b| {
+            let tx = b.tx();
+            let id: i64 = tx.query_row("SELECT id FROM record WHERE uid = ?1", [&uid[..]], |r| r.get(0)).optional().map_err(storage)?.ok_or_else(|| refused(ErrorCode::NotFound, "That song is not in the library."))?;
+            let t = cs::now_ms();
+            let old: Option<(String, Option<f64>, Option<f64>, Option<i64>, i64)> = tx
+                .query_row("SELECT kind, bpm, first_ms, first_frame, locked FROM grid WHERE record = ?1", [id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))
+                .optional()
+                .map_err(storage)?;
+            if let Some((kind, bpm, first_ms, first_frame, locked)) = &old {
+                if bpm.map_or(false, |x| (x - g.bpm).abs() < 1e-6) && first_ms.map_or(false, |x| (x - g.offset_ms).abs() < 0.5) && *kind == g.kind {
+                    return Ok(false);
+                }
+                let orev = b.next_rev()?;
+                let before = format!("{{\"kind\":\"{kind}\",\"bpm\":{},\"first_ms\":{},\"first_frame\":{},\"locked\":{locked}}}", bpm.map(|x| x.to_string()).unwrap_or_else(|| "null".into()), first_ms.map(|x| x.to_string()).unwrap_or_else(|| "null".into()), first_frame.map(|x| x.to_string()).unwrap_or_else(|| "null".into()));
+                tx.execute(
+                    "INSERT INTO origin(record, target, import_run, source_app, source_value, modified_at, rev) VALUES (?1, 'grid:before', ?2, coalesce((SELECT source_app FROM import_run WHERE id = ?2), ''), ?3, ?4, ?5)",
+                    params![id, run, before, t, orev],
+                )
+                .map_err(storage)?;
+                tx.execute("DELETE FROM grid WHERE record = ?1", [id]).map_err(storage)?;
+            }
+            let rev = b.next_rev()?;
+            let grev = b.next_rev()?;
+            let anchors = if g.anchors.is_empty() { None } else { Some(put_blob(b, "grid_anchors", &anchors_bytes(&g.anchors), rev, t)?) };
+            tx.execute(
+                "INSERT INTO grid(record, kind, bpm, anchor_count, anchors, first_frame, first_ms, pending, unverified, locked, source, modified_at, rev) VALUES (?1, ?2, ?3, ?4, ?5, NULL, ?6, 1, ?7, ?8, 'import', ?9, ?10)",
+                params![id, g.kind, g.bpm, g.anchors.len() as i64, anchors.as_ref().map(|h| &h[..]), g.offset_ms, unverified as i64, g.locked as i64, t, grev],
+            )
+            .map_err(storage)?;
+            Ok(true)
+        })
+    }
+
     pub fn find_by_path(&self, path: &str) -> Result<Option<Uid>, Refused> {
         self.read(|r| Read::FindPath(path.to_string(), r))
     }
@@ -268,6 +359,9 @@ impl LibraryHandle {
     pub fn create_playlist_in_run(&self, role: Role, run: Option<i64>, parent: Option<i64>, name: &str, kind: PlaylistKind, rule: Option<&str>) -> Result<i64, Refused> {
         let (name, rule) = (name.to_string(), rule.map(str::to_string));
         self.run_value(role, move |b| {
+            if kind == PlaylistKind::Smart {
+                super::query::check_smart(b.tx(), (None, &name, rule.as_deref().unwrap_or("")))?;
+            }
             let rev = b.next_rev()?;
             let k = match kind {
                 PlaylistKind::List => "list",
@@ -298,6 +392,36 @@ impl LibraryHandle {
     /// counted out of the result. Returns how many were added.
     pub fn add_playlist_items(&self, role: Role, playlist: i64, uids: Vec<Uid>) -> Result<usize, Refused> {
         self.add_playlist_items_in_run(role, None, playlist, uids)
+    }
+
+    /// Take songs (by uid) out of a plain list, 200 at a time. Only the list's rows go: the songs stay in the library, and a uid that is not
+    /// in the list is skipped. Returns how many were taken out. Refused for a folder or a smart list.
+    pub fn remove_playlist_items(&self, role: Role, playlist: i64, uids: Vec<Uid>) -> Result<usize, Refused> {
+        let mut removed = 0usize;
+        for chunk in uids.chunks(200) {
+            let chunk = chunk.to_vec();
+            removed += self.run_value(role, move |b| {
+                let tx = b.tx();
+                let kind: String = tx
+                    .query_row("SELECT kind FROM playlist WHERE id = ?1", [playlist], |r| r.get(0))
+                    .optional()
+                    .map_err(storage)?
+                    .ok_or_else(|| refused(ErrorCode::NotFound, "That playlist is not in the library."))?;
+                if kind != "list" {
+                    return Err(refused(ErrorCode::Storage("not a plain list".into()), "Songs can only be taken out of a plain list."));
+                }
+                let mut n = 0usize;
+                for u in &chunk {
+                    n += tx.execute("DELETE FROM playlist_item WHERE playlist = ?1 AND record = (SELECT id FROM record WHERE uid = ?2)", params![playlist, &u[..]]).map_err(storage)?;
+                }
+                if n > 0 {
+                    let rev = b.next_rev()?;
+                    tx.execute("UPDATE playlist SET modified_at = ?1, rev = ?2 WHERE id = ?3", params![cs::now_ms(), rev, playlist]).map_err(storage)?;
+                }
+                Ok(n)
+            })?;
+        }
+        Ok(removed)
     }
 
     /// Like `add_playlist_items`, and with a run every item is written to that run's undo rows (op 5).

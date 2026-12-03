@@ -145,6 +145,18 @@ impl LibraryHandle {
                     names.push(n);
                 }
             }
+            // the first edit of a tag keeps the value it had as the file value (`tags_read`), unless a tag scan already stored one:
+            // that is what "put back to the file" returns to, with or without a scan
+            for (e, old) in changed.iter().zip(previous.iter()) {
+                if e.field.is_tag() {
+                    let col = e.field.column();
+                    tx.execute(
+                        &format!("UPDATE record SET tags_read = json_set(coalesce(tags_read, '{{}}'), '$.{col}', ?1) WHERE id = ?2 AND json_type(coalesce(tags_read, '{{}}'), '$.{col}') IS NULL"),
+                        rusqlite::params![to_sql(&old.value), id],
+                    )
+                    .map_err(storage)?;
+                }
+            }
             let rev = b.next_rev()?;
             let mut sets: Vec<String> = Vec::new();
             let mut vals: Vec<Value> = Vec::new();
@@ -173,13 +185,13 @@ impl LibraryHandle {
         self.run_value(role, move |b| {
             let tx = b.tx();
             let col = field.column();
-            let (id, ef, from_file): (i64, String, Option<String>) = tx
+            let (id, ef, from_file, kind): (i64, String, Option<String>, Option<String>) = tx
                 .query_row(
                     &format!(
-                        "SELECT id, edited_fields, CASE json_type(tags_read, '$.{col}') WHEN 'object' THEN json_extract(tags_read, '$.{col}.value') ELSE json_extract(tags_read, '$.{col}') END FROM record WHERE uid = ?1"
+                        "SELECT id, edited_fields, CASE json_type(tags_read, '$.{col}') WHEN 'object' THEN json_extract(tags_read, '$.{col}.value') ELSE json_extract(tags_read, '$.{col}') END, json_type(tags_read, '$.{col}') FROM record WHERE uid = ?1"
                     ),
                     [&uid[..]],
-                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
                 )
                 .optional()
                 .map_err(storage)?
@@ -188,9 +200,13 @@ impl LibraryHandle {
             if !names.contains(&col.to_string()) {
                 return Err(refused(ErrorCode::NotFound, "That field has not been edited."));
             }
-            let Some(v) = from_file else { return Err(refused(ErrorCode::NotFound, "The file value is not known.")) };
+            // a stored empty value (the field was empty before the first edit) puts the field back to empty
+            let empty = from_file.is_none() && kind.as_deref() == Some("null");
+            let Some(v) = from_file.or_else(|| empty.then(String::new)) else { return Err(refused(ErrorCode::NotFound, "The file value is not known.")) };
             names.retain(|n| n != col);
-            let value: Value = if field.is_int() {
+            let value: Value = if empty {
+                Value::Null
+            } else if field.is_int() {
                 v.trim().parse::<i64>().map(Value::Integer).map_err(|_| refused(ErrorCode::NotFound, "The file value is not a number."))?
             } else {
                 Value::Text(v)
@@ -198,6 +214,36 @@ impl LibraryHandle {
             let rev = b.next_rev()?;
             tx.execute(&format!("UPDATE record SET {col} = ?1, edited_fields = ?2, modified_at = ?3, rev = ?4 WHERE id = ?5"), rusqlite::params![value, names_json(&names), cs::now_ms(), rev, id]).map_err(storage)?;
             Ok(Saved { rev, to: WriteTarget::Library, count: 1 })
+        })
+    }
+
+    /// The song's file now holds these tag fields as the library has them (Crate wrote them into its own copy and read them back): the library value becomes the
+    /// file value (`tags_read`) and the fields leave `edited_fields`, so they are no longer "edited in Crate only". The values themselves do not change. Fields
+    /// that were not edited are left alone; `count` is the number cleared. Refused for a user-data field.
+    pub fn mark_written(&self, role: Role, uid: Uid, fields: Vec<Field>) -> Result<Saved, Refused> {
+        if fields.iter().any(|f| !f.is_tag()) {
+            return Err(refused(ErrorCode::Storage("not a tag field".into()), "Only a tag field can be written to the file."));
+        }
+        self.run_value(role, move |b| {
+            let tx = b.tx();
+            let (id, ef): (i64, String) = tx
+                .query_row("SELECT id, edited_fields FROM record WHERE uid = ?1", [&uid[..]], |r| Ok((r.get(0)?, r.get(1)?)))
+                .optional()
+                .map_err(storage)?
+                .ok_or_else(|| refused(ErrorCode::NotFound, "That song is not in the library."))?;
+            let mut names = names_of(&ef);
+            let todo: Vec<&str> = fields.iter().map(|f| f.column()).filter(|c| names.iter().any(|n| n == c)).collect();
+            if todo.is_empty() {
+                let rev: i64 = tx.query_row("SELECT rev FROM record WHERE id = ?1", [id], |r| r.get(0)).map_err(storage)?;
+                return Ok(Saved { rev, to: WriteTarget::Library, count: 0 });
+            }
+            for col in &todo {
+                tx.execute(&format!("UPDATE record SET tags_read = json_set(coalesce(tags_read, '{{}}'), '$.{col}', {col}) WHERE id = ?1"), [id]).map_err(storage)?;
+            }
+            names.retain(|n| !todo.contains(&n.as_str()));
+            let rev = b.next_rev()?;
+            tx.execute("UPDATE record SET edited_fields = ?1, modified_at = ?2, rev = ?3 WHERE id = ?4", rusqlite::params![names_json(&names), cs::now_ms(), rev, id]).map_err(storage)?;
+            Ok(Saved { rev, to: WriteTarget::Library, count: todo.len() })
         })
     }
 }

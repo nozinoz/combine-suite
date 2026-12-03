@@ -1,0 +1,143 @@
+# Library: visible strings, word for word (reading order, one per line)
+
+Source: Library.dc.html, Crate canvas 94xyMZ1Zj8GB1pvbrtYVRk, live v57 (3 Dec). The board is the standard. Copy only; nothing here was changed.
+
+
+
+## Strings
+
+- Crate
+- Harvesta live · heavy jobs paused
+- This laptop · C:\CrateLibrary
+- Open Harvesta
+- ⌂
+- Home
+- ♪
+- Library
+- ⇩
+- Import
+- ⌕
+- Get music
+- ⚡
+- Organise
+- ▶
+- Gigs
+- ⇪
+- Export
+- ⚙
+- Prefs
+- Edit · View
+- Tracks
+- Recordings
+- Sounds
+- Library
+- {{n.g}}
+- {{n.l}}
+- {{n.c}}
+- Playlists
+- {{n.g}}
+- {{n.l}}
+- {{n.c}}
+- Other devices
+- Mini PC
+- 4,020
+- Carbon
+- 2,870
+- Gig laptop
+- offline
+- bpm:120-128 ×
+- key:8A ×
+- Search the library
+- 16 of 3,311
+- {{v.l}}
+- ≡
+- ▥
+- All tracks
+- · filtered by search
+- Sample track 03 · 124 BPM · 8A · 6:05
+- Click a header to sort · double-click a cell to edit · ▶ to pre-listen
+- Genre
+- {{n.l}}
+- {{n.c}}
+- Artist
+- {{n.l}}
+- {{n.c}}
+- Key
+- {{n.l}}
+- {{n.c}}
+- #
+- Title
+- Artist
+- BPM
+- Key
+- Time
+- Genre
+- Rating
+- Status
+- {{r.ckm}}
+- {{r.n}}
+- {{r.title}}
+- {{r.artist}}
+- {{r.bpm}}
+- {{r.key}}
+- {{r.time}}
+- {{r.genre}}
+- {{r.stars}}
+- {{r.status}}
+- art
+- {{r.title}}
+- {{r.artist}}
+- {{r.bpm}}
+- {{r.key}}
+- {{r.time}}
+- ▾
+- {{gr.name}}
+- {{gr.count}} tracks
+- {{r.n}}
+- {{r.title}}
+- {{r.artist}}
+- {{r.bpm}}
+- {{r.key}}
+- {{r.time}}
+- {{r.stars}}
+- Selected track
+- ›
+- art
+- Sample track 03
+- Artist 03
+- 124 BPM · 8A · 6:05
+- Edit grid and cues
+- Cues and loops (from Traktor)
+- {{q.n}}
+- {{q.l}}
+- {{q.at}}
+- Genre
+- Deep house
+- Rating
+- ★★★☆☆
+- Added
+- 10 Nov
+- Source
+- Traktor 3.11.1
+- File
+- found, unchanged
+- ‹
+- Selected track
+- Import done: 3,311 of 3,311 tracks, 0 skipped, 14 marked unverified
+- Backup made before import · 27 Nov 13:02
+- Pre-listen · nothing playing · Headphones (cue)
+
+## Accessible labels (aria-label, not drawn)
+
+- Album art placeholder
+- Collapse panel
+- Column picker
+- Crate mark placeholder
+- Expand panel
+- Library tree
+- Library view
+- Sections
+- Selected track
+- Selected track (collapsed)
+- Show or hide the track panel
+- Waveform preview

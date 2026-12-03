@@ -1,0 +1,123 @@
+# Organise: visible strings, word for word (reading order, one per line)
+
+Source: Organise.dc.html, Crate canvas 94xyMZ1Zj8GB1pvbrtYVRk, live v57 (3 Dec). The board is the standard. Copy only; nothing here was changed.
+
+
+
+## Strings
+
+- Crate
+- Harvesta live · heavy jobs paused
+- This laptop · C:\CrateLibrary
+- Open Harvesta
+- ⌂
+- Home
+- ♪
+- Library
+- ⇩
+- Import
+- ⌕
+- Get music
+- ⚡
+- Organise
+- ▶
+- Gigs
+- ⇪
+- Export
+- ⚙
+- Prefs
+- Edit · View
+- Organise
+- Smart playlists, MyTag, related tracks and the To play list
+- Update live
+- Save smart playlist
+- Smart playlist
+- Deep, 124-128, 4+ stars
+- 211 tracks match
+- Match
+- all
+- of these
+- BPM
+- between
+- 124 and 128
+- ×
+- Rating
+- at least
+- 4 stars
+- ×
+- Genre
+- is
+- deep house
+- ×
+- + Rule
+- + Group (any of)
+- Same as search: bpm:124-128 rating:>=4 genre:"deep house" (mytag:peak OR energy:>=7)
+- MyTag
+- 3 tracks selected · tap to tag, Alt-click to filter
+- peak
+- opener
+- vocal
+- dub
+- closer
+- warm
+- sing-along
+- +
+- + Tag group
+- Related to Sample track 03
+- 124 BPM · 8A
+- Start a mashup
+- 94%
+- Sample track 12
+- 8A
+- 124
+- ▶
+- 91%
+- Sample track 27
+- 9A
+- 123
+- ▶
+- 88%
+- Sample track 08
+- 7A
+- 125
+- ▶
+- 85%
+- Sample track 31
+- 8B
+- 124
+- ▶
+- 80%
+- Sample track 19
+- 8A
+- 126
+- ▶
+- To play
+- 4 tracks
+- ›
+- What you mean to play next; shared with Harvesta.
+- ⋮⋮
+- Sample track 07
+- 7A · 127
+- ⋮⋮
+- Sample track 10
+- 9B · 128
+- ⋮⋮
+- Sample track 13
+- 9A · 124
+- ⋮⋮
+- Sample track 16
+- 9A · 127
+- Palettes
+- Drop tracks into a colour while you dig; then build the night.
+- Import done: 3,311 of 3,311 tracks, 0 skipped, 14 marked unverified
+- Backup made before import · 27 Nov 13:02
+- Pre-listen · nothing playing · Headphones (cue)
+
+## Accessible labels (aria-label, not drawn)
+
+- Collapse panel
+- Crate mark placeholder
+- Pre-listen
+- Remove rule
+- Sections
+- To play
