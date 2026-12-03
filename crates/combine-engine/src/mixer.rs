@@ -874,5 +874,62 @@ mod tests {
         assert!(auto_short < slow, "Auto after a burst is quicker than Slow ({auto_short} vs {slow})");
         assert!(auto_long > fast, "Auto after a long passage is slower than Fast ({auto_long} vs {fast})");
     }
+
+    #[test]
+    fn gain_ramp_takes_seven_ms_and_eliminates_step_clicks() {
+        let mut r = GainRamp::new(1.0);
+        r.set_target(0.0, 48_000.0);
+        let steps_7ms = (48_000.0_f32 * 0.007).round() as usize;
+        for _ in 0..(steps_7ms - 1) {
+            let g = r.next();
+            assert!(g > 0.0 && g < 1.0);
+        }
+        assert_eq!(r.next(), 0.0);
+        assert_eq!(r.next(), 0.0);
+    }
+}
+
+/// 7 ms linear gain ramp for click-free stem mutes and channel transitions.
+#[derive(Debug, Clone, Copy)]
+pub struct GainRamp {
+    current: f32,
+    target: f32,
+    step: f32,
+    remaining: usize,
+}
+
+impl GainRamp {
+    pub const fn new(initial: f32) -> Self {
+        Self {
+            current: initial,
+            target: initial,
+            step: 0.0,
+            remaining: 0,
+        }
+    }
+
+    #[inline]
+    pub fn set_target(&mut self, target: f32, sr: f32) {
+        if (target - self.target).abs() < 1e-6 && self.remaining == 0 {
+            return;
+        }
+        self.target = target;
+        let samples = (sr * 0.007).round().max(1.0) as usize;
+        self.step = (target - self.current) / samples as f32;
+        self.remaining = samples;
+    }
+
+    #[inline]
+    pub fn next(&mut self) -> f32 {
+        if self.remaining > 0 {
+            self.remaining -= 1;
+            if self.remaining == 0 {
+                self.current = self.target;
+            } else {
+                self.current += self.step;
+            }
+        }
+        self.current
+    }
 }
 

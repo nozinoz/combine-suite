@@ -4545,3 +4545,33 @@ mod tests {
         assert_eq!(selected_row(None, &e, 2), 0, "every row holds a loop: row 1");
     }
 }
+
+/// Lock-free bridge that forwards X1 MK1 controller actions straight into `combine_engine::cmd_ring`.
+pub fn push_x1_command(
+    tx: &mut combine_engine::cmd_ring::CommandTx,
+    seq: u64,
+    ts_ns: u64,
+    cmd: combine_api::ControllerCommand,
+) -> Result<(), combine_api::EngineError> {
+    tx.try_send(combine_api::CommandEnvelope::new(
+        seq,
+        combine_api::TimestampNs(ts_ns),
+        combine_api::CommandSource::Controller,
+        cmd,
+    ))
+}
+
+#[cfg(test)]
+mod x1_cmd_ring_tests {
+    use super::*;
+    use combine_api::{ControllerCommand, DeckId};
+
+    #[test]
+    fn x1_cmd_ring_bridge() {
+        let (mut tx, mut rx) = combine_engine::cmd_ring::channel(16);
+        push_x1_command(&mut tx, 1, 250, ControllerCommand::PlayToggle(DeckId::A)).unwrap();
+        let mut eng = crate::engine::Engine::new(44100.0);
+        eng.drain_cmd_ring(&mut rx);
+        assert!(eng.decks[0].playing);
+    }
+}
