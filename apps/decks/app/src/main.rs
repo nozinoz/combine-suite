@@ -97,7 +97,7 @@ mod keyhybrid;
 mod loadcost;
 #[cfg(test)]
 mod gridprobe;
-mod truepeak;
+pub use combine_engine::truepeak;
 mod pattern;
 mod remix;
 mod outputs;

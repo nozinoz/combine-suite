@@ -1,0 +1,5 @@
+//! Combine IO: sound cards (cpal/ASIO), audio supervisor, thread priority, and stem child process.
+//!
+//! Boundary rule: zero `egui` or `eframe`.
+
+pub use combine_engine::API_VERSION;

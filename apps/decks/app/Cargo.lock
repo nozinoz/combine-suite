@@ -756,6 +756,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "combine-api"
+version = "0.1.0"
+
+[[package]]
+name = "combine-engine"
+version = "0.1.0"
+dependencies = [
+ "combine-api",
+ "rtrb",
+ "rustfft",
+ "symphonia",
+ "triple_buffer",
+]
+
+[[package]]
 name = "concurrent-queue"
 version = "2.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1736,6 +1751,7 @@ name = "harvesta"
 version = "1.2.0"
 dependencies = [
  "cc",
+ "combine-engine",
  "cpal",
  "eframe",
  "flacenc",

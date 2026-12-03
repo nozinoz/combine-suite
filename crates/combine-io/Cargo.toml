@@ -1,0 +1,19 @@
+[package]
+name = "combine-io"
+version = "0.1.0"
+edition = "2024"
+
+[features]
+default = []
+asio = ["cpal/asio"]
+stems = ["dep:ort", "dep:flacenc"]
+
+[dependencies]
+combine-api = { path = "../combine-api" }
+combine-engine = { path = "../combine-engine" }
+cpal = "0.18.2"
+flacenc = { version = "0.5.1", optional = true }
+ort = { version = "=2.0.0-rc.15", default-features = false, features = ["load-dynamic", "std", "openvino"], optional = true }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_System_Threading"] }

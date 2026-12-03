@@ -6,6 +6,9 @@
 [workspace]
 resolver = "2"
 members = [
+    "crates/combine-api",
+    "crates/combine-engine",
+    "crates/combine-io",
     "crates/combine-library",
     "crates/combine-query",
     "crates/combine-adapters",

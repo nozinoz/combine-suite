@@ -1,0 +1,15 @@
+[package]
+name = "combine-engine"
+version = "0.1.0"
+edition = "2024"
+
+[features]
+default = []
+testkit = []
+
+[dependencies]
+combine-api = { path = "../combine-api" }
+rtrb = "0.4.1"
+triple_buffer = "9.0.0"
+rustfft = "6.4"
+symphonia = { version = "0.6.1", features = ["all"] }
