@@ -22,3 +22,12 @@ Recorded 2026-12-04 via SSH (`nozzi@192.168.0.218`) running `C:\HvTest\rel-1.2.0
 | `-3 %` | 22.1–22.6 % | 89.1 % | 287.3 % | 151.35 ms (1419 %) | 627 | 0 |
 | `+3 %` | 21.1–21.2 % | 84.6 % | 171.2 % | 19.72 ms (185 %) | 316 | 0 |
 | `+10 %` | 19.8 % | 79.3 % | 152.0 % | 20.73 ms (194 %) | 221 | 0 |
+
+## Live Xone:DB2 ASIO Session (2026-12-04, `health-20261204-092315.jsonl`)
+
+- **Device:** `ASIO: Xone:DB2 USB ASIO driver, 8 output channels, 48000 Hz, buffer 512 frames, connected true`
+- **Uptime / Callbacks:** `603 s`, `56,300` callbacks
+- **Callback Time:** `cb_mean_ms = 0.210 ms` (~2.0 % of `10.667 ms` period), `cb_max_ms = 0.244–0.503 ms`
+- **Reliability:** `late = 0`, `gaps = 0`, `stream_errors = 0`, `xruns = 0`
+- **Footprint & Thermals:** `rss_mb ≈ 290.3 MB`, `cpu_c = 66–67 °C` (`heat_level = 0`)
+
