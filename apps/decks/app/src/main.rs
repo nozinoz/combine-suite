@@ -104,7 +104,7 @@ mod recorder;
 mod rig;
 mod firstrun;
 mod handover;
-mod testtone;
+pub use combine_io::testtone;
 mod ui_firstrun;
 mod ui_guide;
 mod ui_oldcopy;

@@ -2,4 +2,6 @@
 //!
 //! Boundary rule: zero `egui` or `eframe`.
 
+pub mod testtone;
+
 pub use combine_engine::API_VERSION;

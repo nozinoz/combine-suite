@@ -3,7 +3,7 @@
 //! channel order is heard too. Generated here, never music; the audio thread adds it to the pair (engine.rs `render`), and the
 //! guide refuses to start one while a deck plays.
 
-use crate::outputs::Pair;
+pub type Pair = [Option<u8>; 2];
 
 /// Level of the tone (linear): -24 dBFS.
 pub const LEVEL: f32 = 0.063_095_73;
