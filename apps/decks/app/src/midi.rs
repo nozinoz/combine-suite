@@ -1308,3 +1308,33 @@ mod tests {
         }
     }
 }
+
+/// Lock-free bridge that forwards decoded MIDI controller actions straight into `combine_engine::cmd_ring`.
+pub fn push_midi_command(
+    tx: &mut combine_engine::cmd_ring::CommandTx,
+    seq: u64,
+    ts_ns: u64,
+    cmd: combine_api::ControllerCommand,
+) -> Result<(), combine_api::EngineError> {
+    tx.try_send(combine_api::CommandEnvelope::new(
+        seq,
+        combine_api::TimestampNs(ts_ns),
+        combine_api::CommandSource::Controller,
+        cmd,
+    ))
+}
+
+#[cfg(test)]
+mod midi_cmd_ring_tests {
+    use super::*;
+    use combine_api::{ControllerCommand, DeckId};
+
+    #[test]
+    fn midi_cmd_ring_bridge() {
+        let (mut tx, mut rx) = combine_engine::cmd_ring::channel(16);
+        push_midi_command(&mut tx, 1, 500, ControllerCommand::ChannelFader(DeckId::A, 0.5)).unwrap();
+        let mut eng = crate::engine::Engine::new(44100.0);
+        eng.drain_cmd_ring(&mut rx);
+        assert!((eng.decks[0].volume - 0.5).abs() < 1e-6);
+    }
+}
