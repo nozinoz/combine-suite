@@ -15,7 +15,9 @@ asio = ["cpal/asio"]
 stems = ["dep:ort", "dep:flacenc"]
 
 [dependencies]
+combine-api = { path = "../../../crates/combine-api" }
 combine-engine = { path = "../../../crates/combine-engine" }
+combine-io = { path = "../../../crates/combine-io" }
 cpal = "0.18.2"
 eframe = "0.37.0"
 image = { version = "0.25.10", default-features = false, features = ["png", "jpeg"] }
