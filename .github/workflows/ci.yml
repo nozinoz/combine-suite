@@ -1,0 +1,17 @@
+name: Combine Suite CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  core-crates:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Test pure-Rust core & package-manager
+        run: cargo test -p combine-api -p combine-engine -p combine-package-manager -p combine-query -p combine-wave
