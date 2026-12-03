@@ -5509,3 +5509,76 @@ mod hv214_step6_glide_tests {
         }
     }
 }
+
+impl Engine {
+    /// Apply a lock-free `ControllerCommand` directly on the audio/engine thread.
+    pub fn apply_controller_command(&mut self, cmd: combine_api::ControllerCommand) {
+        use combine_api::ControllerCommand;
+        match cmd {
+            ControllerCommand::PlayToggle(d) => {
+                let idx = d.index();
+                if idx < NDECKS {
+                    self.decks[idx].playing = !self.decks[idx].playing;
+                }
+            }
+            ControllerCommand::Cue(d, down) => {
+                let idx = d.index();
+                if idx < NDECKS {
+                    self.decks[idx].playing = down;
+                }
+            }
+            ControllerCommand::ChannelFader(d, val) => {
+                let idx = d.index();
+                if idx < NDECKS {
+                    self.decks[idx].volume = val.clamp(0.0, 1.0);
+                }
+            }
+            ControllerCommand::JogDelta(d, delta) => {
+                let idx = d.index();
+                if idx < NDECKS {
+                    self.decks[idx].pos = (self.decks[idx].pos + delta as f64).max(0.0);
+                }
+            }
+            ControllerCommand::StemMute(_d, _stem_idx, _muted) => {
+                // Wired in Phase 3 stem-deck ramp integration.
+            }
+        }
+    }
+
+    /// Drain all pending lock-free commands from `cmd_ring` without blocking or allocating.
+    pub fn drain_cmd_ring(&mut self, rx: &mut combine_engine::cmd_ring::CommandRx) {
+        while let Some(env) = rx.try_recv() {
+            self.apply_controller_command(env.payload);
+        }
+    }
+}
+
+#[cfg(test)]
+mod cmd_ring_dispatch_tests {
+    use super::*;
+    use combine_api::{CommandEnvelope, CommandSource, ControllerCommand, DeckId, TimestampNs};
+
+    #[test]
+    fn cmd_ring_dispatches_to_engine() {
+        let mut e = Engine::new(44100.0);
+        let (mut tx, mut rx) = combine_engine::cmd_ring::channel(16);
+        tx.try_send(CommandEnvelope::new(
+            1,
+            TimestampNs(100),
+            CommandSource::Controller,
+            ControllerCommand::ChannelFader(DeckId::A, 0.75),
+        ))
+        .unwrap();
+        tx.try_send(CommandEnvelope::new(
+            2,
+            TimestampNs(200),
+            CommandSource::Controller,
+            ControllerCommand::PlayToggle(DeckId::B),
+        ))
+        .unwrap();
+
+        e.drain_cmd_ring(&mut rx);
+        assert!((e.decks[0].volume - 0.75).abs() < 1e-6);
+        assert!(e.decks[1].playing);
+    }
+}
