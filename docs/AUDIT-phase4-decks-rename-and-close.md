@@ -19,4 +19,9 @@ Per `TA-01` (`choice-sheet-2026-11-29.md`):
   - Updater / existing install discovery (`harvesta_pro` / `Harvesta PRO` until Package Manager migration).
 - **Rename to `DECKS`:**
   - Window title, About dialog, crash report header, power-mode file (`djmode.rs:2066` still has `"# Harvesta PRO DJ power mode"`), health log header, installer product name, and binary target (`decks.exe` alongside `apps/decks/`).
-  - Legacy `"Harvesta PRO"` constants are already centralized in `apps/decks/app/src/old_names.rs` (`NAME`, `SHORTCUT`, `DB2_RESET_TASK`, `RECORDINGS_FOLDER`, `RIG_PROFILE_HEAD`, `WINDOW_TITLE_START`, `DEMO_ARTIST`, `RECORDING_ARTIST`) for migration/import compatibility.
+## 3. Settled Decisions (2026-12-04, User Q&A)
+
+- **TA-01 (`DECKS` rename):** Rename everything including exported collection XML tags (breaking old exports).
+- **TA-02 (`HV-301` black cmd window):** Fix in DECKS 1.2.x / Combine Suite now.
+- **TA-03 vs `HV-292` (channel LEDs):** Default post-fader so LEDs fall with the fader (`HV-302`).
+
