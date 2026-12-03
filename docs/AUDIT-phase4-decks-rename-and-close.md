@@ -18,4 +18,5 @@ Per `TA-01` (`choice-sheet-2026-11-29.md`):
   - Exported collection XML root/app tags (for import compatibility).
   - Updater / existing install discovery (`harvesta_pro` / `Harvesta PRO` until Package Manager migration).
 - **Rename to `DECKS`:**
-  - Window title, About dialog, crash report header, power-mode file, health log header, installer product name, and binary target (`decks.exe` alongside `apps/decks/`).
+  - Window title, About dialog, crash report header, power-mode file (`djmode.rs:2066` still has `"# Harvesta PRO DJ power mode"`), health log header, installer product name, and binary target (`decks.exe` alongside `apps/decks/`).
+  - Legacy `"Harvesta PRO"` constants are already centralized in `apps/decks/app/src/old_names.rs` (`NAME`, `SHORTCUT`, `DB2_RESET_TASK`, `RECORDINGS_FOLDER`, `RIG_PROFILE_HEAD`, `WINDOW_TITLE_START`, `DEMO_ARTIST`, `RECORDING_ARTIST`) for migration/import compatibility.
