@@ -1,7 +1,7 @@
 //! HV-164: the look of the setup guide (reference/design/setup-visual-brief.md): a dimmed app behind a larger, centred window, a step
 //! list on the left with an icon and a status dot per step, one big title and one grey line per page, then cards and tiles, and a
 //! bottom bar in the same place on every page. This file holds the pieces (cards, tiles, buttons, the page lines) and the window;
-//! the pages themselves are in ui_firstrun.rs and ui_rig.rs. Colours are Harvesta's own (design-system-note.md).
+//! the pages themselves are in ui_firstrun.rs and ui_rig.rs. Colours are DECKS's own (design-system-note.md).
 
 use eframe::egui::{self, vec2, Align, Color32, CornerRadius, Layout, Rect, RichText, Sense, Stroke, StrokeKind, Ui};
 
@@ -27,12 +27,12 @@ pub const LINE_WORDS: usize = 25;
 pub fn page_line(step: Step) -> &'static str {
     match step {
         Step::Welcome => "Set up your music, sound and controllers in about ten minutes. Skip anything and change it later.",
-        Step::Music => "Pick the folders that hold your music. Harvesta only reads them.",
-        Step::Locations => "Harvesta keeps its settings, library data and recordings in one folder.",
-        Step::Previous => "Tick the DJ software you used before. Harvesta only reads what it left behind.",
+        Step::Music => "Pick the folders that hold your music. DECKS only reads them.",
+        Step::Locations => "DECKS keeps its settings, library data and recordings in one folder.",
+        Step::Previous => "Tick the DJ software you used before. DECKS only reads what it left behind.",
         Step::Hardware => "Tick everything you will play on. This only decides what the next steps show first.",
-        Step::Sound => "Pick the sound card you play through. Harvesta suggests one.",
-        Step::Mixer => "Choose where the mixing happens: in Harvesta, or on an outside DJ mixer.",
+        Step::Sound => "Pick the sound card you play through. DECKS suggests one.",
+        Step::Mixer => "Choose where the mixing happens: in DECKS, or on an outside DJ mixer.",
         Step::Fundamentals => "A few basic settings. Each one can be changed later in Preferences.",
         Step::Connect => "Plug your gear in and check it is seen. Then run the pre-gig check.",
         Step::Controllers => "Set up your controller, then move its controls to test them.",
@@ -44,9 +44,9 @@ pub fn page_line(step: Step) -> &'static str {
 /// The big title of each page.
 pub fn page_title(step: Step) -> &'static str {
     match step {
-        Step::Welcome => "Welcome to Harvesta",
+        Step::Welcome => "Welcome to DECKS",
         Step::Music => "Where is your music?",
-        Step::Locations => "Where Harvesta keeps its files",
+        Step::Locations => "Where DECKS keeps its files",
         Step::Previous => "Other DJ software",
         Step::Hardware => "Your gear",
         Step::Sound => "Your sound card",
@@ -439,7 +439,7 @@ pub fn bar(ui: &mut Ui, first: bool, last: bool) -> BarAction {
         if !first && plain(ui, "Back").clicked() {
             a.back = true;
         }
-        if !last && plain(ui, "Skip").on_hover_text("Leave this step as it is; it stays on the list and can be done later from Help > Set Up Harvesta").clicked() {
+        if !last && plain(ui, "Skip").on_hover_text("Leave this step as it is; it stays on the list and can be done later from Help > Set Up DECKS").clicked() {
             a.skip = true;
         }
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -448,7 +448,7 @@ pub fn bar(ui: &mut Ui, first: bool, last: bool) -> BarAction {
             } else {
                 a.next = primary(ui, "Next", true).clicked();
             }
-            a.close = plain(ui, "Close").on_hover_text("Close the guide; it remembers where you were and Help > Set Up Harvesta opens it again").clicked();
+            a.close = plain(ui, "Close").on_hover_text("Close the guide; it remembers where you were and Help > Set Up DECKS opens it again").clicked();
         });
     });
     a

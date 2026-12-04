@@ -22,9 +22,9 @@ pub fn size_text(bytes: u64) -> String {
     if gb >= 1.0 { format!("{gb:.1} GB") } else { format!("{:.0} MB", bytes as f64 / (1u64 << 20) as f64) }
 }
 
-/// Can Harvesta write in its own data folder? A small file is written and removed there (never anywhere else).
+/// Can DECKS write in its own data folder? A small file is written and removed there (never anywhere else).
 pub fn can_write_in(dir: &std::path::Path) -> bool {
-    let f = dir.join(".harvesta-write-test");
+    let f = dir.join(".DECKS-write-test");
     let ok = std::fs::create_dir_all(dir).is_ok() && std::fs::write(&f, b"x").is_ok();
     let _ = std::fs::remove_file(&f);
     ok
@@ -79,7 +79,7 @@ pub fn test_controls_done(play_moved: bool, other_moved: bool) -> bool {
 pub struct Previous {
     pub name: &'static str,
     pub found: bool,
-    /// What Harvesta can bring in from it.
+    /// What DECKS can bring in from it.
     pub what: &'static str,
 }
 
@@ -162,11 +162,11 @@ pub fn set_power(d: &mut crate::djmode::DjSettings, c: PowerChoice) {
 
 /// "Your gear" (HV-164): the tiles, one per answer (crate::firstrun::GEAR_NAMES has the same five): an icon, a title and one grey line. Several can be ticked.
 pub const GEAR_TILES: [(Icon, &str, &str); 5] = [
-    (Icon::Pad, "A controller", "Harvesta does the mixing on the laptop"),
+    (Icon::Pad, "A controller", "DECKS does the mixing on the laptop"),
     (Icon::Keys, "Keyboard and mouse only", "Nothing else to plug in"),
     (Icon::Mixer, "A separate DJ mixer", "An outside mixer does the mixing"),
     (Icon::AllInOne, "An all-in-one controller", "It has its own sound card and mixer"),
-    (Icon::Ask, "I am not sure", "Harvesta suggests from what it finds"),
+    (Icon::Ask, "I am not sure", "DECKS suggests from what it finds"),
 ];
 /// The answer that stands alone.
 pub const NOT_SURE: usize = 4;
@@ -227,13 +227,13 @@ impl App {
                 g::more(ui, &h.seen.iter().take(4).map(|l| format!("Setup saw: {l}")).collect::<Vec<_>>().join("\n"));
             }
         }
-        g::more(ui, "Every step can be skipped, and every setting can be changed later in Preferences. Help > Set Up Harvesta opens this again. Your music files are only ever read: Harvesta never changes, moves or renames them.");
+        g::more(ui, "Every step can be skipped, and every setting can be changed later in Preferences. Help > Set Up DECKS opens this again. Your music files are only ever read: DECKS never changes, moves or renames them.");
         ui.add_space(14.0);
         ui.horizontal(|ui| {
             if ui.add(egui::Button::new(RichText::new("Start").size(17.0).strong().color(Color32::WHITE)).fill(g::ACCENT).min_size(egui::vec2(180.0, 46.0))).clicked() {
                 self.rig.step = Step::Music.index();
             }
-            if ui.link("Skip, set up later").on_hover_text("Nothing is changed and the guide does not come back by itself; Help > Set Up Harvesta opens it").clicked() {
+            if ui.link("Skip, set up later").on_hover_text("Nothing is changed and the guide does not come back by itself; Help > Set Up DECKS opens it").clicked() {
                 self.rig.progress.marker = Some(Marker::SkippedAll);
                 crate::firstrun::save(&self.rig.progress);
                 self.rig.open = false;
@@ -293,7 +293,7 @@ impl App {
             None => String::new(),
         };
         g::card(ui, Icon::Folder, &dir.display().to_string(), &sub, 190.0, |ui| {
-            if g::small(ui, "Change\u{2026}").on_hover_text("Choose another folder. Nothing moves now: your files are moved safely, once, the next time Harvesta starts. Not inside your music or in Program Files.").clicked() {
+            if g::small(ui, "Change\u{2026}").on_hover_text("Choose another folder. Nothing moves now: your files are moved safely, once, the next time DECKS starts. Not inside your music or in Program Files.").clicked() {
                 self.rig.pending.push(crate::ui_rig::Pending::ChangeDataFolder);
             }
             if g::small(ui, "Open folder").on_hover_text("Shows the folder in Windows Explorer").clicked() {
@@ -305,7 +305,7 @@ impl App {
             g::warn(ui, &format!("Only {} is free on that drive: that is little for recordings and stems.", size_text(f)));
         }
         if !can_write_in(&dir) {
-            g::warn(ui, "Harvesta cannot write in this folder. Use Change\u{2026} to pick another one.");
+            g::warn(ui, "DECKS cannot write in this folder. Use Change\u{2026} to pick another one.");
         }
         if let Some(n) = crate::datafolder::root_next(&crate::datafolder::base()).filter(|n| *n != dir) {
             g::warn(ui, &format!("Chosen for the next start: {}. Your files move there then.", n.display()));
@@ -336,7 +336,7 @@ impl App {
                 }
             });
         }
-        g::more(ui, "Harvesta only reads what the other program left behind; nothing in it is changed. Import from rekordbox, Serato and Mixxx comes later. For now, export a playlist from them and open it in Harvesta.");
+        g::more(ui, "DECKS only reads what the other program left behind; nothing in it is changed. Import from rekordbox, Serato and Mixxx comes later. For now, export a playlist from them and open it in DECKS.");
     }
 
     pub(crate) fn fr_hardware(&mut self, ui: &mut egui::Ui) {
@@ -372,7 +372,7 @@ impl App {
         self.rig_buffer(ui, eng);
         let mut choice = power_choice(&self.prefs.dj);
         let before = choice;
-        g::card(ui, Icon::Bolt, "DJ power mode", "On the charger, Harvesta keeps the laptop awake with the lid closed and stops USB power saving. Off leaves Windows alone; Mild and Aggressive do more. Everything it changes is put back when Harvesta closes.", 335.0, |ui| {
+        g::card(ui, Icon::Bolt, "DJ power mode", "On the charger, DECKS keeps the laptop awake with the lid closed and stops USB power saving. Off leaves Windows alone; Mild and Aggressive do more. Everything it changes is put back when DECKS closes.", 335.0, |ui| {
             g::segmented(ui, &mut choice, &[(PowerChoice::Off, "Off"), (PowerChoice::Mild, "Mild"), (PowerChoice::Aggressive, "Aggressive"), (PowerChoice::Custom, "Custom")]);
         });
         if choice == PowerChoice::Custom {
@@ -387,7 +387,7 @@ impl App {
             self.save_settings(eng);
         }
         let mut upd = self.prefs.update_check;
-        g::card(ui, Icon::Refresh, "Updates", "Look for a newer version from time to time. The only thing Harvesta does on the internet.", 70.0, |ui| {
+        g::card(ui, Icon::Refresh, "Updates", "Look for a newer version from time to time. The only thing DECKS does on the internet.", 70.0, |ui| {
             if ui.checkbox(&mut upd, "").changed() {
                 self.prefs.update_check = upd;
                 self.updater.set_auto(upd);
@@ -423,7 +423,7 @@ impl App {
                 }
             }
         });
-        g::more(ui, "Each one can take a long time and a lot of the processor and disk, so Harvesta only does them if you ask, and shows what they cost first. A single song can always be prepared with a right-click. They can be turned on or off later in Preferences, where the same cost is shown first.");
+        g::more(ui, "Each one can take a long time and a lot of the processor and disk, so DECKS only does them if you ask, and shows what they cost first. A single song can always be prepared with a right-click. They can be turned on or off later in Preferences, where the same cost is shown first.");
     }
 
     pub(crate) fn fr_summary(&mut self, ui: &mut egui::Ui, eng: &mut Engine) {
@@ -581,7 +581,7 @@ impl App {
             ui.label(RichText::new("No controller mapping to test yet. Set one up above, then move the controls here.").color(DIM));
             return;
         }
-        crate::ui_guide::dim(ui, "Move controls on your controller: each lights up here when Harvesta hears it. Nothing is played.");
+        crate::ui_guide::dim(ui, "Move controls on your controller: each lights up here when DECKS hears it. Nothing is played.");
         for (mi, m) in self.kb.maps.iter().enumerate() {
             if !m.is_midi() {
                 continue;
@@ -855,7 +855,7 @@ mod tests {
         assert_eq!(size_text(300 * 1024 * 1024), "300 MB");
         let dir = std::env::temp_dir().join(format!("hv149-write-{}", std::process::id()));
         assert!(can_write_in(&dir));
-        assert!(!dir.join(".harvesta-write-test").exists(), "the test file is removed again");
+        assert!(!dir.join(".DECKS-write-test").exists(), "the test file is removed again");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

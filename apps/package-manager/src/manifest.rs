@@ -144,7 +144,7 @@ pub fn default_installed_version(id: ComponentId) -> Option<SemVer> {
     match id {
         ComponentId::Decks => Some(SemVer { major: 1, minor: 2, patch: 0 }),
         ComponentId::Crate => Some(SemVer { major: 0, minor: 0, patch: 1 }),
-        ComponentId::PackageManager => Some(SemVer { major: 0, minor: 2, patch: 1 }),
+        ComponentId::PackageManager => Some(SemVer { major: 0, minor: 2, patch: 2 }),
         _ => None,
     }
 }

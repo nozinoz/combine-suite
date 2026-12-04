@@ -4,7 +4,7 @@
   <p><strong>A lean, low-latency DJ performance and music library suite — built for live reliability.</strong></p>
 
   <p>
-    <a href="https://github.com/nozinoz/combine-suite-releases/releases/tag/package-manager-v0.2.1"><strong>Download Combine Package Manager</strong></a>
+    <a href="https://github.com/nozinoz/combine-suite-releases/releases/tag/package-manager-v0.2.2"><strong>Download Combine Package Manager</strong></a>
     &nbsp;·&nbsp;
     <a href="#whats-in-the-suite">Apps</a>
     &nbsp;·&nbsp;
@@ -20,7 +20,7 @@
 
 The easiest way to install, update, and launch **DECKS** and **Crate** is through **Combine Package Manager**:
 
-1. **Download** the latest **Combine Package Manager** from [GitHub Releases](https://github.com/nozinoz/combine-suite-releases/releases/tag/package-manager-v0.2.1).
+1. **Download** the latest **Combine Package Manager** from [GitHub Releases](https://github.com/nozinoz/combine-suite-releases/releases/tag/package-manager-v0.2.2).
 2. **Install** **DECKS** and/or **Crate** from the Package Manager dashboard (all downloads are verified with SHA-256).
 3. **Launch** either app directly from Package Manager — updates are handled in-app.
 
@@ -30,9 +30,9 @@ The easiest way to install, update, and launch **DECKS** and **Crate** is throug
 
 | App | What it does | Status |
 |---|---|---|
-| **DECKS** | 4-deck DJ performance app with real-time stem separation, Signalsmith keylock, external ASIO mixer routing, and native controller support. | `v1.3.0` |
+| **DECKS** | 4-deck DJ performance app with real-time stem separation, Signalsmith keylock, external ASIO mixer routing, and native controller support. | `v1.3.1` |
 | **Crate** | Standalone library, prep, gig-planning, export, and Mashup manager. Organizes your collection without ever modifying your original audio files. | `v0.1.0` |
-| **Combine Package Manager** | Unified installer, updater, and launcher for every app in the Combine Suite. | `v0.2.1` |
+| **Combine Package Manager** | Unified installer, updater, and launcher for every app in the Combine Suite. | `v0.2.2` |
 
 ### Upcoming Modules
 - **Combine Console** — Dedicated monitoring & telemetry companion.
@@ -44,7 +44,7 @@ The easiest way to install, update, and launch **DECKS** and **Crate** is throug
 
 ## Product Showcase
 
-### DECKS (`v1.3.0`) — 4-Deck Live Performance
+### DECKS (`v1.3.1`) — 4-Deck Live Performance
 - **Real-time stem separation:** Isolate vocals, drums, bass, and instruments on the fly with chunked stem decoding and thermal/CPU guards.
 - **Signalsmith keylock & 60+ fps waveforms:** Native GPU-rendered waveforms and low-CPU pitch/time-stretching built for lean laptops.
 - **External mixer & controller parity:** 8-channel ASIO routing (e.g., Allen & Heath Xone:DB2) and direct USB support for dual NI Kontrol X1 MK1s, plus generic MIDI and `.tsi` import.

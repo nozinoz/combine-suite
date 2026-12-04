@@ -514,7 +514,7 @@
             <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:18px;border-bottom:1px solid #27272f;padding-bottom:12px;">
               <div>
                 <div style="font-size:18px;font-weight:700;">Settings</div>
-                <div style="font-size:11px;color:#a1a1aa;letter-spacing:0.1em;">COMBINE PACKAGE MANAGER v0.2.1</div>
+                <div style="font-size:11px;color:#a1a1aa;letter-spacing:0.1em;">COMBINE PACKAGE MANAGER v0.2.2</div>
               </div>
               <button id="settings-close" style="background:#f4f4f5;color:#111113;border:0;border-radius:4px;padding:7px 16px;font-size:11px;font-weight:700;cursor:pointer;">DONE</button>
             </div>
@@ -543,7 +543,7 @@
               </div>
               <div style="border:1px solid #27272f;border-radius:8px;padding:14px;">
                 <div style="font-size:10px;letter-spacing:0.12em;color:#a1a1aa;margin-bottom:10px;">ABOUT</div>
-                <div style="font-size:12px;color:#d4d4d8;">Combine Package Manager <strong>v0.2.1</strong></div>
+                <div style="font-size:12px;color:#d4d4d8;">Combine Package Manager <strong>v0.2.2</strong></div>
                 <div style="font-size:11px;color:#71717a;margin-top:4px;">Unified suite installer &amp; updater · Zero-account</div>
               </div>
             </div>
@@ -561,6 +561,61 @@
         overlay.onclick = (e) => { if (e.target === overlay) saveAndClose(); };
         document.body.appendChild(overlay);
         document.getElementById("settings-close").onclick = saveAndClose;
+      };
+    }
+
+    const activityLog = [];
+    function logActivity(msg) {
+      activityLog.unshift({ time: new Date().toLocaleTimeString(), msg });
+      if (activityLog.length > 30) activityLog.pop();
+    }
+
+    const notifBtn = document.querySelector('button[title="Notifications"]');
+    if (notifBtn) {
+      notifBtn.onclick = () => {
+        const existing = document.getElementById("activity-drawer");
+        if (existing) { existing.remove(); return; }
+        const drawer = document.createElement("div");
+        drawer.id = "activity-drawer";
+        drawer.style.cssText = "position:fixed;top:52px;right:18px;width:340px;max-height:400px;overflow-y:auto;background:#141418;border:1px solid #2e2e36;border-radius:8px;padding:14px;color:#f4f4f5;z-index:95;box-shadow:0 16px 40px rgba(0,0,0,0.75);";
+        const rows = activityLog.length
+          ? activityLog.map(e => `<div style="font-size:11px;padding:6px 0;border-bottom:1px solid #27272f;"><span style="color:#71717a;">${e.time}</span> · ${e.msg}</div>`).join("")
+          : `<div style="font-size:11px;color:#71717a;">No activity recorded yet.</div>`;
+        drawer.innerHTML = `<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;"><strong style="font-size:12px;">Activity &amp; Updates</strong><button id="drawer-close" style="background:none;border:0;color:#a1a1aa;cursor:pointer;">✕</button></div>${rows}`;
+        document.body.appendChild(drawer);
+        document.getElementById("drawer-close").onclick = () => drawer.remove();
+      };
+    }
+
+    function maybeShowOnboarding(apps) {
+      if (localStorage.getItem("combine_pm_onboarded") || document.getElementById("onboarding-banner")) return;
+      const decks = apps.find(a => a.slug === "decks");
+      const crate = apps.find(a => a.slug === "crate");
+      const decksInstalled = decks && decks.status === "up_to_date";
+      const crateInstalled = crate && crate.status === "up_to_date";
+      if (decksInstalled || crateInstalled) return;
+      const banner = document.createElement("div");
+      banner.id = "onboarding-banner";
+      banner.style.cssText = "margin:10px 24px 0;padding:12px 16px;background:#18181f;border:1px solid #3f3f46;border-radius:8px;display:flex;justify-content:space-between;align-items:center;font-size:12px;gap:12px;";
+      banner.innerHTML = `
+        <div><strong>Welcome to Combine Suite</strong> — Set up <span class="mono">C:\\CrateLibrary</span> and install <strong>DECKS</strong> + <strong>Crate</strong>.</div>
+        <div style="display:flex;gap:8px;align-items:center;">
+          <button id="onboard-install" class="btn-install" style="padding:6px 12px;">Install DECKS + Crate</button>
+          <button id="onboard-dismiss" class="btn-open" style="padding:6px 10px;">Dismiss</button>
+        </div>
+      `;
+      const mainEl = document.querySelector(".main") || document.body;
+      mainEl.insertBefore(banner, mainEl.firstChild);
+      document.getElementById("onboard-install").onclick = async () => {
+        logActivity("Starting 1-click install for DECKS + Crate");
+        if (decks && decks.download_url) await handleUpdate(decks.slug, decks.download_url, decks.sha256 || null, decks.available_version);
+        if (crate && crate.download_url) await handleUpdate(crate.slug, crate.download_url, crate.sha256 || null, crate.available_version);
+        localStorage.setItem("combine_pm_onboarded", "1");
+        banner.remove();
+      };
+      document.getElementById("onboard-dismiss").onclick = () => {
+        localStorage.setItem("combine_pm_onboarded", "1");
+        banner.remove();
       };
     }
   </script>
