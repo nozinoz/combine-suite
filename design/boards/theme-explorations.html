@@ -1,0 +1,278 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Combine Suite — Warm Studio Charcoal + Amber/Gold (3 Directions)</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background: #09090B;
+      color: #F4F4F5;
+      font-family: Inter, "Segoe UI", sans-serif;
+      font-size: 12px;
+      padding: 20px;
+    }
+    h1 { font-size: 18px; font-weight: 600; margin-bottom: 6px; }
+    .sub { color: #A1A1AA; margin-bottom: 18px; font-size: 12px; }
+    .options {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(320px, 1fr));
+      gap: 16px;
+    }
+    .panel {
+      background: var(--canvas);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+    }
+    .panel-head {
+      padding: 12px 14px;
+      background: var(--surface);
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .panel-title { font-weight: 600; font-size: 14px; color: var(--text); }
+    .swatch-row { display: flex; gap: 5px; }
+    .swatch { width: 14px; height: 14px; border-radius: 4px; border: 1px solid rgba(255,255,255,0.15); }
+    .app-shell {
+      display: grid;
+      grid-template-columns: 92px 1fr;
+      min-height: 250px;
+    }
+    .rail {
+      background: var(--surface);
+      border-right: 1px solid var(--border);
+      padding: 10px 8px;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .rail-item {
+      padding: 6px 8px;
+      border-radius: 6px;
+      color: var(--muted);
+      font-size: 11px;
+    }
+    .rail-item.active {
+      background: var(--accent-soft);
+      color: var(--accent);
+      font-weight: 600;
+    }
+    .main {
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .toolbar {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+    }
+    .search {
+      flex: 1;
+      background: var(--elevated);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 5px 8px;
+      color: var(--muted);
+      font-size: 11px;
+    }
+    .btn {
+      background: var(--accent);
+      color: #111113;
+      border: none;
+      border-radius: 6px;
+      padding: 5px 10px;
+      font-size: 11px;
+      font-weight: 700;
+    }
+    .table {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      overflow: hidden;
+    }
+    .row {
+      display: grid;
+      grid-template-columns: 1.5fr 0.6fr 0.5fr;
+      padding: 6px 10px;
+      border-bottom: 1px solid var(--border);
+      color: var(--text);
+      font-size: 11px;
+    }
+    .row.head { color: var(--muted); font-weight: 600; background: var(--elevated); }
+    .row.sel { background: var(--accent-soft); }
+    .row:last-child { border-bottom: none; }
+    .key-pill {
+      color: var(--accent);
+      font-family: "JetBrains Mono", Consolas, monospace;
+      font-weight: 600;
+    }
+    .footer {
+      margin-top: auto;
+      background: var(--elevated);
+      border-top: 1px solid var(--border);
+      padding: 8px 12px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 11px;
+      color: var(--muted);
+    }
+    .play-dot {
+      display: inline-block;
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: #22C55E;
+      margin-right: 6px;
+    }
+
+    /* Option A: Analog Console */
+    .opt-a {
+      --canvas: #121214;
+      --surface: #1A1A1E;
+      --elevated: #232329;
+      --border: #2D2D35;
+      --text: #F4F4F5;
+      --muted: #9CA3AF;
+      --accent: #F59E0B;
+      --accent-soft: rgba(245, 158, 11, 0.14);
+    }
+    /* Option B: Deep Studio Gold */
+    .opt-b {
+      --canvas: #0D0D0F;
+      --surface: #161619;
+      --elevated: #1F1F24;
+      --border: #292724;
+      --text: #FAF8F5;
+      --muted: #9E988E;
+      --accent: #EAB308;
+      --accent-soft: rgba(234, 179, 8, 0.15);
+    }
+    /* Option C: Modern Mastering */
+    .opt-c {
+      --canvas: #16171A;
+      --surface: #1E2024;
+      --elevated: #272A30;
+      --border: #32363E;
+      --text: #F3F4F6;
+      --muted: #9CA3AF;
+      --accent: #FBBF24;
+      --accent-soft: rgba(251, 191, 36, 0.13);
+    }
+  </style>
+</head>
+<body>
+  <h1>Combine Suite — Warm Studio Charcoal + Amber/Gold</h1>
+  <div class="sub">Three visual directions applied to Crate (rail, search, track table, pre-listen bar). Pick A, B, or C—or tell me what to blend.</div>
+
+  <div class="options">
+    <div class="panel opt-a">
+      <div class="panel-head">
+        <div class="panel-title">A · Analog Console (#121214 + #F59E0B)</div>
+        <div class="swatch-row">
+          <div class="swatch" style="background:#121214"></div>
+          <div class="swatch" style="background:#1A1A1E"></div>
+          <div class="swatch" style="background:#F59E0B"></div>
+        </div>
+      </div>
+      <div class="app-shell">
+        <div class="rail">
+          <div class="rail-item">Home</div>
+          <div class="rail-item active">Library</div>
+          <div class="rail-item">Import</div>
+          <div class="rail-item">Gigs</div>
+          <div class="rail-item">Export</div>
+        </div>
+        <div class="main">
+          <div class="toolbar">
+            <div class="search">Search 100,000 tracks...</div>
+            <button class="btn">New Gig</button>
+          </div>
+          <div class="table">
+            <div class="row head"><div>Title</div><div>BPM</div><div>Key</div></div>
+            <div class="row sel"><div>Night Owl (Dub)</div><div>124.0</div><div class="key-pill">8A</div></div>
+            <div class="row"><div>Solaris Drift</div><div>126.0</div><div class="key-pill">9A</div></div>
+            <div class="row"><div>Warm Tape 04</div><div>122.5</div><div class="key-pill">7B</div></div>
+          </div>
+        </div>
+      </div>
+      <div class="footer"><div><span class="play-dot"></span>Pre-listen: Night Owl (Dub)</div><div>01:42 / 06:18</div></div>
+    </div>
+
+    <div class="panel opt-b">
+      <div class="panel-head">
+        <div class="panel-title">B · Deep Studio Gold (#0D0D0F + #EAB308)</div>
+        <div class="swatch-row">
+          <div class="swatch" style="background:#0D0D0F"></div>
+          <div class="swatch" style="background:#161619"></div>
+          <div class="swatch" style="background:#EAB308"></div>
+        </div>
+      </div>
+      <div class="app-shell">
+        <div class="rail">
+          <div class="rail-item">Home</div>
+          <div class="rail-item active">Library</div>
+          <div class="rail-item">Import</div>
+          <div class="rail-item">Gigs</div>
+          <div class="rail-item">Export</div>
+        </div>
+        <div class="main">
+          <div class="toolbar">
+            <div class="search">Search 100,000 tracks...</div>
+            <button class="btn">New Gig</button>
+          </div>
+          <div class="table">
+            <div class="row head"><div>Title</div><div>BPM</div><div>Key</div></div>
+            <div class="row sel"><div>Night Owl (Dub)</div><div>124.0</div><div class="key-pill">8A</div></div>
+            <div class="row"><div>Solaris Drift</div><div>126.0</div><div class="key-pill">9A</div></div>
+            <div class="row"><div>Warm Tape 04</div><div>122.5</div><div class="key-pill">7B</div></div>
+          </div>
+        </div>
+      </div>
+      <div class="footer"><div><span class="play-dot"></span>Pre-listen: Night Owl (Dub)</div><div>01:42 / 06:18</div></div>
+    </div>
+
+    <div class="panel opt-c">
+      <div class="panel-head">
+        <div class="panel-title">C · Modern Mastering (#16171A + #FBBF24)</div>
+        <div class="swatch-row">
+          <div class="swatch" style="background:#16171A"></div>
+          <div class="swatch" style="background:#1E2024"></div>
+          <div class="swatch" style="background:#FBBF24"></div>
+        </div>
+      </div>
+      <div class="app-shell">
+        <div class="rail">
+          <div class="rail-item">Home</div>
+          <div class="rail-item active">Library</div>
+          <div class="rail-item">Import</div>
+          <div class="rail-item">Gigs</div>
+          <div class="rail-item">Export</div>
+        </div>
+        <div class="main">
+          <div class="toolbar">
+            <div class="search">Search 100,000 tracks...</div>
+            <button class="btn">New Gig</button>
+          </div>
+          <div class="table">
+            <div class="row head"><div>Title</div><div>BPM</div><div>Key</div></div>
+            <div class="row sel"><div>Night Owl (Dub)</div><div>124.0</div><div class="key-pill">8A</div></div>
+            <div class="row"><div>Solaris Drift</div><div>126.0</div><div class="key-pill">9A</div></div>
+            <div class="row"><div>Warm Tape 04</div><div>122.5</div><div class="key-pill">7B</div></div>
+          </div>
+        </div>
+      </div>
+      <div class="footer"><div><span class="play-dot"></span>Pre-listen: Night Owl (Dub)</div><div>01:42 / 06:18</div></div>
+    </div>
+  </div>
+</body>
+</html>
