@@ -2064,7 +2064,7 @@ mod tests {
             wd.power.insert((USER.to_string(), LID_ACTION.to_string()), (0, 0));
             wd.power.insert((USER.to_string(), USB_SUSPEND.to_string()), (0, 0));
         }
-        let note = format!("# Harvesta PRO DJ power mode: the Windows settings to put back\n{}\n{}\n", line(SUB_BUTTONS, LID_ACTION, USER, 1, 2), line(SUB_USB, USB_SUSPEND, USER, 1, 1));
+        let note = format!("# DECKS DJ power mode: the Windows settings to put back\n{}\n{}\n", line(SUB_BUTTONS, LID_ACTION, USER, 1, 2), line(SUB_USB, USB_SUSPEND, USER, 1, 1));
         std::fs::write(&j, note).unwrap();
         m.restore_left_over();
         assert_eq!(val(&w, USER, LID_ACTION), (1, 2), "both sides are back, as the earlier build noted them");

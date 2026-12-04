@@ -165,6 +165,7 @@ mod soak;
 mod testrun;
 mod logo;
 mod splash;
+mod crate_sync;
 mod sys;
 mod stabtrace;
 mod teststall;

@@ -2,11 +2,13 @@
 
 use combine_package_manager::manifest::{
     build_component_views, compute_manifest_signature, config_path, default_suite_manifest,
-    download_release_asset, fetch_github_releases, fetch_manifest_url, install_dir_for,
+    download_release_asset, export_offline_bundle as write_offline_bundle, fetch_github_releases,
+    fetch_manifest_url, import_offline_bundle as read_offline_bundle, install_dir_for,
     install_downloaded_asset, installed_state_path, list_component_releases as fetch_component_releases,
     load_config, load_manifest_file, manifest_cache_path, record_installed_version,
-    save_config as write_config, save_manifest_file, verify_manifest_signature, ComponentView,
-    PackageManagerConfig, ReleaseEntry, SuiteManifest, DEFAULT_GITHUB_REPO,
+    restore_rollback, save_config as write_config, save_manifest_file, verify_manifest_ed25519,
+    ComponentView, PackageManagerConfig, ReleaseEntry, SuiteManifest, DEFAULT_GITHUB_REPO,
+    RELEASE_PUBLIC_KEY_ED25519,
 };
 use combine_package_manager::{ComponentId, SemVer};
 use std::path::PathBuf;
@@ -28,6 +30,7 @@ fn check_updates(repo: Option<String>) -> Result<Vec<ComponentView>, String> {
         schema_version: 1,
         generated_at: None,
         signature: None,
+        signature_ed25519: None,
         components: releases.clone(),
     };
     manifest.signature = compute_manifest_signature(&manifest).ok();
@@ -38,7 +41,7 @@ fn check_updates(repo: Option<String>) -> Result<Vec<ComponentView>, String> {
 #[tauri::command]
 fn check_manifest_url(url: String) -> Result<Vec<ComponentView>, String> {
     let manifest = fetch_manifest_url(&url)?;
-    verify_manifest_signature(&manifest)?;
+    verify_manifest_ed25519(&manifest, &RELEASE_PUBLIC_KEY_ED25519)?;
     save_manifest_file(&manifest_cache_path(), &manifest)?;
     Ok(build_component_views(&manifest.components))
 }
@@ -166,6 +169,28 @@ fn open_install_folder(slug: String) -> Result<String, String> {
     Ok(format!("Opened {}", dir.display()))
 }
 
+#[tauri::command]
+fn rollback_component(slug: String) -> Result<String, String> {
+    if load_config(&config_path()).gig_lock {
+        return Err("Gig Lock is enabled — rollbacks are frozen".to_string());
+    }
+    let prev = restore_rollback(&slug)?;
+    Ok(format!("Rolled back {slug} to v{prev}"))
+}
+
+#[tauri::command]
+fn export_offline_bundle(dest_zip: String) -> Result<String, String> {
+    write_offline_bundle(std::path::Path::new(&dest_zip))
+}
+
+#[tauri::command]
+fn import_offline_bundle(src_zip: String) -> Result<String, String> {
+    if load_config(&config_path()).gig_lock {
+        return Err("Gig Lock is enabled — offline bundle import is frozen".to_string());
+    }
+    read_offline_bundle(std::path::Path::new(&src_zip))
+}
+
 fn main() {
     tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![
@@ -178,6 +203,9 @@ fn main() {
             download_update,
             launch_component,
             uninstall_component,
+            rollback_component,
+            export_offline_bundle,
+            import_offline_bundle,
             open_install_folder
         ])
         .run(tauri::generate_context!())

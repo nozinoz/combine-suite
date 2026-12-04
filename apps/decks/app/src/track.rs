@@ -1955,7 +1955,7 @@ pub fn demo_track(title: &str, bpm: f64, bars: usize, root: f32, style: u8) -> T
         data[i * 2] = (l * edge * 0.8).clamp(-1.0, 1.0);
         data[i * 2 + 1] = (r * edge * 0.8).clamp(-1.0, 1.0);
     }
-    analyse(title.to_string(), "Harvesta demo".to_string(), sr, data)
+    analyse(title.to_string(), "DECKS demo".to_string(), sr, data)
 }
 
 #[cfg(test)]

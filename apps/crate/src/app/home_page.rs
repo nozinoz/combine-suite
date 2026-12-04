@@ -41,7 +41,10 @@ impl CrateApp {
             ui.painter().text(egui::pos2(head.left() + 24.0, head.top() + 46.0), egui::Align2::LEFT_CENTER, format!("{d} \u{00B7} Crate opens here"), egui::FontId::proportional(11.5), theme::GREY);
         }
         let open_b = egui::Rect::from_min_size(egui::pos2(head.right() - 24.0 - 120.0, head.top() + 16.0), egui::vec2(120.0, 32.0));
-        if super::gigs_page::btn(ui, open_b, "Open Library", true, true) {
+        let open_resp = ui.interact(open_b, ui.id().with("home-open-lib"), egui::Sense::click());
+        ui.painter().rect(open_b, 8.0, theme::ACCENT_FILL, egui::Stroke::new(1.0, theme::ACCENT_LINE), egui::StrokeKind::Inside);
+        ui.painter().text(open_b.center(), egui::Align2::CENTER_CENTER, "Open Library", egui::FontId::proportional(12.5), theme::ACCENT_TEXT);
+        if open_resp.clicked() {
             self.page = Page::Library;
         }
         let records = self.library.as_ref().ok().and_then(|l| l.handle.status().ok()).map(|s| s.records);
@@ -196,6 +199,7 @@ impl CrateApp {
                 }
                 // WANT LIST and DEVICES: the features are not built yet, so the cards show their empty versions (EMP-004, EMP-005)
                 super::import_page::card(ui, cw, "Want list", None, |ui| {
+                    ui.set_min_height(130.0);
                     ui.set_min_height(129.0);
                     if board {
                         // CRATE_SHOT_BOARD (HOM-013): the board's sample; the want list is not built, so the button is dimmed
@@ -214,6 +218,7 @@ impl CrateApp {
                     ui.end_row();
                 }
                 super::import_page::card(ui, cw, "Devices", None, |ui| {
+                    ui.set_min_height(130.0);
                     ui.set_min_height(129.0);
                     if board {
                         // CRATE_SHOT_BOARD (HOM-014): the board's sample devices; other computers are not reachable, so the button is dimmed
@@ -231,7 +236,9 @@ impl CrateApp {
                     ui.end_row();
                 }
                 // LAST IMPORT: the latest real import (the Editor's own runs are not imports); "Open the report" has no report page behind it yet, so it is dimmed
-                super::import_page::card(ui, cw, "Last import", None, |ui| match &last_import {
+                super::import_page::card(ui, cw, "Last import", None, |ui| {
+                    ui.set_min_height(130.0);
+                    match &last_import {
                     Some(li) => {
                         ui.label(RichText::new(crate::last_import::stamp(li.finished_ms)).size(18.0).color(theme::TEXT));
                         ui.label(RichText::new(format!("{} of {}, {} skipped", thousands(li.done), thousands(li.of), thousands(li.skipped))).size(13.0).color(theme::TEXT_2));
@@ -244,6 +251,7 @@ impl CrateApp {
                     None => {
                         ui.label(RichText::new("No import yet").size(15.0).color(theme::TEXT));
                     }
+                }
                 });
                 cards += 1;
                 if cards % 3 == 0 {

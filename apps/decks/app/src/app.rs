@@ -3162,7 +3162,10 @@ impl App {
         }
         if ctx.input(|i| i.viewport().close_requested()) && !self.closed_once {
             self.closed_once = true;
+            self.show_settings = false;
+            self.prefs_full = false;
             ctx.send_viewport_cmd_to(egui::ViewportId::from_hash_of("harvesta_preferences"), egui::ViewportCommand::Close);
+            ctx.send_viewport_cmd_to(egui::ViewportId::from_hash_of("decks_preferences"), egui::ViewportCommand::Close);
             // a close request no Harvesta code asked for: the window's close button, Alt+F4, the taskbar or
             // another program (a WM_CLOSE); the log says so, with what was going on
             let playing = self.last_playing;
@@ -3170,7 +3173,7 @@ impl App {
             // program is in front (a close with no input for 40 minutes was not a person)
             let input = crate::sys::seconds_since_input().map(|s| format!("{s:.0} s since the last keyboard or mouse input")).unwrap_or_else(|| "last input unknown".into());
             let front = crate::sys::foreground_program().unwrap_or_else(|| "none or unknown".into());
-            note_close(&format!("a close request Harvesta did not ask for (the window's close button, Alt+F4, the taskbar or another program); a deck was {}; {input}; the program in front: {front}", if playing { "playing" } else { "not playing" }));
+            note_close(&format!("a close request DECKS did not ask for (the window's close button, Alt+F4, the taskbar or another program); a deck was {}; {input}; the program in front: {front}", if playing { "playing" } else { "not playing" }));
             // a recording is finished first: its WAV file gets its header (HV-080, rc.33)
             if self.shot_path.is_none() {
                 self.stop_recording_and_wait(eng, std::time::Duration::from_secs(3));

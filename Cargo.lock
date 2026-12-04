@@ -1054,9 +1054,10 @@ dependencies = [
 
 [[package]]
 name = "combine-package-manager"
-version = "0.2.3"
+version = "0.3.0"
 dependencies = [
  "combine-api",
+ "ring",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -1270,10 +1271,11 @@ dependencies = [
 
 [[package]]
 name = "crate"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "aes",
  "cbc",
+ "combine-api",
  "combine-wave",
  "combine_library",
  "cpal",

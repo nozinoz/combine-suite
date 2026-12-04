@@ -205,7 +205,7 @@ mod tests {
             "top bar 40 \u{00B7} rail 80 \u{00B7} panel 340 \u{00B7} footer 36", "64, title 20, actions right",
             "Secondary", "Primary", "Small", "key:8A \u{00D7}", "checked", "attention", "problem", "Checked", "Unchecked",
             "Notice, attention (amber)", "Notice, reassurance (green), e.g. read only", "Choice row (one of several)", "List", "Columns", "Covers", "Grouped", "Input with text",
-            "Ctrl+B toggles", "#E8E9EB", "#B9BDC4", "#8A8F98", "#4C9AFF", "#1D3A66", "#1D2A3D", "#5CC98A", "#E3C06A", "#F28B82",
+            "Ctrl+B toggles", "#F4F4F5", "#B9BDC4", "#A1A1AA", "#F59E0B", "#362712", "#2E2516", "#5CC98A", "#E3C06A", "#F28B82",
         ] {
             assert!(t.contains(want), "the sheet lacks: {want}");
         }

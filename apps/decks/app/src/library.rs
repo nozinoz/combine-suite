@@ -133,7 +133,7 @@ pub const LEGACY_DEMO_TITLES: [&str; 4] = ["Morning Croissant", "Sourdough Shuff
 /// 1.1.1: the demo songs' artist before the rename to Harvesta; a saved collection that still has
 /// it takes the new one when it is read (the collection row is Harvesta's own, never a music file).
 pub fn renamed_demo_artist(saved: &str) -> Option<&'static str> {
-    (saved == crate::old_names::DEMO_ARTIST).then_some("DECKS demo")
+    (saved == crate::old_names::DEMO_ARTIST || saved == "Harvesta demo").then_some("DECKS demo")
 }
 
 /// 1.1.1: the same for a mix recorded before the rename (display only; the recording file is not touched).
@@ -1586,10 +1586,11 @@ mod tests {
 
     #[test]
     fn a_collection_saved_with_the_old_demo_artist_shows_the_new_name() {
-        assert_eq!(renamed_demo_artist("Harvesta PRO demo"), Some("Harvesta demo"));
-        assert_eq!(renamed_demo_artist("Harvesta demo"), None);
+        assert_eq!(renamed_demo_artist("Harvesta PRO demo"), Some("DECKS demo"));
+        assert_eq!(renamed_demo_artist("Harvesta demo"), Some("DECKS demo"));
+        assert_eq!(renamed_demo_artist("DECKS demo"), None);
         assert_eq!(renamed_demo_artist("Some Artist"), None);
-        assert!(demo_entries().iter().all(|e| e.artist == "Harvesta demo"), "new installs already use the new name");
+        assert!(demo_entries().iter().all(|e| e.artist == "DECKS demo"), "new installs already use the new name");
         // the read path applies it (so an existing collection is rewritten under the new name)
         let src = include_str!("browser_logic.rs");
         assert!(src.contains("library::renamed_demo_artist(&d.artist)"));

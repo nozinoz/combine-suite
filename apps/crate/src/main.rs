@@ -2,6 +2,7 @@
 
 mod analysis;
 mod soulseek;
+mod sync_bridge;
 mod traktor_rule;
 mod app;
 mod autogrid;

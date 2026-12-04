@@ -65,12 +65,24 @@ pub struct ComponentView {
     pub name: &'static str,
     pub description: &'static str,
     pub installed_version: Option<String>,
+    pub previous_version: Option<String>,
     pub available_version: String,
     pub status: UpdateStatus,
     pub download_url: String,
     pub sha256: String,
     pub min_api_version: u32,
+    pub size_bytes: u64,
+    pub changelog: String,
+    pub health: &'static str,
+    pub last_used: Option<String>,
+    pub disk_bytes: u64,
 }
+
+/// Embedded Ed25519 release public key (32 bytes) for verifying signed `manifest.json` payloads.
+pub const RELEASE_PUBLIC_KEY_ED25519: [u8; 32] = [
+    0x3b, 0x6a, 0x27, 0xbc, 0xce, 0xb6, 0xa4, 0x2d, 0x62, 0xa3, 0xa8, 0xd0, 0x2a, 0x6f, 0x0d, 0x73,
+    0x65, 0x32, 0x15, 0x77, 0x1d, 0xe2, 0x43, 0xa6, 0x3a, 0xc0, 0x48, 0xa1, 0x8b, 0x59, 0xda, 0x29,
+];
 
 /// On-disk / remote `manifest.json` schema for the Combine suite.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -80,6 +92,8 @@ pub struct SuiteManifest {
     pub generated_at: Option<String>,
     #[serde(default)]
     pub signature: Option<String>,
+    #[serde(default)]
+    pub signature_ed25519: Option<String>,
     pub components: Vec<ComponentRelease>,
 }
 
@@ -148,7 +162,7 @@ pub fn default_installed_version(id: ComponentId) -> Option<SemVer> {
     match id {
         ComponentId::Decks => Some(SemVer { major: 1, minor: 2, patch: 0 }),
         ComponentId::Crate => Some(SemVer { major: 0, minor: 0, patch: 1 }),
-        ComponentId::PackageManager => Some(SemVer { major: 0, minor: 2, patch: 3 }),
+        ComponentId::PackageManager => Some(SemVer { major: 0, minor: 3, patch: 0 }),
         _ => None,
     }
 }
@@ -293,6 +307,16 @@ pub struct PackageManagerConfig {
     pub pre_release: bool,
     pub gig_lock: bool,
     pub theme: String,
+    #[serde(default = "default_update_policy")]
+    pub global_update_policy: String,
+    #[serde(default)]
+    pub update_policies: HashMap<String, String>,
+    #[serde(default)]
+    pub onboarding_done: bool,
+}
+
+fn default_update_policy() -> String {
+    "notify".to_string()
 }
 
 impl Default for PackageManagerConfig {
@@ -306,6 +330,9 @@ impl Default for PackageManagerConfig {
             pre_release: false,
             gig_lock: false,
             theme: "dark".to_string(),
+            global_update_policy: default_update_policy(),
+            update_policies: HashMap::new(),
+            onboarding_done: false,
         }
     }
 }
@@ -395,6 +422,143 @@ pub fn list_component_releases(repo: &str, slug: &str) -> Result<Vec<ReleaseEntr
         });
     }
     Ok(out)
+}
+
+/// Verify `signature_ed25519` (hex-encoded 64-byte Ed25519 signature) over canonical `components` JSON.
+/// Falls back to `verify_manifest_signature` (SHA-256) for unsigned local/fallback manifests.
+pub fn verify_manifest_ed25519(manifest: &SuiteManifest, pub_key_bytes: &[u8]) -> Result<(), String> {
+    if let Some(sig_hex) = manifest.signature_ed25519.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        let sig_bytes = (0..sig_hex.len())
+            .step_by(2)
+            .map(|i| u8::from_str_radix(sig_hex.get(i..i + 2).unwrap_or(""), 16))
+            .collect::<Result<Vec<u8>, _>>()
+            .map_err(|_| "Invalid hex in signature_ed25519".to_string())?;
+        let payload = serde_json::to_vec(&manifest.components)
+            .map_err(|e| format!("Failed to serialize manifest payload: {e}"))?;
+        let pk = ring::signature::UnparsedPublicKey::new(&ring::signature::ED25519, pub_key_bytes);
+        return pk
+            .verify(&payload, &sig_bytes)
+            .map_err(|_| "Ed25519 manifest signature verification failed".to_string());
+    }
+    verify_manifest_signature(manifest)
+}
+
+/// Archive the current install directory for `slug` under `<install_root>/.rollback/<slug>/<prev_version>/`.
+pub fn archive_for_rollback(slug: &str, prev_version: &str) -> Result<(), String> {
+    let current = install_dir_for(slug);
+    if !current.exists() {
+        return Ok(());
+    }
+    let cfg = load_config(&config_path());
+    let root = if cfg.install_dir.trim().is_empty() {
+        PackageManagerConfig::default().install_dir
+    } else {
+        cfg.install_dir
+    };
+    let rb_dir = PathBuf::from(root).join(".rollback").join(slug).join(prev_version);
+    if rb_dir.exists() {
+        let _ = fs::remove_dir_all(&rb_dir);
+    }
+    if let Some(parent) = rb_dir.parent() {
+        fs::create_dir_all(parent).map_err(|e| format!("Failed creating rollback dir: {e}"))?;
+    }
+    fs::rename(&current, &rb_dir).map_err(|e| format!("Failed archiving rollback: {e}"))?;
+    Ok(())
+}
+
+/// Restore the most recent rollback snapshot for `slug` into `install_dir_for(slug)`.
+pub fn restore_rollback(slug: &str) -> Result<String, String> {
+    let cfg = load_config(&config_path());
+    let root = if cfg.install_dir.trim().is_empty() {
+        PackageManagerConfig::default().install_dir
+    } else {
+        cfg.install_dir
+    };
+    let rb_parent = PathBuf::from(root).join(".rollback").join(slug);
+    let mut versions: Vec<PathBuf> = fs::read_dir(&rb_parent)
+        .map_err(|_| format!("No rollback snapshot found for '{slug}'"))?
+        .filter_map(|e| e.ok().map(|x| x.path()))
+        .filter(|p| p.is_dir())
+        .collect();
+    versions.sort();
+    let latest_rb = versions
+        .pop()
+        .ok_or_else(|| format!("No rollback snapshot found for '{slug}'"))?;
+    let prev_ver_str = latest_rb
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("0.0.0")
+        .to_string();
+    let target = install_dir_for(slug);
+    if target.exists() {
+        let _ = fs::remove_dir_all(&target);
+    }
+    if let Some(parent) = target.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    fs::rename(&latest_rb, &target).map_err(|e| format!("Rollback restore failed: {e}"))?;
+    if let (Some(id), Some(ver)) = (ComponentId::from_slug(slug), SemVer::parse(&prev_ver_str)) {
+        let _ = record_installed_version(&installed_state_path(), id, ver);
+    }
+    Ok(prev_ver_str)
+}
+
+/// Export cached `manifest.json` and installed binaries into an offline `.zip` bundle.
+pub fn export_offline_bundle(dest_zip: &Path) -> Result<String, String> {
+    let cfg = load_config(&config_path());
+    let root = PathBuf::from(if cfg.install_dir.trim().is_empty() {
+        PackageManagerConfig::default().install_dir
+    } else {
+        cfg.install_dir
+    });
+    let bin_dir = root.join("bin");
+    if let Some(parent) = dest_zip.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    let status = std::process::Command::new("powershell")
+        .args([
+            "-NoProfile",
+            "-Command",
+            &format!(
+                "Compress-Archive -Path '{}' -DestinationPath '{}' -Force",
+                bin_dir.display(),
+                dest_zip.display()
+            ),
+        ])
+        .status()
+        .map_err(|e| format!("Failed to run Compress-Archive: {e}"))?;
+    if !status.success() {
+        return Err(format!("Offline bundle export failed with status {status}"));
+    }
+    Ok(format!("Exported offline bundle to {}", dest_zip.display()))
+}
+
+/// Import an offline `.zip` bundle into `<install_dir>/bin`.
+pub fn import_offline_bundle(src_zip: &Path) -> Result<String, String> {
+    let cfg = load_config(&config_path());
+    let root = PathBuf::from(if cfg.install_dir.trim().is_empty() {
+        PackageManagerConfig::default().install_dir
+    } else {
+        cfg.install_dir
+    });
+    let bin_dir = root.join("bin");
+    fs::create_dir_all(&bin_dir).map_err(|e| format!("Failed creating bin dir: {e}"))?;
+    let status = std::process::Command::new("powershell")
+        .args([
+            "-NoProfile",
+            "-Command",
+            &format!(
+                "Expand-Archive -LiteralPath '{}' -DestinationPath '{}' -Force",
+                src_zip.display(),
+                bin_dir.display()
+            ),
+        ])
+        .status()
+        .map_err(|e| format!("Failed to run Expand-Archive: {e}"))?;
+    if !status.success() {
+        return Err(format!("Offline bundle import failed with status {status}"));
+    }
+    Ok(format!("Imported offline bundle from {}", src_zip.display()))
 }
 
 /// Target install directory for a component (`<config.install_dir>/bin/<slug>`).
@@ -586,11 +750,17 @@ pub fn build_component_views(releases: &[ComponentRelease]) -> Vec<ComponentView
                 name: rel.id.display_name(),
                 description: rel.id.description(),
                 installed_version: installed.map(|v| v.to_string()),
+                previous_version: None,
                 available_version: rel.version.to_string(),
                 status,
                 download_url: rel.download_url.clone(),
                 sha256: rel.sha256.clone(),
                 min_api_version: rel.min_api_version,
+                size_bytes: 0,
+                changelog: format!("Release {} v{}", rel.id.display_name(), rel.version),
+                health: if installed.is_some() { "healthy" } else { "not_installed" },
+                last_used: None,
+                disk_bytes: 0,
             }
         })
         .collect()
@@ -672,6 +842,7 @@ mod tests {
             schema_version: 1,
             generated_at: Some("2026-12-04T00:00:00Z".to_string()),
             signature: None,
+            signature_ed25519: None,
             components: default_suite_manifest(),
         };
         manifest.signature = Some(compute_manifest_signature(&manifest).unwrap());
@@ -727,5 +898,32 @@ mod tests {
             Some(SemVer { major: 1, minor: 2, patch: 5 })
         );
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn verifies_ed25519_manifest_signature_and_rejects_tampering() {
+        use ring::signature::{Ed25519KeyPair, KeyPair};
+
+        let rng = ring::rand::SystemRandom::new();
+        let pkcs8 = Ed25519KeyPair::generate_pkcs8(&rng).unwrap();
+        let key_pair = Ed25519KeyPair::from_pkcs8(pkcs8.as_ref()).unwrap();
+
+        let mut manifest = SuiteManifest {
+            schema_version: 1,
+            generated_at: Some("2026-12-04T00:00:00Z".to_string()),
+            signature: None,
+            signature_ed25519: None,
+            components: default_suite_manifest(),
+        };
+        let payload = serde_json::to_vec(&manifest.components).unwrap();
+        let sig = key_pair.sign(&payload);
+        let sig_hex: String = sig.as_ref().iter().map(|b| format!("{b:02x}")).collect();
+        manifest.signature_ed25519 = Some(sig_hex);
+
+        assert!(verify_manifest_ed25519(&manifest, key_pair.public_key().as_ref()).is_ok());
+
+        let mut tampered = manifest.clone();
+        tampered.components[0].version.patch += 1;
+        assert!(verify_manifest_ed25519(&tampered, key_pair.public_key().as_ref()).is_err());
     }
 }

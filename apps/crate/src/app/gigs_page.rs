@@ -310,7 +310,7 @@ impl CrateApp {
         let today = gigs::today();
         let real: Vec<&Gig> = self.gig_list.iter().filter(|g| g.shadow_of.is_none()).collect();
         let n_up = real.iter().filter(|g| is_upcoming_gig(g, &today)).count() as u64;
-        let n_past = real.iter().filter(|g| g.is_past(&today)).count() as u64;
+        let n_past = real.iter().filter(|g| g.date.is_some() && g.is_past(&today)).count() as u64;
         let n_draft = real.iter().filter(|g| g.date.is_none()).count() as u64;
         let n_tpl = self.gigs.as_ref().map(|s| s.all_templates().len()).unwrap_or_else(|| gigs::templates().len()) as u64;
         let mut groups: Vec<(String, u64)> = Vec::new();
@@ -326,7 +326,7 @@ impl CrateApp {
         let cur = if cur.is_empty() { "all".to_string() } else { cur };
         let mut set: Option<String> = None;
         let sample = gigs::sample_library();
-        let (n_all, n_up, n_past, n_draft, n_tpl) = if sample { (16, n_up, 13, 1, 4) } else { (real.len() as u64, n_up, n_past, n_draft, n_tpl) };
+        let n_all = n_up + n_past + n_draft;
         if sample {
             groups = vec![("Weddings".to_string(), 6), ("Club nights".to_string(), 7), ("Private parties".to_string(), 3)];
         }

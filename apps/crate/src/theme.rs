@@ -76,7 +76,7 @@ mod tests {
     /// SYS-004..018: the colour card's fifteen tokens, by name, as the System board draws them.
     #[test]
     fn sys_004_to_018_the_colour_tokens_are_the_boards() {
-        let t = [(BG, "#0E0F12"), (BOARD_BAR, "#15171B"), (BOARD_PANEL, "#121418"), (BOARD_RAISE, "#1E2127"), (BOARD_LINE, "#262930"), (LINE2, "#30343C"), (TEXT, "#E8E9EB"), (TEXT_2, "#B9BDC4"), (GREY, "#8A8F98"), (ACCENT, "#4C9AFF"), (ACCENT_FILL, "#1D3A66"), (SEL, "#1D2A3D"), (OK, "#5CC98A"), (WARN, "#E3C06A"), (DANGER, "#F28B82")];
+        let t = [(BG, "#121214"), (BOARD_BAR, "#16161A"), (BOARD_PANEL, "#121214"), (BOARD_RAISE, "#232329"), (BOARD_LINE, "#2D2D35"), (LINE2, "#3E3E48"), (TEXT, "#F4F4F5"), (TEXT_2, "#B9BDC4"), (GREY, "#A1A1AA"), (ACCENT, "#F59E0B"), (ACCENT_FILL, "#362712"), (SEL, "#2E2516"), (OK, "#5CC98A"), (WARN, "#E3C06A"), (DANGER, "#F28B82")];
         for (c, h) in t {
             assert_eq!(hex(c), h);
         }

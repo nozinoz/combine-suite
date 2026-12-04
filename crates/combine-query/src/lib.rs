@@ -243,8 +243,11 @@ fn lex(s: &str) -> Result<Vec<Tok>, ParseError> {
                     text.push_str(&q);
                     text.push('"');
                 } else {
+                    let after_colon = text.ends_with(':');
                     text.push_str(&q);
-                    quoted_value = true;
+                    if after_colon {
+                        quoted_value = true;
+                    }
                     if q.is_empty() {
                         text.push('\u{0}'); // field:"" (empty)
                     }
@@ -253,6 +256,9 @@ fn lex(s: &str) -> Result<Vec<Tok>, ParseError> {
             }
             if c.is_whitespace() || c == '(' || c == ')' {
                 break;
+            }
+            if quoted_value && c == '$' {
+                quoted_value = false;
             }
             text.push(c);
             i += 1;
@@ -647,3 +653,25 @@ pub fn depth(e: &Expr) -> usize {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod roundtrip_tests {
+    use super::*;
+
+    #[test]
+    fn quoted_field_operators_roundtrip() {
+        for q in [
+            "genre:=\"Deep House\"",
+            "genre:=\"House, Techno\"",
+            "genre:^\"Deep House\"",
+            "genre:\"Deep House\"$",
+        ] {
+            let parsed = parse(q).unwrap_or_else(|e| panic!("parse {q}: {e:?}"));
+            let written = to_text(&parsed.0);
+            let reparsed = parse(&written).unwrap_or_else(|e| panic!("reparse {written}: {e:?}"));
+            assert_eq!(parsed.0, reparsed.0, "roundtrip mismatch for {q}");
+        }
+        let lit = parse("genre:\"=literal\"").unwrap();
+        assert_eq!(lit.0, Expr::Rule(Rule { field: "genre".into(), op: Op::Contains("=literal".into()) }));
+    }
+}

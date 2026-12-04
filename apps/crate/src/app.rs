@@ -975,7 +975,7 @@ impl CrateApp {
     fn status_line(&self) -> String {
         match &self.library {
             Ok(l) => match l.handle.status() {
-                Ok(s) => format!("Library {}  ·  {} tracks  ·  schema {}", l.dir.display(), s.records, s.schema),
+                Ok(s) => format!("Library {}  ·  {} tracks  ·  schema {}  ·  {}", l.dir.display(), s.records, s.schema, crate::sync_bridge::sync_status(&l.dir, crate::sync_bridge::current_seq())),
                 Err(e) => format!("Library {}  ·  status unavailable ({e:?})", l.dir.display()),
             },
             Err(e) => format!("No library open: {e}"),

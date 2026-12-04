@@ -289,6 +289,14 @@ impl CrateApp {
         if let Ok(l) = &self.library {
             if let Err(m) = cue_edit::write(&l.handle, uid, e) {
                 self.ed.note = Some(m);
+            } else if self.shot.is_none() {
+                let delta = combine_api::crate_sync::CrateSyncDelta {
+                    peer_id: 1,
+                    seq: crate::sync_bridge::next_seq(),
+                    policy: combine_api::crate_sync::SyncConflictPolicy::LastWriteWins,
+                    op: combine_api::crate_sync::CrateSyncOp::UpsertTrack { fingerprint_hi: 0, fingerprint_lo: 0 },
+                };
+                let _ = crate::sync_bridge::emit_delta(&l.dir, &delta);
             }
         }
         self.ed.dirty = true;

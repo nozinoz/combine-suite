@@ -231,6 +231,7 @@
       <div class="brand-sub">COMBINE APP SUITE</div>
     </div>
     <div class="topbar-actions">
+      <button id="gig-lock-btn" class="btn-open" style="margin-right:8px;padding:5px 10px;" title="Toggle Gig Lock">GIG LOCK: OFF</button>
       <button id="update-all-btn" class="btn-install" style="display:none;margin-right:8px;">UPDATE ALL</button>
       <button class="icon-btn" title="Notifications">🔔</button>
       <button class="icon-btn" title="Settings">⚙</button>
@@ -354,8 +355,9 @@
         const isInstalled = a.status === "up_to_date";
         const canInstall = !isInstalled && !isUpdate && Boolean(a.download_url);
         const statusLabel = isUpdate ? "UPDATE AVAILABLE" : isInstalled ? "INSTALLED" : canInstall ? "NOT INSTALLED" : "PLANNED";
-        const btnClass = (isUpdate || canInstall) ? "btn-install" : "btn-open";
-        const btnText = isUpdate ? "UPDATE" : isInstalled ? "OPEN" : canInstall ? "INSTALL" : "SOON";
+        const isCurrentPm = a.slug === "package-manager";
+        const btnClass = (isUpdate || canInstall) ? "btn-install" : isInstalled && !isCurrentPm ? "btn-install" : "btn-open";
+        const btnText = isCurrentPm ? "CURRENT" : isUpdate ? "UPDATE" : isInstalled ? "OPEN" : canInstall ? "INSTALL" : "SOON";
         const verText = a.installed_version
           ? (isUpdate ? `${a.installed_version} -> ${a.available_version}` : a.installed_version)
           : a.available_version;
@@ -429,6 +431,19 @@
           });
           if (isInstalled) {
             addItem("Show in Explorer", () => invokeTauri("open_install_folder", { slug: a.slug }));
+            addItem("Rollback", async () => {
+              const p = invokeTauri("rollback_component", { slug: a.slug });
+              if (!p) return;
+              try {
+                const msg = await p;
+                logActivity(msg);
+                document.getElementById("status-line").textContent = msg.toUpperCase();
+                await loadInitial();
+              } catch (err) {
+                logActivity(`Rollback failed: ${err}`);
+                document.getElementById("status-line").textContent = `ROLLBACK FAILED: ${err}`;
+              }
+            });
           }
           if (a.download_url) {
             addItem(isInstalled ? "Reinstall" : "Install", () => handleUpdate(a.slug, a.download_url, a.sha256 || null, a.available_version));
@@ -546,7 +561,7 @@
             <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:18px;border-bottom:1px solid #27272f;padding-bottom:12px;">
               <div>
                 <div style="font-size:18px;font-weight:700;">Settings</div>
-                <div style="font-size:11px;color:#a1a1aa;letter-spacing:0.1em;">COMBINE PACKAGE MANAGER v0.2.3</div>
+                <div style="font-size:11px;color:#a1a1aa;letter-spacing:0.1em;">COMBINE PACKAGE MANAGER v0.3.0</div>
               </div>
               <button id="settings-close" style="background:#f4f4f5;color:#111113;border:0;border-radius:4px;padding:7px 16px;font-size:11px;font-weight:700;cursor:pointer;">DONE</button>
             </div>
@@ -565,9 +580,12 @@
                 <div style="font-size:11px;color:#71717a;">Feed: nozinoz/combine-suite-releases</div>
               </div>
               <div style="border:1px solid #27272f;border-radius:8px;padding:14px;">
-                <div style="font-size:10px;letter-spacing:0.12em;color:#a1a1aa;margin-bottom:10px;">INSTALL FOLDER</div>
+                <div style="font-size:10px;letter-spacing:0.12em;color:#a1a1aa;margin-bottom:10px;">STORAGE &amp; SETUPS</div>
                 <input id="pref-install-dir" type="text" value="${prefs.installDir}" style="width:100%;box-sizing:border-box;font-family:monospace;font-size:11px;background:#0e0e11;border:1px solid #27272f;border-radius:4px;padding:8px;color:#d4d4d8;" />
-                <div style="font-size:11px;color:#71717a;margin-top:6px;">Apps are extracted into per-app subfolders.</div>
+                <div style="display:flex;gap:8px;margin-top:8px;">
+                  <button id="btn-export-bundle" class="btn-open" style="padding:5px 10px;font-size:11px;">Export Offline Bundle</button>
+                  <button id="btn-import-bundle" class="btn-open" style="padding:5px 10px;font-size:11px;">Import Bundle</button>
+                </div>
               </div>
               <div style="border:1px solid #27272f;border-radius:8px;padding:14px;">
                 <div style="font-size:10px;letter-spacing:0.12em;color:#a1a1aa;margin-bottom:10px;">APPEARANCE</div>
@@ -578,7 +596,7 @@
               </div>
               <div style="border:1px solid #27272f;border-radius:8px;padding:14px;">
                 <div style="font-size:10px;letter-spacing:0.12em;color:#a1a1aa;margin-bottom:10px;">ABOUT</div>
-                <div style="font-size:12px;color:#d4d4d8;">Combine Package Manager <strong>v0.2.3</strong></div>
+                <div style="font-size:12px;color:#d4d4d8;">Combine Package Manager <strong>v0.3.0</strong></div>
                 <div style="font-size:11px;color:#71717a;margin-top:4px;">Unified suite installer &amp; updater · Zero-account</div>
               </div>
             </div>

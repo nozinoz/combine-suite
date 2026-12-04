@@ -1,12 +1,13 @@
 [package]
 name = "crate"
-version = "0.2.1"
+version = "0.3.0"
 edition = "2021"
 description = "Crate: the library and audio-file tool of the Combine suite (first runnable window)"
 
 [dependencies]
 eframe = "0.37.0"
 combine_library = { path = "../../crates/combine-library" }
+combine-api = { path = "../../crates/combine-api" }
 quick-xml = "0.37"
 lofty = "0.22"
 mp3lame-encoder = "0.2"
