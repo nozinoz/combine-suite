@@ -273,20 +273,52 @@
       return null;
     }
 
+    let showHidden = false;
+    function getHiddenSlugs() {
+      try { return JSON.parse(localStorage.getItem("combine_hidden_apps") || "[]"); }
+      catch { return []; }
+    }
+    function setHiddenSlugs(list) {
+      localStorage.setItem("combine_hidden_apps", JSON.stringify(list));
+    }
+    function toggleHideSlug(slug) {
+      const list = getHiddenSlugs();
+      const idx = list.indexOf(slug);
+      if (idx >= 0) list.splice(idx, 1); else list.push(slug);
+      setHiddenSlugs(list);
+      loadInitial();
+    }
+
     function renderRows(apps) {
       const tbody = document.getElementById("rows");
       tbody.innerHTML = "";
-      apps.forEach(a => {
+      const hidden = getHiddenSlugs();
+      const hiddenBtn = Array.from(document.querySelectorAll(".tab-btn, button"))
+        .find(b => b.textContent && b.textContent.includes("HIDDEN APPS"));
+      if (hiddenBtn) {
+        hiddenBtn.textContent = `HIDDEN APPS ${hidden.length}`;
+        hiddenBtn.onclick = () => { showHidden = !showHidden; renderRows(apps); };
+      }
+
+      document.addEventListener("click", (e) => {
+        if (!e.target.closest(".actions")) {
+          document.querySelectorAll(".row-menu").forEach(m => m.remove());
+        }
+      }, { once: true });
+
+      apps.filter(a => showHidden || !hidden.includes(a.slug)).forEach(a => {
         const tr = document.createElement("tr");
         const isUpdate = a.status === "update_available";
         const isInstalled = a.status === "up_to_date";
-        const statusLabel = isUpdate ? "UPDATE AVAILABLE" : isInstalled ? "INSTALLED" : "PLANNED";
-        const btnClass = isUpdate ? "btn-install" : "btn-open";
-        const btnText = isUpdate ? "UPDATE" : isInstalled ? "OPEN" : "SOON";
+        const canInstall = !isInstalled && !isUpdate && Boolean(a.download_url);
+        const statusLabel = isUpdate ? "UPDATE AVAILABLE" : isInstalled ? "INSTALLED" : canInstall ? "NOT INSTALLED" : "PLANNED";
+        const btnClass = (isUpdate || canInstall) ? "btn-install" : "btn-open";
+        const btnText = isUpdate ? "UPDATE" : isInstalled ? "OPEN" : canInstall ? "INSTALL" : "SOON";
         const verText = a.installed_version
           ? (isUpdate ? `${a.installed_version} -> ${a.available_version}` : a.installed_version)
           : a.available_version;
         const code = codeMap[a.slug] || a.slug.slice(0, 2).toUpperCase();
+        const isHidden = hidden.includes(a.slug);
         tr.innerHTML = `
           <td>
             <div class="app-cell">
@@ -297,26 +329,61 @@
               </div>
             </div>
           </td>
-          <td><span class="status-pill ${isUpdate ? 'avail' : ''}">${statusLabel}</span></td>
+          <td><span class="status-pill ${isUpdate || canInstall ? 'avail' : ''}">${statusLabel}</span></td>
           <td class="mono">${verText}</td>
           <td>—</td>
           <td>Combine</td>
           <td>
             <div class="actions">
-              <button class="${btnClass}" ${!isInstalled && !isUpdate ? 'disabled' : ''}>${btnText}</button>
-              <button class="btn-more" title="Check GitHub Releases">···</button>
+              <button class="${btnClass}" ${!isInstalled && !isUpdate && !canInstall ? 'disabled' : ''}>${btnText}</button>
+              <button class="btn-more" title="More actions">···</button>
             </div>
           </td>
         `;
         const primaryBtn = tr.querySelector(`.${btnClass}`);
         if (isInstalled) {
           primaryBtn.onclick = () => handleLaunch(a.slug);
-        } else if (isUpdate) {
+        } else if (isUpdate || canInstall) {
           primaryBtn.onclick = () => handleUpdate(a.slug, a.download_url, a.sha256 || null, a.available_version);
         }
-        tr.querySelector(".btn-more").onclick = () => refreshFromGitHub();
+        tr.querySelector(".btn-more").onclick = (ev) => {
+          ev.stopPropagation();
+          document.querySelectorAll(".row-menu").forEach(m => m.remove());
+          const menu = document.createElement("div");
+          menu.className = "row-menu";
+          const addItem = (label, fn, danger = false) => {
+            const b = document.createElement("button");
+            b.textContent = label;
+            if (danger) b.className = "danger";
+            b.onclick = () => { menu.remove(); fn(); };
+            menu.appendChild(b);
+          };
+          addItem("Check for updates", () => refreshFromGitHub());
+          if (a.download_url) {
+            addItem(isInstalled ? "Reinstall" : "Install", () => handleUpdate(a.slug, a.download_url, a.sha256 || null, a.available_version));
+          }
+          if (isInstalled) {
+            addItem("Open folder", () => invokeTauri("open_install_folder", { slug: a.slug }));
+            addItem("Uninstall", () => handleUninstall(a.slug), true);
+          }
+          addItem(isHidden ? "Unhide" : "Hide", () => toggleHideSlug(a.slug));
+          tr.querySelector(".actions").appendChild(menu);
+        };
         tbody.appendChild(tr);
       });
+    }
+
+    async function handleUninstall(slug) {
+      const statusLine = document.getElementById("status-line");
+      statusLine.textContent = `UNINSTALLING ${slug.toUpperCase()}...`;
+      const promise = invokeTauri("uninstall_component", { slug });
+      if (!promise) return;
+      try {
+        statusLine.textContent = (await promise).toUpperCase();
+        await loadInitial();
+      } catch (err) {
+        statusLine.textContent = `UNINSTALL FAILED: ${err}`;
+      }
     }
 
     async function handleLaunch(slug) {

@@ -91,8 +91,22 @@ pub fn default_suite_manifest() -> Vec<ComponentRelease> {
         .collect()
 }
 
-/// Baseline installed versions for components currently present in this workspace.
+/// Baseline installed versions for components actually present on disk.
 pub fn default_installed_version(id: ComponentId) -> Option<SemVer> {
+    let exe_name = match id {
+        ComponentId::Decks => "decks.exe",
+        ComponentId::Crate => "crate.exe",
+        ComponentId::PackageManager => "combine-package-manager.exe",
+        _ => return None,
+    };
+    let on_disk = install_dir_for(id.slug()).join(exe_name).exists()
+        || std::env::current_exe()
+            .ok()
+            .and_then(|p| p.parent().map(|d| d.join(exe_name).exists()))
+            .unwrap_or(false);
+    if !on_disk {
+        return None;
+    }
     match id {
         ComponentId::Decks => Some(SemVer { major: 1, minor: 2, patch: 0 }),
         ComponentId::Crate => Some(SemVer { major: 0, minor: 0, patch: 1 }),

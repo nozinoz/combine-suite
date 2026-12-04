@@ -100,6 +100,38 @@ fn launch_component(slug: String) -> Result<String, String> {
     Ok(format!("Launched {}", candidate.display()))
 }
 
+#[tauri::command]
+fn uninstall_component(slug: String) -> Result<String, String> {
+    let dir = install_dir_for(&slug);
+    if dir.exists() {
+        std::fs::remove_dir_all(&dir)
+            .map_err(|e| format!("Failed to remove {}: {e}", dir.display()))?;
+    }
+    if installed_state_path().exists() {
+        if let Ok(raw) = std::fs::read_to_string(installed_state_path()) {
+            if let Ok(mut map) = serde_json::from_str::<std::collections::HashMap<String, String>>(&raw) {
+                map.remove(&slug);
+                if let Ok(json) = serde_json::to_string_pretty(&map) {
+                    let _ = std::fs::write(installed_state_path(), json);
+                }
+            }
+        }
+    }
+    Ok(format!("Uninstalled {slug}"))
+}
+
+#[tauri::command]
+fn open_install_folder(slug: String) -> Result<String, String> {
+    let dir = install_dir_for(&slug);
+    std::fs::create_dir_all(&dir)
+        .map_err(|e| format!("Failed to access {}: {e}", dir.display()))?;
+    Command::new("explorer")
+        .arg(&dir)
+        .spawn()
+        .map_err(|e| format!("Failed to open folder: {e}"))?;
+    Ok(format!("Opened {}", dir.display()))
+}
+
 fn main() {
     tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![
@@ -107,7 +139,9 @@ fn main() {
             check_updates,
             check_manifest_url,
             download_update,
-            launch_component
+            launch_component,
+            uninstall_component,
+            open_install_folder
         ])
         .run(tauri::generate_context!())
         .expect("error while running Combine Package Manager");
