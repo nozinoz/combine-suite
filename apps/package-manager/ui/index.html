@@ -395,7 +395,13 @@
             addItem("Uninstall", () => handleUninstall(a.slug), true);
           }
           addItem(isHidden ? "Unhide" : "Hide", () => toggleHideSlug(a.slug));
-          tr.querySelector(".actions").appendChild(menu);
+          const actionsEl = tr.querySelector(".actions");
+          const rect = actionsEl.getBoundingClientRect();
+          if (rect.bottom + 190 > window.innerHeight) {
+            menu.style.top = "auto";
+            menu.style.bottom = "34px";
+          }
+          actionsEl.appendChild(menu);
         };
         tbody.appendChild(tr);
       });
