@@ -3,14 +3,14 @@
 //! font file, embedded unchanged and used for this text only.
 
 /// The logo text.
-pub const LOGO_TEXT: &str = "HARVESTA";
+pub const LOGO_TEXT: &str = "DECKS";
 /// The face's family name (as the font file itself names it).
 pub const LOGO_FACE: &str = "Helvetica Light";
 /// The font file, as the user has it (helvetica-light-587ebe5a59211.ttf).
 pub const LOGO_FONT_BYTES: &[u8] = include_bytes!("../assets/fonts/helvetica-light.ttf");
 /// The egui font family that holds it (installed by `widgets::install_ui_font`).
 /// The word next to the mark (title bar, installer): a capital H, then lowercase, in the same face (user rule 27 Nov).
-pub const LOGO_WORD: &str = "Harvesta";
+pub const LOGO_WORD: &str = "DECKS";
 /// The face's metrics in em (units per em 2048): the capital H is 1474 units tall, the ascent is 2005 (hhea).
 pub const CAP_EM: f32 = 1474.0 / 2048.0;
 pub const ASCENT_EM: f32 = 2005.0 / 2048.0;
@@ -139,7 +139,7 @@ mod tests {
 
     #[test]
     fn the_logo_is_harvesta_in_capitals_in_helvetica_light() {
-        assert_eq!(LOGO_TEXT, "HARVESTA");
+        assert_eq!(LOGO_TEXT, "DECKS");
         assert_eq!(LOGO_TEXT, LOGO_TEXT.to_uppercase());
         assert_eq!(name_of(LOGO_FONT_BYTES, 1).as_deref(), Some(LOGO_FACE));
         assert_eq!(name_of(LOGO_FONT_BYTES, 4).as_deref(), Some("Helvetica Light"));
