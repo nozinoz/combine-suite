@@ -4,7 +4,7 @@
   <p><strong>A lean, low-latency DJ performance and music library suite — built for live reliability.</strong></p>
 
   <p>
-    <a href="https://github.com/nozinoz/combine-suite/releases"><strong>Download Combine Package Manager</strong></a>
+    <a href="https://github.com/nozinoz/combine-suite/releases/tag/package-manager-v0.1.0"><strong>Download Combine Package Manager</strong></a>
     &nbsp;·&nbsp;
     <a href="#whats-in-the-suite">Apps</a>
     &nbsp;·&nbsp;
