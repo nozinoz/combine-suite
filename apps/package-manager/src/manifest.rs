@@ -8,7 +8,7 @@ use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
-pub const DEFAULT_GITHUB_REPO: &str = "nozinoz/combine-suite";
+pub const DEFAULT_GITHUB_REPO: &str = "nozinoz/combine-suite-releases";
 
 /// Per-component GitHub release repository mapping (unified `combine-suite` feed).
 pub fn github_repo_for(_id: ComponentId) -> &'static str {
@@ -74,17 +74,17 @@ pub fn default_suite_manifest() -> Vec<ComponentRelease> {
                 ComponentId::Decks => (
                     SemVer { major: 1, minor: 2, patch: 0 },
                     "6CFFAB311338E18BB5F96364A7F1E5EF8A7F577C4A5F85340F5B2F9BEECCF356".to_string(),
-                    "https://github.com/nozinoz/combine-suite/releases/download/decks-v1.2.0/decks-v1.2.0-win64.zip".to_string(),
+                    "https://github.com/nozinoz/combine-suite-releases/releases/download/decks-v1.2.0/decks-v1.2.0-win64.zip".to_string(),
                 ),
                 ComponentId::Crate => (
                     SemVer { major: 0, minor: 0, patch: 1 },
                     "83BCC8933EBADD9AD226AB0CD137A523310A6F58738AD62EA05B83BC806326A6".to_string(),
-                    "https://github.com/nozinoz/combine-suite/releases/download/crate-v0.0.1/crate-v0.0.1-win64.zip".to_string(),
+                    "https://github.com/nozinoz/combine-suite-releases/releases/download/crate-v0.0.1/crate-v0.0.1-win64.zip".to_string(),
                 ),
                 ComponentId::PackageManager => (
                     SemVer { major: 0, minor: 1, patch: 0 },
                     String::new(),
-                    "https://github.com/nozinoz/combine-suite/releases/download/package-manager-v0.1.0/Combine.Package.Manager_0.1.0_x64-setup.exe".to_string(),
+                    "https://github.com/nozinoz/combine-suite-releases/releases/download/package-manager-v0.1.0/Combine.Package.Manager_0.1.0_x64-setup.exe".to_string(),
                 ),
                 _ => (
                     SemVer { major: 0, minor: 0, patch: 0 },
