@@ -414,7 +414,16 @@ pub fn fetch_github_releases(repo: &str) -> Result<Vec<ComponentRelease>, String
     let body = resp
         .into_string()
         .map_err(|e| format!("Failed to read GitHub API response: {e}"))?;
-    parse_github_releases_json(&body)
+    let mut parsed = parse_github_releases_json(&body)?;
+    let defaults = default_suite_manifest();
+    for rel in &mut parsed {
+        if rel.sha256.trim().is_empty() {
+            if let Some(def) = defaults.iter().find(|d| d.id == rel.id) {
+                rel.sha256 = def.sha256.clone();
+            }
+        }
+    }
+    Ok(parsed)
 }
 
 /// Combine manifest releases with installed versions to produce UI-ready component rows.
