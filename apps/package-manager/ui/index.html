@@ -314,7 +314,48 @@
       const idx = list.indexOf(slug);
       if (idx >= 0) list.splice(idx, 1); else list.push(slug);
       setHiddenSlugs(list);
-      loadInitial();
+      loadInitial().then(() => refreshFromGitHub());
+
+    const refreshBtn = document.querySelector('button[title="Refresh"]');
+    if (refreshBtn) refreshBtn.onclick = () => refreshFromGitHub();
+
+    const settingsBtn = document.querySelector('button[title="Settings"]');
+    if (settingsBtn) {
+      settingsBtn.onclick = () => {
+        if (document.getElementById("settings-modal")) return;
+        const overlay = document.createElement("div");
+        overlay.id = "settings-modal";
+        overlay.style.cssText = "position:fixed;inset:0;background:rgba(0,0,0,0.72);z-index:100;display:flex;align-items:center;justify-content:center;";
+        overlay.innerHTML = `
+          <div style="width:680px;max-width:92vw;background:#141418;border:1px solid #2e2e36;border-radius:10px;padding:24px;color:#f4f4f5;box-shadow:0 24px 64px rgba(0,0,0,0.75);">
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:18px;border-bottom:1px solid #27272f;padding-bottom:12px;">
+              <div>
+                <div style="font-size:18px;font-weight:700;">Settings</div>
+                <div style="font-size:11px;color:#a1a1aa;letter-spacing:0.1em;">COMBINE PACKAGE MANAGER v0.1.1</div>
+              </div>
+              <button id="settings-close" style="background:#f4f4f5;color:#111113;border:0;border-radius:4px;padding:7px 16px;font-size:11px;font-weight:700;cursor:pointer;">DONE</button>
+            </div>
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:16px;">
+              <div style="border:1px solid #27272f;border-radius:8px;padding:14px;">
+                <div style="font-size:10px;letter-spacing:0.12em;color:#a1a1aa;margin-bottom:10px;">UPDATES</div>
+                <label style="display:flex;align-items:center;gap:8px;font-size:12px;margin-bottom:8px;">
+                  <input type="checkbox" checked disabled /> Check for updates on startup
+                </label>
+                <div style="font-size:11px;color:#71717a;">Source: nozinoz/combine-suite-releases</div>
+              </div>
+              <div style="border:1px solid #27272f;border-radius:8px;padding:14px;">
+                <div style="font-size:10px;letter-spacing:0.12em;color:#a1a1aa;margin-bottom:10px;">DEFAULT INSTALL FOLDER</div>
+                <div style="font-family:monospace;font-size:11px;background:#0e0e11;border:1px solid #27272f;border-radius:4px;padding:8px;color:#d4d4d8;">%LOCALAPPDATA%\\Combine</div>
+                <div style="font-size:11px;color:#71717a;margin-top:6px;">Apps are extracted into per-app subfolders.</div>
+              </div>
+            </div>
+          </div>
+        `;
+        overlay.onclick = (e) => { if (e.target === overlay) overlay.remove(); };
+        document.body.appendChild(overlay);
+        document.getElementById("settings-close").onclick = () => overlay.remove();
+      };
+    }
     }
 
     function renderRows(apps) {
@@ -481,7 +522,48 @@
       renderRows(fallbackApps);
     }
 
-    loadInitial();
+    loadInitial().then(() => refreshFromGitHub());
+
+    const refreshBtn = document.querySelector('button[title="Refresh"]');
+    if (refreshBtn) refreshBtn.onclick = () => refreshFromGitHub();
+
+    const settingsBtn = document.querySelector('button[title="Settings"]');
+    if (settingsBtn) {
+      settingsBtn.onclick = () => {
+        if (document.getElementById("settings-modal")) return;
+        const overlay = document.createElement("div");
+        overlay.id = "settings-modal";
+        overlay.style.cssText = "position:fixed;inset:0;background:rgba(0,0,0,0.72);z-index:100;display:flex;align-items:center;justify-content:center;";
+        overlay.innerHTML = `
+          <div style="width:680px;max-width:92vw;background:#141418;border:1px solid #2e2e36;border-radius:10px;padding:24px;color:#f4f4f5;box-shadow:0 24px 64px rgba(0,0,0,0.75);">
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:18px;border-bottom:1px solid #27272f;padding-bottom:12px;">
+              <div>
+                <div style="font-size:18px;font-weight:700;">Settings</div>
+                <div style="font-size:11px;color:#a1a1aa;letter-spacing:0.1em;">COMBINE PACKAGE MANAGER v0.1.1</div>
+              </div>
+              <button id="settings-close" style="background:#f4f4f5;color:#111113;border:0;border-radius:4px;padding:7px 16px;font-size:11px;font-weight:700;cursor:pointer;">DONE</button>
+            </div>
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:16px;">
+              <div style="border:1px solid #27272f;border-radius:8px;padding:14px;">
+                <div style="font-size:10px;letter-spacing:0.12em;color:#a1a1aa;margin-bottom:10px;">UPDATES</div>
+                <label style="display:flex;align-items:center;gap:8px;font-size:12px;margin-bottom:8px;">
+                  <input type="checkbox" checked disabled /> Check for updates on startup
+                </label>
+                <div style="font-size:11px;color:#71717a;">Source: nozinoz/combine-suite-releases</div>
+              </div>
+              <div style="border:1px solid #27272f;border-radius:8px;padding:14px;">
+                <div style="font-size:10px;letter-spacing:0.12em;color:#a1a1aa;margin-bottom:10px;">DEFAULT INSTALL FOLDER</div>
+                <div style="font-family:monospace;font-size:11px;background:#0e0e11;border:1px solid #27272f;border-radius:4px;padding:8px;color:#d4d4d8;">%LOCALAPPDATA%\\Combine</div>
+                <div style="font-size:11px;color:#71717a;margin-top:6px;">Apps are extracted into per-app subfolders.</div>
+              </div>
+            </div>
+          </div>
+        `;
+        overlay.onclick = (e) => { if (e.target === overlay) overlay.remove(); };
+        document.body.appendChild(overlay);
+        document.getElementById("settings-close").onclick = () => overlay.remove();
+      };
+    }
   </script>
 </body>
 </html>
