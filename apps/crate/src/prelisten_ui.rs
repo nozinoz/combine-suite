@@ -118,6 +118,10 @@ impl Pre {
             p.set_loop(loop_in_ms, loop_out_ms);
         }
     }
+    pub fn set_device(&mut self, device: Option<String>) {
+        let vol = self.volume;
+        self.configure(device, vol);
+    }
     pub fn resume(&self) {
         if let Some(p) = &self.player {
             p.play();

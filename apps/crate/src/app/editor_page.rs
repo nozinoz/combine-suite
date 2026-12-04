@@ -218,6 +218,14 @@ fn file_facts(ctx: &egui::Context, r: &combine_library::api::Row, db: Option<&st
     out
 }
 
+fn editor_is_floating(ctx: &egui::Context) -> bool {
+    ctx.data(|d| d.get_temp::<bool>(egui::Id::new("crate_editor_floating_open"))).unwrap_or(false)
+}
+
+fn set_editor_floating(ctx: &egui::Context, v: bool) {
+    ctx.data_mut(|d| d.insert_temp(egui::Id::new("crate_editor_floating_open"), v));
+}
+
 impl CrateApp {
     /// The window; call every frame. Opens on `self.editor` (the song's uid), closes on Esc or Done.
     pub(super) fn editor_window(&mut self, ctx: &egui::Context) {
@@ -225,10 +233,12 @@ impl CrateApp {
             self.editor_wave = None;
             // the metronome click belongs to the Editor: off again for the library's own pre-listen
             self.pre.set_click(false, None);
+            set_editor_floating(ctx, false);
             return;
         };
         let Some(r) = self.table.rows.iter().find(|r| r.uid == uid).cloned() else {
             self.editor = None;
+            set_editor_floating(ctx, false);
             return;
         };
         // test renders only: CRATE_SHOT_EDITOR=empty shows the Editor as it is with no file loaded and no cues (EmptyStates board)
@@ -254,223 +264,283 @@ impl CrateApp {
             self.editor_grid = Some((uid, g));
         }
         let edited_here = self.table.edited.get(&uid).is_some_and(|e| !e.is_empty()) || (crate::board_sample::on() && r.title.as_deref() == Some("Sample track 03"));
-        let screen = ctx.content_rect();
-        let w = (screen.width() - 240.0 - 24.0).clamp(640.0, 1440.0);
         // audio mode: its state lives with the song; another song drops it
         if super::editor_audio::active() {
             self.aud_tick(ctx);
         }
-        let mut done = ctx.input(|i| i.key_pressed(egui::Key::Escape)) && !super::editor_audio::active();
+        let mut done = false;
+        let mut dock_toggle = false;
         let mut aud_act: Option<super::editor_audio::HeaderAct> = None;
         let mut aud_start = false;
-        // a dimmed backdrop: the Library stays behind, unchanged
-        egui::Area::new(egui::Id::new("editor-dim")).order(egui::Order::Middle).fixed_pos(screen.min).show(ctx, |ui| {
-            ui.painter().rect_filled(screen, 0.0, egui::Color32::from_black_alpha(140));
-            ui.allocate_rect(screen, egui::Sense::click_and_drag());
-        });
-        // EDF-005: the caption chip above the window
-        egui::Area::new(egui::Id::new("editor-chip")).order(egui::Order::Foreground).fixed_pos(egui::pos2(screen.left() + 240.0, screen.top() + 112.0)).show(ctx, |ui| {
-            egui::Frame::new().fill(theme::BOARD_BAR.gamma_multiply(0.92)).stroke(egui::Stroke::new(1.0, theme::LINE2)).corner_radius(14.0).inner_margin(egui::Margin::symmetric(12, 4)).show(ui, |ui| {
-                ui.label(RichText::new("Opened from Edit grid and cues \u{00B7} floats over the library \u{00B7} Esc or Done closes it").size(12.0).color(theme::TEXT_2));
-            });
-        });
-        egui::Area::new(egui::Id::new("editor-window")).order(egui::Order::Foreground).fixed_pos(egui::pos2(screen.left() + 240.0, screen.top() + 150.0)).show(ctx, |ui| {
-            egui::Frame::new().fill(egui::Color32::from_rgb(0x11, 0x13, 0x17)).stroke(egui::Stroke::new(1.0, egui::Color32::from_rgb(0x3A, 0x3F, 0x48))).corner_radius(12.0).shadow(egui::Shadow { offset: [0, 8], blur: 24, spread: 0, color: egui::Color32::from_black_alpha(160) }).inner_margin(14.0).show(ui, |ui| {
-                ui.set_width(w - 28.0);
-                // the header: one 38 px row, a grab bar, the song's lines, then the buttons at the right
-                let (hr, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 38.0), egui::Sense::hover());
-                let cy = hr.center().y;
-                ui.painter().rect_filled(egui::Rect::from_center_size(egui::pos2(hr.left() + 16.0, cy), egui::vec2(32.0, 4.0)), 2.0, egui::Color32::from_rgb(0x3A, 0x3F, 0x48));
-                let mut x = hr.left() + 32.0 + 12.0;
-                let mut put = |text: String, size: f32, col: egui::Color32| {
-                    // a leading dot is drawn amber, the words after it in the given colour (EDT-004)
-                    let g = if let Some(rest) = text.strip_prefix("\u{25CF} ") {
-                        let mut job = egui::text::LayoutJob::default();
-                        job.append("\u{25CF} ", 0.0, egui::TextFormat::simple(egui::FontId::proportional(size), egui::Color32::from_rgb(0xE3, 0xA2, 0x4A)));
-                        job.append(rest, 0.0, egui::TextFormat::simple(egui::FontId::proportional(size), col));
-                        ui.painter().layout_job(job)
-                    } else {
-                        ui.painter().layout_no_wrap(text, egui::FontId::proportional(size), col)
-                    };
-                    let w = g.size().x;
-                    ui.painter().galley(egui::pos2(x, cy - g.size().y / 2.0), g, col);
-                    x += w + 14.0;
-                };
-                put(r.title.clone().unwrap_or_default(), 13.0, theme::TEXT);
-                put(r.artist.clone().unwrap_or_default(), 12.0, theme::TEXT_2);
-                let mut facts: Vec<String> = Vec::new();
-                if let Some(b) = r.bpm.filter(|b| *b > 0.0) {
-                    facts.push(format!("{b:.2} BPM"));
-                }
-                if let Some(k) = r.key.as_ref().filter(|k| !k.trim().is_empty()) {
-                    facts.push(crate::keys::show(k));
-                }
-                if let Some(l) = r.length_s {
-                    facts.push(format!("{}:{:02}", l as u64 / 60, l as u64 % 60));
-                }
-                put(facts.join(" \u{00B7} "), 11.0, theme::GREY);
-                if edited_here {
-                    // EDT-004: the amber dot first, then the words
-                    put("\u{25CF} edited in Crate only".to_string(), 11.0, theme::WARN_TEXT);
-                }
-                // buttons: 28 px tall, 6 px corners
-                let button = |ui: &mut egui::Ui, right: f32, w: f32, text: &str, solid: bool, icon: bool| -> (f32, bool) {
-                    let rect = egui::Rect::from_min_size(egui::pos2(right - w, cy - 14.0), egui::vec2(w, 28.0));
-                    let resp = ui.interact(rect, ui.id().with(text), egui::Sense::click());
-                    let (fill, stroke, col) = if solid {
-                        (egui::Color32::from_rgb(0x2F, 0x6F, 0xDB), egui::Stroke::NONE, egui::Color32::WHITE)
-                    } else {
-                        (theme::BOARD_RAISE, egui::Stroke::new(1.0, theme::LINE2), theme::TEXT)
-                    };
-                    ui.painter().rect(rect, 6.0, fill, stroke, egui::StrokeKind::Inside);
-                    let mut tx = rect.center().x;
-                    if icon {
-                        if text == "Revert all" {
-                            // a revert/undo icon before the text
-                            ui.painter().text(egui::pos2(rect.left() + 13.0, cy), egui::Align2::CENTER_CENTER, "\u{21BA}", egui::FontId::proportional(14.0), col);
-                            tx = rect.center().x + 7.0;
-                        } else {
-                            // a small waveform before the text
-                            let ix = rect.left() + 10.0;
-                            let pts: Vec<egui::Pos2> = [0.0f32, 2.0, 4.0, 6.0, 8.0, 10.0, 12.0].iter().zip([0.0f32, -3.0, 4.0, -5.0, 3.0, -2.0, 0.0]).map(|(dx, dy)| egui::pos2(ix + dx, cy + dy)).collect();
-                            ui.painter().add(egui::Shape::line(pts, egui::Stroke::new(1.4, col)));
-                            tx = rect.center().x + 8.0;
-                        }
+        let floating = editor_is_floating(ctx) && self.shot.is_none();
+
+        if floating {
+            ctx.show_viewport_immediate(
+                egui::ViewportId::from_hash_of("crate_editor_floating"),
+                egui::ViewportBuilder::default()
+                    .with_title("Combine Crate \u{2014} Track Editor")
+                    .with_inner_size([1160.0, 740.0]),
+                |vctx, _class| {
+                    if vctx.input(|i| i.viewport().close_requested()) {
+                        dock_toggle = true;
                     }
-                    ui.painter().text(egui::pos2(tx, cy), egui::Align2::CENTER_CENTER, text, egui::FontId::proportional(12.0), col);
-                    (rect.left() - 6.0, resp.clicked())
-                };
-                if super::editor_audio::active() {
-                    // EDT-008/010: in audio mode the title bar holds the chip, Discard, Back to grid and cues, Save as new file
-                    aud_act = self.aud_header(ui, hr.right(), cy, &button);
-                } else {
-                    let (r1, clicked) = button(ui, hr.right(), 64.0, "Done", true, false);
-                    if clicked {
+                    if vctx.input(|i| i.key_pressed(egui::Key::Escape)) && !super::editor_audio::active() && self.tag_dlg.is_none() {
                         done = true;
                     }
-                    let (r2, revert_clicked) = button(ui, r1, 84.0, "Revert all", false, true);
-                    if revert_clicked {
-                        self.revert_all_edits(uid);
+                    egui::CentralPanel::default()
+                        .frame(egui::Frame::new().fill(egui::Color32::from_rgb(0x11, 0x13, 0x17)).inner_margin(14.0))
+                        .show(vctx, |ui| {
+                            egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+                                self.editor_body_ui(ui, uid, &r, edited_here, true, &mut done, &mut dock_toggle, &mut aud_act, &mut aud_start);
+                            });
+                        });
+                    self.tag_dialog(vctx);
+                    if super::editor_audio::active() {
+                        self.aud_menu(vctx);
                     }
-                    // "Open in Audacity" has no external-editor setting behind it yet: drawn, inert
-                    let (r3, _) = button(ui, r2, 140.0, "Open in Audacity \u{25BE}", false, false);
-                    // EDT-006: the tooltip; CRATE_SHOT_EDITOR_TIP=1 draws it open for a still
-                    let tip = "Your chosen external editor, set in Preferences";
-                    let brect = egui::Rect::from_min_size(egui::pos2(r2 - 140.0, cy - 14.0), egui::vec2(140.0, 28.0));
-                    ui.interact(brect, ui.id().with("audacity-tip"), egui::Sense::hover()).on_hover_text(tip);
-                    if std::env::var_os("CRATE_SHOT_EDITOR_TIP").is_some() {
-                        let g = ui.painter().layout_no_wrap(tip.to_string(), egui::FontId::proportional(12.0), theme::TEXT);
-                        let tw = g.size().x + 16.0;
-                        let th = g.size().y + 10.0;
-                        let x = brect.left().min(ui.ctx().content_rect().right() - tw - 8.0);
-                        let tr = egui::Rect::from_min_size(egui::pos2(x, brect.bottom() + 6.0), egui::vec2(tw, th));
-                        let tp = ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Tooltip, ui.id().with("audacity-tip-layer")));
-                        tp.rect(tr, 4.0, theme::BOARD_RAISE, egui::Stroke::new(1.0, theme::LINE2), egui::StrokeKind::Inside);
-                        tp.galley(tr.min + egui::vec2(8.0, 5.0), g, theme::TEXT);
-                    }
-                    let (_, edit) = button(ui, r3, 106.0, "Edit audio", false, true);
-                    if edit {
-                        aud_start = true;
-                    }
-                }
-                ui.add_space(8.0);
-                if self.editor_wave.is_none() {
-                    // EMP-021: no file to load
-                    ui.label(RichText::new("Waveform").size(11.0).color(theme::GREY));
-                    super::empty_state::empty_box(ui, "Load a track to edit it");
-                    // no file and no cues: the board's empty frame holds the two dashed boxes only (EMP-020, EMP-021)
-                    if self.panel_cues.as_ref().map_or(true, |(_, c)| c.is_empty()) {
-                        ui.add_space(10.0);
-                        ui.label(RichText::new("Cues").size(11.0).color(theme::GREY));
-                        super::empty_state::empty_box(ui, "No cue points yet");
-                        return;
-                    }
-                }
-                if super::editor_audio::active() {
-                    let b = self.ed_beats_pub();
-                    self.aud_toolbar(ui, uid, b);
-                }
-                self.ed_stage(ui, uid);
-                ui.add_space(10.0);
-                if super::editor_audio::active() {
-                    let b = self.ed_beats_pub();
-                    self.aud_body(ui, uid, b);
-                    return;
-                }
-                // the tabs
-                ui.horizontal(|ui| {
-                    let has_grid = self.editor_grid.as_ref().map_or(false, |(_, g)| g.is_some());
-                    let show_stems_tab = self.shot.is_none()
-                        || matches!(super::editor_stems::mode(), super::editor_stems::Mode::On | super::editor_stems::Mode::Off)
-                        || self.editor_tab == Tab::Stems;
-                    for (t, name) in [(Tab::Info, "Track info"), (Tab::Grid, "Beat grid"), (Tab::Cues, "Cue points"), (Tab::Loops, "Loops, trim and gain"), (Tab::Stems, "Stems"), (Tab::Format, "Format")]
-                        .into_iter()
-                        .filter(|(t, _)| (*t != Tab::Grid || has_grid) && (*t != Tab::Stems || show_stems_tab))
-                    {
-                        let on = self.editor_tab == t;
-                        let b = egui::Button::new(RichText::new(name).size(12.0).color(if on { theme::TEXT } else { theme::GREY })).fill(if on { theme::BOARD_RAISE } else { egui::Color32::TRANSPARENT }).corner_radius(6.0);
-                        if ui.add(b).clicked() {
-                            self.editor_tab = t;
-                        }
-                    }
-                });
-                ui.add_space(6.0);
-                egui::Frame::new().fill(theme::BOARD_BAR).stroke(egui::Stroke::new(1.0, theme::BOARD_LINE)).corner_radius(8.0).inner_margin(egui::Margin::symmetric(12, 10)).show(ui, |ui| {
-                    ui.set_min_height(120.0);
-                    ui.set_width(ui.available_width());
-                    match self.editor_tab {
-                        Tab::Info => self.editor_info(ui, &r),
-                        Tab::Grid => self.ed_grid_tab(ui, uid),
-                        Tab::Cues => self.ed_cues_tab(ui, uid),
-                        Tab::Loops => self.ed_loops_tab(ui, uid),
-                        Tab::Stems => {
-                            let title = r.title.clone().unwrap_or_default();
-                            let lib_dir = self.library.as_ref().ok().map(|l| l.dir.clone());
-                            let ctx = ui.ctx().clone();
-                            match super::editor_stems::tab(ui, &ctx, lib_dir.as_deref(), &title) {
-                                super::editor_stems::TabAct::ToggleSpectral => {
-                                    self.ed.spectral = !self.ed.spectral;
-                                    if self.ed.spectral {
-                                        if let Some(w) = self.editor_wave.as_ref() {
-                                            w.request_spec(ui.ctx());
-                                        }
-                                    }
-                                }
-                                super::editor_stems::TabAct::PlayMix => {
-                                    if super::editor_stems::mode() == super::editor_stems::Mode::On {
-                                        if let Some((sr, data)) = super::editor_stems::mixed_audio() {
-                                            self.pre.play_decoded(uid, format!("{title} (stems)"), crate::prelisten::Decoded { sr, truncated: false, data });
-                                            self.ed.pending_seek = Some(self.ed.head_ms);
-                                        }
-                                    } else if let (Some(path), Ok(l)) = (r.path.clone(), &self.library) {
-                                        self.pre.play(&l.handle, uid, path, title);
-                                        self.ed.pending_seek = Some(self.ed.head_ms);
-                                    }
-                                }
-                                super::editor_stems::TabAct::CloseToInfo => {
-                                    self.editor_tab = Tab::Info;
-                                }
-                                super::editor_stems::TabAct::None => {}
-                            }
-                        }
-                        Tab::Format => self.ed_format_tab(ui),
-                    }
+                },
+            );
+        } else {
+            let screen = ctx.content_rect();
+            let w = (screen.width() - 240.0 - 24.0).clamp(640.0, 1440.0);
+            if ctx.input(|i| i.key_pressed(egui::Key::Escape)) && !super::editor_audio::active() && self.tag_dlg.is_none() {
+                done = true;
+            }
+            // a dimmed backdrop: the Library stays behind, unchanged
+            egui::Area::new(egui::Id::new("editor-dim")).order(egui::Order::Middle).fixed_pos(screen.min).show(ctx, |ui| {
+                ui.painter().rect_filled(screen, 0.0, egui::Color32::from_black_alpha(140));
+                ui.allocate_rect(screen, egui::Sense::click_and_drag());
+            });
+            // EDF-005: the caption chip above the window
+            egui::Area::new(egui::Id::new("editor-chip")).order(egui::Order::Foreground).fixed_pos(egui::pos2(screen.left() + 240.0, screen.top() + 112.0)).show(ctx, |ui| {
+                egui::Frame::new().fill(theme::BOARD_BAR.gamma_multiply(0.92)).stroke(egui::Stroke::new(1.0, theme::LINE2)).corner_radius(14.0).inner_margin(egui::Margin::symmetric(12, 4)).show(ui, |ui| {
+                    ui.label(RichText::new("Opened from Edit grid and cues \u{00B7} floats over the library \u{00B7} Esc or Done closes it").size(12.0).color(theme::TEXT_2));
                 });
             });
-        });
-        self.tag_dialog(ctx);
+            egui::Area::new(egui::Id::new("editor-window")).order(egui::Order::Foreground).fixed_pos(egui::pos2(screen.left() + 240.0, screen.top() + 150.0)).show(ctx, |ui| {
+                egui::Frame::new().fill(egui::Color32::from_rgb(0x11, 0x13, 0x17)).stroke(egui::Stroke::new(1.0, egui::Color32::from_rgb(0x3A, 0x3F, 0x48))).corner_radius(12.0).shadow(egui::Shadow { offset: [0, 8], blur: 24, spread: 0, color: egui::Color32::from_black_alpha(160) }).inner_margin(14.0).show(ui, |ui| {
+                    ui.set_width(w - 28.0);
+                    self.editor_body_ui(ui, uid, &r, edited_here, false, &mut done, &mut dock_toggle, &mut aud_act, &mut aud_start);
+                });
+            });
+            self.tag_dialog(ctx);
+            if super::editor_audio::active() {
+                self.aud_menu(ctx);
+            }
+        }
+
         if aud_start {
             self.aud_enter(uid, r.path.clone(), r.title.clone().unwrap_or_default());
         }
         if let Some(a) = aud_act {
             self.aud_header_act(a);
         }
-        if super::editor_audio::active() {
-            self.aud_menu(ctx);
+        if dock_toggle {
+            set_editor_floating(ctx, !floating);
+            ctx.request_repaint();
         }
         if done {
+            set_editor_floating(ctx, false);
             self.close_editor();
         }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn editor_body_ui(
+        &mut self,
+        ui: &mut egui::Ui,
+        uid: combine_library::api::Uid,
+        r: &combine_library::api::Row,
+        edited_here: bool,
+        floating: bool,
+        done: &mut bool,
+        dock_toggle: &mut bool,
+        aud_act: &mut Option<super::editor_audio::HeaderAct>,
+        aud_start: &mut bool,
+    ) {
+        // the header: one 38 px row, a grab bar, the song's lines, then the buttons at the right
+        let (hr, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 38.0), egui::Sense::hover());
+        let cy = hr.center().y;
+        ui.painter().rect_filled(egui::Rect::from_center_size(egui::pos2(hr.left() + 16.0, cy), egui::vec2(32.0, 4.0)), 2.0, egui::Color32::from_rgb(0x3A, 0x3F, 0x48));
+        let mut x = hr.left() + 32.0 + 12.0;
+        let mut put = |text: String, size: f32, col: egui::Color32| {
+            // a leading dot is drawn amber, the words after it in the given colour (EDT-004)
+            let g = if let Some(rest) = text.strip_prefix("\u{25CF} ") {
+                let mut job = egui::text::LayoutJob::default();
+                job.append("\u{25CF} ", 0.0, egui::TextFormat::simple(egui::FontId::proportional(size), egui::Color32::from_rgb(0xE3, 0xA2, 0x4A)));
+                job.append(rest, 0.0, egui::TextFormat::simple(egui::FontId::proportional(size), col));
+                ui.painter().layout_job(job)
+            } else {
+                ui.painter().layout_no_wrap(text, egui::FontId::proportional(size), col)
+            };
+            let w = g.size().x;
+            ui.painter().galley(egui::pos2(x, cy - g.size().y / 2.0), g, col);
+            x += w + 14.0;
+        };
+        put(r.title.clone().unwrap_or_default(), 13.0, theme::TEXT);
+        put(r.artist.clone().unwrap_or_default(), 12.0, theme::TEXT_2);
+        let mut facts: Vec<String> = Vec::new();
+        if let Some(b) = r.bpm.filter(|b| *b > 0.0) {
+            facts.push(format!("{b:.2} BPM"));
+        }
+        if let Some(k) = r.key.as_ref().filter(|k| !k.trim().is_empty()) {
+            facts.push(crate::keys::show(k));
+        }
+        if let Some(l) = r.length_s {
+            facts.push(format!("{}:{:02}", l as u64 / 60, l as u64 % 60));
+        }
+        put(facts.join(" \u{00B7} "), 11.0, theme::GREY);
+        if edited_here {
+            // EDT-004: the amber dot first, then the words
+            put("\u{25CF} edited in Crate only".to_string(), 11.0, theme::WARN_TEXT);
+        }
+        // buttons: 28 px tall, 6 px corners
+        let button = |ui: &mut egui::Ui, right: f32, w: f32, text: &str, solid: bool, icon: bool| -> (f32, bool) {
+            let rect = egui::Rect::from_min_size(egui::pos2(right - w, cy - 14.0), egui::vec2(w, 28.0));
+            let resp = ui.interact(rect, ui.id().with(text), egui::Sense::click());
+            let (fill, stroke, col) = if solid {
+                (egui::Color32::from_rgb(0x2F, 0x6F, 0xDB), egui::Stroke::NONE, egui::Color32::WHITE)
+            } else {
+                (theme::BOARD_RAISE, egui::Stroke::new(1.0, theme::LINE2), theme::TEXT)
+            };
+            ui.painter().rect(rect, 6.0, fill, stroke, egui::StrokeKind::Inside);
+            let mut tx = rect.center().x;
+            if icon {
+                if text == "Revert all" {
+                    // a revert/undo icon before the text
+                    ui.painter().text(egui::pos2(rect.left() + 13.0, cy), egui::Align2::CENTER_CENTER, "\u{21BA}", egui::FontId::proportional(14.0), col);
+                    tx = rect.center().x + 7.0;
+                } else {
+                    // a small waveform before the text
+                    let ix = rect.left() + 10.0;
+                    let pts: Vec<egui::Pos2> = [0.0f32, 2.0, 4.0, 6.0, 8.0, 10.0, 12.0].iter().zip([0.0f32, -3.0, 4.0, -5.0, 3.0, -2.0, 0.0]).map(|(dx, dy)| egui::pos2(ix + dx, cy + dy)).collect();
+                    ui.painter().add(egui::Shape::line(pts, egui::Stroke::new(1.4, col)));
+                    tx = rect.center().x + 8.0;
+                }
+            }
+            ui.painter().text(egui::pos2(tx, cy), egui::Align2::CENTER_CENTER, text, egui::FontId::proportional(12.0), col);
+            (rect.left() - 6.0, resp.clicked())
+        };
+        if super::editor_audio::active() {
+            // EDT-008/010: in audio mode the title bar holds the chip, Discard, Back to grid and cues, Save as new file
+            *aud_act = self.aud_header(ui, hr.right(), cy, &button);
+        } else {
+            let (r1, clicked) = button(ui, hr.right(), 64.0, "Done", true, false);
+            if clicked {
+                *done = true;
+            }
+            let (r2, revert_clicked) = button(ui, r1, 84.0, "Revert all", false, true);
+            if revert_clicked {
+                self.revert_all_edits(uid);
+            }
+            // "Open in Audacity" has no external-editor setting behind it yet: drawn, inert
+            let (r3, _) = button(ui, r2, 140.0, "Open in Audacity \u{25BE}", false, false);
+            // EDT-006: the tooltip; CRATE_SHOT_EDITOR_TIP=1 draws it open for a still
+            let tip = "Your chosen external editor, set in Preferences";
+            let brect = egui::Rect::from_min_size(egui::pos2(r2 - 140.0, cy - 14.0), egui::vec2(140.0, 28.0));
+            ui.interact(brect, ui.id().with("audacity-tip"), egui::Sense::hover()).on_hover_text(tip);
+            if std::env::var_os("CRATE_SHOT_EDITOR_TIP").is_some() {
+                let g = ui.painter().layout_no_wrap(tip.to_string(), egui::FontId::proportional(12.0), theme::TEXT);
+                let tw = g.size().x + 16.0;
+                let th = g.size().y + 10.0;
+                let x = brect.left().min(ui.ctx().content_rect().right() - tw - 8.0);
+                let tr = egui::Rect::from_min_size(egui::pos2(x, brect.bottom() + 6.0), egui::vec2(tw, th));
+                let tp = ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Tooltip, ui.id().with("audacity-tip-layer")));
+                tp.rect(tr, 4.0, theme::BOARD_RAISE, egui::Stroke::new(1.0, theme::LINE2), egui::StrokeKind::Inside);
+                tp.galley(tr.min + egui::vec2(8.0, 5.0), g, theme::TEXT);
+            }
+            let (r4, edit) = button(ui, r3, 106.0, "Edit audio", false, true);
+            if edit {
+                *aud_start = true;
+            }
+            let (_, pop_clicked) = button(ui, r4, 82.0, if floating { "Dock back" } else { "Pop out" }, false, false);
+            if pop_clicked {
+                *dock_toggle = true;
+            }
+        }
+        ui.add_space(8.0);
+        if self.editor_wave.is_none() {
+            // EMP-021: no file to load
+            ui.label(RichText::new("Waveform").size(11.0).color(theme::GREY));
+            super::empty_state::empty_box(ui, "Load a track to edit it");
+            // no file and no cues: the board's empty frame holds the two dashed boxes only (EMP-020, EMP-021)
+            if self.panel_cues.as_ref().map_or(true, |(_, c)| c.is_empty()) {
+                ui.add_space(10.0);
+                ui.label(RichText::new("Cues").size(11.0).color(theme::GREY));
+                super::empty_state::empty_box(ui, "No cue points yet");
+                return;
+            }
+        }
+        if super::editor_audio::active() {
+            let b = self.ed_beats_pub();
+            self.aud_toolbar(ui, uid, b);
+        }
+        self.ed_stage(ui, uid);
+        ui.add_space(10.0);
+        if super::editor_audio::active() {
+            let b = self.ed_beats_pub();
+            self.aud_body(ui, uid, b);
+            return;
+        }
+        // the tabs
+        ui.horizontal(|ui| {
+            let has_grid = self.editor_grid.as_ref().map_or(false, |(_, g)| g.is_some());
+            let show_stems_tab = self.shot.is_none()
+                || matches!(super::editor_stems::mode(), super::editor_stems::Mode::On | super::editor_stems::Mode::Off)
+                || self.editor_tab == Tab::Stems;
+            for (t, name) in [(Tab::Info, "Track info"), (Tab::Grid, "Beat grid"), (Tab::Cues, "Cue points"), (Tab::Loops, "Loops, trim and gain"), (Tab::Stems, "Stems"), (Tab::Format, "Format")]
+                .into_iter()
+                .filter(|(t, _)| (*t != Tab::Grid || has_grid) && (*t != Tab::Stems || show_stems_tab))
+            {
+                let on = self.editor_tab == t;
+                let b = egui::Button::new(RichText::new(name).size(12.0).color(if on { theme::TEXT } else { theme::GREY })).fill(if on { theme::BOARD_RAISE } else { egui::Color32::TRANSPARENT }).corner_radius(6.0);
+                if ui.add(b).clicked() {
+                    self.editor_tab = t;
+                }
+            }
+        });
+        ui.add_space(6.0);
+        egui::Frame::new().fill(theme::BOARD_BAR).stroke(egui::Stroke::new(1.0, theme::BOARD_LINE)).corner_radius(8.0).inner_margin(egui::Margin::symmetric(12, 10)).show(ui, |ui| {
+            ui.set_min_height(120.0);
+            ui.set_width(ui.available_width());
+            match self.editor_tab {
+                Tab::Info => self.editor_info(ui, r),
+                Tab::Grid => self.ed_grid_tab(ui, uid),
+                Tab::Cues => self.ed_cues_tab(ui, uid),
+                Tab::Loops => self.ed_loops_tab(ui, uid),
+                Tab::Stems => {
+                    let title = r.title.clone().unwrap_or_default();
+                    let lib_dir = self.library.as_ref().ok().map(|l| l.dir.clone());
+                    let ctx = ui.ctx().clone();
+                    match super::editor_stems::tab(ui, &ctx, lib_dir.as_deref(), &title) {
+                        super::editor_stems::TabAct::ToggleSpectral => {
+                            self.ed.spectral = !self.ed.spectral;
+                            if self.ed.spectral {
+                                if let Some(w) = self.editor_wave.as_ref() {
+                                    w.request_spec(ui.ctx());
+                                }
+                            }
+                        }
+                        super::editor_stems::TabAct::PlayMix => {
+                            if super::editor_stems::mode() == super::editor_stems::Mode::On {
+                                if let Some((sr, data)) = super::editor_stems::mixed_audio() {
+                                    self.pre.play_decoded(uid, format!("{title} (stems)"), crate::prelisten::Decoded { sr, truncated: false, data });
+                                    self.ed.pending_seek = Some(self.ed.head_ms);
+                                }
+                            } else if let (Some(path), Ok(l)) = (r.path.clone(), &self.library) {
+                                self.pre.play(&l.handle, uid, path, title);
+                                self.ed.pending_seek = Some(self.ed.head_ms);
+                            }
+                        }
+                        super::editor_stems::TabAct::CloseToInfo => {
+                            self.editor_tab = Tab::Info;
+                        }
+                        super::editor_stems::TabAct::None => {}
+                    }
+                }
+                Tab::Format => self.ed_format_tab(ui),
+            }
+        });
     }
 
     /// Done and Esc (EDF-008, EDF-009): the window closes, audio mode and the Write tags dialog with it.
@@ -512,6 +582,7 @@ impl CrateApp {
         }
 
         // 3. Revert grid to earliest 'grid:before' if one was saved
+        let mut reverted_grid = false;
         if let Some((bpm, first_ms, locked)) = earliest_grid_before(&db, uid) {
             let sr = self.editor_wave.as_ref().and_then(|w| w.result.lock().unwrap().as_ref().map(|x| x.2)).unwrap_or(44_100);
             let run = match self.editor_run {
@@ -520,7 +591,9 @@ impl CrateApp {
             };
             self.editor_run = run;
             if let Some(run) = run {
-                let _ = crate::grid_edit::apply(&h, run, uid, locked, crate::grid_edit::NewGrid { bpm, first_ms }, sr);
+                if crate::grid_edit::apply(&h, run, uid, locked, crate::grid_edit::NewGrid { bpm, first_ms }, sr).unwrap_or(false) {
+                    reverted_grid = true;
+                }
                 self.editor_grid = Some((uid, h.get_grid(uid).ok().flatten()));
             }
         }
@@ -539,6 +612,11 @@ impl CrateApp {
         self.ed.dirty = true;
         self.ed.note = Some("Reverted Crate edits back to file/original values.".to_string());
         self.table.reload_keep(&crate::table::LibrarySource(h));
+        self.ed_emit_sync(uid, combine_api::crate_sync::CrateSyncOp::UpsertTrack { fingerprint_hi: 0, fingerprint_lo: 0 });
+        if reverted_grid {
+            let revision = self.ed_rev(uid);
+            self.ed_emit_sync(uid, combine_api::crate_sync::CrateSyncOp::UpdateGrid { fingerprint_hi: 0, fingerprint_lo: 0, revision });
+        }
     }
 
     /// EDT-047..058: Track info. Left: the song image box, the fields the library keeps (an input per editable field, saved when you leave it; Key, BPM and
@@ -799,40 +877,44 @@ impl CrateApp {
                         }
                     });
                     if !apply_sugg.is_empty() {
+                        let mut any_saved = false;
                         if let Ok(l) = &self.library {
                             let h = l.handle.clone();
                             let mut cur_rev = r.rev;
                             let mut reloaded = false;
                             for (fname, fval) in apply_sugg {
                                 match fname {
-                                    "Title" => if let Ok(nr) = crate::edits::set(&h, r.uid, cur_rev, C::Title, &fval) { cur_rev = nr; reloaded = true; },
-                                    "Artist" => if let Ok(nr) = crate::edits::set(&h, r.uid, cur_rev, C::Artist, &fval) { cur_rev = nr; reloaded = true; },
-                                    "Album" => if let Ok(nr) = crate::edits::set(&h, r.uid, cur_rev, C::Album, &fval) { cur_rev = nr; reloaded = true; },
-                                    "Genre" => if let Ok(nr) = crate::edits::set(&h, r.uid, cur_rev, C::Genre, &fval) { cur_rev = nr; reloaded = true; },
-                                    "Comment" => if let Ok(nr) = crate::edits::set(&h, r.uid, cur_rev, C::Comment, &fval) { cur_rev = nr; reloaded = true; },
+                                    "Title" => if let Ok(nr) = crate::edits::set(&h, r.uid, cur_rev, C::Title, &fval) { cur_rev = nr; reloaded = true; any_saved = true; },
+                                    "Artist" => if let Ok(nr) = crate::edits::set(&h, r.uid, cur_rev, C::Artist, &fval) { cur_rev = nr; reloaded = true; any_saved = true; },
+                                    "Album" => if let Ok(nr) = crate::edits::set(&h, r.uid, cur_rev, C::Album, &fval) { cur_rev = nr; reloaded = true; any_saved = true; },
+                                    "Genre" => if let Ok(nr) = crate::edits::set(&h, r.uid, cur_rev, C::Genre, &fval) { cur_rev = nr; reloaded = true; any_saved = true; },
+                                    "Comment" => if let Ok(nr) = crate::edits::set(&h, r.uid, cur_rev, C::Comment, &fval) { cur_rev = nr; reloaded = true; any_saved = true; },
                                     "Release" => {
                                         let y = fval.chars().take(4).collect::<String>();
                                         if y.len() == 4 && y.chars().all(|c| c.is_ascii_digit()) {
-                                            if let Ok(nr) = crate::edits::set(&h, r.uid, cur_rev, C::Year, &y) { cur_rev = nr; reloaded = true; }
+                                            if let Ok(nr) = crate::edits::set(&h, r.uid, cur_rev, C::Year, &y) { cur_rev = nr; reloaded = true; any_saved = true; }
                                         }
                                     }
-                                    "Remixer" => if let Ok(nr) = crate::edits::set_extra(&h, r.uid, cur_rev, F::Remixer, &fval) { cur_rev = nr; reloaded = true; },
-                                    "Mix" => if let Ok(nr) = crate::edits::set_extra(&h, r.uid, cur_rev, F::Mix, &fval) { cur_rev = nr; reloaded = true; },
-                                    "Label" => if let Ok(nr) = crate::edits::set_extra(&h, r.uid, cur_rev, F::Label, &fval) { cur_rev = nr; reloaded = true; },
-                                    "Catalog no." => if let Ok(nr) = crate::edits::set_extra(&h, r.uid, cur_rev, F::CatalogNo, &fval) { cur_rev = nr; reloaded = true; },
-                                    "Producer" => if let Ok(nr) = crate::edits::set_extra(&h, r.uid, cur_rev, F::Producer, &fval) { cur_rev = nr; reloaded = true; },
-                                    "Track no." => if let Ok(nr) = crate::edits::set_extra(&h, r.uid, cur_rev, F::TrackNo, &fval) { cur_rev = nr; reloaded = true; },
-                                    "Comment 2" => if let Ok(nr) = crate::edits::set_extra(&h, r.uid, cur_rev, F::Comment2, &fval) { cur_rev = nr; reloaded = true; },
-                                    "Composer" => { let _ = crate::extras::set(&l.dir, &r.uid, "composer", &fval); }
-                                    "Colour" => { let _ = crate::extras::set(&l.dir, &r.uid, "colour", &fval); }
-                                    "Grouping" => { let _ = crate::extras::set(&l.dir, &r.uid, "grouping", &fval); }
-                                    "Tags" => { let _ = crate::extras::set(&l.dir, &r.uid, "tags", &fval); }
+                                    "Remixer" => if let Ok(nr) = crate::edits::set_extra(&h, r.uid, cur_rev, F::Remixer, &fval) { cur_rev = nr; reloaded = true; any_saved = true; },
+                                    "Mix" => if let Ok(nr) = crate::edits::set_extra(&h, r.uid, cur_rev, F::Mix, &fval) { cur_rev = nr; reloaded = true; any_saved = true; },
+                                    "Label" => if let Ok(nr) = crate::edits::set_extra(&h, r.uid, cur_rev, F::Label, &fval) { cur_rev = nr; reloaded = true; any_saved = true; },
+                                    "Catalog no." => if let Ok(nr) = crate::edits::set_extra(&h, r.uid, cur_rev, F::CatalogNo, &fval) { cur_rev = nr; reloaded = true; any_saved = true; },
+                                    "Producer" => if let Ok(nr) = crate::edits::set_extra(&h, r.uid, cur_rev, F::Producer, &fval) { cur_rev = nr; reloaded = true; any_saved = true; },
+                                    "Track no." => if let Ok(nr) = crate::edits::set_extra(&h, r.uid, cur_rev, F::TrackNo, &fval) { cur_rev = nr; reloaded = true; any_saved = true; },
+                                    "Comment 2" => if let Ok(nr) = crate::edits::set_extra(&h, r.uid, cur_rev, F::Comment2, &fval) { cur_rev = nr; reloaded = true; any_saved = true; },
+                                    "Composer" => { if crate::extras::set(&l.dir, &r.uid, "composer", &fval).is_ok() { any_saved = true; } }
+                                    "Colour" => { if crate::extras::set(&l.dir, &r.uid, "colour", &fval).is_ok() { any_saved = true; } }
+                                    "Grouping" => { if crate::extras::set(&l.dir, &r.uid, "grouping", &fval).is_ok() { any_saved = true; } }
+                                    "Tags" => { if crate::extras::set(&l.dir, &r.uid, "tags", &fval).is_ok() { any_saved = true; } }
                                     _ => {}
                                 }
                             }
                             if reloaded {
                                 self.table.reload_keep(&crate::table::LibrarySource(h));
                             }
+                        }
+                        if any_saved {
+                            self.ed_emit_sync(r.uid, combine_api::crate_sync::CrateSyncOp::UpsertTrack { fingerprint_hi: 0, fingerprint_lo: 0 });
                         }
                     }
                 // "Fits in:" the hot-cue limits of the other apps (8 each); past 8 the line turns amber. Shown when the song has hot cues.
@@ -907,15 +989,21 @@ impl CrateApp {
                 }
             });
         });
+        let mut tag_sync = false;
         if let (Some((n, text)), Ok(l)) = (commit_local, &self.library) {
             if let Err(e) = crate::extras::set(&l.dir, &r.uid, n, &text) {
                 self.table.error = Some(e);
+            } else {
+                tag_sync = true;
             }
         }
         if let (Some((f, text)), Ok(l)) = (commit_extra, &self.library) {
             let h = l.handle.clone();
             match crate::edits::set_extra(&h, r.uid, r.rev, f, &text) {
-                Ok(_) => self.table.reload_keep(&crate::table::LibrarySource(h)),
+                Ok(_) => {
+                    self.table.reload_keep(&crate::table::LibrarySource(h));
+                    tag_sync = true;
+                }
                 Err(e) => self.table.error = Some(e),
             }
         }
@@ -923,9 +1011,15 @@ impl CrateApp {
         if let (Some((c, text)), Ok(l)) = (commit, &self.library) {
             let h = l.handle.clone();
             match crate::edits::set(&h, r.uid, r.rev, c, &text) {
-                Ok(_) => self.table.reload_keep(&crate::table::LibrarySource(h)),
+                Ok(_) => {
+                    self.table.reload_keep(&crate::table::LibrarySource(h));
+                    tag_sync = true;
+                }
                 Err(e) => self.table.error = Some(e),
             }
+        }
+        if tag_sync {
+            self.ed_emit_sync(r.uid, combine_api::crate_sync::CrateSyncOp::UpsertTrack { fingerprint_hi: 0, fingerprint_lo: 0 });
         }
     }
 
@@ -1031,6 +1125,8 @@ impl CrateApp {
 #[cfg(test)]
 mod tests {
     use super::{clock_ms, earliest_grid_before, parse_musicbrainz_response};
+    use crate::app::CrateApp;
+    use eframe::egui;
 
     #[test]
     fn a_cue_time_reads_as_minutes_seconds_and_tenths() {
@@ -1138,6 +1234,70 @@ mod tests {
 
         lib.close();
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn ed_emit_sync_writes_upsert_grid_and_trellis_deltas() {
+        use combine_api::crate_sync::CrateSyncOp;
+        use combine_library::api::{ImportGrid, ImportRecord};
+        use combine_library::Role;
+
+        let dir = std::env::temp_dir().join(format!("crate-ed-sync-emit-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let ctx = egui::Context::default();
+        let mut app = CrateApp::with_ctx(&ctx, dir.clone(), None);
+        let h = app.library.as_ref().ok().expect("library").handle.clone();
+        let run = h.begin_import(Role::Prep, "t", "synthetic").unwrap();
+        let path = dir.join("track.wav").display().to_string();
+        let rec = ImportRecord {
+            title: "SyncTitle".into(),
+            artist: "SyncArtist".into(),
+            key: "8A".into(),
+            path: path.clone(),
+            grid: Some(ImportGrid { kind: "constant".into(), bpm: 124.0, offset_ms: 100.0, locked: false, anchors: vec![] }),
+            ..Default::default()
+        };
+        h.import_records(Role::Prep, run, vec![rec]).unwrap();
+        let uid = h.find_by_path(&path).unwrap().expect("in");
+        crate::cue_edit::write(
+            &h,
+            uid,
+            crate::cue_edit::Edit::Put {
+                slot: Some(1),
+                kind: "cue".into(),
+                name: "Intro".into(),
+                pos_frames: 44_100,
+                end_frames: None,
+                colour: None,
+            },
+        )
+        .unwrap();
+        app.table.reload_keep(&crate::table::LibrarySource(h.clone()));
+        app.editor_grid = Some((uid, h.get_grid(uid).ok().flatten()));
+
+        app.ed_emit_sync(uid, CrateSyncOp::UpsertTrack { fingerprint_hi: 0, fingerprint_lo: 0 });
+        app.ed_emit_sync(uid, CrateSyncOp::UpdateGrid { fingerprint_hi: 0, fingerprint_lo: 0, revision: 2 });
+        app.ed_emit_sync(uid, CrateSyncOp::UpdateTrellis { fingerprint_hi: 0, fingerprint_lo: 0, revision: 3 });
+
+        let raw = std::fs::read_to_string(crate::sync_bridge::sync_dir(&dir).join("crate-deltas.jsonl")).unwrap();
+        let lines: Vec<&str> = raw.lines().collect();
+        assert_eq!(lines.len(), 3);
+        assert!(lines[0].contains("\"op\":\"UpsertTrack\"") && lines[0].contains("\"title\":\"SyncTitle\"") && lines[0].contains("\"artist\":\"SyncArtist\"") && lines[0].contains("\"bpm\":124"));
+        assert!(lines[1].contains("\"op\":\"UpdateGrid\"") && lines[1].contains("\"key\":\"8A\""));
+        assert!(lines[2].contains("\"op\":\"UpdateTrellis\"") && lines[2].contains("\"label\":\"Intro\""));
+
+        drop(app);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn floating_editor_flag_toggles_cleanly_on_ctx() {
+        let ctx = egui::Context::default();
+        assert!(!super::editor_is_floating(&ctx));
+        super::set_editor_floating(&ctx, true);
+        assert!(super::editor_is_floating(&ctx));
+        super::set_editor_floating(&ctx, false);
+        assert!(!super::editor_is_floating(&ctx));
     }
 }
 

@@ -162,7 +162,14 @@ impl C<'_, '_> {
             }
             Op::Contains(v) => {
                 let c = text_col(f).expect("a text field");
-                self.contains_any(&[c], v)
+                if v.chars().count() >= 3
+                    && matches!(f, "title" | "artist" | "album" | "label" | "genre" | "comment" | "remixer")
+                {
+                    let q = self.bind(Value::Text(format!("{f} : \"{}\"", v.replace('"', "\"\""))));
+                    format!("r.id IN (SELECT rowid FROM record_fts WHERE record_fts MATCH {q})")
+                } else {
+                    self.contains_any(&[c], v)
+                }
             }
             Op::Is(v) => {
                 let c = text_col(f).expect("a text field");

@@ -527,7 +527,9 @@ impl App {
             let dir = coll::history_dir();
             let _ = std::fs::create_dir_all(&dir);
             let text = coll::history_text(&self.lib.history, &self.entries, &self.lib.index);
-            let _ = crate::safe_write::write_atomic(&dir.join(format!("history_{}.m3u", library::stamp_now())), text.as_bytes(), false);
+            let fname = format!("history_{}.m3u", library::stamp_now());
+            let _ = crate::safe_write::write_atomic(&dir.join(&fname), text.as_bytes(), false);
+            crate::crate_sync::mirror_history(&crate::crate_sync::library_dir(), &fname, &text);
             let _ = std::fs::remove_file(coll::history_live_file());
         }
         if self.lib.prefs != self.lib.saved_prefs {

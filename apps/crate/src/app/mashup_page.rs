@@ -590,6 +590,17 @@ impl CrateApp {
         // the ruler
         let ruler = Rect::from_min_size(outer.min, vec2(outer.width(), 30.0));
         ui.painter().rect_filled(ruler.shrink(1.0), 10.0, theme::BOARD_BAR);
+        if let Some(c) = m.sel.and_then(|i| m.p.clips.get(i)) {
+            let sx0 = (lane_x0 + c.pos as f32 * ppb).clamp(lane_x0, outer.right() - 1.0);
+            let sx1 = (lane_x0 + c.end() as f32 * ppb).clamp(lane_x0, outer.right() - 1.0);
+            if sx1 > sx0 + 2.0 {
+                let band = Rect::from_min_max(pos2(sx0, ruler.top() + 2.0), pos2(sx1, ruler.bottom() - 1.0));
+                ui.painter().rect_filled(band, 2.0, theme::ACCENT.gamma_multiply(0.16));
+                ui.painter().rect_filled(Rect::from_min_max(pos2(sx0, ruler.bottom() - 2.5), pos2(sx1, ruler.bottom() - 0.5)), 0.0, theme::ACCENT);
+                ui.painter().vline(sx0, ruler.top() + 3.0..=ruler.bottom() - 1.0, egui::Stroke::new(1.0, theme::ACCENT));
+                ui.painter().vline(sx1, ruler.top() + 3.0..=ruler.bottom() - 1.0, egui::Stroke::new(1.0, theme::ACCENT));
+            }
+        }
         ui.painter().hline(ruler.x_range(), ruler.bottom(), egui::Stroke::new(1.0, theme::BOARD_LINE));
         ui.painter().vline(lane_x0, outer.y_range(), egui::Stroke::new(1.0, theme::BOARD_LINE));
         ui.painter().text(pos2(outer.left() + 10.0, ruler.center().y), egui::Align2::LEFT_CENTER, "Bars \u{00B7} snap to bar", egui::FontId::proportional(12.0), theme::GREY);
@@ -709,7 +720,7 @@ impl CrateApp {
         self.mashup_apply(ui, m, act, lane_x0, ppb);
         // transport row and selection row under the timeline
         let t0 = outer.bottom() + 18.0;
-        let trow = Rect::from_min_max(pos2(outer.left(), t0), pos2(outer.right(), t0 + 30.0));
+        let trow = Rect::from_min_max(pos2(outer.left(), t0), pos2((outer.left() + 270.0).min(outer.right()), t0 + 30.0));
         ui.scope_builder(egui::UiBuilder::new().max_rect(trow).layout(egui::Layout::left_to_right(egui::Align::Center)), |ui| {
             ui.spacing_mut().item_spacing.x = 6.0;
             let playing = m.player.as_ref().is_some_and(|p| p.is_playing());
@@ -748,15 +759,25 @@ impl CrateApp {
                 ui.label(RichText::new(s.as_str()).size(12.0).color(theme::WARN));
             }
         });
-        let srow = Rect::from_min_max(pos2(outer.left() + 380.0, t0), pos2(outer.right(), t0 + 30.0));
-        ui.scope_builder(egui::UiBuilder::new().max_rect(srow).layout(egui::Layout::left_to_right(egui::Align::Center)), |ui| {
-            ui.spacing_mut().item_spacing.x = 8.0;
+        let srow = Rect::from_min_max(pos2((outer.left() + 278.0).min(outer.right()), t0), pos2(outer.right(), t0 + 30.0));
+        ui.scope_builder(egui::UiBuilder::new().max_rect(srow), |ui| {
+            ui.spacing_mut().item_spacing.x = 6.0;
             if let Some(c) = m.sel.and_then(|i| m.p.clips.get(i)).cloned() {
                 let t = m.p.tracks.get(c.track).map(|t| t.title.clone()).unwrap_or_default();
-                ui.add(egui::Label::new(RichText::new(format!("Selected: {t} \u{00B7} {} \u{00B7} {}", c.stem.name(), bars_text(c.src_bar, c.src_bar + c.len / c.loops.max(1) as f64))).size(12.5).color(theme::TEXT_2)).wrap_mode(egui::TextWrapMode::Truncate));
-                self.mashup_selection_buttons(ui, m);
+                let seg_text = format!("Selected: {t} \u{00B7} {} \u{00B7} {}", c.stem.name(), bars_text(c.src_bar, c.src_bar + c.len / c.loops.max(1) as f64));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.spacing_mut().item_spacing.x = 5.0;
+                    ui.spacing_mut().button_padding = vec2(8.0, 4.0);
+                    self.mashup_selection_buttons(ui, m);
+                    let rem = ui.available_width().max(40.0);
+                    ui.allocate_ui_with_layout(vec2(rem, 28.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                        ui.add(egui::Label::new(RichText::new(seg_text).size(12.0).color(theme::TEXT_2)).wrap_mode(egui::TextWrapMode::Truncate));
+                    });
+                });
             } else {
-                ui.label(RichText::new("Selected: nothing \u{00B7} click a block").size(12.5).color(theme::GREY));
+                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    ui.label(RichText::new("Selected: nothing \u{00B7} click a block").size(12.5).color(theme::GREY));
+                });
             }
         });
         ui.advance_cursor_after_rect(Rect::from_min_max(avail.min, pos2(avail.right(), outer.bottom() + 55.0)));
@@ -783,11 +804,20 @@ impl CrateApp {
                 *act = Act::Toggle(ti, s, id == 0);
             }
         }
-        // the level meter of the lane: a little bar at its right (the lane's loudest block)
-        let meter = Rect::from_min_size(pos2(left.right() - 44.0, left.center().y - 3.0), vec2(34.0, 6.0));
-        ui.painter().rect_filled(meter, 3.0, theme::LINE);
-        let audible = m.p.audible(ti, s);
-        ui.painter().rect_filled(Rect::from_min_size(meter.min, vec2(34.0 * if audible { 0.8 } else { 0.0 }, 6.0)), 3.0, c32);
+        // stereo peak-envelope level meter (L / R) computed read-only from decoded track audio
+        let playing = m.player.as_ref().is_some_and(|p| p.is_playing());
+        let (lvl_l, lvl_r) = lane_stereo_level(&m.p, &m.audio, ti, s, m.last_pos_bar, playing);
+        let meter = Rect::from_min_size(pos2(left.right() - 44.0, left.center().y - 5.0), vec2(34.0, 10.0));
+        for (ch, lvl) in [(0, lvl_l), (1, lvl_r)] {
+            let y0 = meter.top() + ch as f32 * 6.0;
+            let bar = Rect::from_min_size(pos2(meter.left(), y0), vec2(meter.width(), 4.0));
+            ui.painter().rect_filled(bar, 2.0, theme::LINE);
+            let fill_w = (bar.width() * lvl.clamp(0.0, 1.0)).max(0.0);
+            if fill_w > 0.5 {
+                let col_bar = if lvl > 0.9 { Color32::from_rgb(0xFF, 0x7A, 0x59) } else { c32 };
+                ui.painter().rect_filled(Rect::from_min_size(bar.min, vec2(fill_w, 4.0)), 2.0, col_bar);
+            }
+        }
         // the lane's bar lines
         let area = Rect::from_min_max(pos2(lane_x0, lane.top()), pos2(lane.right(), lane.bottom()));
         ui.painter().rect_filled(area, 0.0, theme::BG);
@@ -841,10 +871,10 @@ impl CrateApp {
                 }
             }
             if !c.label.is_empty() {
-                ui.painter().text(pos2(r.left() + 6.0, r.top() + 4.0), egui::Align2::LEFT_TOP, &c.label, egui::FontId::proportional(11.0), theme::TEXT);
+                ui.painter().text(pos2(r.left() + 6.0, r.top() + 8.0), egui::Align2::LEFT_TOP, &c.label, egui::FontId::proportional(11.0), theme::TEXT);
             }
             if c.loops > 1 {
-                ui.painter().text(pos2(r.right() - 6.0, r.top() + 4.0), egui::Align2::RIGHT_TOP, format!("\u{21BB} \u{00D7}{}", c.loops), egui::FontId::proportional(11.0), theme::TEXT_2);
+                ui.painter().text(pos2(r.right() - 6.0, r.top() + 8.0), egui::Align2::RIGHT_TOP, format!("\u{21BB} \u{00D7}{}", c.loops), egui::FontId::proportional(11.0), theme::TEXT_2);
             }
             // the Volume tool: the curve over the block, and its points
             if m.tool == Tool::Volume {
@@ -908,7 +938,7 @@ impl CrateApp {
                 // MSH-017: the label of the block being edited, "bars 33-64 · 32 bars"
                 let label = format!("bars {}\u{2013}{} \u{00B7} {} bars", c.pos.round() as i64 + 1, (c.pos + c.len).round() as i64, c.len.round() as i64);
                 let g = ui.painter().layout_no_wrap(label, egui::FontId::proportional(10.5), Color32::WHITE);
-                let tag = Rect::from_center_size(pos2(r.center().x, r.top() + 12.0), g.size() + vec2(10.0, 4.0));
+                let tag = Rect::from_center_size(pos2(r.center().x, r.top() + 14.0), g.size() + vec2(10.0, 4.0));
                 if tag.width() + 24.0 < r.width() {
                     ui.painter().rect_filled(tag, 3.0, Color32::from_rgb(0x0B, 0x0C, 0x0F));
                     ui.painter().galley(tag.center() - g.size() / 2.0, g, Color32::WHITE);
@@ -1025,26 +1055,28 @@ impl CrateApp {
 
     fn mashup_selection_buttons(&mut self, ui: &mut egui::Ui, m: &mut Mashup) {
         let Some(ci) = m.sel else { return };
-        let b = |ui: &mut egui::Ui, t: &str| ui.add(egui::Button::new(RichText::new(t).size(12.0)).corner_radius(6.0)).clicked();
+        let b = |ui: &mut egui::Ui, t: &str| ui.add(egui::Button::new(RichText::new(t).size(11.5)).corner_radius(6.0).min_size(vec2(0.0, 26.0))).clicked();
+        // Right-to-left order places Delete rightmost so narrow viewports truncate the label first, never clipping buttons.
+        if b(ui, "Delete") {
+            m.p.clips.remove(ci);
+            m.sel = None;
+            m.dirty = true;
+            return;
+        }
+        if b(ui, "Repeat") {
+            mashup_repeat(m, ci);
+        }
+        if b(ui, "Copy") {
+            mashup_copy(m, ci);
+        }
+        if b(ui, "Loop \u{00D7}4") {
+            mashup_loop(m, ci, 4);
+        }
         if b(ui, "Split at playhead") {
             let bar = m.last_pos_bar;
             if m.p.split(ci, bar) {
                 m.dirty = true;
             }
-        }
-        if b(ui, "Loop \u{00D7}4") {
-            mashup_loop(m, ci, 4);
-        }
-        if b(ui, "Copy") {
-            mashup_copy(m, ci);
-        }
-        if b(ui, "Repeat") {
-            mashup_repeat(m, ci);
-        }
-        if b(ui, "Delete") {
-            m.p.clips.remove(ci);
-            m.sel = None;
-            m.dirty = true;
         }
     }
 
@@ -1057,7 +1089,7 @@ impl CrateApp {
             }
             return;
         }
-        let inner = side.shrink2(vec2(17.0, 16.0)); // the board: 17 px from the sides, the title row at y56
+        let inner = side.shrink2(vec2(17.0, 12.0));
         ui.scope_builder(egui::UiBuilder::new().max_rect(inner), |ui| {
             let mut area = egui::ScrollArea::vertical().auto_shrink([false, false]);
             // screenshot hook: CRATE_SHOT_MASHUP_SCROLL=<pixels> scrolls the right panel (the Render card below SELECTED CLIP)
@@ -1078,13 +1110,13 @@ impl CrateApp {
                 if let Some((ci, c)) = sel {
                     let t = m.p.tracks.get(c.track).cloned();
                     let tt = t.as_ref().map(|t| t.title.clone()).unwrap_or_default();
-                    ui.add_space(20.0);
-                    ui.label(RichText::new(format!("{tt} \u{00B7} {}", c.stem.name())).size(15.0).color(theme::TEXT));
                     ui.add_space(10.0);
-                    ui.spacing_mut().item_spacing.y = 4.0; // the board's rows are 24 px apart (the rows here are 20 high)
+                    ui.label(RichText::new(format!("{tt} \u{00B7} {}", c.stem.name())).font(theme::semibold(15.0)).color(theme::TEXT));
+                    ui.add_space(6.0);
+                    ui.spacing_mut().item_spacing.y = 2.0;
                     let kv = |ui: &mut egui::Ui, k: &str, v: String| {
                         ui.horizontal(|ui| {
-                            ui.allocate_ui_with_layout(vec2(110.0, 16.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                            ui.allocate_ui_with_layout(vec2(102.0, 15.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
                                 ui.label(RichText::new(k).size(12.0).color(theme::GREY));
                             });
                             ui.label(RichText::new(v).size(12.0).color(theme::TEXT));
@@ -1103,10 +1135,10 @@ impl CrateApp {
                     }
                     kv(ui, "Level", db_text(c.level_db));
                     ui.spacing_mut().item_spacing.y = 3.0;
-                    ui.add_space(12.0);
+                    ui.add_space(8.0);
                     ui.horizontal_wrapped(|ui| {
-                        ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
-                        ui.spacing_mut().button_padding = vec2(13.0, 5.0);
+                        ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
+                        ui.spacing_mut().button_padding = vec2(10.0, 4.0);
                         if ui.add(egui::Button::new(RichText::new("Trim to selection").size(12.0))).clicked() {
                             // the block is cut to the section the playhead sits in: its start moves to the playhead's bar
                             let bar = m.last_pos_bar.floor();
@@ -1131,8 +1163,8 @@ impl CrateApp {
                             mashup_repeat(m, ci);
                         }
                     });
-                    ui.add_space(9.0);
-                    egui::Frame::new().fill(theme::BOARD_PANEL).stroke(egui::Stroke::new(1.0, theme::BOARD_LINE)).corner_radius(10.0).inner_margin(12.0).show(ui, |ui| {
+                    ui.add_space(6.0);
+                    egui::Frame::new().fill(theme::BOARD_PANEL).stroke(egui::Stroke::new(1.0, theme::BOARD_LINE)).corner_radius(10.0).inner_margin(10.0).show(ui, |ui| {
                     ui.set_width(ui.available_width());
                     ui.horizontal(|ui| {
                         ui.label(RichText::new(format!("VOLUME CURVE \u{00B7} {} POINTS", c.points.len())).size(10.5).color(theme::GREY));
@@ -1145,52 +1177,64 @@ impl CrateApp {
                             }
                         });
                     });
-                    ui.add_space(6.0);
+                    ui.add_space(4.0);
                     ui.spacing_mut().item_spacing.y = 2.0;
-                    for (x, db) in &c.points {
-                        let bar = (c.pos + c.len * x).min(c.pos + c.len - 1.0);
+                    for pair in c.points.chunks(2) {
                         ui.horizontal(|ui| {
-                            ui.label(RichText::new(format!("bar {}", bar.round() as i64 + 1)).size(12.0).color(theme::GREY));
-                            ui.label(RichText::new(db_text(*db)).size(12.0).color(theme::TEXT));
+                            let col_w = (ui.available_width() - 8.0) / 2.0;
+                            for (x, db) in pair {
+                                let bar = (c.pos + c.len * x).min(c.pos + c.len - 1.0);
+                                ui.allocate_ui_with_layout(vec2(col_w, 15.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                                    ui.label(RichText::new(format!("bar {}", bar.round() as i64 + 1)).size(11.5).color(theme::GREY));
+                                    ui.label(RichText::new(db_text(*db)).size(11.5).color(theme::TEXT));
+                                });
+                            }
                         });
                     }
-                    ui.spacing_mut().item_spacing.y = 3.0;
-                    ui.add_space(6.0);
-                    ui.label(RichText::new("Each block has its own curve. Drag a point on the block, or change it here.").size(12.0).color(theme::GREY));
+                    ui.spacing_mut().item_spacing.y = 2.0;
+                    ui.add_space(4.0);
+                    ui.add(egui::Label::new(RichText::new("Each block has its own curve. Drag a point on the block, or change it here.").size(11.5).color(theme::GREY)).wrap());
                     });
-                    ui.add_space(14.0);
-                    ui.label(RichText::new("Each clip follows the project tempo and key. Override stretch or key shift here when a clip needs its own.").size(11.0).color(theme::GREY));
+                    ui.add_space(6.0);
+                    ui.add(egui::Label::new(RichText::new("Each clip follows the project tempo and key. Override stretch or key shift here when a clip needs its own.").size(11.0).color(theme::GREY)).wrap());
                 } else {
                     ui.add_space(8.0);
                     super::empty_state::empty_box(ui, "Click a block on the timeline to see its details");
                 }
                 if let Some(r) = &m.rendered {
-                    ui.add_space(14.0);
+                    ui.add_space(8.0);
                     let ok = r.error.is_none();
-                    egui::Frame::new().fill(if ok { theme::OK_FILL } else { theme::DANGER_FILL }).stroke(egui::Stroke::new(1.0, if ok { theme::OK_LINE } else { theme::DANGER_LINE })).corner_radius(10.0).inner_margin(12.0).show(ui, |ui| {
+                    egui::Frame::new().fill(if ok { theme::OK_FILL } else { theme::DANGER_FILL }).stroke(egui::Stroke::new(1.0, if ok { theme::OK_LINE } else { theme::DANGER_LINE })).corner_radius(10.0).inner_margin(10.0).show(ui, |ui| {
                         ui.set_width(ui.available_width());
                         if let Some(e) = &r.error {
-                            ui.label(RichText::new(format!("The render did not finish: {e}")).size(12.0).color(theme::TEXT));
+                            ui.add(egui::Label::new(RichText::new(format!("The render did not finish: {e}")).size(12.0).color(theme::TEXT)).wrap());
                         } else {
-                            ui.label(RichText::new("\u{2713} After Render: added to Library as a new track").size(12.0).color(theme::OK_TEXT));
-                            ui.label(RichText::new(r.title.as_str()).size(13.0).color(theme::TEXT));
-                            ui.label(RichText::new("It has its own metadata, stems, preparation and cues, like any song. The project file stays reopenable.").size(11.0).color(theme::GREY));
-                            ui.horizontal(|ui| {
-                                if ui.add(egui::Button::new(RichText::new("Open in Library").size(12.0))).clicked() {
+                            ui.label(RichText::new("\u{2713} After Render: added to Library as a new track").font(theme::semibold(12.0)).color(theme::OK_TEXT));
+                            ui.add_space(2.0);
+                            ui.label(RichText::new(r.title.as_str()).font(theme::semibold(13.0)).color(theme::TEXT));
+                            ui.add_space(2.0);
+                            ui.add(egui::Label::new(RichText::new("It has its own metadata, stems, preparation and cues, like any song. The project file stays reopenable.").size(11.0).color(theme::GREY)).wrap());
+                            ui.add_space(6.0);
+                            let (sep_r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), egui::Sense::hover());
+                            ui.painter().hline(sep_r.x_range(), sep_r.center().y, egui::Stroke::new(1.0, theme::OK_LINE.gamma_multiply(0.6)));
+                            ui.add_space(6.0);
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                ui.spacing_mut().item_spacing.x = 8.0;
+                                let can = can_make_stems();
+                                if ui.add_enabled(can, egui::Button::new(RichText::new("Prepare").font(theme::semibold(12.0)).color(theme::ACCENT_TEXT)).fill(theme::ACCENT_FILL).stroke(egui::Stroke::new(1.0, theme::ACCENT_LINE)).corner_radius(6.0).min_size(vec2(76.0, 26.0))).clicked() {
+                                    self.mashup_prepare_rendered(m_path_of(r));
+                                }
+                                if ui.add(egui::Button::new(RichText::new("Open in Library").size(12.0)).corner_radius(6.0).min_size(vec2(114.0, 26.0))).clicked() {
                                     if let Some(u) = r.uid {
                                         self.sel_row = Some(u);
                                     }
                                     self.page = Page::Library;
                                 }
-                                let can = can_make_stems();
-                                if ui.add_enabled(can, egui::Button::new(RichText::new("Prepare").size(12.0).color(theme::ACCENT_TEXT)).fill(theme::ACCENT_FILL)).clicked() {
-                                    self.mashup_prepare_rendered(m_path_of(r));
-                                }
                             });
                         }
                     });
                 }
-                ui.add_space(14.0);
+                ui.add_space(12.0);
                 ui.label(RichText::new("FINISH THE MASHUP").size(10.5).color(theme::GREY));
                 ui.add_space(6.0);
                 card(ui, "1. Save mashup", |ui| {
@@ -1200,7 +1244,7 @@ impl CrateApp {
                             Err(e) => format!("Could not save: {e}"),
                         });
                     }
-                    ui.label(RichText::new("The project file: lanes, clips, loops and settings. Reopen it later to keep working.").size(11.0).color(theme::GREY));
+                    ui.add(egui::Label::new(RichText::new("The project file: lanes, clips, loops and settings. Reopen it later to keep working.").size(11.0).color(theme::GREY)).wrap());
                 });
                 ui.add_space(8.0);
                 card(ui, "2. Render", |ui| {
@@ -1208,13 +1252,14 @@ impl CrateApp {
                     if ui.add_enabled(have, egui::Button::new(RichText::new("Render").size(12.0).color(theme::ACCENT_TEXT)).fill(theme::ACCENT_FILL).stroke(egui::Stroke::new(1.0, theme::ACCENT_LINE))).clicked() {
                         self.mashup_render(m);
                     }
-                    ui.label(RichText::new("Mixes down to one stereo file, a new track in the Crate folder linked \"made from\".").size(11.0).color(theme::GREY));
+                    ui.add(egui::Label::new(RichText::new("Mixes down to one stereo file, a new track in the Crate folder linked \"made from\".").size(11.0).color(theme::GREY)).wrap());
                     ui.add_space(6.0);
                     ui.checkbox(&mut m.p.also_stems, "Also render stems");
-                    ui.label(RichText::new("A stem version is made at the same time, next to the stereo file.").size(11.0).color(theme::GREY));
+                    ui.add(egui::Label::new(RichText::new("A stem version is made at the same time, next to the stereo file.").size(11.0).color(theme::GREY)).wrap());
                 });
                 ui.add_space(8.0);
-                ui.label(RichText::new("Sources untouched. The stereo file appears in the Library and in Harvesta like any track.").size(11.0).color(theme::GREY));
+                ui.add(egui::Label::new(RichText::new("Sources untouched. The stereo file appears in the Library and in DECKS like any track.").size(11.0).color(theme::GREY)).wrap());
+                ui.add_space(12.0);
             });
         });
     }
@@ -1330,10 +1375,64 @@ fn m_path_of(r: &Rendered) -> Option<String> {
 fn card(ui: &mut egui::Ui, title: &str, body: impl FnOnce(&mut egui::Ui)) {
     egui::Frame::new().fill(theme::BOARD_BAR).stroke(egui::Stroke::new(1.0, theme::BOARD_LINE)).corner_radius(10.0).inner_margin(12.0).show(ui, |ui| {
         ui.set_width(ui.available_width());
-        ui.label(RichText::new(title).size(13.0).color(theme::TEXT));
+        ui.label(RichText::new(title).font(theme::semibold(13.0)).color(theme::TEXT));
         ui.add_space(6.0);
         body(ui);
     });
+}
+
+/// Real stereo peak-envelope levels `(left, right)` in `0.0..=1.0` for a track stem lane,
+/// computed read-only from decoded stem audio.
+fn lane_stereo_level(p: &Project, audio: &[Option<TrackAudio>], ti: usize, s: Stem, pos_bar: f64, playing: bool) -> (f32, f32) {
+    if !p.audible(ti, s) {
+        return (0.0, 0.0);
+    }
+    let Some(Some(au)) = audio.get(ti) else {
+        return (0.0, 0.0);
+    };
+    let samples = &au.stems[s.idx()];
+    let total_frames = samples.len() / 2;
+    let bar_f = mashup::bar_seconds(p.tempo) * mashup::SR as f64;
+    let window_stereo = |start_frame: usize, len_frames: usize, gain: f32| -> (f32, f32) {
+        if total_frames == 0 || len_frames == 0 {
+            return (0.0, 0.0);
+        }
+        let end = (start_frame + len_frames).min(total_frames);
+        if start_frame >= end {
+            return (0.0, 0.0);
+        }
+        let (mut l, mut r) = (0.0f32, 0.0f32);
+        let step = ((end - start_frame) / 256).max(1);
+        let mut f = start_frame;
+        while f < end {
+            l = l.max(samples[f * 2].abs());
+            r = r.max(samples[f * 2 + 1].abs());
+            f += step;
+        }
+        ((l * gain).clamp(0.0, 1.0), (r * gain).clamp(0.0, 1.0))
+    };
+    if let Some(c) = p.clips.iter().find(|c| c.track == ti && c.stem == s && pos_bar >= c.pos && pos_bar < c.end()) {
+        let rel = (pos_bar - c.pos).max(0.0);
+        let seg = (c.len / c.loops.max(1) as f64).max(1e-6);
+        let within = rel % seg;
+        let frame = ((au.first_beat * mashup::SR as f64) + (c.src_bar + within) * bar_f).max(0.0) as usize;
+        let gain = 10f32.powf((c.db_at((rel / c.len.max(1e-6)).clamp(0.0, 1.0)) as f32) / 20.0);
+        return window_stereo(frame, mashup::ENV_FRAMES.saturating_mul(2), gain);
+    }
+    if playing {
+        return (0.0, 0.0);
+    }
+    let mut best = (0.0f32, 0.0f32);
+    for c in p.clips.iter().filter(|c| c.track == ti && c.stem == s) {
+        let seg = (c.len / c.loops.max(1) as f64).max(0.0);
+        let start = ((au.first_beat * mashup::SR as f64) + c.src_bar * bar_f).max(0.0) as usize;
+        let span = (seg * bar_f).max(1.0) as usize;
+        let gain = 10f32.powf((c.level_db as f32) / 20.0);
+        let (l, r) = window_stereo(start, span, gain);
+        best.0 = best.0.max(l);
+        best.1 = best.1.max(r);
+    }
+    best
 }
 
 fn mashup_loop(m: &mut Mashup, ci: usize, n: u32) {
@@ -1376,5 +1475,50 @@ enum Act {
 impl Default for Mashup {
     fn default() -> Mashup {
         Mashup::new()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lane_stereo_level_reflects_decoded_stems_and_mute() {
+        let mut p = Project::new();
+        p.tempo = 120.0;
+        p.add_track(MTrack { uid: [1; 16], title: "T".into(), path: String::new(), bpm: 120.0, key: "8A".into(), first_beat: 0.0 });
+        p.clips.push(Clip {
+            track: 0,
+            stem: Stem::Drums,
+            src_bar: 0.0,
+            pos: 0.0,
+            len: 4.0,
+            loops: 1,
+            copy: false,
+            label: String::new(),
+            level_db: 0.0,
+            points: Vec::new(),
+        });
+        let frames = (mashup::bar_seconds(120.0) * 4.0 * mashup::SR as f64) as usize;
+        let mut drums = Vec::with_capacity(frames * 2);
+        for _ in 0..frames {
+            drums.push(0.8);
+            drums.push(0.4);
+        }
+        let empty = std::sync::Arc::new(Vec::new());
+        let au = TrackAudio {
+            stems: [empty.clone(), std::sync::Arc::new(drums), empty.clone(), empty],
+            first_beat: 0.0,
+            seconds: 8.0,
+            env: [Vec::new(), Vec::new(), Vec::new(), Vec::new()],
+        };
+        let audio = vec![Some(au)];
+
+        let (l, r) = lane_stereo_level(&p, &audio, 0, Stem::Drums, 1.0, true);
+        assert!((l - 0.8).abs() < 0.02, "left peak {l}");
+        assert!((r - 0.4).abs() < 0.02, "right peak {r}");
+
+        p.muted.push((0, Stem::Drums));
+        assert_eq!(lane_stereo_level(&p, &audio, 0, Stem::Drums, 1.0, true), (0.0, 0.0));
     }
 }

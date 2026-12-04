@@ -36,11 +36,17 @@ pub const WARN_TEXT: Color32 = Color32::from_rgb(0xF1, 0xD3, 0xA0);
 pub const DANGER_FILL: Color32 = Color32::from_rgb(0x3A, 0x1E, 0x1C);
 pub const DANGER_LINE: Color32 = Color32::from_rgb(0x6A, 0x2E, 0x2A);
 
+pub fn semibold(size: f32) -> egui::FontId {
+    crate::inter::semibold(size)
+}
+
 pub fn install(ctx: &egui::Context) {
     // a symbol font after the built-in ones: the glyphs they lack (rail icons, the lock) come from it; nothing is changed if it is not there
     let mut fonts = egui::FontDefinitions::default();
+    let mut has_symbols = false;
     for (name, path) in [("symbols", r"C:\Windows\Fonts\seguisym.ttf")] {
         if let Ok(bytes) = std::fs::read(path) {
+            has_symbols = true;
             fonts.font_data.insert(name.to_string(), std::sync::Arc::new(egui::FontData::from_owned(bytes)));
             for fam in [egui::FontFamily::Proportional, egui::FontFamily::Monospace] {
                 fonts.families.entry(fam).or_default().push(name.to_string());
@@ -48,7 +54,15 @@ pub fn install(ctx: &egui::Context) {
         }
     }
     crate::inter::add_to(&mut fonts);
+    if has_symbols {
+        for fam in [crate::inter::MEDIUM_FAMILY, crate::inter::SEMIBOLD_FAMILY, crate::inter::LIGHT_FAMILY] {
+            fonts.families.entry(egui::FontFamily::Name(fam.into())).or_default().push("symbols".to_string());
+        }
+    }
     ctx.set_fonts(fonts);
+    ctx.all_styles_mut(|style| {
+        style.text_styles.insert(egui::TextStyle::Heading, semibold(20.0));
+    });
     let mut v = egui::Visuals::dark();
     // SYS-005/006/007: panels and the table body are the board's "panel" #121418, bars "bar" #15171B (set on the top bar and footer), buttons and inputs "raise" #1E2127
     v.panel_fill = BOARD_PANEL;
@@ -91,5 +105,14 @@ mod tests {
         assert_eq!(v.panel_fill, BOARD_PANEL);
         assert_eq!(v.widgets.inactive.weak_bg_fill, BOARD_RAISE);
         assert_eq!(v.widgets.inactive.bg_fill, BOARD_RAISE);
+    }
+
+    #[test]
+    fn heading_text_style_uses_inter_semibold() {
+        let ctx = egui::Context::default();
+        install(&ctx);
+        let style = ctx.global_style();
+        let heading = &style.text_styles[&egui::TextStyle::Heading];
+        assert_eq!(heading.family, egui::FontFamily::Name(crate::inter::SEMIBOLD_FAMILY.into()));
     }
 }

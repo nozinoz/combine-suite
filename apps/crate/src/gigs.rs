@@ -1399,4 +1399,415 @@ mod tests {
         let none = Gig { slots: vec![s(None)], ..g };
         assert_eq!(none.hours(), None, "no length known: no hours claimed");
     }
+
+    #[test]
+    fn play_history_for_gig_reads_decks_m3u_archives_and_computes_stats() {
+        let d = std::env::temp_dir().join(format!("crate-gig-hist-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        let hist = d.join("History");
+        std::fs::create_dir_all(&hist).unwrap();
+        let existing = d.join("track_a.wav");
+        std::fs::write(&existing, b"RIFF").unwrap();
+        let missing = d.join("track_missing.wav");
+
+        let m3u = format!(
+            "#EXTM3U\n#EXTINF:240,Artist A - Opener\n# Played at 22:15\n{}\n#EXTINF:210,Artist B - Peak\n# Played at 00:40\n{}\n",
+            existing.display(),
+            missing.display()
+        );
+        std::fs::write(hist.join("history_2025-11-10.m3u"), m3u).unwrap();
+
+        let mut st = Store::open(&d).unwrap();
+        let slots = vec![
+            Slot { name: "Warm-up".into(), hours: Some(2.0), colour: 1, start: Some(21 * 60), end: Some(23 * 60) },
+            Slot { name: "Peak".into(), hours: Some(2.0), colour: 2, start: Some(23 * 60), end: Some(60) },
+        ];
+        let gid = st.create("Club Night", Some("2025-11-10"), "Basement", None, &slots).unwrap();
+        let l1 = st.add_list(gid, 0, "Warm-up").unwrap();
+        let l2 = st.add_list(gid, 1, "Peak").unwrap();
+        st.add_tracks(
+            l1,
+            &[ListTrack {
+                record: [1; 16],
+                title: "Opener".into(),
+                artist: "Artist A".into(),
+                key: "8A".into(),
+                bpm: Some(122.0),
+                secs: Some(240.0),
+                path: existing.display().to_string(),
+            }],
+        )
+        .unwrap();
+        st.add_tracks(
+            l2,
+            &[ListTrack {
+                record: [2; 16],
+                title: "Peak".into(),
+                artist: "Artist B".into(),
+                key: "8A".into(),
+                bpm: Some(126.0),
+                secs: Some(210.0),
+                path: missing.display().to_string(),
+            }],
+        )
+        .unwrap();
+
+        let gig = st.list().unwrap().into_iter().find(|g| g.id == gid).unwrap();
+        let lists = st.lists(gid).unwrap();
+        let stats = play_history_from_dirs(&[hist], &gig, &lists).expect("history stats");
+        assert_eq!(stats.songs_played, 2);
+        assert_eq!(stats.most_played_key.as_deref(), Some("8A"));
+        assert_eq!(stats.average_bpm, Some(124.0));
+        assert_eq!(stats.slot_counts, vec![1, 1]);
+        assert_eq!(stats.missing_at_time, 1);
+        assert!(stats.fullest_time.is_some());
+
+        drop(st);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+}
+
+/// Real DECKS play-history statistics matched to a saved gig from `.m3u` / `.m3u8` history archives.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct PlayHistoryStats {
+    pub songs_played: usize,
+    pub most_played_key: Option<String>,
+    pub average_bpm: Option<f64>,
+    pub fullest_time: Option<String>,
+    pub busiest_slot: Option<(usize, String)>,
+    pub slot_counts: Vec<usize>,
+    pub missing_at_time: usize,
+    pub archive_files: Vec<std::path::PathBuf>,
+}
+
+/// Candidate folders holding DECKS `history_*.m3u` archives.
+/// When `DECKS_HISTORY_DIR` is set, only that folder is scanned (for isolated tests).
+pub fn history_dirs(library_dir: &Path) -> Vec<std::path::PathBuf> {
+    if let Some(p) = std::env::var_os("DECKS_HISTORY_DIR") {
+        let pb = std::path::PathBuf::from(p);
+        if !pb.as_os_str().is_empty() {
+            return vec![pb];
+        }
+    }
+    let mut out = vec![library_dir.join("History")];
+    if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+        let l = std::path::PathBuf::from(local);
+        out.push(l.join("Combine").join("DECKS").join("History"));
+        out.push(l.join("Harvesta").join("History"));
+    }
+    out
+}
+
+/// Read DECKS play history for `gig` from `<library_dir>/History` and standard DECKS history folders.
+pub fn play_history_for_gig(library_dir: &Path, gig: &Gig, lists: &[TrackList]) -> Option<PlayHistoryStats> {
+    let dirs = history_dirs(library_dir);
+    play_history_from_dirs(&dirs, gig, lists)
+}
+
+#[derive(Clone, Debug)]
+struct HistEntry {
+    artist: String,
+    title: String,
+    path: String,
+    key: String,
+    bpm: Option<f64>,
+    time_mins: Option<u16>,
+    time_label: Option<String>,
+}
+
+fn norm_path(p: &str) -> String {
+    p.trim().replace('\\', "/").to_ascii_lowercase()
+}
+
+fn extract_hhmm(s: &str) -> Option<(u16, String)> {
+    let bytes = s.as_bytes();
+    for i in 0..bytes.len().saturating_sub(4) {
+        if bytes[i].is_ascii_digit()
+            && bytes[i + 1].is_ascii_digit()
+            && bytes[i + 2] == b':'
+            && bytes[i + 3].is_ascii_digit()
+            && bytes[i + 4].is_ascii_digit()
+        {
+            let prev_ok = i == 0 || !bytes[i - 1].is_ascii_digit();
+            let next_ok = i + 5 >= bytes.len() || !bytes[i + 5].is_ascii_digit();
+            if !prev_ok || !next_ok {
+                continue;
+            }
+            if let (Ok(h), Ok(m)) = (s[i..i + 2].parse::<u16>(), s[i + 3..i + 5].parse::<u16>()) {
+                if h < 24 && m < 60 {
+                    return Some((h * 60 + m, format!("{h:02}:{m:02}")));
+                }
+            }
+        }
+    }
+    None
+}
+
+fn extract_yyyy_mm_dd(s: &str) -> Option<String> {
+    let b = s.as_bytes();
+    for i in 0..b.len().saturating_sub(9) {
+        if b[i..i + 4].iter().all(|c| c.is_ascii_digit())
+            && (b[i + 4] == b'-' || b[i + 4] == b'_')
+            && b[i + 5..i + 7].iter().all(|c| c.is_ascii_digit())
+            && b[i + 7] == b[i + 4]
+            && b[i + 8..i + 10].iter().all(|c| c.is_ascii_digit())
+        {
+            let y = &s[i..i + 4];
+            let m = &s[i + 5..i + 7];
+            let d = &s[i + 8..i + 10];
+            return Some(format!("{y}-{m}-{d}"));
+        }
+    }
+    for i in 0..b.len().saturating_sub(7) {
+        if b[i..i + 8].iter().all(|c| c.is_ascii_digit()) {
+            let y = &s[i..i + 4];
+            let m = &s[i + 4..i + 6];
+            let d = &s[i + 6..i + 8];
+            if y.starts_with("20") || y.starts_with("19") {
+                return Some(format!("{y}-{m}-{d}"));
+            }
+        }
+    }
+    None
+}
+
+fn parse_history_m3u(text: &str) -> (Option<String>, Vec<HistEntry>) {
+    let mut doc_date = None;
+    let mut out = Vec::new();
+    let mut cur_artist = String::new();
+    let mut cur_title = String::new();
+    let mut cur_key = String::new();
+    let mut cur_bpm = None;
+    let mut cur_time: Option<(u16, String)> = None;
+
+    for raw in text.lines() {
+        let line = raw.trim().trim_start_matches('\u{feff}');
+        if line.is_empty() {
+            continue;
+        }
+        if let Some(rest) = line.strip_prefix("#EXTINF:") {
+            if let Some((_, disp)) = rest.split_once(',') {
+                if let Some((a, t)) = disp.split_once(" - ") {
+                    cur_artist = a.trim().to_string();
+                    cur_title = t.trim().to_string();
+                } else {
+                    cur_title = disp.trim().to_string();
+                }
+            }
+            continue;
+        }
+        if line.starts_with('#') {
+            let lower = line.to_ascii_lowercase();
+            if doc_date.is_none() && (lower.contains("date") || lower.contains("started")) {
+                doc_date = extract_yyyy_mm_dd(line);
+            }
+            if let Some(v) = line.split(':').nth(1) {
+                if lower.starts_with("#ext-x-key") {
+                    cur_key = v.trim().to_string();
+                } else if lower.starts_with("#ext-x-bpm") {
+                    cur_bpm = v.trim().parse::<f64>().ok();
+                }
+            }
+            if cur_time.is_none() {
+                cur_time = extract_hhmm(line);
+            }
+            continue;
+        }
+        let title = if cur_title.is_empty() {
+            Path::new(line)
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or(line)
+                .to_string()
+        } else {
+            cur_title.clone()
+        };
+        out.push(HistEntry {
+            artist: std::mem::take(&mut cur_artist),
+            title,
+            path: line.to_string(),
+            key: std::mem::take(&mut cur_key),
+            bpm: cur_bpm.take(),
+            time_mins: cur_time.as_ref().map(|x| x.0),
+            time_label: cur_time.take().map(|x| x.1),
+        });
+        cur_title.clear();
+    }
+    (doc_date, out)
+}
+
+fn slot_covers(slot: &Slot, mins: u16) -> bool {
+    let (Some(a), Some(b)) = (slot.start, slot.end) else { return false };
+    if a <= b {
+        mins >= a && mins <= b
+    } else {
+        mins >= a || mins <= b
+    }
+}
+
+pub fn play_history_from_dirs(dirs: &[std::path::PathBuf], gig: &Gig, lists: &[TrackList]) -> Option<PlayHistoryStats> {
+    let mut by_path: std::collections::HashMap<String, (usize, &ListTrack)> = std::collections::HashMap::new();
+    let mut by_name: std::collections::HashMap<(String, String), (usize, &ListTrack)> = std::collections::HashMap::new();
+    for l in lists {
+        for t in &l.tracks {
+            if !t.path.is_empty() {
+                by_path.entry(norm_path(&t.path)).or_insert((l.slot, t));
+                if let Some(fname) = Path::new(&t.path).file_name().and_then(|f| f.to_str()) {
+                    by_path.entry(fname.to_ascii_lowercase()).or_insert((l.slot, t));
+                }
+            }
+            let a = t.artist.trim().to_ascii_lowercase();
+            let ti = t.title.trim().to_ascii_lowercase();
+            if !ti.is_empty() {
+                by_name.entry((a, ti)).or_insert((l.slot, t));
+            }
+        }
+    }
+
+    let mut seen_files = std::collections::HashSet::new();
+    let mut matched_files = Vec::new();
+    let mut entries = Vec::new();
+
+    for dir in dirs {
+        let Ok(rd) = std::fs::read_dir(dir) else { continue };
+        let mut files: Vec<std::path::PathBuf> = rd
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| {
+                p.is_file()
+                    && matches!(
+                        p.extension().and_then(|e| e.to_str()).map(|e| e.to_ascii_lowercase()).as_deref(),
+                        Some("m3u" | "m3u8")
+                    )
+            })
+            .collect();
+        files.sort();
+        for file in files {
+            let key = norm_path(&file.to_string_lossy());
+            if !seen_files.insert(key) {
+                continue;
+            }
+            let Ok(text) = std::fs::read_to_string(&file) else { continue };
+            let (doc_date, parsed) = parse_history_m3u(&text);
+            if parsed.is_empty() {
+                continue;
+            }
+            let fname_date = file.file_stem().and_then(|s| s.to_str()).and_then(extract_yyyy_mm_dd);
+            let file_date = fname_date.or(doc_date);
+            let date_match = match (&gig.date, &file_date) {
+                (Some(gd), Some(fd)) => gd == fd,
+                _ => false,
+            };
+            let date_conflict = match (&gig.date, &file_date) {
+                (Some(gd), Some(fd)) => gd != fd,
+                _ => false,
+            };
+            let overlap = parsed
+                .iter()
+                .filter(|e| {
+                    let np = norm_path(&e.path);
+                    let fname = Path::new(&e.path).file_name().and_then(|f| f.to_str()).map(|s| s.to_ascii_lowercase());
+                    by_path.contains_key(&np)
+                        || fname.as_ref().is_some_and(|f| by_path.contains_key(f))
+                        || by_name.contains_key(&(e.artist.trim().to_ascii_lowercase(), e.title.trim().to_ascii_lowercase()))
+                })
+                .count();
+            if date_match || (!date_conflict && overlap > 0) {
+                matched_files.push(file);
+                entries.extend(parsed);
+            }
+        }
+    }
+
+    if entries.is_empty() {
+        return None;
+    }
+
+    let mut key_counts: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+    let mut bpm_sum = 0.0f64;
+    let mut bpm_n = 0usize;
+    let mut slot_counts = vec![0usize; gig.slots.len()];
+    let mut missing_at_time = 0usize;
+    let mut slot_peak_times: Vec<Option<String>> = vec![None; gig.slots.len()];
+    let mut last_time: Option<String> = None;
+
+    for e in &entries {
+        if !e.path.is_empty() && !Path::new(&e.path).is_file() {
+            missing_at_time += 1;
+        }
+        let np = norm_path(&e.path);
+        let fname = Path::new(&e.path).file_name().and_then(|f| f.to_str()).map(|s| s.to_ascii_lowercase());
+        let matched = by_path
+            .get(&np)
+            .or_else(|| fname.as_ref().and_then(|f| by_path.get(f)))
+            .or_else(|| by_name.get(&(e.artist.trim().to_ascii_lowercase(), e.title.trim().to_ascii_lowercase())))
+            .copied();
+
+        let key = if !e.key.trim().is_empty() {
+            e.key.trim().to_string()
+        } else {
+            matched.map(|(_, t)| t.key.trim().to_string()).unwrap_or_default()
+        };
+        if !key.is_empty() {
+            *key_counts.entry(key).or_insert(0) += 1;
+        }
+        if let Some(b) = e.bpm.or_else(|| matched.and_then(|(_, t)| t.bpm)).filter(|b| *b > 0.0) {
+            bpm_sum += b;
+            bpm_n += 1;
+        }
+        if let Some(tl) = &e.time_label {
+            last_time = Some(tl.clone());
+        }
+        let slot_idx = matched.map(|(s, _)| s).or_else(|| {
+            e.time_mins.and_then(|m| gig.slots.iter().position(|s| slot_covers(s, m)))
+        });
+        if let Some(si) = slot_idx {
+            if si < slot_counts.len() {
+                slot_counts[si] += 1;
+                if let Some(tl) = &e.time_label {
+                    slot_peak_times[si] = Some(tl.clone());
+                }
+            }
+        }
+    }
+
+    let most_played_key = key_counts
+        .into_iter()
+        .max_by(|a, b| a.1.cmp(&b.1).then_with(|| b.0.cmp(&a.0)))
+        .map(|(k, _)| k);
+    let average_bpm = (bpm_n > 0).then(|| bpm_sum / bpm_n as f64);
+
+    let busiest_idx = slot_counts
+        .iter()
+        .enumerate()
+        .filter(|(_, &c)| c > 0)
+        .max_by_key(|(_, &c)| c)
+        .map(|(i, _)| i);
+
+    let fullest_time = busiest_idx
+        .and_then(|i| {
+            slot_peak_times[i].clone().or_else(|| {
+                gig.slots.get(i).and_then(|s| s.end.or(s.start)).map(|m| format!("{:02}:{:02}", m / 60, m % 60))
+            })
+        })
+        .or(last_time);
+
+    let busiest_slot = busiest_idx.map(|i| {
+        let lbl = match fullest_time.as_deref() {
+            Some(t) => format!("peak {t}"),
+            None => "peak".to_string(),
+        };
+        (i, lbl)
+    });
+
+    Some(PlayHistoryStats {
+        songs_played: entries.len(),
+        most_played_key,
+        average_bpm,
+        fullest_time,
+        busiest_slot,
+        slot_counts,
+        missing_at_time,
+        archive_files: matched_files,
+    })
 }

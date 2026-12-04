@@ -295,6 +295,8 @@ pub struct App {
     pub session_closing: bool,
     /// rc.37: the closing work has run (logic and ui may both see the close request).
     pub closed_once: bool,
+    /// Last UI time (`ctx.input(|i| i.time)`) when `crate_sync::poll_deltas` ran.
+    pub last_crate_sync: f64,
     /// HV-081: songs waiting for their stems and the separation running (one child process).
     pub stem_jobs: crate::stemjobs::StemJobs,
     /// HV-081: stems being read from the store for a deck, with the song they belong to.
@@ -612,6 +614,7 @@ impl App {
             rec_refusal: None,
             session_closing: false,
             closed_once: false,
+            last_crate_sync: 0.0,
             stem_jobs: Default::default(),
             stem_load_t0: [None; NDECKS],
             stem_loading: std::array::from_fn(|_| None),
@@ -750,6 +753,10 @@ impl App {
         // first run and when "Import Music-Folders at Startup" is on)
         crate::splash::step("Loading the collection");
         app.init_library(&ctx, screenshot);
+        if !screenshot && app.soak.is_none() {
+            let lib_dir = crate::crate_sync::library_dir();
+            crate::crate_sync::poll_deltas(&lib_dir, &mut app.entries);
+        }
         crate::splash::step("Drawing the first frame");
         if !screenshot {
             if first_start {
@@ -3345,6 +3352,14 @@ impl eframe::App for App {
         }
         crate::frameprof::mark("header, settings memo");
         self.closing_step(&ctx, &mut eng);
+        if self.shot_path.is_none() && self.soak.is_none() {
+            let now = ctx.input(|i| i.time);
+            if now - self.last_crate_sync >= 5.0 {
+                self.last_crate_sync = now;
+                let lib_dir = crate::crate_sync::library_dir();
+                crate::crate_sync::poll_deltas(&lib_dir, &mut self.entries);
+            }
+        }
         crate::frameprof::mark("closing (save, recording, sound card off)");
 
         if self.show_settings && self.prefs_full {

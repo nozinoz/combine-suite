@@ -200,17 +200,23 @@ impl CrateApp {
                 // WANT LIST and DEVICES: the features are not built yet, so the cards show their empty versions (EMP-004, EMP-005)
                 super::import_page::card(ui, cw, "Want list", None, |ui| {
                     ui.set_min_height(130.0);
-                    ui.set_min_height(129.0);
                     if board {
-                        // CRATE_SHOT_BOARD (HOM-013): the board's sample; the want list is not built, so the button is dimmed
                         ui.label(RichText::new("7 tracks").size(18.0).color(theme::TEXT));
                         ui.label(RichText::new("2 found, waiting to download").size(12.0).color(theme::GREY));
                         ui.label(RichText::new("Soulseek search ready").size(12.0).color(theme::GREY));
-                        ui.add_space(4.0);
-                        ui.add_enabled(false, egui::Button::new(RichText::new("Open want list").size(12.0)).corner_radius(6.0));
                     } else {
-                    ui.label(RichText::new("0 tracks").size(15.0).color(theme::TEXT));
-                    ui.label(RichText::new("Nothing on the list").size(12.0).color(theme::GREY));
+                        let wants = crate::want_store::load_wantlist();
+                        let n = wants.len();
+                        ui.label(RichText::new(format!("{n} tracks")).size(15.0).color(theme::TEXT));
+                        if let Some(first) = wants.first() {
+                            ui.label(RichText::new(&first.query).size(12.0).color(theme::GREY));
+                        } else {
+                            ui.label(RichText::new("Nothing on the list").size(12.0).color(theme::GREY));
+                        }
+                    }
+                    ui.add_space(4.0);
+                    if ui.add(egui::Button::new(RichText::new("Open want list").size(12.0)).corner_radius(6.0)).clicked() {
+                        self.page = Page::GetMusic;
                     }
                 });
                 cards += 1;
@@ -219,16 +225,22 @@ impl CrateApp {
                 }
                 super::import_page::card(ui, cw, "Devices", None, |ui| {
                     ui.set_min_height(130.0);
-                    ui.set_min_height(129.0);
                     if board {
-                        // CRATE_SHOT_BOARD (HOM-014): the board's sample devices; other computers are not reachable, so the button is dimmed
                         ui.label(RichText::new("3 of 4 online").size(18.0).color(theme::TEXT));
                         ui.label(RichText::new("Mini PC 4,020 \u{00B7} Carbon 2,870").size(12.0).color(theme::GREY));
                         ui.label(RichText::new("Gig laptop offline").size(12.0).color(theme::GREY));
-                        ui.add_space(4.0);
-                        ui.add_enabled(false, egui::Button::new(RichText::new("Open device list").size(12.0)).corner_radius(6.0));
                     } else {
-                    ui.label(RichText::new("This laptop only").size(15.0).color(theme::TEXT));
+                        let sticks = crate::drives::sticks();
+                        let peers = crate::lan_peers::discovered_peers();
+                        if sticks.is_empty() && peers.is_empty() {
+                            ui.label(RichText::new("This laptop only").size(15.0).color(theme::TEXT));
+                        } else {
+                            ui.label(RichText::new(format!("{} USB, {} LAN", sticks.len(), peers.len())).size(15.0).color(theme::TEXT));
+                        }
+                    }
+                    ui.add_space(4.0);
+                    if ui.add(egui::Button::new(RichText::new("Open device list").size(12.0)).corner_radius(6.0)).clicked() {
+                        self.page = Page::Prefs;
                     }
                 });
                 cards += 1;
@@ -246,7 +258,20 @@ impl CrateApp {
                             ui.label(RichText::new("backup made before import").size(12.0).color(theme::GREY));
                         }
                         ui.add_space(4.0);
-                        ui.add_enabled(false, egui::Button::new(RichText::new("Open the report").size(12.0)).corner_radius(6.0));
+                        if ui.add(egui::Button::new(RichText::new("Open the report").size(12.0)).corner_radius(6.0)).clicked() {
+                            ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("home-import-report"), true));
+                        }
+                        if ui.ctx().data(|d| d.get_temp::<bool>(egui::Id::new("home-import-report"))).unwrap_or(false) {
+                            let mut open = true;
+                            egui::Window::new("Last Import Report").open(&mut open).collapsible(false).resizable(false).show(ui.ctx(), |ui| {
+                                ui.label(RichText::new(format!("Finished: {}", crate::last_import::stamp(li.finished_ms))).size(13.0).color(theme::TEXT));
+                                ui.label(RichText::new(format!("Imported: {} of {} ({} skipped)", thousands(li.done), thousands(li.of), thousands(li.skipped))).size(12.5).color(theme::TEXT_2));
+                                ui.label(RichText::new(if li.backup { "Backup: made before import" } else { "Backup: none" }).size(12.0).color(theme::GREY));
+                            });
+                            if !open {
+                                ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("home-import-report"), false));
+                            }
+                        }
                     }
                     None => {
                         ui.label(RichText::new("No import yet").size(15.0).color(theme::TEXT));

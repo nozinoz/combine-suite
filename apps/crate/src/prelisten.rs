@@ -32,6 +32,17 @@ pub fn devices() -> Vec<String> {
 }
 
 #[allow(dead_code)] // for the output picker (Preferences)
+pub fn match_device(devices: &[String], wanted: Option<&str>) -> Option<String> {
+    let w = wanted?.trim();
+    if w.is_empty() {
+        return None;
+    }
+    devices.iter().find(|d| d.eq_ignore_ascii_case(w)).cloned().or_else(|| {
+        let wl = w.to_lowercase();
+        devices.iter().find(|d| d.to_lowercase().contains(&wl)).cloned()
+    })
+}
+
 pub fn default_device() -> Option<String> {
     cpal::default_host().default_output_device().and_then(|d| d.description().ok().map(|x| x.name().to_string()))
 }

@@ -14,6 +14,75 @@ pub fn current_seq() -> u64 {
     SYNC_SEQ.load(Ordering::Relaxed)
 }
 
+pub fn sync_seq_from(library_dir: &Path) -> u64 {
+    let path = sync_dir(library_dir).join("crate-deltas.jsonl");
+    let max_seq = std::fs::read_to_string(&path)
+        .ok()
+        .map(|raw| {
+            raw.lines()
+                .filter_map(|l| {
+                    let rest = l.split("\"seq\":").nth(1)?;
+                    rest.split(|c: char| !c.is_ascii_digit()).next()?.parse::<u64>().ok()
+                })
+                .max()
+                .unwrap_or(0)
+        })
+        .unwrap_or(0);
+    let mut cur = SYNC_SEQ.load(Ordering::Relaxed);
+    while max_seq > cur {
+        match SYNC_SEQ.compare_exchange_weak(cur, max_seq, Ordering::Relaxed, Ordering::Relaxed) {
+            Ok(_) => break,
+            Err(c) => cur = c,
+        }
+    }
+    SYNC_SEQ.load(Ordering::Relaxed)
+}
+
+pub struct SyncTrackPayload<'a> {
+    pub audio_path: &'a str,
+    pub title: Option<&'a str>,
+    pub artist: Option<&'a str>,
+    pub bpm: Option<f32>,
+    pub key: Option<&'a str>,
+    pub cues: &'a [(u8, f64, String)],
+}
+
+fn json_escape(s: &str) -> String {
+    s.replace('\\', "\\\\").replace('"', "\\\"")
+}
+
+pub fn emit_track_delta(library_dir: &Path, delta: &CrateSyncDelta, payload: &SyncTrackPayload<'_>) -> Result<(), String> {
+    let dir = sync_dir(library_dir);
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let path = dir.join("crate-deltas.jsonl");
+    let (op_name, fhi, flo, rev) = match delta.op {
+        CrateSyncOp::UpsertTrack { fingerprint_hi, fingerprint_lo } => ("UpsertTrack", fingerprint_hi, fingerprint_lo, 0),
+        CrateSyncOp::UpdateTrellis { fingerprint_hi, fingerprint_lo, revision } => ("UpdateTrellis", fingerprint_hi, fingerprint_lo, revision),
+        CrateSyncOp::UpdateGrid { fingerprint_hi, fingerprint_lo, revision } => ("UpdateGrid", fingerprint_hi, fingerprint_lo, revision),
+    };
+    let epoch_ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0);
+    let mut line = format!(
+        "{{\"peer_id\":{},\"seq\":{},\"policy\":\"{:?}\",\"op\":\"{}\",\"fingerprint_hi\":{},\"fingerprint_lo\":{},\"revision\":{},\"audio_path\":\"{}\"",
+        delta.peer_id, delta.seq, delta.policy, op_name, fhi, flo, rev, json_escape(payload.audio_path),
+    );
+    if let Some(t) = payload.title {
+        line.push_str(&format!(",\"title\":\"{}\"", json_escape(t)));
+    }
+    if let Some(a) = payload.artist {
+        line.push_str(&format!(",\"artist\":\"{}\"", json_escape(a)));
+    }
+    if let Some(b) = payload.bpm {
+        line.push_str(&format!(",\"bpm\":{b}"));
+    }
+    if let Some(k) = payload.key {
+        line.push_str(&format!(",\"key\":\"{}\"", json_escape(k)));
+    }
+    let cues_json: Vec<String> = payload.cues.iter().map(|(slot, pos_sec, label)| format!("{{\"slot\":{slot},\"pos_sec\":{pos_sec},\"label\":\"{}\"}}", json_escape(label))).collect();
+    line.push_str(&format!(",\"cues\":[{}],\"updated_epoch_ms\":{epoch_ms}}}\n", cues_json.join(",")));
+    let mut f = std::fs::OpenOptions::new().create(true).append(true).open(&path).map_err(|e| e.to_string())?;
+    f.write_all(line.as_bytes()).map_err(|e| e.to_string())
+}
+
 pub fn sync_dir(library_dir: &Path) -> PathBuf {
     library_dir.join("sync")
 }

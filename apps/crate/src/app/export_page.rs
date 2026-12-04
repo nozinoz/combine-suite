@@ -57,11 +57,12 @@ pub struct How {
     pub mp3fix: bool,
     pub stems: bool,
     pub tag: bool,
+    pub pioneer: bool,
 }
 
 impl Default for How {
     fn default() -> Self {
-        How { copy: true, convert: true, aiff: true, cues: true, mp3fix: true, stems: false, tag: false }
+        How { copy: true, convert: true, aiff: true, cues: true, mp3fix: true, stems: false, tag: false, pioneer: false }
     }
 }
 
@@ -163,7 +164,7 @@ impl ExportState {
         self.what.playlists = p.playlists.iter().copied().collect();
         self.what.gig_lists = p.gig_lists.iter().copied().collect();
         let b = p.how;
-        self.how = How { copy: b[0], convert: b[1], aiff: b[2], cues: b[3], mp3fix: b[4], stems: false, tag: b[6] };
+        self.how = How { copy: b[0], convert: b[1], aiff: b[2], cues: b[3], mp3fix: b[4], stems: b[5], tag: b[6], pioneer: false };
         self.save();
     }
 
@@ -716,10 +717,14 @@ impl CrateApp {
                         if check_row(ui, h.mp3fix, "Correct MP3 cue times for this app") {
                             h.mp3fix = !h.mp3fix;
                         }
-                        // Crate has no separated stem files on disk yet
-                        ui.add_enabled_ui(false, |ui| {
-                            check_row(ui, h.stems, "Copy stems as audio files in a folder");
-                        });
+                        if check_row(ui, h.stems, "Copy stems as audio files in a folder") {
+                            h.stems = !h.stems;
+                        }
+                        if self.export.format == REKORDBOX {
+                            if check_row(ui, h.pioneer, "Also write Pioneer / CDJ USB pack (PIONEER/ + Contents/)") {
+                                h.pioneer = !h.pioneer;
+                            }
+                        }
                         // Writing library metadata / cue tags into the exported copies via lofty (originals strictly read-only)
                         if self.export.format == TRAKTOR {
                             if check_row(ui, h.tag, "Also write cues into the copied files' tags (optional)") {
@@ -970,5 +975,11 @@ mod tests {
         let mut s2 = ExportState::default();
         s2.apply(&p);
         assert!(s2.how.tag);
+        s2.how.stems = true;
+        let p2 = s2.snapshot("Stems".into());
+        assert!(p2.how[5]);
+        let mut s3 = ExportState::default();
+        s3.apply(&p2);
+        assert!(s3.how.stems);
     }
 }

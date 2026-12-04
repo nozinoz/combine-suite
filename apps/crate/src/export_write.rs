@@ -67,6 +67,12 @@ pub struct Plan {
     pub convert: Option<crate::export_convert::To>,
     /// Write library metadata tags into the exported audio copies via `lofty` (copies only; originals strictly read-only)
     pub tag: bool,
+    /// Write Pioneer / CDJ USB pack (`PIONEER/rekordbox/export.pdb`, `PIONEER/USBANLZ/`, `Contents/`) inside the export folder
+    pub pioneer: bool,
+    /// Copy cached separated stem files (`vocals`, `drums`, `bass`, `other`) into `Stems/<Artist - Title>/` inside the export folder
+    pub stems: bool,
+    /// Optional override for the stems cache folder (defaults to `mashup::stems_store()`)
+    pub stems_dir: Option<PathBuf>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -88,6 +94,8 @@ pub struct Written {
     pub cues: usize,
     /// Mixxx: songs whose sample rate could not be read, so their cues were left out
     pub cues_skipped: Vec<String>,
+    /// stem files copied into `Stems/` inside the export folder
+    pub stems_copied: usize,
 }
 
 /// A name a file system accepts.
@@ -419,6 +427,12 @@ pub fn write(plan: &Plan, dest: &Path, done: &AtomicU64) -> Result<Written, Stri
     if plan.serato {
         out.files += crate::export_serato::write(plan, &root, &rel)?;
     }
+    if plan.pioneer {
+        out.files += crate::export_pioneer::write(plan, &root, &rel)?;
+    }
+    if plan.stems {
+        copy_stems_for_plan(plan, &root, &mut out, done)?;
+    }
     let mut write_text = |dir: &Path, stem: &str, ext: &str, body: String| -> Result<(), String> {
         let (mut f, p) = new_file(dir, stem, ext)?;
         f.write_all(body.as_bytes()).map_err(|e| format!("{} could not be written: {e}", p.display()))?;
@@ -457,6 +471,110 @@ pub fn write(plan: &Plan, dest: &Path, done: &AtomicU64) -> Result<Written, Stri
         }
     }
     Ok(out)
+}
+
+fn find_track_stem_dir(store: &Path, t: &Track) -> Option<PathBuf> {
+    if !store.is_dir() {
+        return None;
+    }
+    let stem_names = ["vocals", "drums", "bass", "other"];
+    let has_any_stem = |dir: &Path| -> bool {
+        dir.is_dir()
+            && stem_names.iter().any(|s| dir.join(format!("{s}.wav")).is_file() || dir.join(format!("{s}.flac")).is_file())
+    };
+    let label = track_stem_label(t);
+    let src = Path::new(&t.path);
+    let mut candidates = vec![store.join(&label)];
+    if !t.title.trim().is_empty() {
+        candidates.push(store.join(safe(t.title.trim())));
+    }
+    if let Some(stem) = src.file_stem().and_then(|s| s.to_str()) {
+        candidates.push(store.join(safe(stem)));
+    }
+    for cand in candidates {
+        if has_any_stem(&cand) {
+            return Some(cand);
+        }
+    }
+    if src.is_file() {
+        if let Some(dir) = crate::mashup::stems_entry(store, src) {
+            return Some(dir);
+        }
+        if let Some(key) = crate::mashup::content_key(src) {
+            for mode in ["vocal-model", "standard"] {
+                let dir = store.join(format!("{key}-{mode}"));
+                if has_any_stem(&dir) {
+                    return Some(dir);
+                }
+            }
+        }
+    }
+    None
+}
+
+fn track_stem_label(t: &Track) -> String {
+    let artist = t.artist.trim();
+    let title = t.title.trim();
+    let raw = match (artist.is_empty(), title.is_empty()) {
+        (false, false) => format!("{artist} - {title}"),
+        (true, false) => title.to_string(),
+        (false, true) => artist.to_string(),
+        (true, true) => Path::new(&t.path)
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("Track")
+            .to_string(),
+    };
+    let s = safe(&raw);
+    if s.is_empty() { "Track".to_string() } else { s }
+}
+
+fn copy_stems_for_plan(plan: &Plan, root: &Path, out: &mut Written, done: &AtomicU64) -> Result<(), String> {
+    let store = plan.stems_dir.clone().unwrap_or_else(crate::mashup::stems_store);
+    let mut seen = std::collections::HashSet::new();
+    let stems_root = root.join("Stems");
+    for t in plan
+        .gigs
+        .iter()
+        .flat_map(|g| g.lists.iter().map(|l| &l.1))
+        .chain(plan.playlists.iter())
+        .flat_map(|l| l.tracks.iter())
+    {
+        if t.path.is_empty() {
+            continue;
+        }
+        let Some(src_dir) = find_track_stem_dir(&store, t) else { continue };
+        if !seen.insert(t.path.clone()) {
+            continue;
+        }
+        let dest_dir = stems_root.join(track_stem_label(t));
+        let mut made_dir = false;
+        for name in ["vocals", "drums", "bass", "other"] {
+            let found = ["wav", "flac"]
+                .iter()
+                .map(|ext| (ext, src_dir.join(format!("{name}.{ext}"))))
+                .find(|(_, p)| p.is_file());
+            let Some((ext, src_file)) = found else { continue };
+            if !made_dir {
+                std::fs::create_dir_all(&dest_dir).map_err(|e| format!("{} could not be made: {e}", dest_dir.display()))?;
+                made_dir = true;
+            }
+            let before = std::fs::metadata(&src_file).map_err(|e| e.to_string())?;
+            let mut input = std::fs::File::open(&src_file).map_err(|e| format!("{} could not be read: {e}", src_file.display()))?;
+            let (mut output, to) = new_file(&dest_dir, name, &format!(".{ext}"))?;
+            let len = std::io::copy(&mut input, &mut output).map_err(|e| format!("{} could not be copied: {e}", to.display()))?;
+            output.flush().map_err(|e| e.to_string())?;
+            let after = std::fs::metadata(&src_file).map_err(|e| e.to_string())?;
+            if len != before.len() || after.len() != before.len() || after.modified().ok() != before.modified().ok() {
+                return Err(format!("{} changed while it was copied; the export was stopped", src_file.display()));
+            }
+            out.files += 1;
+            out.stems_copied += 1;
+            out.bytes += len;
+            done.fetch_add(len, Ordering::Relaxed);
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -1165,5 +1283,57 @@ mod tests {
 
         let _ = std::fs::remove_dir_all(&music);
         let _ = std::fs::remove_dir_all(&dest);
+    }
+
+    #[test]
+    fn pioneer_usb_pack_writes_pioneer_tree_inside_new_export_folder_only() {
+        let (music, dest) = (scratch("m-pio"), scratch("d-pio"));
+        let mut p = plan(&music);
+        p.rekordbox = true;
+        p.pioneer = true;
+        p.cues = true;
+        p.playlists[0].tracks[0].cues.push(crate::export_nml::Cue {
+            name: "Intro".into(),
+            kind: 0,
+            hotcue: 0,
+            start_ms: 1500.0,
+            len_ms: 0.0,
+        });
+        let w = write(&p, &dest, &AtomicU64::new(0)).unwrap();
+        assert!(w.folder.join("rekordbox.xml").is_file());
+        assert!(w.folder.join("PIONEER").join("rekordbox").join("export.pdb").is_file());
+        assert!(w.folder.join("Contents").is_dir());
+        assert!(crate::rb_usb::read(&w.folder).is_ok());
+        let _ = std::fs::remove_dir_all(&music);
+        let _ = std::fs::remove_dir_all(&dest);
+    }
+
+    #[test]
+    fn stems_export_copies_cached_stems_into_stems_folder_safely() {
+        let (music, dest, stems_dir) = (scratch("m-stems"), scratch("d-stems"), scratch("s-stems"));
+        let mut p = plan(&music);
+        p.playlists[0].tracks[0].artist = "DJ Alpha".into();
+        p.playlists[0].tracks[0].title = "Sunrise".into();
+        let track_stems = stems_dir.join("DJ Alpha - Sunrise");
+        std::fs::create_dir_all(&track_stems).unwrap();
+        std::fs::write(track_stems.join("vocals.wav"), b"VOCAL").unwrap();
+        std::fs::write(track_stems.join("drums.wav"), b"DRUMS").unwrap();
+        std::fs::write(track_stems.join("bass.wav"), b"BASS").unwrap();
+        std::fs::write(track_stems.join("other.wav"), b"OTHER").unwrap();
+        let before = std::fs::read(track_stems.join("vocals.wav")).unwrap();
+
+        p.stems = true;
+        p.stems_dir = Some(stems_dir.clone());
+        let w = write(&p, &dest, &AtomicU64::new(0)).unwrap();
+        assert_eq!(w.stems_copied, 4);
+        let out_dir = w.folder.join("Stems").join("DJ Alpha - Sunrise");
+        assert_eq!(std::fs::read(out_dir.join("vocals.wav")).unwrap(), b"VOCAL");
+        assert_eq!(std::fs::read(out_dir.join("drums.wav")).unwrap(), b"DRUMS");
+        assert_eq!(std::fs::read(out_dir.join("bass.wav")).unwrap(), b"BASS");
+        assert_eq!(std::fs::read(out_dir.join("other.wav")).unwrap(), b"OTHER");
+        assert_eq!(std::fs::read(track_stems.join("vocals.wav")).unwrap(), before);
+        let _ = std::fs::remove_dir_all(&music);
+        let _ = std::fs::remove_dir_all(&dest);
+        let _ = std::fs::remove_dir_all(&stems_dir);
     }
 }

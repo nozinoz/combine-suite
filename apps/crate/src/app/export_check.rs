@@ -1,7 +1,7 @@
 //! Q-32: the Export page's preview ("How it will look in <format>"), the footer line, and the right panel "Check before export", with the board's
 //! strings (BACKLOG-v2, "Verbatim Export strings"). The figures are real: the tracks and their size come from the picked playlists and the files
 //! on disk, read on a thread (only read; nothing is written). Lines the board has no wording for stay unbuilt. "Export" is drawn and waits for Q-33.
-use super::export_page::{GigRow, What, FORMATS, REKORDBOX, SERATO, TRAKTOR};
+use super::export_page::{GigRow, What, Where, FORMATS, REKORDBOX, SERATO, TRAKTOR};
 use super::CrateApp;
 use crate::export_write::{write, GigOut, Plan, Plist, Track, Written};
 use crate::gigcopy::size_text;
@@ -418,6 +418,9 @@ impl CrateApp {
                             if x.cues > 0 {
                                 stats.push(format!("{} cues", x.cues));
                             }
+                            if x.stems_copied > 0 {
+                                stats.push(format!("{} stems", x.stems_copied));
+                            }
                             ui.label(RichText::new(stats.join(" \u{00B7} ")).size(11.5).color(theme::GREY));
                             if x.missing > 0 {
                                 ui.label(RichText::new(format!("{} files not on disk, skipped", x.missing)).size(11.5).color(theme::WARN_TEXT));
@@ -452,13 +455,15 @@ impl CrateApp {
         let serato = self.export.format == SERATO;
         let rekordbox = self.export.format == REKORDBOX;
         let tag = self.export.how.tag;
+        let pioneer = rekordbox && (self.export.how.pioneer || self.export.loc == Where::Stick || self.export.loc == Where::Both);
+        let stems = self.export.how.stems;
         // "Convert files the target cannot play": ticked, with its choice (AIFF 16-bit or MP3 320), and only with the music copied
         let convert = (self.export.how.convert && self.export.how.copy).then(|| if self.export.how.aiff { crate::export_convert::To::Aiff16 } else { crate::export_convert::To::Mp3_320 });
         let done = std::sync::Arc::new(AtomicU64::new(0));
         let d2 = done.clone();
         let (tx, rx) = channel();
         std::thread::spawn(move || {
-            let _ = tx.send(run_export_with_tag(&h, gigs, nodes, all, copy, traktor, cues, flat, virtualdj, mixxx, serato, rekordbox, convert, tag, dests, &d2));
+            let _ = tx.send(run_export_with_opts(&h, gigs, nodes, all, copy, traktor, cues, flat, virtualdj, mixxx, serato, rekordbox, convert, tag, pioneer, stems, dests, &d2));
         });
         self.export.job = Some(ExportJob { done, total, rx, result: None, started: std::time::Instant::now(), speed_dir: self.dir.clone(), dests: self.export.dests(), logged: false });
     }
@@ -466,11 +471,16 @@ impl CrateApp {
 
 /// The whole export: the library's playlists read (read only), then the plan written into each destination.
 pub fn run_export(h: &LibraryHandle, gigs: Vec<GigOut>, nodes: Vec<(String, Option<String>, i64)>, all: bool, copy: bool, traktor: bool, cues: bool, flat: bool, virtualdj: bool, mixxx: bool, serato: bool, rekordbox: bool, convert: Option<crate::export_convert::To>, dests: Vec<std::path::PathBuf>, done: &AtomicU64) -> Result<Vec<Written>, String> {
-    run_export_with_tag(h, gigs, nodes, all, copy, traktor, cues, flat, virtualdj, mixxx, serato, rekordbox, convert, false, dests, done)
+    run_export_with_opts(h, gigs, nodes, all, copy, traktor, cues, flat, virtualdj, mixxx, serato, rekordbox, convert, false, false, false, dests, done)
 }
 
 /// The whole export with optional `lofty` metadata tag writing into copied files.
 pub fn run_export_with_tag(h: &LibraryHandle, gigs: Vec<GigOut>, nodes: Vec<(String, Option<String>, i64)>, all: bool, copy: bool, traktor: bool, cues: bool, flat: bool, virtualdj: bool, mixxx: bool, serato: bool, rekordbox: bool, convert: Option<crate::export_convert::To>, tag: bool, dests: Vec<std::path::PathBuf>, done: &AtomicU64) -> Result<Vec<Written>, String> {
+    run_export_with_opts(h, gigs, nodes, all, copy, traktor, cues, flat, virtualdj, mixxx, serato, rekordbox, convert, tag, false, false, dests, done)
+}
+
+/// The whole export with optional tag writing, Pioneer/CDJ USB pack generation, and stems export.
+pub fn run_export_with_opts(h: &LibraryHandle, gigs: Vec<GigOut>, nodes: Vec<(String, Option<String>, i64)>, all: bool, copy: bool, traktor: bool, cues: bool, flat: bool, virtualdj: bool, mixxx: bool, serato: bool, rekordbox: bool, convert: Option<crate::export_convert::To>, tag: bool, pioneer: bool, stems: bool, dests: Vec<std::path::PathBuf>, done: &AtomicU64) -> Result<Vec<Written>, String> {
     let mut playlists: Vec<Plist> = Vec::new();
     if all {
         playlists.push(Plist { name: "All music".to_string(), times: String::new(), tracks: library_tracks(h, Filter::default()) });
@@ -482,7 +492,7 @@ pub fn run_export_with_tag(h: &LibraryHandle, gigs: Vec<GigOut>, nodes: Vec<(Str
         };
         playlists.push(Plist { name, times: String::new(), tracks: library_tracks(h, f) });
     }
-    let mut plan = Plan { gigs, playlists, copy, traktor, cues, flat, virtualdj, mixxx, serato, rekordbox, convert, tag };
+    let mut plan = Plan { gigs, playlists, copy, traktor, cues, flat, virtualdj, mixxx, serato, rekordbox, convert, tag, pioneer, stems, stems_dir: None };
     // Enrich gig tracks with full library metadata (album, genre, comment, rating) when available
     if !plan.gigs.is_empty() {
         let by_uid: HashMap<[u8; 16], Track> = library_tracks(h, Filter::default()).into_iter().filter_map(|t| t.uid.map(|u| (u, t))).collect();
@@ -499,7 +509,7 @@ pub fn run_export_with_tag(h: &LibraryHandle, gigs: Vec<GigOut>, nodes: Vec<(Str
             }
         }
     }
-    if wants_cues(traktor, rekordbox || virtualdj || mixxx, serato, cues) {
+    if wants_cues(traktor, rekordbox || pioneer || virtualdj || mixxx, serato, cues) {
         for t in plan.gigs.iter_mut().flat_map(|g| g.lists.iter_mut()).flat_map(|l| l.1.tracks.iter_mut()).chain(plan.playlists.iter_mut().flat_map(|l| l.tracks.iter_mut())) {
             if t.cues.is_empty() {
                 if let Some(u) = t.uid {

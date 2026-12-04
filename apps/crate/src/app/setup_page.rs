@@ -1023,3 +1023,44 @@ mod late_scan_tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
+
+/// Read-only partial audio-stream fingerprint (first 64 KB + file size SHA-256) for Setup duplicate detection.
+pub fn partial_audio_fingerprint(path: &std::path::Path) -> Option<String> {
+    use sha2::{Digest, Sha256};
+    use std::io::Read;
+    let mut f = std::fs::File::open(path).ok()?;
+    let size = f.metadata().ok()?.len();
+    let mut buf = vec![0u8; 65536];
+    let n = f.read(&mut buf).ok()?;
+    let mut h = Sha256::new();
+    h.update(size.to_le_bytes());
+    h.update(&buf[..n]);
+    let dig = h.finalize();
+    Some(dig.iter().map(|b| format!("{b:02x}")).collect())
+}
+
+/// Byte-rate copy-time ETA in seconds.
+pub fn estimate_copy_eta_secs(bytes_remaining: u64, bytes_per_sec: f64) -> u64 {
+    if bytes_per_sec <= 0.0 {
+        return 0;
+    }
+    ((bytes_remaining as f64) / bytes_per_sec).ceil() as u64
+}
+
+#[cfg(test)]
+mod setup_fp_tests {
+    use super::*;
+
+    #[test]
+    fn partial_fingerprint_and_eta() {
+        let dir = std::env::temp_dir().join(format!("crate-setup-fp-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let f1 = dir.join("a.wav");
+        let f2 = dir.join("b.wav");
+        std::fs::write(&f1, b"RIFF0000WAVEfmt ").unwrap();
+        std::fs::write(&f2, b"RIFF0000WAVEfmt ").unwrap();
+        assert_eq!(partial_audio_fingerprint(&f1), partial_audio_fingerprint(&f2));
+        assert_eq!(estimate_copy_eta_secs(100_000_000, 50_000_000.0), 2);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

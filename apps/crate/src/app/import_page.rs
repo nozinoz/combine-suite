@@ -592,9 +592,9 @@ impl CrateApp {
         let mut toggle_plays = false;
         let mut card4: Option<(usize, usize)> = None;
         let collection_drive = drive_of(self.traktor_file.as_deref().or(traktor_collection().as_deref()));
-        let grid = egui::Rect::from_min_max(body.min, egui::pos2(panel.left(), body.max.y));
+        let grid = egui::Rect::from_min_max(body.min, egui::pos2(panel.left(), (main.bottom() - 44.0).max(body.min.y)));
         ui.scope_builder(egui::UiBuilder::new().max_rect(grid.shrink2(egui::vec2(24.0, 12.0))), |ui| {
-            let mut area = egui::ScrollArea::vertical().id_salt("import-grid").auto_shrink([false, false]);
+            let mut area = egui::ScrollArea::vertical().id_salt("import-grid").auto_shrink([false, false]).scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded);
             // screenshot hook: CRATE_SHOT_SCROLL=<pixels> shows the page scrolled down
             if let Some(y) = std::env::var("CRATE_SHOT_SCROLL").ok().and_then(|v| v.parse::<f32>().ok()) {
                 area = area.vertical_scroll_offset(y);
@@ -827,7 +827,7 @@ impl CrateApp {
                         // settled one way for now (what the import does today); the choices are not built yet
                         // the group title in the same small grey style as the other four titles (this group is built, so it has no "not yet")
                         ui.add_space(6.0);
-                        ui.label(RichText::new("Which music file to keep").size(12.0).color(dim(theme::TEXT, false)));
+                        ui.label(RichText::new("Which music file to keep").size(12.0).color(theme::TEXT));
                         ui.add_space(2.0);
                         for (k, t, hint) in [
                             (crate::import_run::KeepFile::Better, "Keep the better quality", "format, then bitrate and sample rate"),

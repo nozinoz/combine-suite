@@ -236,6 +236,8 @@ fn open_reader(db: &Path) -> rusqlite::Result<Connection> {
     let c = Connection::open_with_flags(db, OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX)?;
     cs::apply_settings(&c, false)?;
     c.pragma_update(None, "query_only", true)?;
+    let _ = c.pragma_update(None, "cache_size", -65536);
+    let _ = c.pragma_update(None, "mmap_size", 268_435_456i64);
     combine_query::compile::register(&c)?;
     Ok(c)
 }

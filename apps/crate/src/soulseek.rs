@@ -64,6 +64,12 @@ pub fn credentials_path() -> PathBuf {
 }
 
 pub fn wantlist_path() -> PathBuf {
+    if let Ok(override_path) = std::env::var("CRATE_WANTLIST_PATH") {
+        let trimmed = override_path.trim();
+        if !trimmed.is_empty() {
+            return PathBuf::from(trimmed);
+        }
+    }
     combine_data_dir().join("wantlist.json")
 }
 
@@ -184,6 +190,35 @@ pub fn load_wantlist_from(path: &Path) -> Vec<WantItem> {
 
 pub fn save_wantlist(items: &[WantItem]) -> Result<(), String> {
     save_wantlist_to(&wantlist_path(), items)
+}
+
+/// Appends `query` to the want list if not already present (case-insensitive). Returns `Ok(true)` if added.
+pub fn append_wantlist_query(query: &str) -> Result<bool, String> {
+    append_wantlist_query_to(&wantlist_path(), query)
+}
+
+pub fn append_wantlist_query_to(path: &Path, query: &str) -> Result<bool, String> {
+    let q = query.trim();
+    if q.is_empty() {
+        return Ok(false);
+    }
+    let mut items = load_wantlist_from(path);
+    if items.iter().any(|w| w.query.eq_ignore_ascii_case(q)) {
+        return Ok(false);
+    }
+    let next_id = items.iter().map(|w| w.id).max().unwrap_or(0) + 1;
+    items.insert(
+        0,
+        WantItem {
+            id: next_id,
+            query: q.to_string(),
+            added_ms: now_ms(),
+            last_searched_ms: None,
+            match_count: 0,
+        },
+    );
+    save_wantlist_to(path, &items)?;
+    Ok(true)
 }
 
 pub fn save_wantlist_to(path: &Path, items: &[WantItem]) -> Result<(), String> {
@@ -2406,7 +2441,7 @@ fn inflate_raw(data: &[u8]) -> Result<Vec<u8>, String> {
 // Minimal Inline JSON Parser & Escaper (no external serde dependency)
 // ---------------------------------------------------------------------------
 
-fn json_escape(s: &str) -> String {
+pub(crate) fn json_escape(s: &str) -> String {
     let mut out = String::with_capacity(s.len() + 2);
     out.push('"');
     for c in s.chars() {
@@ -2425,7 +2460,7 @@ fn json_escape(s: &str) -> String {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-enum JsonVal {
+pub(crate) enum JsonVal {
     Null,
     Bool(bool),
     Num(f64),
@@ -2435,7 +2470,7 @@ enum JsonVal {
 }
 
 impl JsonVal {
-    fn parse(input: &str) -> Result<Self, String> {
+    pub(crate) fn parse(input: &str) -> Result<Self, String> {
         let mut p = JsonParser {
             bytes: input.as_bytes(),
             pos: 0,
@@ -2445,42 +2480,49 @@ impl JsonVal {
         Ok(v)
     }
 
-    fn as_str(&self) -> Option<&str> {
+    pub(crate) fn as_str(&self) -> Option<&str> {
         match self {
             JsonVal::Str(s) => Some(s.as_str()),
             _ => None,
         }
     }
 
-    fn as_bool(&self) -> Option<bool> {
+    pub(crate) fn as_bool(&self) -> Option<bool> {
         match self {
             JsonVal::Bool(b) => Some(*b),
             _ => None,
         }
     }
 
-    fn as_i64(&self) -> Option<i64> {
+    pub(crate) fn as_i64(&self) -> Option<i64> {
         match self {
             JsonVal::Num(n) => Some(*n as i64),
             _ => None,
         }
     }
 
-    fn as_u64(&self) -> Option<u64> {
+    pub(crate) fn as_u64(&self) -> Option<u64> {
         match self {
             JsonVal::Num(n) if *n >= 0.0 => Some(*n as u64),
             _ => None,
         }
     }
 
-    fn as_arr(&self) -> Option<&[JsonVal]> {
+    pub(crate) fn as_f64(&self) -> Option<f64> {
+        match self {
+            JsonVal::Num(n) => Some(*n),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn as_arr(&self) -> Option<&[JsonVal]> {
         match self {
             JsonVal::Arr(a) => Some(a.as_slice()),
             _ => None,
         }
     }
 
-    fn as_obj(&self) -> Option<&HashMap<String, JsonVal>> {
+    pub(crate) fn as_obj(&self) -> Option<&HashMap<String, JsonVal>> {
         match self {
             JsonVal::Obj(o) => Some(o),
             _ => None,

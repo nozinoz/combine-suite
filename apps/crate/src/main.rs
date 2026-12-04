@@ -3,6 +3,10 @@
 mod analysis;
 mod soulseek;
 mod sync_bridge;
+mod want_store;
+mod lan_peers;
+mod export_pioneer;
+mod streaming;
 mod traktor_rule;
 mod app;
 mod autogrid;

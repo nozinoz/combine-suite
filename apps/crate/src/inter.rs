@@ -15,6 +15,10 @@ pub const SEMIBOLD_FAMILY: &str = "Inter SemiBold";
 /// Name of the weight-300 family: the thin face of the "Crate" wordmark (SYS-024; the board's Helvetica Neue Light is not shipped, Inter Light is the light face the app has).
 pub const LIGHT_FAMILY: &str = "Inter Light";
 
+pub fn semibold(size: f32) -> egui::FontId {
+    egui::FontId::new(size, egui::FontFamily::Name(SEMIBOLD_FAMILY.into()))
+}
+
 pub fn add_to(fonts: &mut egui::FontDefinitions) {
     fonts.font_data.insert("Inter".to_string(), std::sync::Arc::new(egui::FontData::from_static(REGULAR)));
     fonts.font_data.insert("Inter Medium".to_string(), std::sync::Arc::new(egui::FontData::from_static(MEDIUM)));

@@ -8,14 +8,14 @@ use crate::theme;
 use eframe::egui::{self, Color32, RichText};
 
 /// The sections of the aside, in the board's order; each is the title of the card it leads to. PRF-042..
-const SECTIONS: [&str; 8] = ["Harvesta and this library", "Pre-listen audio", "Stems storage", "Soulseek account", "Other devices", "External audio editor", "Import, export and mashups", "Library"];
+const SECTIONS: [&str; 8] = ["DECKS and this library", "Pre-listen audio", "Stems storage", "Soulseek account", "Other devices", "External audio editor", "Import, export and mashups", "Library"];
 
 fn card(ui: &mut egui::Ui, w: f32, title: &str, sub: &str, body: impl FnOnce(&mut egui::Ui)) {
     let shown = egui::Frame::new().fill(theme::BOARD_PANEL).stroke(egui::Stroke::new(1.0, theme::BOARD_LINE)).corner_radius(10.0).inner_margin(16.0).show(ui, |ui| {
         ui.set_width(w - 34.0);
         // PRF-052: the board's cards sit in a grid whose rows are 232, 282, 260 and 161 px high at 1920, in both columns
         let h = match title {
-            "Harvesta and this library" | "Pre-listen audio" => 232.0,
+            "DECKS and this library" | "Pre-listen audio" => 232.0,
             "Stems storage" | "Soulseek account" => 282.0,
             "Other devices" | "Import, export and mashups" => 260.0,
             _ => 161.0,
@@ -153,7 +153,7 @@ impl CrateApp {
         let title = ui.painter().layout_no_wrap("Preferences".to_string(), egui::FontId::proportional(20.0), theme::TEXT);
         let title_w = title.size().x;
         ui.painter().galley(egui::pos2(head.left() + 24.0, head.center().y - title.size().y / 2.0), title, theme::TEXT);
-        let sub = ui.painter().layout_no_wrap("Crate and Harvesta share one library".to_string(), egui::FontId::proportional(12.0), theme::GREY);
+        let sub = ui.painter().layout_no_wrap("Crate and DECKS share one library".to_string(), egui::FontId::proportional(12.0), theme::GREY);
         ui.painter().galley(egui::pos2(head.left() + 24.0 + title_w + 16.0, head.center().y - sub.size().y / 2.0), sub, theme::GREY);
         let mut done = false;
         ui.scope_builder(egui::UiBuilder::new().max_rect(egui::Rect::from_min_max(egui::pos2(head.right() - 124.0, head.top() + 16.0), egui::pos2(head.right() - 24.0, head.bottom() - 16.0))).layout(egui::Layout::right_to_left(egui::Align::Center)), |ui| {
@@ -174,7 +174,7 @@ impl CrateApp {
         let mut test_sound = false;
         let mut find = false;
         ui.scope_builder(egui::UiBuilder::new().max_rect(area), |ui| {
-            let mut area = egui::ScrollArea::vertical().auto_shrink([false, false]);
+            let mut area = egui::ScrollArea::vertical().auto_shrink([false, false]).scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded);
             // screenshot hook: CRATE_SHOT_SCROLL=<pixels> shows the page scrolled down
             if let Some(y) = std::env::var("CRATE_SHOT_SCROLL").ok().and_then(|v| v.parse::<f32>().ok()) {
                 area = area.vertical_scroll_offset(y);
@@ -186,13 +186,13 @@ impl CrateApp {
                     // left column: Harvesta and this library, Stems storage, Other devices, External audio editor
                     ui.vertical(|ui| {
                         ui.set_width(card_w);
-                        card(ui, card_w, "Harvesta and this library", "Crate builds and curates your library. Harvesta loads the same library to play from, so a playlist, cue or grid changed in either one is the same everywhere.", |ui| {
+                        card(ui, card_w, "DECKS and this library", "Crate builds and curates your library. DECKS loads the same library to play from, so a playlist, cue or grid changed in either one is the same everywhere.", |ui| {
                             ui.horizontal(|ui| {
                                 label(ui, "Library");
                                 ui.label(RichText::new(&lib_dir).size(12.5).color(theme::TEXT));
                             });
                             ui.horizontal(|ui| {
-                                label(ui, "Harvesta");
+                                label(ui, "DECKS");
                                 // PRF-011: the version is read once from the installed program (its --build-info line)
                                 let ver = harvesta_version();
                                 let text = match &ver {
@@ -203,7 +203,7 @@ impl CrateApp {
                                 pill(ui, if ver.is_some() { "connected" } else { "not installed" }, ver.is_some());
                             });
                             ui.horizontal(|ui| {
-                                label(ui, "While Harvesta is playing");
+                                label(ui, "While DECKS is playing");
                                 let on = p.on("while_playing", true);
                                 if switch(ui, on, "while-playing") {
                                     p.set("while_playing", if on { "0" } else { "1" });
@@ -238,6 +238,21 @@ impl CrateApp {
                                         pill(ui, pill_text, green);
                                         ui.label(RichText::new(note).size(12.0).color(theme::GREY));
                                     });
+                                }
+                            } else {
+                                let tracks = self.library.as_ref().ok().and_then(|l| l.handle.status().ok()).map(|s| s.records).unwrap_or(0);
+                                crate::lan_peers::start_discovery("This laptop".to_string(), tracks as u64);
+                                let peers = crate::lan_peers::discovered_peers();
+                                if peers.is_empty() {
+                                    ui.label(RichText::new("No other devices found on your network").size(12.0).color(theme::GREY));
+                                } else {
+                                    for peer in peers {
+                                        ui.horizontal(|ui| {
+                                            label(ui, &peer.name);
+                                            pill(ui, if peer.online { "online" } else { "offline" }, peer.online);
+                                            ui.label(RichText::new(format!("{} tracks", peer.tracks)).size(12.0).color(theme::GREY));
+                                        });
+                                    }
                                 }
                             }
                         });
@@ -351,6 +366,8 @@ impl CrateApp {
         let _ = (before, Color32::WHITE);
         if pre_changed {
             self.apply_pre(&p);
+            let dev = Some(p.get("pre_output", "").to_string()).filter(|d| !d.is_empty());
+            self.pre.set_device(dev);
         }
         if find {
             let found = prefs_store::find_editors();

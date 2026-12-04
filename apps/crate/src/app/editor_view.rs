@@ -283,29 +283,86 @@ impl CrateApp {
         }
     }
 
+    pub(super) fn ed_emit_sync(&self, uid: [u8; 16], op: combine_api::crate_sync::CrateSyncOp) {
+        if self.shot.is_some() {
+            return;
+        }
+        let Ok(l) = &self.library else { return };
+        let _ = crate::sync_bridge::sync_seq_from(&l.dir);
+        let row = self.table.rows.iter().find(|r| r.uid == uid);
+        let audio_path = row.and_then(|r| r.path.as_deref()).unwrap_or("");
+        if audio_path.is_empty() {
+            return;
+        }
+        let bpm = self
+            .editor_grid
+            .as_ref()
+            .filter(|(u, _)| *u == uid)
+            .and_then(|(_, g)| g.as_ref())
+            .and_then(|g| g.bpm)
+            .map(|b| b as f32)
+            .or_else(|| row.and_then(|r| r.bpm).map(|b| b as f32));
+        let cues: Vec<(u8, f64, String)> = crate::cue_edit::read(&self.ed_db(), uid, self.ed_sr())
+            .into_iter()
+            .map(|c| (c.slot.unwrap_or(0).clamp(0, 255) as u8, c.pos_ms / 1000.0, c.name))
+            .collect();
+        let delta = combine_api::crate_sync::CrateSyncDelta {
+            peer_id: 1,
+            seq: crate::sync_bridge::next_seq(),
+            policy: combine_api::crate_sync::SyncConflictPolicy::LastWriteWins,
+            op,
+        };
+        let payload = crate::sync_bridge::SyncTrackPayload {
+            audio_path,
+            title: row.and_then(|r| r.title.as_deref()),
+            artist: row.and_then(|r| r.artist.as_deref()),
+            bpm,
+            key: row.and_then(|r| r.key.as_deref()),
+            cues: &cues,
+        };
+        let _ = crate::sync_bridge::emit_track_delta(&l.dir, &delta, &payload);
+    }
+
+    pub(super) fn ed_rev(&self, uid: [u8; 16]) -> u32 {
+        self.table.rows.iter().find(|r| r.uid == uid).map_or(1, |r| r.rev.max(0) as u32)
+    }
+
     fn ed_write_cue(&mut self, uid: [u8; 16], e: Edit) {
         self.ed.cue_undo.push(self.ed.cues.clone());
         self.ed.cue_redo.clear();
         if let Ok(l) = &self.library {
             if let Err(m) = cue_edit::write(&l.handle, uid, e) {
                 self.ed.note = Some(m);
-            } else if self.shot.is_none() {
-                let delta = combine_api::crate_sync::CrateSyncDelta {
-                    peer_id: 1,
-                    seq: crate::sync_bridge::next_seq(),
-                    policy: combine_api::crate_sync::SyncConflictPolicy::LastWriteWins,
-                    op: combine_api::crate_sync::CrateSyncOp::UpsertTrack { fingerprint_hi: 0, fingerprint_lo: 0 },
-                };
-                let _ = crate::sync_bridge::emit_delta(&l.dir, &delta);
+            } else {
+                let revision = self.ed_rev(uid);
+                self.ed_emit_sync(
+                    uid,
+                    combine_api::crate_sync::CrateSyncOp::UpdateTrellis {
+                        fingerprint_hi: 0,
+                        fingerprint_lo: 0,
+                        revision,
+                    },
+                );
             }
         }
         self.ed.dirty = true;
     }
 
     fn ed_store(&mut self, uid: [u8; 16], s: Set) {
+        let is_grid = matches!(s, Set::Downbeat(_) | Set::Markers(_) | Set::Locked(_));
         if let Ok(l) = &self.library {
             if let Err(m) = ed_store::write(&l.handle, uid, s) {
                 self.ed.note = Some(m);
+            } else if is_grid {
+                let revision = self.ed_rev(uid);
+                self.ed_emit_sync(
+                    uid,
+                    combine_api::crate_sync::CrateSyncOp::UpdateGrid {
+                        fingerprint_hi: 0,
+                        fingerprint_lo: 0,
+                        revision,
+                    },
+                );
             }
         }
         self.ed.dirty = true;
@@ -342,6 +399,15 @@ impl CrateApp {
             if crate::grid_edit::apply(&h, run, uid, gv.locked, n, sr).unwrap_or(false) {
                 self.editor_grid = Some((uid, h.get_grid(uid).ok().flatten()));
                 self.ed.dirty = true;
+                let revision = self.ed_rev(uid);
+                self.ed_emit_sync(
+                    uid,
+                    combine_api::crate_sync::CrateSyncOp::UpdateGrid {
+                        fingerprint_hi: 0,
+                        fingerprint_lo: 0,
+                        revision,
+                    },
+                );
             }
         }
     }

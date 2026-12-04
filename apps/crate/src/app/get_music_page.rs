@@ -8,11 +8,12 @@ use super::CrateApp;
 use crate::soulseek::{
     self, ConnectionState, Credentials, SearchResult, TransferItem, TransferStatus, WantItem,
 };
+use crate::streaming::{self, CatalogTrack, Provider, SearchSource, StreamingConfig};
 use crate::theme;
 use eframe::egui::{self, Color32, RichText};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{mpsc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 const SEARCH_COLS: [(&str, f32); 8] = [
@@ -124,6 +125,16 @@ struct GmUiState {
     devices_scanned_once: bool,
     devices_note: Option<(String, bool)>,
     devices_filter: String,
+    stream_cfg: StreamingConfig,
+    stream_modal_open: bool,
+    stream_testing: Option<Provider>,
+    stream_test_rx: Option<mpsc::Receiver<(Provider, Result<String, String>)>>,
+    stream_query: String,
+    stream_source: SearchSource,
+    stream_searching: bool,
+    stream_search_rx: Option<mpsc::Receiver<Result<Vec<CatalogTrack>, String>>>,
+    stream_results: Vec<CatalogTrack>,
+    stream_note: Option<(String, bool)>,
 }
 
 impl GmUiState {
@@ -154,6 +165,16 @@ impl GmUiState {
             devices_scanned_once: false,
             devices_note: None,
             devices_filter: String::new(),
+            stream_cfg: StreamingConfig::default(),
+            stream_modal_open: false,
+            stream_testing: None,
+            stream_test_rx: None,
+            stream_query: String::new(),
+            stream_source: SearchSource::Bandcamp,
+            stream_searching: false,
+            stream_search_rx: None,
+            stream_results: Vec::new(),
+            stream_note: None,
         }
     }
 }
@@ -462,19 +483,81 @@ impl CrateApp {
         let client = soulseek::client();
         client.set_repaint_ctx(ui.ctx());
 
-        // One-time initialization of persisted credentials, want list, and initial device scan
+        // One-time initialization of persisted credentials, want list, streaming config, and initial device scan
         let should_scan_devices = {
             let mut st = gm_state().lock().unwrap();
             if !st.initialized {
                 st.initialized = true;
                 st.want_items = soulseek::load_wantlist();
                 st.next_want_id = st.want_items.iter().map(|w| w.id).max().unwrap_or(0) + 1;
+                st.stream_cfg = streaming::load_config();
                 if let Some(creds) = soulseek::load_credentials() {
                     st.username = creds.username.clone();
                     st.password = creds.password.clone();
                     st.remember = true;
                     if creds.auto_connect && self.shot.is_none() && !cfg!(test) {
                         client.connect(&creds.username, &creds.password);
+                    }
+                }
+            }
+            // Poll background streaming connection test / catalog search results
+            if let Some(rx) = st.stream_test_rx.take() {
+                match rx.try_recv() {
+                    Ok((prov, res)) => {
+                        st.stream_testing = None;
+                        let now = soulseek::now_ms();
+                        let acc = st.stream_cfg.get_mut(prov);
+                        acc.last_checked_ms = Some(now);
+                        match res {
+                            Ok(msg) => {
+                                acc.connected = true;
+                                acc.last_error = None;
+                                st.stream_note = Some((msg, false));
+                            }
+                            Err(err) => {
+                                acc.connected = false;
+                                acc.last_error = Some(err.clone());
+                                st.stream_note = Some((err, true));
+                            }
+                        }
+                        let _ = streaming::save_config(&st.stream_cfg);
+                    }
+                    Err(mpsc::TryRecvError::Empty) => {
+                        st.stream_test_rx = Some(rx);
+                    }
+                    Err(mpsc::TryRecvError::Disconnected) => {
+                        st.stream_testing = None;
+                    }
+                }
+            }
+            if let Some(rx) = st.stream_search_rx.take() {
+                match rx.try_recv() {
+                    Ok(res) => {
+                        st.stream_searching = false;
+                        match res {
+                            Ok(tracks) => {
+                                let n = tracks.len();
+                                st.stream_results = tracks;
+                                st.stream_note = Some((
+                                    if n == 0 {
+                                        "No catalog matches found".to_string()
+                                    } else {
+                                        format!("Found {n} catalog match(es)")
+                                    },
+                                    false,
+                                ));
+                            }
+                            Err(err) => {
+                                st.stream_results.clear();
+                                st.stream_note = Some((err, true));
+                            }
+                        }
+                    }
+                    Err(mpsc::TryRecvError::Empty) => {
+                        st.stream_search_rx = Some(rx);
+                    }
+                    Err(mpsc::TryRecvError::Disconnected) => {
+                        st.stream_searching = false;
                     }
                 }
             }
@@ -1006,6 +1089,9 @@ impl CrateApp {
 
         // Modal: Add a list of songs
         self.draw_add_list_modal(ui.ctx());
+
+        // Modal: Streaming connectors & catalog search
+        self.draw_streaming_modal(ui.ctx(), &mut want_to_search);
 
         // Execute deferred search or download actions
         if let Some((want_id, q)) = want_to_search {
@@ -1663,23 +1749,44 @@ impl CrateApp {
             }
 
             ui.add_space(14.0);
-            ui.label(RichText::new("STREAMING").size(10.5).color(theme::GREY));
+            let (stream_conn_count, connected_names) = {
+                let st = gm_state().lock().unwrap();
+                let names: Vec<&'static str> = st
+                    .stream_cfg
+                    .accounts
+                    .iter()
+                    .filter(|a| a.connected)
+                    .map(|a| a.provider.label())
+                    .collect();
+                (names.len(), names.join(", "))
+            };
+            let stream_hdr = if stream_conn_count > 0 {
+                format!("STREAMING \u{00B7} {stream_conn_count} connected")
+            } else {
+                "STREAMING".to_string()
+            };
+            ui.label(RichText::new(stream_hdr).size(10.5).color(theme::GREY));
             ui.add_space(4.0);
-            ui.label(
-                RichText::new(
-                    "Streaming services appear as extra sources in the library tree, later in the plan.",
-                )
-                .size(11.5)
-                .color(theme::GREY),
-            );
+            let stream_desc = if stream_conn_count > 0 {
+                format!("Connected: {connected_names}. Search streaming catalogs and add tracks to your Want list.")
+            } else {
+                "Connect Bandcamp, Beatport, SoundCloud or Tidal, or search public catalogs to add tracks to your Want list.".to_string()
+            };
+            ui.label(RichText::new(stream_desc).size(11.5).color(theme::GREY));
             ui.add_space(8.0);
-            ui.add_enabled(
-                false,
-                egui::Button::new(RichText::new("Connect (later)").size(12.0))
-                    .fill(theme::BOARD_RAISE)
-                    .stroke(egui::Stroke::new(1.0, theme::LINE2))
-                    .corner_radius(6.0),
-            );
+            ui.horizontal(|ui| {
+                let btn_label = if stream_conn_count > 0 {
+                    "Connected"
+                } else {
+                    "Connect"
+                };
+                if small_btn(ui, btn_label, stream_conn_count > 0, true) {
+                    gm_state().lock().unwrap().stream_modal_open = true;
+                }
+                if small_btn(ui, "Search catalog", false, true) {
+                    gm_state().lock().unwrap().stream_modal_open = true;
+                }
+            });
         });
     }
 
@@ -1750,6 +1857,423 @@ impl CrateApp {
             st.status_note = Some((format!("Added {added} song(s) to want list"), false));
         } else if close || ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
             gm_state().lock().unwrap().add_list_open = false;
+        }
+    }
+
+    fn draw_streaming_modal(
+        &mut self,
+        ctx: &egui::Context,
+        want_to_search: &mut Option<(Option<u64>, String)>,
+    ) {
+        let open = gm_state().lock().unwrap().stream_modal_open;
+        if !open {
+            return;
+        }
+        let mut close = false;
+        let mut test_provider: Option<Provider> = None;
+        let mut disconnect_provider: Option<Provider> = None;
+        let mut run_catalog_search = false;
+        let mut add_want_track: Option<CatalogTrack> = None;
+        let mut search_slsk_track: Option<CatalogTrack> = None;
+
+        egui::Window::new("streaming-connectors")
+            .title_bar(false)
+            .collapsible(false)
+            .resizable(false)
+            .order(egui::Order::Foreground)
+            .fixed_size([760.0, 560.0])
+            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+            .frame(
+                egui::Frame::new()
+                    .fill(theme::BOARD_PANEL)
+                    .stroke(egui::Stroke::new(1.0, theme::LINE2))
+                    .corner_radius(12.0)
+                    .inner_margin(16.0),
+            )
+            .show(ctx, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new("Streaming connectors & catalog search")
+                            .size(16.0)
+                            .color(theme::TEXT),
+                    );
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if small_btn(ui, "Close", false, true) {
+                            close = true;
+                        }
+                    });
+                });
+                ui.add_space(4.0);
+                ui.label(
+                    RichText::new("Saved to %LOCALAPPDATA%\\Combine\\streaming.json. Search Bandcamp or MusicBrainz publicly, or connect Beatport / SoundCloud / Tidal with your API token.")
+                        .size(11.5)
+                        .color(theme::GREY),
+                );
+                ui.add_space(10.0);
+
+                // Provider account cards (2x2 grid)
+                {
+                    let mut st = gm_state().lock().unwrap();
+                    let testing_now = st.stream_testing;
+                    let mut changed = false;
+                    for pair in Provider::ALL.chunks(2) {
+                        ui.columns(2, |cols| {
+                            for (col_idx, &prov) in pair.iter().enumerate() {
+                                let ui = &mut cols[col_idx];
+                                let acc = st.stream_cfg.get_mut(prov);
+                                egui::Frame::new()
+                                    .fill(theme::BOARD_BAR)
+                                    .stroke(egui::Stroke::new(1.0, theme::BOARD_LINE))
+                                    .corner_radius(8.0)
+                                    .inner_margin(10.0)
+                                    .show(ui, |ui| {
+                                        ui.set_width(ui.available_width());
+                                        ui.horizontal(|ui| {
+                                            ui.label(
+                                                RichText::new(prov.label())
+                                                    .size(13.0)
+                                                    .color(theme::TEXT),
+                                            );
+                                            ui.with_layout(
+                                                egui::Layout::right_to_left(egui::Align::Center),
+                                                |ui| {
+                                                    let (ptxt, pfill, pline, pink) =
+                                                        if testing_now == Some(prov) {
+                                                            (
+                                                                "Testing\u{2026}",
+                                                                theme::WARN_FILL,
+                                                                theme::WARN_LINE,
+                                                                theme::WARN_TEXT,
+                                                            )
+                                                        } else if acc.connected {
+                                                            (
+                                                                "Connected",
+                                                                theme::OK_FILL,
+                                                                theme::OK_LINE,
+                                                                theme::OK_TEXT,
+                                                            )
+                                                        } else if acc.last_error.is_some() {
+                                                            (
+                                                                "Error",
+                                                                theme::DANGER_FILL,
+                                                                theme::DANGER_LINE,
+                                                                theme::DANGER,
+                                                            )
+                                                        } else {
+                                                            (
+                                                                "Offline",
+                                                                theme::BOARD_RAISE,
+                                                                theme::LINE2,
+                                                                theme::GREY,
+                                                            )
+                                                        };
+                                                    egui::Frame::new()
+                                                        .fill(pfill)
+                                                        .stroke(egui::Stroke::new(1.0, pline))
+                                                        .corner_radius(10.0)
+                                                        .inner_margin(egui::Margin::symmetric(8, 2))
+                                                        .show(ui, |ui| {
+                                                            ui.label(
+                                                                RichText::new(ptxt)
+                                                                    .size(10.5)
+                                                                    .color(pink),
+                                                            );
+                                                        });
+                                                },
+                                            );
+                                        });
+                                        ui.add_space(4.0);
+                                        ui.horizontal(|ui| {
+                                            ui.label(
+                                                RichText::new("User").size(11.0).color(theme::GREY),
+                                            );
+                                            if ui
+                                                .add(
+                                                    egui::TextEdit::singleline(
+                                                        &mut acc.account_name,
+                                                    )
+                                                    .hint_text("handle / email")
+                                                    .desired_width(110.0),
+                                                )
+                                                .changed()
+                                            {
+                                                changed = true;
+                                            }
+                                            ui.label(
+                                                RichText::new(if prov == Provider::Bandcamp {
+                                                    "Key"
+                                                } else {
+                                                    "Token"
+                                                })
+                                                .size(11.0)
+                                                .color(theme::GREY),
+                                            );
+                                            if ui
+                                                .add(
+                                                    egui::TextEdit::singleline(
+                                                        &mut acc.token_or_key,
+                                                    )
+                                                    .password(prov != Provider::Bandcamp)
+                                                    .hint_text(prov.credential_hint())
+                                                    .desired_width(ui.available_width()),
+                                                )
+                                                .changed()
+                                            {
+                                                changed = true;
+                                            }
+                                        });
+                                        ui.add_space(6.0);
+                                        ui.horizontal(|ui| {
+                                            let busy = testing_now.is_some();
+                                            if small_btn(
+                                                ui,
+                                                if testing_now == Some(prov) {
+                                                    "Testing\u{2026}"
+                                                } else {
+                                                    "Test & Connect"
+                                                },
+                                                !acc.connected,
+                                                !busy,
+                                            ) {
+                                                test_provider = Some(prov);
+                                            }
+                                            if acc.connected
+                                                && small_btn(ui, "Disconnect", false, !busy)
+                                            {
+                                                disconnect_provider = Some(prov);
+                                            }
+                                        });
+                                        if let Some(ref err) = acc.last_error {
+                                            ui.add_space(2.0);
+                                            ui.label(
+                                                RichText::new(err).size(10.5).color(theme::DANGER),
+                                            );
+                                        }
+                                    });
+                            }
+                        });
+                        ui.add_space(6.0);
+                    }
+                    if changed {
+                        let _ = streaming::save_config(&st.stream_cfg);
+                    }
+                }
+
+                ui.add_space(6.0);
+                ui.painter().hline(
+                    ui.available_rect_before_wrap().x_range(),
+                    ui.cursor().top(),
+                    egui::Stroke::new(1.0, theme::BOARD_LINE),
+                );
+                ui.add_space(8.0);
+
+                // Catalog search controls
+                {
+                    let mut st = gm_state().lock().unwrap();
+                    ui.horizontal(|ui| {
+                        ui.label(
+                            RichText::new("Catalog search")
+                                .size(13.0)
+                                .color(theme::TEXT),
+                        );
+                        ui.add_space(8.0);
+                        for src in SearchSource::ALL {
+                            let on = st.stream_source == src;
+                            if small_btn(ui, src.label(), on, true) {
+                                st.stream_source = src;
+                            }
+                        }
+                    });
+                    ui.add_space(6.0);
+                    ui.horizontal(|ui| {
+                        let searching = st.stream_searching;
+                        let te = ui.add(
+                            egui::TextEdit::singleline(&mut st.stream_query)
+                                .hint_text("Search artist, track, remix or release\u{2026}")
+                                .desired_width((ui.available_width() - 130.0).max(160.0)),
+                        );
+                        let enter =
+                            te.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                        if small_btn(
+                            ui,
+                            if searching {
+                                "Searching\u{2026}"
+                            } else {
+                                "Search catalog"
+                            },
+                            true,
+                            !searching,
+                        ) || (enter && !searching)
+                        {
+                            run_catalog_search = true;
+                        }
+                    });
+                    if let Some((ref msg, is_err)) = st.stream_note {
+                        ui.add_space(4.0);
+                        ui.label(
+                            RichText::new(msg)
+                                .size(11.5)
+                                .color(if is_err { theme::DANGER } else { theme::OK_TEXT }),
+                        );
+                    }
+                }
+
+                ui.add_space(6.0);
+                let results = gm_state().lock().unwrap().stream_results.clone();
+                if results.is_empty() {
+                    super::empty_state::empty_box(
+                        ui,
+                        "Search Bandcamp, MusicBrainz, Beatport, SoundCloud or Tidal to add tracks to your Want list",
+                    );
+                } else {
+                    egui::ScrollArea::vertical()
+                        .id_salt("streaming-catalog-results")
+                        .max_height(185.0)
+                        .show(ui, |ui| {
+                            for (idx, tr) in results.iter().enumerate() {
+                                egui::Frame::new()
+                                    .fill(theme::BOARD_BAR)
+                                    .stroke(egui::Stroke::new(1.0, theme::BOARD_LINE))
+                                    .corner_radius(6.0)
+                                    .inner_margin(egui::Margin::symmetric(10, 6))
+                                    .show(ui, |ui| {
+                                        ui.set_width(ui.available_width());
+                                        ui.horizontal(|ui| {
+                                            let title_str = tr.want_query();
+                                            let meta_parts: Vec<String> = [
+                                                Some(tr.source_label.clone()),
+                                                (!tr.release.is_empty())
+                                                    .then(|| tr.release.clone()),
+                                                tr.duration_secs.map(|_| tr.duration_text()),
+                                                tr.bpm.map(|b| format!("{b:.0} BPM")),
+                                                tr.key.clone(),
+                                            ]
+                                            .into_iter()
+                                            .flatten()
+                                            .collect();
+                                            let text_w = (ui.available_width() - 220.0).max(120.0);
+                                            ui.vertical(|ui| {
+                                                ui.set_width(text_w);
+                                                let (shown, cut) = super::setup_page::ellipsize(
+                                                    ui.painter(),
+                                                    &title_str,
+                                                    &egui::FontId::proportional(12.5),
+                                                    text_w - 8.0,
+                                                );
+                                                let lbl = ui.label(
+                                                    RichText::new(shown)
+                                                        .size(12.5)
+                                                        .color(theme::TEXT),
+                                                );
+                                                if cut {
+                                                    lbl.on_hover_text(&title_str);
+                                                }
+                                                ui.label(
+                                                    RichText::new(meta_parts.join(" \u{00B7} "))
+                                                        .size(11.0)
+                                                        .color(theme::GREY),
+                                                );
+                                            });
+                                            ui.with_layout(
+                                                egui::Layout::right_to_left(egui::Align::Center),
+                                                |ui| {
+                                                    ui.push_id(("st-res", idx), |ui| {
+                                                        if small_btn(
+                                                            ui,
+                                                            "Find on Soulseek",
+                                                            false,
+                                                            true,
+                                                        ) {
+                                                            search_slsk_track = Some(tr.clone());
+                                                        }
+                                                        if small_btn(ui, "+ Want list", true, true)
+                                                        {
+                                                            add_want_track = Some(tr.clone());
+                                                        }
+                                                    });
+                                                },
+                                            );
+                                        });
+                                    });
+                                ui.add_space(4.0);
+                            }
+                        });
+                }
+            });
+
+        if let Some(prov) = test_provider {
+            let acc = {
+                let mut st = gm_state().lock().unwrap();
+                st.stream_testing = Some(prov);
+                st.stream_note = None;
+                let acc = st.stream_cfg.get(prov).clone();
+                let (tx, rx) = mpsc::channel();
+                st.stream_test_rx = Some(rx);
+                (acc, tx)
+            };
+            let (account, tx) = acc;
+            let ctx_clone = ctx.clone();
+            std::thread::Builder::new()
+                .name("crate-stream-test".into())
+                .spawn(move || {
+                    let res = streaming::test_connection(&account);
+                    let _ = tx.send((prov, res));
+                    ctx_clone.request_repaint();
+                })
+                .ok();
+        }
+
+        if let Some(prov) = disconnect_provider {
+            let mut st = gm_state().lock().unwrap();
+            let acc = st.stream_cfg.get_mut(prov);
+            acc.connected = false;
+            acc.last_error = None;
+            st.stream_note = Some((format!("Disconnected {}", prov.label()), false));
+            let _ = streaming::save_config(&st.stream_cfg);
+        }
+
+        if run_catalog_search {
+            let (src, acc, q, tx) = {
+                let mut st = gm_state().lock().unwrap();
+                st.stream_searching = true;
+                st.stream_note = None;
+                let src = st.stream_source;
+                let acc = src.provider().map(|p| st.stream_cfg.get(p).clone());
+                let q = st.stream_query.clone();
+                let (tx, rx) = mpsc::channel();
+                st.stream_search_rx = Some(rx);
+                (src, acc, q, tx)
+            };
+            let ctx_clone = ctx.clone();
+            std::thread::Builder::new()
+                .name("crate-stream-search".into())
+                .spawn(move || {
+                    let res = streaming::search_catalog(src, acc.as_ref(), &q);
+                    let _ = tx.send(res);
+                    ctx_clone.request_repaint();
+                })
+                .ok();
+        }
+
+        if let Some(tr) = add_want_track {
+            let q = tr.want_query();
+            let mut st = gm_state().lock().unwrap();
+            let added = add_want_queries(&mut st, &[q.clone()]);
+            st.stream_note = Some((
+                if added > 0 {
+                    format!("Added \"{q}\" to Want list")
+                } else {
+                    format!("\"{q}\" is already on your Want list")
+                },
+                false,
+            ));
+        }
+
+        if let Some(tr) = search_slsk_track {
+            *want_to_search = Some((None, tr.want_query()));
+            gm_state().lock().unwrap().stream_modal_open = false;
+        } else if close || ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+            gm_state().lock().unwrap().stream_modal_open = false;
         }
     }
 
@@ -2173,23 +2697,44 @@ impl CrateApp {
                 .color(theme::GREY),
             );
             ui.add_space(14.0);
-            ui.label(RichText::new("STREAMING").size(10.5).color(theme::GREY));
+            let (stream_conn_count, connected_names) = {
+                let st = gm_state().lock().unwrap();
+                let names: Vec<&'static str> = st
+                    .stream_cfg
+                    .accounts
+                    .iter()
+                    .filter(|a| a.connected)
+                    .map(|a| a.provider.label())
+                    .collect();
+                (names.len(), names.join(", "))
+            };
+            let stream_hdr = if stream_conn_count > 0 {
+                format!("STREAMING \u{00B7} {stream_conn_count} connected")
+            } else {
+                "STREAMING".to_string()
+            };
+            ui.label(RichText::new(stream_hdr).size(10.5).color(theme::GREY));
             ui.add_space(4.0);
-            ui.label(
-                RichText::new(
-                    "Streaming services appear as extra sources in the library tree, later in the plan.",
-                )
-                .size(11.5)
-                .color(theme::GREY),
-            );
+            let stream_desc = if stream_conn_count > 0 {
+                format!("Connected: {connected_names}. Search streaming catalogs and add tracks to your Want list.")
+            } else {
+                "Connect Bandcamp, Beatport, SoundCloud or Tidal, or search public catalogs to add tracks to your Want list.".to_string()
+            };
+            ui.label(RichText::new(stream_desc).size(11.5).color(theme::GREY));
             ui.add_space(8.0);
-            ui.add_enabled(
-                false,
-                egui::Button::new(RichText::new("Connect (later)").size(12.0))
-                    .fill(theme::BOARD_RAISE)
-                    .stroke(egui::Stroke::new(1.0, theme::LINE2))
-                    .corner_radius(6.0),
-            );
+            ui.horizontal(|ui| {
+                let btn_label = if stream_conn_count > 0 {
+                    "Connected"
+                } else {
+                    "Connect"
+                };
+                if small_btn(ui, btn_label, stream_conn_count > 0, true) {
+                    gm_state().lock().unwrap().stream_modal_open = true;
+                }
+                if small_btn(ui, "Search catalog", false, true) {
+                    gm_state().lock().unwrap().stream_modal_open = true;
+                }
+            });
         });
         ui.allocate_rect(full, egui::Sense::hover());
     }

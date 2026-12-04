@@ -1040,9 +1040,37 @@ impl CrateApp {
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.add_space(12.0);
-                    // Crate cannot open DECKS yet: drawn dimmed, no action
-                    ui.add_enabled(false, egui::Button::new(RichText::new("Open DECKS").size(12.0)).corner_radius(8.0));
-                    ui.add_enabled(false, egui::Button::new(RichText::new(format!("This laptop \u{00B7} {lib_dir}")).size(11.0)).corner_radius(8.0));
+                    if ui.add(egui::Button::new(RichText::new("Open DECKS").size(12.0)).corner_radius(8.0)).clicked() {
+                        let candidates: Vec<std::path::PathBuf> = [
+                            std::env::var_os("LOCALAPPDATA").map(|d| std::path::PathBuf::from(d).join("Combine").join("apps").join("decks").join("decks.exe")),
+                            std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.join("decks.exe"))),
+                            Some(std::path::PathBuf::from("apps/decks/app/target/release/decks.exe")),
+                            Some(std::path::PathBuf::from("decks.exe")),
+                        ]
+                        .into_iter()
+                        .flatten()
+                        .collect();
+                        if let Some(exe) = candidates.into_iter().find(|p| p.exists() || p == std::path::Path::new("decks.exe")) {
+                            let _ = std::process::Command::new(&exe).spawn();
+                        }
+                    }
+                    if ui.add(egui::Button::new(RichText::new(format!("This laptop \u{00B7} {lib_dir}")).size(11.0)).corner_radius(8.0)).clicked() {
+                        if let Some(folder) = rfd::FileDialog::new().pick_folder() {
+                            if let Ok(l) = &mut self.library {
+                                let _ = l.switch(&folder);
+                            }
+                        }
+                    }
+                    if let Some(Some(rec_path)) = ui.ctx().data_mut(|d| d.get_temp::<Option<std::path::PathBuf>>(egui::Id::new("crate_open_recording"))) {
+                        ui.ctx().data_mut(|d| d.remove_temp::<Option<std::path::PathBuf>>(egui::Id::new("crate_open_recording")));
+                        let _ = rec_path;
+                        self.page = Page::Library;
+                    }
+                    if ui.ctx().data(|d| d.get_temp::<bool>(egui::Id::new("crate_nav_missing"))).unwrap_or(false) {
+                        ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("crate_nav_missing"), false));
+                        self.table.search = "missing:yes".to_string();
+                        self.page = Page::Library;
+                    }
                     if live {
                         egui::Frame::new().fill(theme::DANGER_FILL).stroke(egui::Stroke::new(1.0, theme::DANGER_LINE)).corner_radius(10.0).inner_margin(egui::Margin::symmetric(8, 2)).show(ui, |ui| {
                             // EXP-002 / REC-002: the dot is first on screen; the bar lays out right to left, so the text is added first
@@ -1074,7 +1102,7 @@ impl CrateApp {
                     format!("Import done: {} of {} tracks, {} skipped, {} marked unverified", thousands(li.done), thousands(li.of), li.skipped, unv),
                     if li.backup { format!("Backup made before import \u{00B7} {}", if sample_stamp { "27 Nov 13:02".to_string() } else { crate::last_import::stamp(li.finished_ms) }) } else { String::new() },
                 ),
-                None => ("No import yet".to_string(), String::new()),
+                None => (format!("No import yet  \u{00B7}  {}", self.library.as_ref().ok().map(|l| crate::sync_bridge::sync_status(&l.dir, crate::sync_bridge::current_seq())).unwrap_or_default()), String::new()),
             };
             self.footer = Some((std::time::Instant::now(), l1, l2));
         }

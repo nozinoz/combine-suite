@@ -1293,15 +1293,45 @@ impl CrateApp {
         };
         let bpm_card = if bpms.is_empty() { ("\u{2013}".to_string(), "average BPM".to_string(), true) } else { (format!("{:.0}", bpms.iter().sum::<f64>() / bpms.len() as f64), "average BPM".to_string(), false) };
         // test renders only (CRATE_SHOT_GIG_PLAYED): the board's sample figures stand in for the play log, drawn dimmed
-        let sample = |v: &str, l: &str| (if std::env::var_os("CRATE_SHOT_GIG_PLAYED").is_some() { v.to_string() } else { "\u{2013}".to_string() }, l.to_string(), true);
+        let fx_mode = std::env::var_os("CRATE_SHOT_GIG_PLAYED").is_some();
+        let hist = (!fx_mode).then(|| self.gig_play_history(ui, g, &self.gig_lists)).flatten();
+        let sample = |v: &str, l: &str| (if fx_mode { v.to_string() } else { "\u{2013}".to_string() }, l.to_string(), true);
+        let bpm_card = if !bpms.is_empty() {
+            bpm_card
+        } else if let Some(hb) = hist.as_ref().and_then(|h| h.average_bpm) {
+            (format!("{hb:.0}"), "average BPM".to_string(), false)
+        } else {
+            bpm_card
+        };
         // the same fixture: the board's own 14 h and 124 average BPM instead of the sample gig's real 15 h and 122
-        let (hours_card, bpm_card) = if std::env::var_os("CRATE_SHOT_GIG_PLAYED").is_some() { (("14 h".to_string(), "in four slots".to_string(), true), ("124".to_string(), "average BPM".to_string(), true)) } else { (hours_card, bpm_card) };
+        let (hours_card, bpm_card) = if fx_mode { (("14 h".to_string(), "in four slots".to_string(), true), ("124".to_string(), "average BPM".to_string(), true)) } else { (hours_card, bpm_card) };
+        let played_card = if fx_mode {
+            sample("187", "songs played")
+        } else if let Some(h) = &hist {
+            (h.songs_played.to_string(), "songs played".to_string(), false)
+        } else {
+            ("\u{2013}".to_string(), "songs played".to_string(), true)
+        };
+        let key_card = if fx_mode {
+            sample("8A", "most played key")
+        } else if let Some(k) = hist.as_ref().and_then(|h| h.most_played_key.as_ref()) {
+            (k.clone(), "most played key".to_string(), false)
+        } else {
+            ("\u{2013}".to_string(), "most played key".to_string(), true)
+        };
+        let peak_card = if fx_mode {
+            sample("00:40", "floor at its fullest")
+        } else if let Some(t) = hist.as_ref().and_then(|h| h.fullest_time.as_ref()) {
+            (t.clone(), "floor at its fullest".to_string(), false)
+        } else {
+            ("\u{2013}".to_string(), "floor at its fullest".to_string(), true)
+        };
         let figs: Vec<(String, String, bool)> = vec![
-            sample("187", "songs played"),
+            played_card,
             hours_card,
-            sample("8A", "most played key"),
+            key_card,
             bpm_card,
-            sample("00:40", "floor at its fullest"),
+            peak_card,
             sample("23", "requests played"),
         ];
         let area = ui.available_rect_before_wrap().shrink2(egui::vec2(24.0, 0.0));
@@ -1403,18 +1433,35 @@ impl CrateApp {
                         ui.painter().text(egui::pos2(x, y), egui::Align2::RIGHT_CENTER, t, egui::FontId::proportional(12.0), theme::GREY);
                     }
                     let mut y = rect.top() + head_h + 9.0;
-                    // GPR-018/021/023/025: the green "N songs played" pill and the floor pill of each slot; no play log yet, so both are drawn dimmed with a dash
-                    let pills: [&str; 2] = if std::env::var_os("CRATE_SHOT_GIG_PLAYED").is_some() {
-                        [["47 songs played", "quiet"], ["50 songs played", "warm"], ["58 songs played", "full floor"], ["68 songs played", "peak 00:40"]][i.min(3)]
+                    // GPR-018/021/023/025: the green "N songs played" pill and the floor pill of each slot
+                    let slot_n = hist.as_ref().and_then(|h| h.slot_counts.get(i).copied()).unwrap_or(0);
+                    let pills: [String; 2] = if fx_mode {
+                        let [a, b] = [["47 songs played", "quiet"], ["50 songs played", "warm"], ["58 songs played", "full floor"], ["68 songs played", "peak 00:40"]][i.min(3)];
+                        [a.to_string(), b.to_string()]
+                    } else if let Some(ref h) = hist {
+                        let p0 = if slot_n > 0 { format!("{slot_n} songs played") } else { "\u{2013} songs played".to_string() };
+                        let p1 = if let Some((bi, lbl)) = &h.busiest_slot {
+                            if *bi == i {
+                                lbl.clone()
+                            } else if slot_n > 0 {
+                                "played".to_string()
+                            } else {
+                                "\u{2013}".to_string()
+                            }
+                        } else {
+                            "\u{2013}".to_string()
+                        };
+                        [p0, p1]
                     } else {
-                        ["\u{2013} songs played", "\u{2013}"]
+                        ["\u{2013} songs played".to_string(), "\u{2013}".to_string()]
                     };
+                    let pill_alpha = if !fx_mode && slot_n > 0 { 0.85 } else { 0.5 };
                     for (k, txt) in pills.iter().enumerate() {
                         let w = ui.painter().layout_no_wrap(txt.to_string(), egui::FontId::proportional(12.0), theme::GREY).size().x + 20.0;
                         let x0 = rect.left() + 13.0 + if k == 0 { 0.0 } else { ui.painter().layout_no_wrap(pills[0].to_string(), egui::FontId::proportional(12.0), theme::GREY).size().x + 20.0 + 8.0 };
                         let pr = egui::Rect::from_min_size(egui::pos2(x0, y), egui::vec2(w, 22.0));
                         ui.painter().rect_filled(pr, 10.0, theme::OK_TEXT.gamma_multiply(0.08));
-                        ui.painter().text(pr.center(), egui::Align2::CENTER_CENTER, txt, egui::FontId::proportional(12.0), theme::OK_TEXT.gamma_multiply(0.5));
+                        ui.painter().text(pr.center(), egui::Align2::CENTER_CENTER, txt, egui::FontId::proportional(12.0), theme::OK_TEXT.gamma_multiply(pill_alpha));
                     }
                     y += 22.0 + 6.0;
                     let mut run_min = 0.0f64;
@@ -1495,17 +1542,38 @@ impl CrateApp {
             // test render (also CRATE_SHOT_GIG_PLAYED, GPR-030): the board's sample
             copy = Some((1_795_784_520_000 - 8 * 86_400_000, 8_160_000_000));
         }
-        // GPR-030: the three facts are always drawn; Want list and Missing at the time have no source data yet (no want list, no play log): a dimmed dash
         let fx = std::env::var_os("CRATE_SHOT_GIG_PLAYED").is_some();
-        for (k, v) in [("Want list", "2 added from this gig"), ("Missing at the time", "1 track")] {
-            ui.add_space(14.0);
-            ui.label(RichText::new(k).size(12.0).color(theme::GREY));
-            ui.add_space(4.0);
-            if fx {
-                ui.label(RichText::new(v).size(12.5).color(theme::TEXT_2));
+        let panel_hist = if !fx {
+            self.gig_list
+                .iter()
+                .find(|g| g.id == id)
+                .cloned()
+                .and_then(|g| self.gig_play_history(ui, &g, &self.gig_lists))
+        } else {
+            None
+        };
+        ui.add_space(14.0);
+        ui.label(RichText::new("Want list").size(12.0).color(theme::GREY));
+        ui.add_space(4.0);
+        if fx {
+            ui.label(RichText::new("2 added from this gig").size(12.5).color(theme::TEXT_2));
+        } else {
+            ui.label(RichText::new("\u{2013}").size(12.5).color(theme::GREY.gamma_multiply(0.7)));
+        }
+        ui.add_space(14.0);
+        ui.label(RichText::new("Missing at the time").size(12.0).color(theme::GREY));
+        ui.add_space(4.0);
+        if fx {
+            ui.label(RichText::new("1 track").size(12.5).color(theme::TEXT_2));
+        } else if let Some(ref h) = panel_hist {
+            let txt = if h.missing_at_time == 1 {
+                "1 track".to_string()
             } else {
-                ui.label(RichText::new("\u{2013}").size(12.5).color(theme::GREY.gamma_multiply(0.7)));
-            }
+                format!("{} tracks", h.missing_at_time)
+            };
+            ui.label(RichText::new(txt).size(12.5).color(theme::TEXT_2));
+        } else {
+            ui.label(RichText::new("\u{2013}").size(12.5).color(theme::GREY.gamma_multiply(0.7)));
         }
         ui.add_space(14.0);
         ui.label(RichText::new("Gig laptop").size(12.0).color(theme::GREY));
@@ -2469,7 +2537,7 @@ impl CrateApp {
                         if show_copy_box(basis_raw >= templates.len(), basis_has_lists) {
                             ui.checkbox(&mut dlg.copy_lists, "Copy the track lists too (not just the slots)");
                         } else {
-                            let mut ticked = true;
+                            let mut ticked = basis_has_lists;
                             ui.add_enabled(false, egui::Checkbox::new(&mut ticked, "Copy the track lists too (not just the slots)"));
                         }
                     });
@@ -2573,12 +2641,42 @@ impl CrateApp {
         if let Some(t) = &g.template {
             kv(ui, "From template", t.clone());
         }
-        // GIG-037: the played facts of the board; there is no play log yet, so each shows a dash (no source data yet)
-        // CRATE_SHOT_GIG_PLAYED: the board's sample figures stand in for the play log
-        // GIG-037: the Gigs library board's selected card shows the same figures (no play log yet): CRATE_SHOT_PAGE_GIGS
         let fx = std::env::var_os("CRATE_SHOT_GIG_PLAYED").is_some() || (gigs::sample_library() && g.name.starts_with("Martin and Jenna"));
-        for (k, v) in [("Played", "187 songs in 14 h"), ("Busiest slot", "Peak time, 71 songs"), ("Most played key", "8A")] {
-            kv(ui, k, if fx { v.to_string() } else { "\u{2013}".to_string() });
+        if fx {
+            for (k, v) in [("Played", "187 songs in 14 h"), ("Busiest slot", "Peak time, 71 songs"), ("Most played key", "8A")] {
+                kv(ui, k, v.to_string());
+            }
+        } else {
+            let lists = self.gigs.as_ref().and_then(|s| s.lists(g.id).ok()).unwrap_or_default();
+            let hist = self.gig_play_history(ui, &g, &lists);
+            let played_val = hist
+                .as_ref()
+                .map(|h| {
+                    let hrs = g
+                        .hours()
+                        .filter(|v| *v > 0.0)
+                        .map(|v| if v.fract() < 0.05 { format!(" in {v:.0} h") } else { format!(" in {v:.1} h") })
+                        .unwrap_or_default();
+                    format!("{} songs{hrs}", h.songs_played)
+                })
+                .unwrap_or_else(|| "\u{2013}".to_string());
+            let busiest_val = hist
+                .as_ref()
+                .and_then(|h| {
+                    h.busiest_slot.as_ref().and_then(|(si, _)| {
+                        let sname = g.slots.get(*si).map(|s| s.name.as_str()).unwrap_or("Slot");
+                        let cnt = h.slot_counts.get(*si).copied().unwrap_or(0);
+                        Some(format!("{sname}, {cnt} songs"))
+                    })
+                })
+                .unwrap_or_else(|| "\u{2013}".to_string());
+            let key_val = hist
+                .as_ref()
+                .and_then(|h| h.most_played_key.clone())
+                .unwrap_or_else(|| "\u{2013}".to_string());
+            kv(ui, "Played", played_val);
+            kv(ui, "Busiest slot", busiest_val);
+            kv(ui, "Most played key", key_val);
         }
         ui.add_space(12.0);
         // the three buttons all work
@@ -2597,6 +2695,23 @@ impl CrateApp {
             }
             ui.add_space(6.0);
         }
+    }
+
+    fn gig_play_history(&self, ui: &egui::Ui, g: &Gig, lists: &[gigs::TrackList]) -> Option<gigs::PlayHistoryStats> {
+        let key = egui::Id::new("gig-play-history-cache");
+        let fresh = ui.ctx().data(|d| {
+            d.get_temp::<(i64, std::time::Instant, Option<gigs::PlayHistoryStats>)>(key)
+                .filter(|(gid, at, _)| *gid == g.id && at.elapsed() < std::time::Duration::from_secs(3))
+                .map(|(_, _, stats)| stats)
+        });
+        if let Some(cached) = fresh {
+            return cached;
+        }
+        let stats = gigs::play_history_for_gig(&self.dir, g, lists);
+        ui.ctx().data_mut(|d| {
+            d.insert_temp(key, (g.id, std::time::Instant::now(), stats.clone()));
+        });
+        stats
     }
 }
 
@@ -2640,6 +2755,38 @@ mod tests_q59 {
         assert!(show_copy_box(true, true));
         assert!(!show_copy_box(true, false), "no lists to copy");
         assert!(!show_copy_box(false, true), "a template basis has no box");
+    }
+
+    #[test]
+    fn copy_lists_transfers_all_slot_lists_when_enabled() {
+        let d = std::env::temp_dir().join(format!("crate-copy-lists-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let mut st = crate::gigs::Store::open(&d).unwrap();
+        let slots = vec![crate::gigs::Slot { name: "Warm-up".into(), hours: Some(2.0), colour: 1, start: None, end: None }];
+        let g1 = st.create("Past Night", Some("2025-10-01"), "Club", None, &slots).unwrap();
+        let lid = st.add_list(g1, 0, "Opener").unwrap();
+        st.add_tracks(
+            lid,
+            &[crate::gigs::ListTrack {
+                record: [7; 16],
+                title: "First Track".into(),
+                artist: "DJ A".into(),
+                key: "8A".into(),
+                bpm: Some(122.0),
+                secs: Some(200.0),
+                path: String::new(),
+            }],
+        )
+        .unwrap();
+        let g2 = st.create("New Night", Some("2099-11-01"), "Club", Some("Past Night"), &slots).unwrap();
+        st.copy_lists(g1, g2).unwrap();
+        let lists = st.lists(g2).unwrap();
+        assert_eq!(lists.len(), 1);
+        assert_eq!(lists[0].name, "Opener");
+        assert_eq!(lists[0].tracks.len(), 1);
+        drop(st);
+        let _ = std::fs::remove_dir_all(&d);
     }
 }
 
