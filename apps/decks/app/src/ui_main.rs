@@ -800,13 +800,13 @@ impl App {
             }
             return;
         }
-        let deck_w = (r.width() - MIXER_W - 4.0 * g) / 2.0;
+        let mixer_w = self.mixer2_width(eng);
+        let deck_w = (r.width() - mixer_w - 4.0 * g) / 2.0;
         let h = r.height() - 2.0 * g;
         let left = Rect::from_min_size(pos2(r.left() + g, r.top() + g), vec2(deck_w, h));
-        let mix = Rect::from_min_size(pos2(left.right() + g, left.top()), vec2(MIXER_W, h));
+        let mix = Rect::from_min_size(pos2(left.right() + g, left.top()), vec2(mixer_w, h));
         let right = Rect::from_min_size(pos2(mix.right() + g, left.top()), vec2(deck_w, h));
         if self.four_decks {
-            let hh = (h - g) / 2.0;
             // deck rows sized by the deck sizes of A & B and C & D
             let (h0, h1) = (crate::ui_deck::deck_height(self.size_of(0), !self.wave_stacked(0)), crate::ui_deck::deck_height(self.size_of(2), !self.wave_stacked(2)));
             let ht = (h0 * (h - g) / (h0 + h1).max(1.0)).round();
@@ -828,12 +828,19 @@ impl App {
                 self.deck(ui, dtop(right), 1, eng);
                 self.deck(ui, dbot(right), 3, eng);
             }
-            let top = |c: Rect| Rect::from_min_size(c.min, vec2(c.width(), hh));
-            let bot = |c: Rect| Rect::from_min_size(pos2(c.left(), c.top() + hh + g), vec2(c.width(), hh));
-            self.strip(ui, Rect::from_min_size(top(mix).min, vec2(MIXER_W / 2.0 - 1.0, hh)), 0, eng);
-            self.strip(ui, Rect::from_min_size(pos2(mix.center().x + 1.0, mix.top()), vec2(MIXER_W / 2.0 - 1.0, hh)), 1, eng);
-            self.strip(ui, Rect::from_min_size(bot(mix).min, vec2(MIXER_W / 2.0 - 1.0, hh)), 2, eng);
-            self.strip(ui, Rect::from_min_size(pos2(mix.center().x + 1.0, bot(mix).top()), vec2(MIXER_W / 2.0 - 1.0, hh)), 3, eng);
+            let top_mix = dtop(mix);
+            let bot_mix = dbot(mix);
+            if self.mixer_shown(eng).inner_column() {
+                self.full_mixer_pair(ui, top_mix, [0, 1], eng);
+                self.full_mixer_pair(ui, bot_mix, [2, 3], eng);
+            } else {
+                let half = (mixer_w - 2.0) / 2.0;
+                for (row_mix, [dl, dr]) in [(top_mix, [0, 1]), (bot_mix, [2, 3])] {
+                    self.strip(ui, Rect::from_min_size(row_mix.min, vec2(half, row_mix.height())), dl, eng);
+                    self.strip(ui, Rect::from_min_size(pos2(row_mix.center().x + 1.0, row_mix.top()), vec2(half, row_mix.height())), dr, eng);
+                    ui.painter().rect_filled(Rect::from_min_size(pos2(row_mix.center().x - 1.0, row_mix.top()), vec2(2.0, row_mix.height())), CornerRadius::ZERO, Color32::BLACK);
+                }
+            }
         }
     }
 
@@ -951,6 +958,10 @@ impl App {
     /// Layout in Preferences > Mixer leave out the controls that are not wanted or would do
     /// nothing (MixerShown); without EQ and fader the inner column goes.
     fn full_mixer(&mut self, ui: &mut Ui, m: Rect, eng: &mut Engine) {
+        self.full_mixer_pair(ui, m, [0, 1], eng);
+    }
+
+    fn full_mixer_pair(&mut self, ui: &mut Ui, m: Rect, decks: [usize; 2], eng: &mut Engine) {
         ui.painter().rect_filled(m, CornerRadius::ZERO, grey(24));
         // the two channels are parted by a 2 px black line, as the decks are
         let mid = m.center().x.round();
@@ -965,8 +976,8 @@ impl App {
         let nunits = eng.fx.count();
         let four = eng.eq_type.four_band();
         let fx_cols: Vec<Color32> = (0..nunits).map(|u| fx_mode_color(eng.fx.units[u].mode)).collect();
-        for d in 0..2 {
-            let (outer_x, inner_x) = if d == 0 { (m.left(), m.left() + col_w) } else { (m.right() - col_w, m.right() - 2.0 * col_w) };
+        for (side, &d) in decks.iter().enumerate() {
+            let (outer_x, inner_x) = if side == 0 { (m.left(), m.left() + col_w) } else { (m.right() - col_w, m.right() - 2.0 * col_w) };
             let mut ocx = outer_x + col_w * 0.5;
             let mut icx = inner_x + col_w * 0.5;
             // outer column: rows top to bottom, knobs as big as the height allows (35 px at most)
@@ -996,20 +1007,20 @@ impl App {
             // HV-290: Traktor's standard channel (below) keeps its rows and gets PAN under the headphone button when the mixer is tall enough
             // the Traktor column positions hold for every tick combination (mixer_tk_cols)
             let tk_pos = mixer_tk_cols(four, nunits, h, parallel_short);
-            let std_pan = outer_on && !parallel_short && sh.pan(true) && sh.cue && h >= 320.0 && tk_pos;
-            if !std_pan && !parallel_short && !tk_pos && outer_on && sh.pan(self.size_of(d) == DeckSize::Advanced) && kr_for(nk + 1) >= 9.0 {
-                rows.push(MixRow::Pan);
-            }
+            let std_pan = outer_on && !parallel_short && sh.pan(if self.four_decks { self.size_of(d) == DeckSize::Advanced } else { true }) && sh.cue && h >= 320.0 && tk_pos;
             if sh.cue && !parallel_short && outer_on {
                 rows.push(MixRow::Cue);
+            }
+            if !std_pan && !parallel_short && !tk_pos && outer_on && sh.pan(self.size_of(d) == DeckSize::Advanced) && kr_for(nk + 1) >= 9.0 {
+                rows.push(MixRow::Pan);
             }
             // Traktor's own rows for the standard channel (Mixer layout, a Full deck or taller)
             let tk = tk_pos;
             if tk {
                 // Traktor's two channels are not mirror images (Mixer capture): B's columns sit 1 px
                 // and 5 px nearer the right edge than A's are to the left edge
-                ocx = if d == 0 { m.left() + TK_OUTER_X } else { m.right() - TK_OUTER_X - 1.0 };
-                icx = if d == 0 { m.left() + TK_INNER_X } else { m.right() - TK_INNER_X - 5.0 };
+                ocx = if side == 0 { m.left() + TK_OUTER_X } else { m.right() - TK_OUTER_X - 1.0 };
+                icx = if side == 0 { m.left() + TK_INNER_X } else { m.right() - TK_INNER_X - 5.0 };
             }
             let kr = if tk { TK_KR } else { kr_for(rows.iter().filter(|r| !matches!(r, MixRow::Fx | MixRow::Cue)).count()) };
             let used: f32 = rows.iter().map(|r| r.height(kr)).sum();
@@ -1110,7 +1121,7 @@ impl App {
                     for (bi, band) in bands.into_iter().enumerate() {
                         let c = if tk { pos2(icx, m.top() + TK_EQ_Y[bi.min(2)]) } else { pos2(icx, ey + kr_in + 1.0) };
                         // Traktor's kill LEDs of the EQ knobs sit 1 px (A) and 2 px (B) nearer the knob than the outer ones, and A's 1 px lower (MIX-050, checked against the capture)
-                        let led_c = if tk { led_at(c, kr_in) - vec2(if d == 0 { 1.0 } else { 2.0 }, if d == 0 { -1.0 } else { 0.0 }) } else { led_at(c, kr_in) };
+                        let led_c = if tk { led_at(c, kr_in) - vec2(if side == 0 { 1.0 } else { 2.0 }, if side == 0 { -1.0 } else { 0.0 }) } else { led_at(c, kr_in) };
                         dimmed(ui, sh.eq_on, |ui| self.eq_knob(ui, d, band, c, kr_in, led_c, eng));
                         ey += 2.0 * kr_in + 15.0;
                     }
@@ -1119,7 +1130,7 @@ impl App {
                 if sh.fader {
                     let deck = &mut eng.decks[d];
                     // Traktor's fader runs 93 px from the left edge on A and 94 px from the right edge on B
-                    let fcx = if tk { if d == 0 { m.left() + 93.0 } else { m.right() - 94.0 } } else { icx };
+                    let fcx = if tk { if side == 0 { m.left() + 93.0 } else { m.right() - 94.0 } } else { icx };
                     let fr = Rect::from_min_max(pos2(fcx - 16.0, fader_top), pos2(fcx + 16.0, if tk { m.bottom() - 7.0 } else { m.bottom() - 6.0 }));
                     // External mixing: the scale without a handle, as Traktor Pro 4
                     if sh.fader_on {
@@ -1135,9 +1146,9 @@ impl App {
                     // the dotted level meter between the channel's columns
                     // Traktor: 66 px from the mixer's outer edge, along the EQ (1-165)
                     let (bx, my) = if tk {
-                        (if d == 0 { m.left() + 66.0 } else { m.right() - 66.0 }, (m.top() + 1.0, m.top() + 165.0))
+                        (if side == 0 { m.left() + 66.0 } else { m.right() - 66.0 }, (m.top() + 1.0, m.top() + 165.0))
                     } else {
-                        (if d == 0 { inner_x } else { outer_x }, (m.top() + 8.0, m.bottom() - 8.0))
+                        (if side == 0 { inner_x } else { outer_x }, (m.top() + 8.0, m.bottom() - 8.0))
                     };
                     meter(ui, Rect::from_min_max(pos2(bx - 3.0, my.0), pos2(bx + 3.0, my.1)), deck.meter);
                 }
