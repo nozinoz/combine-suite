@@ -218,7 +218,7 @@ impl CrateApp {
 
     /// Traktor/DECKS-style keyboard shortcuts in the Editor (`Space` play/pause, `1`-`8` jump/set hot cues, `I`/`O` loop in/out, `L` loop toggle).
     pub(super) fn ed_shortcuts(&mut self, ctx: &egui::Context, uid: [u8; 16]) {
-        if ctx.egui_wants_keyboard_input() {
+        if super::editor_audio::active() || ctx.egui_wants_keyboard_input() {
             return;
         }
         if ctx.input(|i| i.modifiers.command && i.key_pressed(egui::Key::Z)) {
@@ -342,6 +342,8 @@ impl CrateApp {
     pub(super) fn ed_stage(&mut self, ui: &mut egui::Ui, uid: [u8; 16]) {
         self.ed_sync(uid);
         self.ed_shortcuts(ui.ctx(), uid);
+        let track_path = self.table.rows.iter().find(|r| r.uid == uid).and_then(|r| r.path.clone());
+        super::editor_stems::sync(ui.ctx(), uid, track_path.as_deref());
         // test renders only: CRATE_SHOT_EDITOR_SPECTRAL=1 opens with the Spectral view on
         if self.shot.is_some() && std::env::var_os("CRATE_SHOT_EDITOR_SPECTRAL").is_some() {
             self.ed.spectral = true;
@@ -443,6 +445,17 @@ if self.shot.is_some() && std::env::var_os("CRATE_SHOT_EDITOR_AUDIO").is_some() 
             let ms_px = span / zr.width().max(1.0) as f64;
             let ms_at = |x: f32| win_l + (x - zr.left()) as f64 * ms_px;
             let x_at = |ms: f64| zr.left() + ((ms - win_l) / ms_px) as f32;
+            if self.ed.spectral {
+                if let Some(w) = self.editor_wave.as_ref() {
+                    if super::editor_audio::has_session() {
+                        if let Some((sr, pcm)) = super::editor_audio::session_pcm() {
+                            w.request_spec_pcm(ui.ctx(), sr, pcm);
+                        }
+                    } else {
+                        w.request_spec(ui.ctx());
+                    }
+                }
+            }
             let spec_cols = if self.ed.spectral { self.editor_wave.as_ref().and_then(|l| l.spec.lock().unwrap().clone()) } else { None };
             if let (true, Some(g), Some((_, _, sr))) = (self.ed.spectral, &spec_cols, &ready) {
                 // EDT-028: 16 rows of colour cells, 100 Hz at the bottom and 20 kHz at the top
@@ -462,11 +475,18 @@ if self.shot.is_some() && std::env::var_os("CRATE_SHOT_EDITOR_AUDIO").is_some() 
                 }
                 p.text(zr.left_top() + egui::vec2(6.0, 3.0), egui::Align2::LEFT_TOP, "20 kHz", egui::FontId::proportional(9.5), Color32::from_white_alpha(200));
                 p.text(zr.left_bottom() + egui::vec2(6.0, -3.0), egui::Align2::LEFT_BOTTOM, "100 Hz", egui::FontId::proportional(9.5), Color32::from_white_alpha(200));
-                // EDT-028: the board's dashed white box (58 % across, 20 % down, 9 of 96 columns wide, 22 % high)
-                let bx = egui::Rect::from_min_size(egui::pos2(zr.left() + zr.width() * 0.58, zr.top() + zr.height() * 0.20), egui::vec2(zr.width() * 9.0 / 96.0, zr.height() * 0.22));
-                let edge = [bx.left_top(), bx.right_top(), bx.right_bottom(), bx.left_bottom(), bx.left_top()];
-                p.extend(egui::Shape::dashed_line(&edge, egui::Stroke::new(1.0, Color32::WHITE), 4.0, 3.0));
-            } else if let (true, Some((_, wave, sr))) = (!self.ed.spectral, &ready) {
+                // EDT-028: the board's dashed white box (58 % across, 20 % down, 9 of 96 columns wide, 22 % high) in shot renders only
+                if self.shot.is_some() && std::env::var_os("CRATE_SHOT_EDITOR_SPECTRAL").is_some() {
+                    let bx = egui::Rect::from_min_size(egui::pos2(zr.left() + zr.width() * 0.58, zr.top() + zr.height() * 0.20), egui::vec2(zr.width() * 9.0 / 96.0, zr.height() * 0.22));
+                    let edge = [bx.left_top(), bx.right_top(), bx.right_bottom(), bx.left_bottom(), bx.left_top()];
+                    p.extend(egui::Shape::dashed_line(&edge, egui::Stroke::new(1.0, Color32::WHITE), 4.0, 3.0));
+                }
+            } else if self.ed.spectral {
+                if self.editor_wave.is_some() {
+                    p.text(zr.center(), egui::Align2::CENTER_CENTER, "Computing spectrogram\u{2026}", egui::FontId::proportional(11.0), theme::GREY);
+                    ui.ctx().request_repaint_after(std::time::Duration::from_millis(80));
+                }
+            } else if let Some((_, wave, sr)) = &ready {
                 let col_ms = 256.0 * 1000.0 / *sr as f64;
                 let mid = zr.center().y;
                 let half = zr.height() / 2.0 - 4.0;
@@ -490,9 +510,9 @@ if self.shot.is_some() && std::env::var_os("CRATE_SHOT_EDITOR_AUDIO").is_some() 
                     px += 2.0;
                 }
             }
-            // EDT-029: with stems (test renders only) the zoomed section is four stem lanes
+            // EDT-029: with stems on, the zoomed section shows the four stem lanes
             if super::editor_stems::mode() == super::editor_stems::Mode::On && !super::editor_audio::active() {
-                super::editor_stems::lanes(&p, zr);
+                super::editor_stems::lanes(&p, zr, win_l, span);
             }
             // the loop region: all saved loop cues plus any active in/out loop
             for c in self.ed.cues.iter().filter(|c| c.is_loop() && c.end_ms.is_some()) {
@@ -664,7 +684,6 @@ if self.shot.is_some() && std::env::var_os("CRATE_SHOT_EDITOR_AUDIO").is_some() 
                     self.ed_seek(ms);
                 }
             }
-            // spectral view: no engine, drawn dimmed in the transport row
             ui.add_space(0.0);
             // ---- transport row (36 px)
             let (tr, _) = ui.allocate_exact_size(egui::vec2(w, 36.0), egui::Sense::hover());
@@ -672,10 +691,20 @@ if self.shot.is_some() && std::env::var_os("CRATE_SHOT_EDITOR_AUDIO").is_some() 
             ui.scope_builder(egui::UiBuilder::new().max_rect(tr.shrink2(egui::vec2(8.0, 4.0))).layout(egui::Layout::left_to_right(egui::Align::Center)), |ui| {
                 self.ed_transport(ui, uid, beats);
             });
-            // EDT-040..043: the stem strips (test renders only; Crate has no stems)
+            // EDT-040..043: the stem strips (interactive in live mode; fixture in shot mode)
             if super::editor_stems::mode() == super::editor_stems::Mode::On && !super::editor_audio::active() {
                 ui.add_space(6.0);
-                egui::Frame::new().inner_margin(egui::Margin::symmetric(8, 0)).show(ui, |ui| super::editor_stems::strips(ui));
+                let mut mix_changed = false;
+                egui::Frame::new().inner_margin(egui::Margin::symmetric(8, 0)).show(ui, |ui| {
+                    mix_changed = super::editor_stems::strips(ui);
+                });
+                if mix_changed && self.pre.uid == Some(uid) && self.pre.playing() {
+                    if let Some((sr, data)) = super::editor_stems::mixed_audio() {
+                        let title = self.table.rows.iter().find(|r| r.uid == uid).and_then(|r| r.title.clone()).unwrap_or_default();
+                        self.pre.play_decoded(uid, format!("{title} (stems)"), crate::prelisten::Decoded { sr, truncated: false, data });
+                        self.ed.pending_seek = Some(self.ed.head_ms);
+                    }
+                }
                 ui.add_space(6.0);
             }
         });
@@ -702,6 +731,21 @@ if self.shot.is_some() && std::env::var_os("CRATE_SHOT_EDITOR_AUDIO").is_some() 
         if tool_btn(ui, if playing { "\u{23F8}" } else { "\u{25B6}" }, playing, true, 44.0).on_hover_text("Play").clicked() {
             if playing {
                 self.pre.stop();
+            } else if super::editor_audio::has_session() {
+                let h = self.ed.head_ms;
+                self.aud_play(uid, h, None, false);
+            } else if super::editor_stems::mode() == super::editor_stems::Mode::On {
+                if let Some((sr, data)) = super::editor_stems::mixed_audio() {
+                    let title = self.table.rows.iter().find(|r| r.uid == uid).and_then(|r| r.title.clone()).unwrap_or_default();
+                    self.pre.play_decoded(uid, format!("{title} (stems)"), crate::prelisten::Decoded { sr, truncated: false, data });
+                    self.ed.pending_seek = Some(self.ed.head_ms);
+                } else if self.pre.uid == Some(uid) && self.pre.position().is_some() {
+                    self.pre.seek(self.ed.head_ms / 1000.0);
+                    self.pre.resume();
+                } else if let (Some(r), Ok(l)) = (self.table.rows.iter().find(|r| r.uid == uid).cloned(), &self.library) {
+                    self.pre.play(&l.handle, uid, r.path.clone().unwrap_or_default(), r.title.clone().unwrap_or_default());
+                    self.ed.pending_seek = Some(self.ed.head_ms);
+                }
             } else if self.pre.uid == Some(uid) && self.pre.position().is_some() {
                 self.pre.seek(self.ed.head_ms / 1000.0);
                 self.pre.resume();
@@ -734,7 +778,8 @@ if self.shot.is_some() && std::env::var_os("CRATE_SHOT_EDITOR_AUDIO").is_some() 
         ui.add_space(8.0);
         let rb = beats.map(|b| b.bar_beat(self.ed.head_ms));
         ui.label(RichText::new(format!("{}  {}", clock(self.ed.head_ms), rb.map(|(a, b)| format!("bar {a}.{b}")).unwrap_or_default())).size(12.0).color(theme::TEXT));
-        // right side: stems and the spectral view have no engine (dimmed); the zoom steps are live
+        // right side: stems, spectral view, and zoom steps
+        let mut stem_act = super::editor_stems::ButtonAct::None;
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if tool_btn(ui, "+", false, self.ed.zoom + 1 < ZOOMS.len(), 28.0).on_hover_text("Zoom in").clicked() {
                 self.ed.zoom += 1;
@@ -748,21 +793,38 @@ if self.shot.is_some() && std::env::var_os("CRATE_SHOT_EDITOR_AUDIO").is_some() 
             ui.add_space(6.0);
             if tool_btn(ui, "Spectral", self.ed.spectral, true, 60.0).on_hover_text("Spectral view: frequency over time").clicked() {
                 self.ed.spectral = !self.ed.spectral;
-            }
-            // EDT-037: the stems control is not shown in audio mode
-            if !super::editor_audio::active() {
-                use super::editor_stems::{self as st, Mode};
-                match st::mode() {
-                    Mode::None => {
-                        tool_btn(ui, "Stems", false, false, 54.0).on_disabled_hover_text("No stems yet: press to make high-quality stems");
-                    }
-                    Mode::Working => st::working(ui),
-                    m => {
-                        tool_btn(ui, if m == Mode::On { "Stems: on" } else { "Stems: off" }, m == Mode::On, false, 80.0);
+                if self.ed.spectral {
+                    if let Some(w) = self.editor_wave.as_ref() {
+                        w.request_spec(ui.ctx());
                     }
                 }
             }
+            // EDT-037: the stems control is not shown in audio mode
+            if !super::editor_audio::active() {
+                let ctx = ui.ctx().clone();
+                stem_act = super::editor_stems::transport_button(ui, &ctx);
+            }
         });
+        match stem_act {
+            super::editor_stems::ButtonAct::OpenTab => {
+                self.editor_tab = super::editor_page::Tab::Stems;
+            }
+            super::editor_stems::ButtonAct::MixChanged => {
+                if self.pre.uid == Some(uid) && self.pre.playing() {
+                    if super::editor_stems::mode() == super::editor_stems::Mode::On {
+                        if let Some((sr, data)) = super::editor_stems::mixed_audio() {
+                            let title = self.table.rows.iter().find(|r| r.uid == uid).and_then(|r| r.title.clone()).unwrap_or_default();
+                            self.pre.play_decoded(uid, format!("{title} (stems)"), crate::prelisten::Decoded { sr, truncated: false, data });
+                            self.ed.pending_seek = Some(self.ed.head_ms);
+                        }
+                    } else if let (Some(r), Ok(l)) = (self.table.rows.iter().find(|r| r.uid == uid).cloned(), &self.library) {
+                        self.pre.play(&l.handle, uid, r.path.clone().unwrap_or_default(), r.title.clone().unwrap_or_default());
+                        self.ed.pending_seek = Some(self.ed.head_ms);
+                    }
+                }
+            }
+            super::editor_stems::ButtonAct::None => {}
+        }
     }
 
     // ------------------------------------------------------------------ the Beat grid tab
@@ -1218,7 +1280,50 @@ fn spectrum_for(ctx: &egui::Context, path: &str) -> Option<Vec<f32>> {
         ];
         let mb = |secs: f64, bps: f64| format!("{:.1} MB", secs * bps / 1_048_576.0);
         let cur = self.ed.preset.min(4);
-        let (name, _, badge, lossless, bps, cut) = P[cur];
+        let custom_id = egui::Id::new("ed-custom-v2");
+        let (mut c_fmt, mut c_q, mut c_rate, mut c_wav_bits): (usize, f32, usize, u16) = ui.data(|d| d.get_temp(custom_id)).unwrap_or((0, 320.0, 0, 16));
+        let (name, _, mut badge, mut lossless, mut bps, mut cut) = P[cur];
+        if cur == 4 {
+            match c_fmt {
+                0 => {
+                    badge = "MP3 \u{00B7} lossy";
+                    lossless = false;
+                    bps = (c_q as f64) * 1000.0 / 8.0;
+                    cut = if c_q >= 256.0 { 20.0 } else if c_q >= 192.0 { 18.0 } else { 16.0 };
+                }
+                1 => {
+                    badge = "AAC \u{00B7} lossy";
+                    lossless = false;
+                    bps = (c_q as f64) * 1000.0 / 8.0;
+                    cut = 19.0;
+                }
+                2 => {
+                    badge = "AIFF \u{00B7} lossless";
+                    lossless = true;
+                    bps = if c_rate == 1 { 192_000.0 } else { 176_400.0 };
+                    cut = 22.0;
+                }
+                3 => {
+                    badge = "WAV \u{00B7} lossless";
+                    lossless = true;
+                    let sr_hz = if c_rate == 1 { 48_000.0 } else { 44_100.0 };
+                    bps = sr_hz * 2.0 * (c_wav_bits as f64 / 8.0);
+                    cut = 22.0;
+                }
+                4 => {
+                    badge = "FLAC \u{00B7} lossless";
+                    lossless = true;
+                    bps = 109_400.0;
+                    cut = 22.0;
+                }
+                _ => {
+                    badge = "ALAC \u{00B7} lossless";
+                    lossless = true;
+                    bps = 111_100.0;
+                    cut = 22.0;
+                }
+            }
+        }
         // EDF-003: the three columns together fit the window (the window keeps its left edge and width on this tab)
         let col_w = ((ui.available_width() - 210.0 - 110.0) / 2.0).max(200.0);
         ui.horizontal_top(|ui| {
@@ -1243,26 +1348,32 @@ fn spectrum_for(ctx: &egui::Context, path: &str) -> Option<Vec<f32>> {
                 if cur == 4 {
                     // only Custom shows the Format, Quality and Rate choices
                     ui.add_space(6.0);
-                    let id = egui::Id::new("ed-custom");
-                    let (mut fmt, mut q, mut rate): (usize, f32, usize) = ui.data(|d| d.get_temp(id)).unwrap_or((0, 320.0, 0));
                     ui.horizontal_wrapped(|ui| {
                         ui.label(RichText::new("Format").size(12.0).color(theme::GREY));
-                        egui::ComboBox::from_id_salt("ed-custom-fmt").selected_text(["MP3", "AAC", "AIFF", "WAV", "FLAC", "ALAC"][fmt]).width(80.0).show_ui(ui, |ui| {
+                        egui::ComboBox::from_id_salt("ed-custom-fmt").selected_text(["MP3", "AAC", "AIFF", "WAV", "FLAC", "ALAC"][c_fmt]).width(80.0).show_ui(ui, |ui| {
                             for (i, n) in ["MP3", "AAC", "AIFF", "WAV", "FLAC", "ALAC"].iter().enumerate() {
-                                ui.selectable_value(&mut fmt, i, *n);
+                                ui.selectable_value(&mut c_fmt, i, *n);
                             }
                         });
-                        ui.label(RichText::new("Quality").size(12.0).color(theme::GREY));
-                        ui.add(egui::Slider::new(&mut q, 128.0..=320.0).step_by(32.0).show_value(false));
-                        ui.label(RichText::new(format!("{q:.0} kbps")).size(12.0).color(theme::TEXT_2));
+                        if c_fmt == 3 {
+                            ui.label(RichText::new("Depth").size(12.0).color(theme::GREY));
+                            egui::ComboBox::from_id_salt("ed-custom-bits").selected_text(format!("{c_wav_bits}-bit")).width(72.0).show_ui(ui, |ui| {
+                                ui.selectable_value(&mut c_wav_bits, 16, "16-bit");
+                                ui.selectable_value(&mut c_wav_bits, 24, "24-bit");
+                            });
+                        } else {
+                            ui.label(RichText::new("Quality").size(12.0).color(theme::GREY));
+                            ui.add(egui::Slider::new(&mut c_q, 128.0..=320.0).step_by(32.0).show_value(false));
+                            ui.label(RichText::new(format!("{c_q:.0} kbps")).size(12.0).color(theme::TEXT_2));
+                        }
                         ui.label(RichText::new("Rate").size(12.0).color(theme::GREY));
-                        egui::ComboBox::from_id_salt("ed-custom-rate").selected_text(["44.1 kHz", "48 kHz"][rate]).width(80.0).show_ui(ui, |ui| {
+                        egui::ComboBox::from_id_salt("ed-custom-rate").selected_text(["44.1 kHz", "48 kHz"][c_rate]).width(80.0).show_ui(ui, |ui| {
                             for (i, n) in ["44.1 kHz", "48 kHz"].iter().enumerate() {
-                                ui.selectable_value(&mut rate, i, *n);
+                                ui.selectable_value(&mut c_rate, i, *n);
                             }
                         });
                     });
-                    ui.data_mut(|d| d.insert_temp(id, (fmt, q, rate)));
+                    ui.data_mut(|d| d.insert_temp(custom_id, (c_fmt, c_q, c_rate, c_wav_bits)));
                 }
             });
             ui.separator();
@@ -1325,71 +1436,377 @@ fn spectrum_for(ctx: &egui::Context, path: &str) -> Option<Vec<f32>> {
             ui.separator();
             ui.vertical(|ui| {
                 ui.set_width(210.0);
-                ui.label(RichText::new(format!("{} \u{00B7} {}", badge.split(" \u{00B7} ").next().unwrap_or(""), if lossless { "lossless".to_string() } else { "320 kbps".to_string() })).size(12.5).color(theme::TEXT));
+                let detail_str = if cur == 4 && c_fmt == 3 {
+                    format!("{c_wav_bits}-bit {}", ["44.1 kHz", "48 kHz"][c_rate])
+                } else if cur == 4 && c_fmt == 0 {
+                    format!("{c_q:.0} kbps")
+                } else if lossless {
+                    "lossless".to_string()
+                } else {
+                    "320 kbps".to_string()
+                };
+                ui.label(RichText::new(format!("{} \u{00B7} {detail_str}", badge.split(" \u{00B7} ").next().unwrap_or(""))).size(12.5).color(theme::TEXT));
                 let _ = name;
                 ui.add_space(4.0);
+                let save_as_id = egui::Id::new("ed-save-as-mode");
+                let mut save_as: usize = ui.data(|d| d.get_temp(save_as_id)).unwrap_or(0);
                 ui.horizontal(|ui| {
                     ui.label(RichText::new("Save as").size(12.0).color(theme::GREY));
-                    egui::ComboBox::from_id_salt("ed-save-as").selected_text("New file, linked \"converted from\"").width(150.0).show_ui(ui, |ui| {
-                        ui.selectable_label(true, "New file, linked \"converted from\"");
-                        ui.selectable_label(false, "Ask each time");
+                    let labels = ["New file, linked \"converted from\"", "Ask each time"];
+                    egui::ComboBox::from_id_salt("ed-save-as").selected_text(labels[save_as]).width(150.0).show_ui(ui, |ui| {
+                        for (i, l) in labels.iter().enumerate() {
+                            ui.selectable_value(&mut save_as, i, *l);
+                        }
                     });
                 });
+                ui.data_mut(|d| d.insert_temp(save_as_id, save_as));
+
+                let apply_to_id = egui::Id::new("ed-apply-to-mode");
+                let mut apply_to: usize = ui.data(|d| d.get_temp(apply_to_id)).unwrap_or(0);
+                if self.picked.len() <= 1 {
+                    apply_to = 0;
+                }
                 ui.horizontal(|ui| {
                     ui.label(RichText::new("Apply to").size(12.0).color(theme::GREY));
-                    egui::ComboBox::from_id_salt("ed-apply-to").selected_text("This track").width(150.0).show_ui(ui, |ui| {
-                        ui.selectable_label(true, "This track");
-                        // drawn always (a drawn control is never hidden); live only with more than one song picked; the board's sample shows 12
-                        let n = if self.shot.is_some() && crate::board_sample::on() { 12 } else { self.picked.len() };
-                        ui.add_enabled(self.picked.len() > 1, egui::Button::selectable(false, format!("Selected tracks ({n})")));
+                    let n = if self.shot.is_some() && crate::board_sample::on() { 12 } else { self.picked.len() };
+                    let sel_text = if apply_to == 1 { format!("Selected tracks ({n})") } else { "This track".to_string() };
+                    egui::ComboBox::from_id_salt("ed-apply-to").selected_text(sel_text).width(150.0).show_ui(ui, |ui| {
+                        ui.selectable_value(&mut apply_to, 0, "This track");
+                        ui.add_enabled(self.picked.len() > 1, egui::Button::selectable(apply_to == 1, format!("Selected tracks ({n})"))).clicked().then(|| {
+                            apply_to = 1;
+                        });
                     });
                 });
+                ui.data_mut(|d| d.insert_temp(apply_to_id, apply_to));
+
                 ui.label(RichText::new("Tags, image, cues, loops and grid carried over").size(11.0).color(theme::GREY));
-                // EDT-090: a copy in the preset's format is written on a thread of its own into <library>\Converted (the song itself is never changed).
-                // Club / CDJ writes AIFF 16-bit and Compact or Custom writes MP3 320; Crate has no FLAC or ALAC writer yet and says so.
-                let jobs_id = egui::Id::new("ed-convert-jobs");
-                let jobs: std::sync::Arc<std::sync::Mutex<Vec<String>>> = ui.data_mut(|d| d.get_temp_mut_or_insert_with(jobs_id, || std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()))).clone());
-                let running = jobs.lock().map(|j| j.iter().any(|m| m.starts_with("Converting"))).unwrap_or(false);
-                if ui.add_enabled(!running, egui::Button::new(RichText::new("Convert in background").size(12.0).color(Color32::WHITE)).fill(Color32::from_rgb(0x2F, 0x6F, 0xDB)).stroke(egui::Stroke::NONE).corner_radius(6.0).min_size(egui::vec2(160.0, 26.0))).clicked() {
-                    let to = match self.ed.preset {
-                        0 => Some(crate::export_convert::To::Aiff16),
-                        1 | 4 => Some(crate::export_convert::To::Mp3_320),
-                        _ => None,
-                    };
-                    let row = self.editor.and_then(|u| self.table.rows.iter().find(|r| r.uid == u)).cloned();
-                    match (to, row, self.library.as_ref().ok().map(|l| l.dir.clone())) {
-                        (Some(to), Some(r), Some(dir)) if r.path.as_deref().is_some_and(|p| !p.is_empty()) => {
-                            let src = std::path::PathBuf::from(r.path.clone().unwrap_or_default());
-                            let stem = src.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "track".into());
-                            let (j, c2) = (jobs.clone(), ui.ctx().clone());
-                            j.lock().unwrap().push(format!("Converting {stem}\u{2026}"));
-                            std::thread::spawn(move || {
-                                let dest = dir.join("Converted").join(format!("{stem}.{}", to.ext()));
-                                let msg = match crate::export_convert::convert(&src, to) {
-                                    Ok(Some(bytes)) => match std::fs::create_dir_all(dir.join("Converted")).and_then(|_| std::fs::write(&dest, bytes)) {
-                                        Ok(_) => format!("Converted: {}", dest.display()),
-                                        Err(e) => format!("Could not write the converted file: {e}"),
-                                    },
-                                    Ok(None) => "This song is too long or cannot be decoded here, so nothing was converted.".to_string(),
-                                    Err(e) => format!("Could not convert: {e}"),
-                                };
-                                let mut g = j.lock().unwrap();
-                                g.clear();
-                                g.push(msg);
-                                c2.request_repaint();
-                            });
-                        }
-                        (None, _, _) => jobs.lock().unwrap().push("Crate cannot write FLAC or ALAC yet: pick Club / CDJ (AIFF) or Compact (MP3).".to_string()),
-                        _ => jobs.lock().unwrap().push("Nothing to convert: this song has no file.".to_string()),
+                let job_id = egui::Id::new("ed-convert-job-v2");
+                let job_arc: std::sync::Arc<std::sync::Mutex<ConvertJobState>> = ui.data_mut(|d| {
+                    d.get_temp_mut_or_insert_with(job_id, || std::sync::Arc::new(std::sync::Mutex::new(ConvertJobState::default()))).clone()
+                });
+
+                // Poll completion to refresh the library table once when finished
+                let (running, progress, status_msg, finished_ok, need_reload) = {
+                    let mut g = job_arc.lock().unwrap_or_else(|e| e.into_inner());
+                    let reload = g.needs_reload;
+                    g.needs_reload = false;
+                    (g.running, g.progress, g.message.clone(), g.ok, reload)
+                };
+                if need_reload {
+                    crate::related::forget();
+                    if let Some(s) = self.source.as_ref() {
+                        self.table.reset(s.as_ref());
                     }
                 }
-                let last = jobs.lock().unwrap().last().cloned();
-                if let Some(m) = last {
-                    ui.label(RichText::new(m).size(11.0).color(theme::TEXT_2));
+                if running {
+                    ui.ctx().request_repaint_after(std::time::Duration::from_millis(80));
+                }
+
+                if ui.add_enabled(!running, egui::Button::new(RichText::new(if running { "Converting\u{2026}" } else { "Convert in background" }).size(12.0).color(Color32::WHITE)).fill(Color32::from_rgb(0x2F, 0x6F, 0xDB)).stroke(egui::Stroke::NONE).corner_radius(6.0).min_size(egui::vec2(160.0, 26.0))).clicked() {
+                    let target_sr = if cur == 4 { Some(if c_rate == 1 { 48_000 } else { 44_100 }) } else { None };
+                    let conv_fmt = match cur {
+                        0 => Some(ConvFormat::Aiff16 { target_sr: None }),
+                        1 => Some(ConvFormat::Mp3 { kbps: 320, target_sr: None }),
+                        4 => match c_fmt {
+                            0 => Some(ConvFormat::Mp3 { kbps: c_q.round() as u16, target_sr }),
+                            2 => Some(ConvFormat::Aiff16 { target_sr }),
+                            3 => Some(ConvFormat::Wav { bits: c_wav_bits, target_sr }),
+                            _ => None,
+                        },
+                        _ => None,
+                    };
+                    let targets: Vec<combine_library::api::Row> = if apply_to == 1 && self.picked.len() > 1 {
+                        self.table.rows.iter().filter(|r| self.picked.contains(&r.uid) && r.path.as_deref().is_some_and(|p| !p.is_empty())).cloned().collect()
+                    } else {
+                        self.editor.and_then(|u| self.table.rows.iter().find(|r| r.uid == u)).filter(|r| r.path.as_deref().is_some_and(|p| !p.is_empty())).cloned().into_iter().collect()
+                    };
+                    match (conv_fmt, targets.is_empty(), self.library.as_ref().ok()) {
+                        (None, _, _) => {
+                            let mut g = job_arc.lock().unwrap_or_else(|e| e.into_inner());
+                            g.ok = false;
+                            g.message = Some("Pick WAV (16/24-bit), AIFF (16-bit), or MP3 (128\u{2013}320 kbps). FLAC/ALAC/AAC encoders are not included in this build.".to_string());
+                        }
+                        (_, true, _) => {
+                            let mut g = job_arc.lock().unwrap_or_else(|e| e.into_inner());
+                            g.ok = false;
+                            g.message = Some("Nothing to convert: this track has no file.".to_string());
+                        }
+                        (Some(fmt), false, Some(lib)) => {
+                            let dir = lib.dir.clone();
+                            let handle = lib.handle.clone();
+                            let db_path = dir.join(crate::library::DB_NAME);
+                            // If "Ask each time" on a single track, pick output path up front
+                            let mut custom_dest: Option<std::path::PathBuf> = None;
+                            let mut aborted = false;
+                            if save_as == 1 && targets.len() == 1 {
+                                let src_p = std::path::Path::new(targets[0].path.as_deref().unwrap_or(""));
+                                let stem = src_p.file_stem().and_then(|s| s.to_str()).unwrap_or("track");
+                                let default_name = format!("{stem}.{}", fmt.ext());
+                                match rfd::FileDialog::new().set_file_name(&default_name).add_filter("Audio", &[fmt.ext()]).save_file() {
+                                    Some(p) => {
+                                        if p == src_p {
+                                            let mut g = job_arc.lock().unwrap_or_else(|e| e.into_inner());
+                                            g.ok = false;
+                                            g.message = Some("Refused: cannot overwrite the original audio file.".to_string());
+                                            aborted = true;
+                                        } else {
+                                            custom_dest = Some(p);
+                                        }
+                                    }
+                                    None => {
+                                        aborted = true;
+                                    }
+                                }
+                            }
+                            if !aborted {
+                                {
+                                    let mut g = job_arc.lock().unwrap_or_else(|e| e.into_inner());
+                                    g.running = true;
+                                    g.progress = 0.0;
+                                    g.ok = true;
+                                    g.message = Some(format!("Starting conversion of {} file{}\u{2026}", targets.len(), if targets.len() == 1 { "" } else { "s" }));
+                                }
+                                let j = job_arc.clone();
+                                let c2 = ui.ctx().clone();
+                                std::thread::spawn(move || {
+                                    let total = targets.len();
+                                    let mut converted_paths = Vec::new();
+                                    let mut first_err: Option<String> = None;
+                                    for (idx, r) in targets.into_iter().enumerate() {
+                                        let src = std::path::PathBuf::from(r.path.clone().unwrap_or_default());
+                                        let stem = src.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "track".into());
+                                        let dest = if let Some(ref p) = custom_dest {
+                                            p.clone()
+                                        } else {
+                                            unique_converted_path(&dir.join("Converted"), &stem, fmt.ext())
+                                        };
+                                        let res = convert_audio_file(&src, &dest, fmt, &|stage, frac| {
+                                            let mut g = j.lock().unwrap_or_else(|e| e.into_inner());
+                                            g.progress = (idx as f32 + frac) / total as f32;
+                                            g.message = Some(format!("({}/{}) {stem}: {stage}", idx + 1, total));
+                                            c2.request_repaint();
+                                        });
+                                        match res {
+                                            Ok(secs) => {
+                                                // Link the new copy into Crate's library when "New file, linked 'converted from'" is selected
+                                                if save_as == 0 {
+                                                    let ps = dest.display().to_string();
+                                                    if let Ok(run) = handle.begin_import(combine_library::Role::Prep, "Format convert", &ps) {
+                                                        let cues = crate::cue_edit::read(&db_path, r.uid, target_sr.unwrap_or(44_100));
+                                                        let grid = handle.get_grid(r.uid).ok().flatten();
+                                                        let mut rec = combine_library::api::ImportRecord {
+                                                            title: r.title.clone().unwrap_or_else(|| stem.clone()),
+                                                            artist: r.artist.clone().unwrap_or_default(),
+                                                            album: r.album.clone().unwrap_or_default(),
+                                                            genre: r.genre.clone().unwrap_or_default(),
+                                                            key: r.key.clone().unwrap_or_default(),
+                                                            bpm: r.bpm,
+                                                            year: r.year,
+                                                            length_s: Some(secs),
+                                                            comment: format!("Converted from: {}", r.title.clone().unwrap_or_else(|| stem.clone())),
+                                                            path: ps.clone(),
+                                                            original_path: ps.clone(),
+                                                            ..Default::default()
+                                                        };
+                                                        for c in cues {
+                                                            rec.cues.push(combine_library::api::ImportCue { kind: c.kind, slot: c.slot, name: c.name, pos_ms: c.pos_ms, len_ms: c.end_ms.map(|e| (e - c.pos_ms).max(0.0)) });
+                                                        }
+                                                        if let Some(gr) = grid {
+                                                            if let (Some(b), Some(ms)) = (gr.bpm, gr.first_ms) {
+                                                                rec.grid = Some(combine_library::api::ImportGrid { kind: "constant".into(), bpm: b, offset_ms: ms, locked: gr.locked, anchors: vec![] });
+                                                            }
+                                                        }
+                                                        let _ = handle.import_records(combine_library::Role::Prep, run, vec![rec]);
+                                                    }
+                                                }
+                                                converted_paths.push(dest);
+                                            }
+                                            Err(e) => {
+                                                first_err = Some(format!("{stem}: {e}"));
+                                                break;
+                                            }
+                                        }
+                                    }
+                                    let mut g = j.lock().unwrap_or_else(|e| e.into_inner());
+                                    g.running = false;
+                                    g.progress = if first_err.is_none() { 1.0 } else { 0.0 };
+                                    if let Some(err) = first_err {
+                                        g.ok = false;
+                                        g.message = Some(format!("Conversion failed: {err}"));
+                                    } else if converted_paths.len() == 1 {
+                                        g.ok = true;
+                                        g.needs_reload = save_as == 0;
+                                        g.message = Some(format!("\u{2713} Converted: {}", converted_paths[0].display()));
+                                    } else {
+                                        g.ok = true;
+                                        g.needs_reload = save_as == 0;
+                                        g.message = Some(format!("\u{2713} Converted {} files into {}", converted_paths.len(), dir.join("Converted").display()));
+                                    }
+                                    c2.request_repaint();
+                                });
+                            }
+                        }
+                        _ => {
+                            let mut g = job_arc.lock().unwrap_or_else(|e| e.into_inner());
+                            g.ok = false;
+                            g.message = Some("No library is open.".to_string());
+                        }
+                    }
+                }
+                if running {
+                    ui.add_space(4.0);
+                    ui.add(egui::ProgressBar::new(progress.clamp(0.0, 1.0)).desired_width(200.0).show_percentage());
+                }
+                if let Some(m) = status_msg {
+                    ui.add_space(2.0);
+                    ui.label(RichText::new(m).size(11.0).color(if running { theme::TEXT_2 } else if finished_ok { theme::OK_TEXT } else { theme::WARN_TEXT }));
                 }
             });
         });
     }
+}
+
+#[derive(Default)]
+struct ConvertJobState {
+    running: bool,
+    progress: f32,
+    ok: bool,
+    needs_reload: bool,
+    message: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ConvFormat {
+    Wav { bits: u16, target_sr: Option<u32> },
+    Aiff16 { target_sr: Option<u32> },
+    Mp3 { kbps: u16, target_sr: Option<u32> },
+}
+
+impl ConvFormat {
+    pub fn ext(self) -> &'static str {
+        match self {
+            ConvFormat::Wav { .. } => "wav",
+            ConvFormat::Aiff16 { .. } => "aiff",
+            ConvFormat::Mp3 { .. } => "mp3",
+        }
+    }
+}
+
+fn unique_converted_path(dir: &std::path::Path, stem: &str, ext: &str) -> std::path::PathBuf {
+    let mut path = dir.join(format!("{stem}.{ext}"));
+    let mut n = 2usize;
+    while path.exists() {
+        path = dir.join(format!("{stem} ({n}).{ext}"));
+        n += 1;
+    }
+    path
+}
+
+fn resample_stereo(data: &[f32], src_sr: u32, dst_sr: u32) -> Vec<f32> {
+    if src_sr == dst_sr || src_sr == 0 || dst_sr == 0 {
+        return data.to_vec();
+    }
+    let in_frames = data.len() / 2;
+    if in_frames == 0 {
+        return Vec::new();
+    }
+    let out_frames = ((in_frames as f64) * dst_sr as f64 / src_sr as f64).round() as usize;
+    let mut out = Vec::with_capacity(out_frames * 2);
+    for i in 0..out_frames {
+        let pos = i as f64 * src_sr as f64 / dst_sr as f64;
+        let i0 = (pos.floor() as usize).min(in_frames - 1);
+        let i1 = (i0 + 1).min(in_frames - 1);
+        let f = (pos - pos.floor()) as f32;
+        out.push(data[i0 * 2] * (1.0 - f) + data[i1 * 2] * f);
+        out.push(data[i0 * 2 + 1] * (1.0 - f) + data[i1 * 2 + 1] * f);
+    }
+    out
+}
+
+fn encode_mp3(sr: u32, data: &[f32], kbps: u16) -> Result<Vec<u8>, String> {
+    use mp3lame_encoder::{Bitrate, Builder, DualPcm, FlushNoGap, Quality};
+    const SUPPORTED: [u32; 9] = [8000, 11025, 12000, 16000, 22050, 24000, 32000, 44100, 48000];
+    let (enc_sr, resampled) = if SUPPORTED.contains(&sr) {
+        (sr, None)
+    } else {
+        (48_000, Some(resample_stereo(data, sr, 48_000)))
+    };
+    let pcm = resampled.as_deref().unwrap_or(data);
+    let br = match kbps {
+        0..=144 => Bitrate::Kbps128,
+        145..=176 => Bitrate::Kbps160,
+        177..=208 => Bitrate::Kbps192,
+        209..=240 => Bitrate::Kbps224,
+        241..=288 => Bitrate::Kbps256,
+        _ => Bitrate::Kbps320,
+    };
+    let mut b = Builder::new().ok_or("the MP3 encoder could not start")?;
+    b.set_num_channels(2).map_err(|e| format!("{e:?}"))?;
+    b.set_sample_rate(enc_sr).map_err(|e| format!("{e:?}"))?;
+    b.set_brate(br).map_err(|e| format!("{e:?}"))?;
+    b.set_quality(Quality::Best).map_err(|e| format!("{e:?}"))?;
+    let mut enc = b.build().map_err(|e| format!("{e:?}"))?;
+    let mut rng = 0x2545_F491_4F6C_DD1Du64;
+    let mut dither = || -> f32 {
+        rng ^= rng << 13;
+        rng ^= rng >> 7;
+        rng ^= rng << 17;
+        let a = (rng >> 40) as f32 / (1u64 << 24) as f32 - 0.5;
+        rng ^= rng << 13;
+        rng ^= rng >> 7;
+        rng ^= rng << 17;
+        let b = (rng >> 40) as f32 / (1u64 << 24) as f32 - 0.5;
+        a + b
+    };
+    let (mut l, mut r) = (Vec::with_capacity(pcm.len() / 2), Vec::with_capacity(pcm.len() / 2));
+    for f in pcm.chunks_exact(2) {
+        l.push((f[0] * 32767.0 + dither()).round().clamp(-32768.0, 32767.0) as i16);
+        r.push((f[1] * 32767.0 + dither()).round().clamp(-32768.0, 32767.0) as i16);
+    }
+    let mut out = Vec::with_capacity(mp3lame_encoder::max_required_buffer_size(l.len()));
+    enc.encode_to_vec(DualPcm { left: &l, right: &r }, &mut out).map_err(|e| format!("{e:?}"))?;
+    out.reserve(7200);
+    enc.flush_to_vec::<FlushNoGap>(&mut out).map_err(|e| format!("{e:?}"))?;
+    Ok(out)
+}
+
+/// Decodes `src` via `symphonia` (read-only) and writes a new copy at `dest` (never overwriting `src`). Returns duration in seconds.
+pub fn convert_audio_file(src: &std::path::Path, dest: &std::path::Path, fmt: ConvFormat, on_stage: &dyn Fn(&str, f32)) -> Result<f64, String> {
+    if src == dest {
+        return Err("Destination cannot be the same as the source file.".into());
+    }
+    if let (Ok(cs), Ok(cd)) = (std::fs::canonicalize(src), dest.parent().and_then(|p| std::fs::canonicalize(p).ok()).map(|p| p.join(dest.file_name().unwrap_or_default())).ok_or(())) {
+        if cs == cd {
+            return Err("Destination cannot be the same as the source file.".into());
+        }
+    }
+    on_stage("Decoding\u{2026}", 0.15);
+    let dec = crate::prelisten::decode(src)?;
+    if dec.truncated {
+        return Err("Track exceeds the 20-minute decode cap.".into());
+    }
+    let target_sr = match fmt {
+        ConvFormat::Wav { target_sr, .. } | ConvFormat::Aiff16 { target_sr } | ConvFormat::Mp3 { target_sr, .. } => target_sr.unwrap_or(dec.sr),
+    };
+    let (sr, pcm) = if target_sr != dec.sr {
+        on_stage("Resampling\u{2026}", 0.45);
+        (target_sr, resample_stereo(&dec.data, dec.sr, target_sr))
+    } else {
+        (dec.sr, dec.data)
+    };
+    let secs = (pcm.len() / 2) as f64 / sr.max(1) as f64;
+    on_stage("Encoding\u{2026}", 0.65);
+    let bytes = match fmt {
+        ConvFormat::Wav { bits, .. } => crate::audio_edit::wav_bytes(&pcm, sr, bits),
+        ConvFormat::Aiff16 { .. } => crate::export_convert::aiff_bytes(sr, &pcm),
+        ConvFormat::Mp3 { kbps, .. } => encode_mp3(sr, &pcm, kbps)?,
+    };
+    on_stage("Writing copy\u{2026}", 0.90);
+    if let Some(parent) = dest.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| format!("Could not create output folder: {e}"))?;
+    }
+    std::fs::write(dest, bytes).map_err(|e| format!("Could not write converted file: {e}"))?;
+    Ok(secs)
 }
 
 #[cfg(test)]
@@ -1427,6 +1844,40 @@ mod tests {
     fn the_clock_reads_minutes_seconds_and_tenths() {
         assert_eq!(clock(66_400.0), "1:06.4");
         assert_eq!(clock(-5.0), "0:00.0");
+    }
+
+    #[test]
+    fn format_convert_writes_wav_16_24_and_mp3_copy_leaving_original_untouched() {
+        let dir = std::env::temp_dir().join(format!("crate-ed-conv-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let src = dir.join("orig.wav");
+        let tone: Vec<f32> = (0..44_100).flat_map(|i| {
+            let v = (i as f32 / 44_100.0 * 440.0 * std::f32::consts::TAU).sin() * 0.4;
+            [v, v]
+        }).collect();
+        std::fs::write(&src, crate::audio_edit::wav_bytes(&tone, 44_100, 16)).unwrap();
+        let orig_bytes = std::fs::read(&src).unwrap();
+
+        let out_wav16 = dir.join("copy16.wav");
+        let out_wav24 = dir.join("copy24.wav");
+        let out_mp3 = dir.join("copy320.mp3");
+        convert_audio_file(&src, &out_wav16, ConvFormat::Wav { bits: 16, target_sr: None }, &|_, _| {}).unwrap();
+        convert_audio_file(&src, &out_wav24, ConvFormat::Wav { bits: 24, target_sr: Some(48_000) }, &|_, _| {}).unwrap();
+        convert_audio_file(&src, &out_mp3, ConvFormat::Mp3 { kbps: 320, target_sr: None }, &|_, _| {}).unwrap();
+
+        assert_eq!(std::fs::read(&src).unwrap(), orig_bytes, "original file strictly read-only");
+        assert!(convert_audio_file(&src, &src, ConvFormat::Wav { bits: 16, target_sr: None }, &|_, _| {}).is_err());
+
+        let d16 = crate::prelisten::decode(&out_wav16).unwrap();
+        assert_eq!(d16.sr, 44_100);
+        let d24 = crate::prelisten::decode(&out_wav24).unwrap();
+        assert_eq!(d24.sr, 48_000);
+        let dm = crate::prelisten::decode(&out_mp3).unwrap();
+        assert_eq!(dm.sr, 44_100);
+        assert!(dm.data.len() > 80_000);
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
 

@@ -1,5 +1,5 @@
-//! Q-33: what Export writes. Only the neutral file output exists so far ("Other": M3U playlists, copies of the music, a gig sheet); the per-format
-//! writers (Traktor, rekordbox, Serato, VirtualDJ, Mixxx) are later slices. The write rules, each with a test:
+//! Q-33: what Export writes. Supports all six targets (Other/M3U, Traktor NML, rekordbox XML, Serato crates + Markers2 tags, VirtualDJ XML, Mixxx SQLite),
+//! including copying/converting audio files and writing metadata/cue tags via `lofty` ONLY into the exported copies. The write rules, each with a test:
 //!  1. new files only: a new folder every time, every file made with `create_new`, nothing is overwritten;
 //!  2. never into another app's live data: a destination in or at Traktor's, rekordbox's, Serato's (`_Serato_`), VirtualDJ's or Mixxx's folders, or a
 //!     folder holding a live `collection.nml` / `master.db`, is refused;
@@ -65,6 +65,8 @@ pub struct Plan {
     pub mixxx: bool,
     /// "Convert files the target cannot play": the type to convert to, in the copies only (None: nothing is converted)
     pub convert: Option<crate::export_convert::To>,
+    /// Write library metadata tags into the exported audio copies via `lofty` (copies only; originals strictly read-only)
+    pub tag: bool,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -155,6 +157,77 @@ pub fn check_destination(dest: &Path, plan: &Plan) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+/// Writes a track's library metadata tags into the exported COPY at `copy` (which must lie inside `export_root`) via `lofty`.
+/// Originals are never opened for writing. Returns `Ok(true)` if tags were written, `Ok(false)` if the file format is unsupported or has no tags to write.
+pub fn write_metadata_to_copy(copy: &Path, export_root: &Path, t: &Track) -> Result<bool, String> {
+    use lofty::config::WriteOptions;
+    use lofty::file::TaggedFileExt;
+    use lofty::prelude::Accessor;
+    use lofty::tag::{ItemKey, ItemValue, Tag, TagExt, TagItem};
+
+    let c = canon(copy);
+    let r = canon(export_root);
+    if !c.starts_with(&r) {
+        return Err(format!("{} is not inside the export folder: Export only tags copies", copy.display()));
+    }
+    let has_any = !t.title.trim().is_empty()
+        || !t.artist.trim().is_empty()
+        || !t.album.trim().is_empty()
+        || !t.genre.trim().is_empty()
+        || !t.comment.trim().is_empty()
+        || t.bpm.is_some_and(|b| b > 0.0)
+        || !t.key.trim().is_empty();
+    if !has_any {
+        return Ok(false);
+    }
+    let Ok(mut tf) = lofty::read_from_path(copy) else {
+        return Ok(false);
+    };
+    if tf.primary_tag().is_none() && tf.first_tag().is_none() {
+        let tag_type = tf.primary_tag_type();
+        tf.insert_tag(Tag::new(tag_type));
+    }
+    let tag = if tf.primary_tag().is_some() {
+        tf.primary_tag_mut()
+    } else {
+        tf.first_tag_mut()
+    };
+    let Some(tag) = tag else {
+        return Ok(false);
+    };
+    if !t.title.trim().is_empty() {
+        tag.set_title(t.title.trim().to_string());
+    }
+    if !t.artist.trim().is_empty() {
+        tag.set_artist(t.artist.trim().to_string());
+    }
+    if !t.album.trim().is_empty() {
+        tag.set_album(t.album.trim().to_string());
+    }
+    if !t.genre.trim().is_empty() {
+        tag.set_genre(t.genre.trim().to_string());
+    }
+    if !t.comment.trim().is_empty() {
+        tag.set_comment(t.comment.trim().to_string());
+    }
+    if let Some(bpm) = t.bpm.filter(|b| *b > 0.0) {
+        let bpm_str = if (bpm - bpm.round()).abs() < 0.05 {
+            format!("{}", bpm.round() as u32)
+        } else {
+            format!("{bpm:.2}")
+        };
+        tag.insert_unchecked(TagItem::new(ItemKey::Bpm, ItemValue::Text(bpm_str)));
+        tag.insert_unchecked(TagItem::new(ItemKey::IntegerBpm, ItemValue::Text(format!("{}", bpm.round() as u32))));
+    }
+    if !t.key.trim().is_empty() {
+        tag.insert_unchecked(TagItem::new(ItemKey::InitialKey, ItemValue::Text(t.key.trim().to_string())));
+    }
+    match tag.save_to_path(copy, WriteOptions::default()) {
+        Ok(()) => Ok(true),
+        Err(_) => Ok(false),
+    }
 }
 
 /// A new file `<stem><ext>` in `dir` (a number is added to the stem while the name is taken); never opens an existing file.
@@ -303,18 +376,43 @@ pub fn write(plan: &Plan, dest: &Path, done: &AtomicU64) -> Result<Written, Stri
             }
         }
     }
-    if plan.serato && plan.cues && plan.copy {
-        // the cue tags go into the COPIES only (each path is inside the new folder; the writer refuses anything else)
+    if plan.copy && (plan.tag || (plan.serato && plan.cues)) {
+        // Metadata and cue tags go into the COPIES only (each path is verified inside the new export folder; originals are never opened for writing)
         let mut seen = std::collections::HashSet::new();
         for t in plan.gigs.iter().flat_map(|g| g.lists.iter().map(|l| &l.1)).chain(plan.playlists.iter()).flat_map(|l| l.tracks.iter()) {
             let Some(r) = rel.get(&t.path) else { continue };
-            if t.cues.is_empty() || !seen.insert(t.path.clone()) {
+            if !seen.insert(t.path.clone()) {
                 continue;
             }
-            match crate::export_tags::write_copy(&root.join(r), &root, &t.cues)? {
-                crate::export_tags::Outcome::Written => out.tagged += 1,
-                crate::export_tags::Outcome::Skipped => out.tag_skipped += 1,
-                crate::export_tags::Outcome::Unsupported => out.tag_unsupported += 1,
+            let copy_path = root.join(r);
+            let mut meta_tagged = false;
+            if plan.tag {
+                if write_metadata_to_copy(&copy_path, &root, t)? {
+                    meta_tagged = true;
+                }
+            }
+            if plan.serato && plan.cues && !t.cues.is_empty() {
+                match crate::export_tags::write_copy(&copy_path, &root, &t.cues)? {
+                    crate::export_tags::Outcome::Written => out.tagged += 1,
+                    crate::export_tags::Outcome::Skipped => {
+                        if meta_tagged {
+                            out.tagged += 1;
+                        } else {
+                            out.tag_skipped += 1;
+                        }
+                    }
+                    crate::export_tags::Outcome::Unsupported => {
+                        if meta_tagged {
+                            out.tagged += 1;
+                        } else {
+                            out.tag_unsupported += 1;
+                        }
+                    }
+                }
+            } else if meta_tagged {
+                out.tagged += 1;
+            } else if plan.tag {
+                out.tag_unsupported += 1;
             }
         }
     }
@@ -991,5 +1089,81 @@ mod tests {
         for call in ["remove_file", "remove_dir", "remove_dir_all", ".truncate(", "fs::rename", "OpenOptions::new().write(true).open"] {
             assert!(!code.replace("//!", "").lines().filter(|l| !l.trim_start().starts_with("//")).any(|l| l.contains(call)), "{call} is not allowed in the export writer");
         }
+    }
+
+    #[test]
+    fn metadata_tags_write_into_exported_copies_only_via_lofty_and_leave_originals_unchanged() {
+        use lofty::file::TaggedFileExt;
+        use lofty::prelude::Accessor;
+        use lofty::tag::ItemKey;
+
+        let (music, dest) = (scratch("meta_m"), scratch("meta_d"));
+        let mp3 = music.join("a.mp3");
+        let flac = music.join("b.flac");
+        std::fs::write(&mp3, crate::export_tags::tests::mp3_bytes()).unwrap();
+        std::fs::write(&flac, crate::export_tags::tests::flac_bytes()).unwrap();
+        let before_mp3 = std::fs::read(&mp3).unwrap();
+        let before_flac = std::fs::read(&flac).unwrap();
+        let stamp_mp3 = std::fs::metadata(&mp3).unwrap().modified().unwrap();
+
+        let t1 = Track {
+            title: "Edited Title".into(),
+            artist: "DJ Test".into(),
+            album: "Club Pack".into(),
+            genre: "House".into(),
+            comment: "Peak opener".into(),
+            bpm: Some(126.0),
+            key: "8A".into(),
+            path: mp3.display().to_string(),
+            ..Default::default()
+        };
+        let t2 = Track {
+            title: "Flac Track".into(),
+            artist: "Artist B".into(),
+            bpm: Some(124.5),
+            key: "9A".into(),
+            path: flac.display().to_string(),
+            ..Default::default()
+        };
+        let p = Plan {
+            playlists: vec![Plist { name: "Set".into(), times: String::new(), tracks: vec![t1.clone(), t2] }],
+            copy: true,
+            traktor: true,
+            tag: true,
+            ..Default::default()
+        };
+        let w = write(&p, &dest, &AtomicU64::new(0)).unwrap();
+        assert_eq!(w.tagged, 2);
+        // Originals are strictly byte-identical and untouched
+        assert_eq!(std::fs::read(&mp3).unwrap(), before_mp3);
+        assert_eq!(std::fs::read(&flac).unwrap(), before_flac);
+        assert_eq!(std::fs::metadata(&mp3).unwrap().modified().unwrap(), stamp_mp3);
+
+        // Exported copies carry the written metadata tags via lofty
+        let copy_mp3 = w.folder.join("Music").join("0001 a.mp3");
+        let tf_mp3 = lofty::read_from_path(&copy_mp3).unwrap();
+        let tag_mp3 = tf_mp3.primary_tag().unwrap();
+        assert_eq!(tag_mp3.title().as_deref(), Some("Edited Title"));
+        assert_eq!(tag_mp3.artist().as_deref(), Some("DJ Test"));
+        assert_eq!(tag_mp3.album().as_deref(), Some("Club Pack"));
+        assert_eq!(tag_mp3.genre().as_deref(), Some("House"));
+        assert_eq!(tag_mp3.comment().as_deref(), Some("Peak opener"));
+        assert_eq!(tag_mp3.get_string(&ItemKey::Bpm).or_else(|| tag_mp3.get_string(&ItemKey::IntegerBpm)), Some("126"));
+        assert_eq!(tag_mp3.get_string(&ItemKey::InitialKey), Some("8A"));
+
+        let copy_flac = w.folder.join("Music").join("0002 b.flac");
+        let tf_flac = lofty::read_from_path(&copy_flac).unwrap();
+        let tag_flac = tf_flac.primary_tag().unwrap();
+        assert_eq!(tag_flac.title().as_deref(), Some("Flac Track"));
+        assert_eq!(tag_flac.artist().as_deref(), Some("Artist B"));
+        assert_eq!(tag_flac.get_string(&ItemKey::Bpm), Some("124.50"));
+        assert_eq!(tag_flac.get_string(&ItemKey::InitialKey), Some("9A"));
+
+        // Direct call on an original file outside the export root is refused
+        assert!(write_metadata_to_copy(&mp3, &w.folder, &t1).is_err());
+        assert_eq!(std::fs::read(&mp3).unwrap(), before_mp3);
+
+        let _ = std::fs::remove_dir_all(&music);
+        let _ = std::fs::remove_dir_all(&dest);
     }
 }

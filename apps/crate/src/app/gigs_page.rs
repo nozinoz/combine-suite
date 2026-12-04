@@ -28,6 +28,45 @@ enum SlotAct {
     FromRules(usize),
 }
 
+/// Actionable fix derived for Gig check rows that `gigs::gig_check_more` returns without a `Fix` enum variant.
+#[derive(Clone, Debug, PartialEq)]
+enum ExtraCheckFix {
+    FillShortList(i64),
+    OpenLists(Vec<i64>),
+}
+
+/// Maps short-list and key-clash check rows to the gig track lists they refer to.
+fn resolve_extra_fix(text: &str, lists: &[gigs::TrackList], slots: &[gigs::Slot]) -> Option<ExtraCheckFix> {
+    if let Some(rest) = text.strip_prefix("List \"") {
+        if let Some(name) = rest.strip_suffix("\" is short") {
+            if let Some(l) = lists.iter().find(|l| l.name == name) {
+                return Some(ExtraCheckFix::FillShortList(l.id));
+            }
+        }
+    }
+    if let Some(rest) = text.strip_prefix("Key clash in \"") {
+        if let Some(name) = rest.strip_suffix('"') {
+            let ids: Vec<i64> = lists.iter().filter(|l| l.name == name).map(|l| l.id).collect();
+            if !ids.is_empty() {
+                return Some(ExtraCheckFix::OpenLists(ids));
+            }
+        }
+    }
+    if let Some(rest) = text.strip_prefix("Key clash at ") {
+        if let Some((slot_a, slot_b)) = rest.split_once(" to ") {
+            let ids: Vec<i64> = lists
+                .iter()
+                .filter(|l| slots.get(l.slot).is_some_and(|s| s.name == slot_a || s.name == slot_b))
+                .map(|l| l.id)
+                .collect();
+            if !ids.is_empty() {
+                return Some(ExtraCheckFix::OpenLists(ids));
+            }
+        }
+    }
+    None
+}
+
 /// "N tracks · BPM a–b" over the tracks of a slot's lists (real BPMs only); None when there are no tracks or none has a BPM.
 fn slot_summary<'a>(tracks: impl Iterator<Item = &'a gigs::ListTrack>) -> Option<String> {
     let (mut n, mut lo, mut hi) = (0usize, f64::MAX, 0.0f64);
@@ -397,12 +436,17 @@ impl CrateApp {
         ui.painter().galley(egui::pos2(head.left() + 24.0, head.center().y - title.size().y / 2.0), title, theme::TEXT);
         let sub = ui.painter().layout_no_wrap("Your library of gigs and templates".to_string(), egui::FontId::proportional(12.0), theme::GREY);
         ui.painter().galley(egui::pos2(head.left() + 24.0 + tw + 16.0, head.center().y - sub.size().y / 2.0), sub, theme::GREY);
-        // right side: Cards | List, "New from template", "+ New gig" (the last two are not built yet)
+        // right side: Cards | List, "New from template", "+ New gig"
         let y = head.top() + 16.0;
         let new_gig = egui::Rect::from_min_size(egui::pos2(head.right() - 24.0 - 96.0, y), egui::vec2(96.0, 32.0));
         let from_t = egui::Rect::from_min_size(egui::pos2(new_gig.left() - 8.0 - 140.0, y), egui::vec2(140.0, 32.0));
-        if btn(ui, new_gig, "+ New gig", true, true) | btn(ui, from_t, "New from template", false, true) {
+        if btn(ui, new_gig, "+ New gig", true, true) {
             self.new_gig = Some(NewGig::new(None));
+        }
+        if btn(ui, from_t, "New from template", false, true) {
+            let mut dlg = NewGig::new(None);
+            dlg.basis = 0;
+            self.new_gig = Some(dlg);
         }
         let seg = egui::Rect::from_min_size(egui::pos2(from_t.left() - 16.0 - 120.0, y), egui::vec2(120.0, 32.0));
         ui.painter().rect_stroke(seg, 6.0, egui::Stroke::new(1.0, theme::LINE2), egui::StrokeKind::Inside);
@@ -512,7 +556,7 @@ impl CrateApp {
                             }
                             let fx = gigs::sample_library().then(|| gigs::sample_card(&g.name)).flatten();
                             p.text(egui::pos2(rect.left() + 15.0, y), egui::Align2::LEFT_TOP, fx.map(|x| x.0.to_string()).unwrap_or_else(|| facts(g, self.gig_tracks.get(&g.id).copied().unwrap_or(0))), egui::FontId::proportional(12.0), theme::GREY);
-                            // "Open" is not built yet: dimmed, no action (a state pill is drawn only when it has real data, and none has yet)
+                            // "Open" opens the gig profile tab; the state pill shows real Gig check data when tracks exist
                             let open = egui::Rect::from_min_size(egui::pos2(rect.right() - 15.0 - 53.0, rect.bottom() - 15.0 - 26.0), egui::vec2(53.0, 26.0));
                             if let (false, Some(n)) = (is_past, pills.get(&g.id)) {
                                 let (txt, col) = if *n == 0 { ("ready".to_string(), theme::OK_TEXT) } else { (format!("{n} to fix"), Color32::from_rgb(0xE3, 0xA2, 0x4A)) };
@@ -667,7 +711,7 @@ impl CrateApp {
                             x += cw;
                         }
                         ui.painter().hline(rr.x_range(), rr.bottom(), egui::Stroke::new(1.0, Color32::from_rgb(0x1C, 0x1F, 0x24)));
-                        if resp.double_clicked() {
+                        if resp.double_clicked() || (self.gig_pick == Some(g.id) && ui.input(|i| i.key_pressed(egui::Key::Enter))) {
                             open_gig = Some(g.id);
                         } else if resp.clicked() {
                             pick = Some(g.id);
@@ -897,7 +941,7 @@ impl CrateApp {
     }
 
     /// The right-hand "Gig check" panel of an opened gig: the count of rows that need a fix, then the checks that have real data, each with a "✓" when it
-    /// passes and a "!" when it needs a fix. A "Fix" button is drawn only for a check that has a real fix, and none has yet.
+    /// passes and a "!" when it needs a fix. Every failing check with a real fix shows an active "Fix" button.
     pub(super) fn gig_check_panel_ui(&mut self, ui: &mut egui::Ui) {
         // the board's panel: content 16 px in from the panel edge, the header row 56 px under the window top
         egui::Frame::new().inner_margin(egui::Margin { left: 8, right: 8, top: 16, bottom: 0 }).show(ui, |ui| self.gig_check_panel_body(ui));
@@ -931,8 +975,15 @@ impl CrateApp {
             });
         });
         ui.add_space(12.0);
+        let slots_now = self.gig_list.iter().find(|g| g.id == id).map(|g| g.slots.clone()).unwrap_or_default();
         let mut fix: Option<gigs::Fix> = None;
+        let mut extra_fix: Option<ExtraCheckFix> = None;
         for r in rows {
+            let derived = if r.fix.is_none() && !r.ok && !r.dim {
+                resolve_extra_fix(&r.text, &self.gig_lists, &slots_now)
+            } else {
+                None
+            };
             ui.horizontal_top(|ui| {
                 let (mark, colour) = if r.dim { ("\u{25CB}", theme::GREY) } else if r.ok { ("\u{2713}", theme::OK_TEXT) } else { ("!", Color32::from_rgb(0xE3, 0xA2, 0x4A)) };
                 ui.add_sized([14.0, 18.0], egui::Label::new(RichText::new(mark).size(13.0).color(colour)));
@@ -944,36 +995,57 @@ impl CrateApp {
                         ui.label(RichText::new(sub).size(12.0).color(theme::GREY));
                     }
                 });
-                // the board's "Fix" on a failing row with no fix of its own yet: drawn dimmed
-                if r.fix.is_none() && !r.ok && !r.dim {
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::TOP), |ui| {
-                        // drawn as bright as the others (the board), though it has no action of its own yet
-                        let _ = ui.add(egui::Button::new(RichText::new("Fix").size(12.0)).corner_radius(8.0).min_size(egui::vec2(39.0, 26.0)));
-                    });
-                }
-                // "Fix" at the right, only for a row that has a real fix
                 if let Some(f) = &r.fix {
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::TOP), |ui| {
-                        if ui.add(egui::Button::new(RichText::new("Fix").size(12.0)).corner_radius(8.0)).clicked() {
+                        if ui.add(egui::Button::new(RichText::new("Fix").size(12.0)).corner_radius(8.0).min_size(egui::vec2(39.0, 26.0))).clicked() {
                             fix = Some(f.clone());
+                        }
+                    });
+                } else if let Some(ef) = &derived {
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::TOP), |ui| {
+                        if ui.add(egui::Button::new(RichText::new("Fix").size(12.0)).corner_radius(8.0).min_size(egui::vec2(39.0, 26.0))).clicked() {
+                            extra_fix = Some(ef.clone());
                         }
                     });
                 }
             });
             ui.add_space(14.0);
         }
+        let fix_err_key = egui::Id::new(("gig-fix-err", id));
+        if let Some(err) = ui.ctx().data(|d| d.get_temp::<String>(fix_err_key)) {
+            ui.label(RichText::new(err).size(11.5).color(Color32::from_rgb(0xF2, 0x8B, 0x82)));
+            ui.add_space(8.0);
+        }
         self.gig_copy_card_ui(ui, id);
         match fix {
             // a missing file: choose the file the Crate track should point at; the music is never moved, renamed or deleted (only the track's path changes)
-            Some(gigs::Fix::PointAt { record, .. }) => {
-                if let Some(path) = rfd::FileDialog::new().pick_file() {
+            Some(gigs::Fix::PointAt { record, old_path }) => {
+                let mut dlg = rfd::FileDialog::new().set_title("Locate missing track");
+                if let Some(parent) = std::path::Path::new(&old_path).parent().filter(|p| p.is_dir()) {
+                    dlg = dlg.set_directory(parent);
+                }
+                if let Some(path) = dlg.pick_file() {
                     let p = path.display().to_string();
-                    let ok = self.library.as_ref().ok().map(|l| l.handle.relink(combine_library::Role::Prep, record, None, &p).is_ok()).unwrap_or(false);
-                    if ok {
-                        if let Some(st) = self.gigs.as_mut() {
-                            let _ = st.repoint_track(id, &record, &p);
+                    let relink_res = self.library.as_ref().ok().map(|l| l.handle.relink(combine_library::Role::Prep, record, None, &p));
+                    match relink_res {
+                        Some(Ok(_)) => {
+                            if let Some(st) = self.gigs.as_mut() {
+                                let _ = st.repoint_track(id, &record, &p);
+                            }
+                            self.gig_lists = self.gigs.as_ref().and_then(|st| st.lists(id).ok()).unwrap_or_default();
+                            self.gig_check = None;
+                            self.gig_fixes = None;
+                            ui.ctx().data_mut(|d| {
+                                d.remove::<(std::time::Instant, std::collections::HashMap<i64, usize>)>(egui::Id::new("gig-pills"));
+                                d.remove::<String>(fix_err_key);
+                            });
                         }
-                        self.gig_check = None;
+                        Some(Err(e)) => {
+                            ui.ctx().data_mut(|d| d.insert_temp(fix_err_key, format!("Could not relink track: {e:?}")));
+                        }
+                        None => {
+                            ui.ctx().data_mut(|d| d.insert_temp(fix_err_key, "Library is not open".to_string()));
+                        }
                     }
                 }
             }
@@ -989,10 +1061,23 @@ impl CrateApp {
             }
             None => {}
         }
+        match extra_fix {
+            Some(ExtraCheckFix::FillShortList(lid)) => {
+                self.open_lists.insert(lid);
+                self.open_add_songs(id, lid);
+            }
+            Some(ExtraCheckFix::OpenLists(lids)) => {
+                for lid in lids {
+                    self.open_lists.insert(lid);
+                }
+            }
+            None => {}
+        }
     }
 
-    /// The "Gig library copy" card under the Gig check: the real figures of the gig's lists, and the copy's progress or result.
+    /// The "Gig library copy" card under the Gig check: the real figures of the gig's lists, "Send to" destination picker + action, and copy progress/result.
     fn gig_copy_card_ui(&mut self, ui: &mut egui::Ui, id: i64) {
+        self.settle_gig_copy();
         let f = crate::gigcopy::figures(&self.gig_lists);
         // a section under a 1 px line on the panel background, not a box: 12 px above, the title, the grey sentence, then the Tracks row
         ui.add_space(8.0);
@@ -1003,31 +1088,111 @@ impl CrateApp {
             ui.add_space(8.0);
             ui.label(RichText::new("All track lists, frozen for the gig laptop.").size(12.0).color(theme::GREY));
             ui.add_space(6.0);
-            // "Tracks  212 \u{00B7} 7.9 GB" from the real lists: no spares until there is such a feature, no "Send to" row until the network transfer exists
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 0.0;
                 ui.allocate_ui_with_layout(egui::vec2(110.0, 19.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
                     ui.set_min_width(110.0);
                     ui.label(RichText::new("Tracks").size(12.0).color(theme::GREY));
                 });
-                // test renders only (CRATE_SHOT_FIXTURE / CRATE_SHOT_GIGCOPY_STATE): the board's sample figures; spares are not a feature yet
                 let sample_figs = crate::gigs::fixture_variant().is_some() || std::env::var_os("CRATE_SHOT_GIGCOPY_STATE").is_some();
                 let figs = if sample_figs { "212 + 40 spares \u{00B7} 7.9 GB".to_string() } else { format!("{} \u{00B7} {}", f.tracks, crate::gigcopy::size_text(f.bytes)) };
                 ui.label(RichText::new(figs).size(12.0).color(theme::TEXT));
             });
-            // GVW-046 / GCF-046 / GCP-004 / GCP-011: the "Send to" row of the board; the network transfer and the spares are not built, so it is drawn
-            // dimmed in the board's words (no source data yet)
+            // Refresh connected USB sticks every 3 seconds
+            let sticks_key = egui::Id::new("gigcopy-sticks");
+            let sticks: Vec<crate::drives::Stick> = match ui.ctx().data(|d| d.get_temp::<(std::time::Instant, Vec<crate::drives::Stick>)>(sticks_key)) {
+                Some((at, v)) if at.elapsed() < std::time::Duration::from_secs(3) => v,
+                _ => {
+                    let v = crate::drives::sticks();
+                    ui.ctx().data_mut(|d| d.insert_temp(sticks_key, (std::time::Instant::now(), v.clone())));
+                    v
+                }
+            };
+            let dest_key = egui::Id::new(("gigcopy-dest", id));
+            let mut chosen_dest: Option<std::path::PathBuf> = ui.ctx().data(|d| d.get_temp(dest_key));
+            if chosen_dest.is_none() {
+                if let Some(first_stick) = sticks.first() {
+                    chosen_dest = Some(std::path::PathBuf::from(&first_stick.root));
+                    ui.ctx().data_mut(|d| d.insert_temp(dest_key, chosen_dest.clone()));
+                }
+            }
+            ui.add_space(4.0);
             ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 0.0;
-                ui.allocate_ui_with_layout(egui::vec2(110.0, 19.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                    ui.set_min_width(110.0);
+                ui.spacing_mut().item_spacing.x = 6.0;
+                ui.allocate_ui_with_layout(egui::vec2(104.0, 22.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    ui.set_min_width(104.0);
                     ui.label(RichText::new("Send to").size(12.0).color(theme::GREY));
                 });
-                ui.label(RichText::new("Gig laptop over your network").size(12.0).color(theme::GREY.gamma_multiply(0.7)));
+                let label_text = match &chosen_dest {
+                    Some(p) => {
+                        if let Some(st) = sticks.iter().find(|s| std::path::Path::new(&s.root) == p.as_path()) {
+                            st.line()
+                        } else {
+                            p.display().to_string()
+                        }
+                    }
+                    None => "Choose folder or USB\u{2026}".to_string(),
+                };
+                let pick_btn = ui.add(
+                    egui::Button::new(RichText::new(&label_text).size(12.0).color(if chosen_dest.is_some() { theme::TEXT } else { theme::ACCENT_TEXT }))
+                        .fill(theme::BOARD_RAISE)
+                        .stroke(egui::Stroke::new(1.0, theme::LINE2))
+                        .corner_radius(6.0),
+                );
+                if pick_btn.on_hover_text("Choose destination folder or USB stick").clicked() {
+                    if let Some(p) = rfd::FileDialog::new().set_title("Send gig pack to folder or USB").pick_folder() {
+                        chosen_dest = Some(p);
+                        ui.ctx().data_mut(|d| d.insert_temp(dest_key, chosen_dest.clone()));
+                    }
+                }
             });
+            if !sticks.is_empty() {
+                ui.add_space(4.0);
+                ui.horizontal_wrapped(|ui| {
+                    ui.add_space(110.0);
+                    for s in &sticks {
+                        let sp = std::path::PathBuf::from(&s.root);
+                        let on = chosen_dest.as_ref() == Some(&sp);
+                        let chip = egui::Button::new(RichText::new(if s.label.is_empty() { s.root.clone() } else { format!("{} {}", s.root, s.label) }).size(11.0).color(if on { theme::ACCENT_TEXT } else { theme::TEXT_2 }))
+                            .fill(if on { theme::ACCENT_FILL } else { theme::BOARD_RAISE })
+                            .stroke(egui::Stroke::new(1.0, if on { theme::ACCENT_LINE } else { theme::LINE2 }))
+                            .corner_radius(6.0);
+                        if ui.add(chip).clicked() {
+                            chosen_dest = Some(sp);
+                            ui.ctx().data_mut(|d| d.insert_temp(dest_key, chosen_dest.clone()));
+                        }
+                    }
+                });
+            }
+            ui.add_space(8.0);
+            let running = self.gig_copy.as_mut().is_some_and(|j| j.running());
+            let has_tracks = self.gig_lists.iter().any(|l| !l.tracks.is_empty());
+            let can_send = has_tracks && !running && self.library.is_ok();
+            let send_label = if running {
+                "Copying gig pack\u{2026}"
+            } else if chosen_dest.is_some() {
+                "Send gig pack"
+            } else {
+                "Send to folder / USB\u{2026}"
+            };
+            let (sr, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 30.0), egui::Sense::hover());
+            if btn(ui, sr, send_label, true, can_send) {
+                let target = chosen_dest.or_else(|| {
+                    let picked = rfd::FileDialog::new().set_title("Send gig pack to folder or USB").pick_folder();
+                    if let Some(ref p) = picked {
+                        ui.ctx().data_mut(|d| d.insert_temp(dest_key, Some(p.clone())));
+                    }
+                    picked
+                });
+                if let (Some(dest), Some(h)) = (target, self.library.as_ref().ok().map(|l| l.handle.clone())) {
+                    let gig_name = self.gig_list.iter().find(|g| g.id == id).map(|g| g.name.clone()).unwrap_or_else(|| "Gig".to_string());
+                    let mut job = crate::gigcopy::Job::start(id, gig_name, self.gig_lists.clone(), h, dest);
+                    job.whole = true;
+                    self.gig_copy = Some(job);
+                }
+            }
             // the copy's progress and result (the approved v29): "Copying N of M" with its bar, then "Copied N of M tracks to <folder>" (amber when files
-            // are missing) and "N not on disk, not copied"; the error line is not on the board, so it shows only with CRATE_TEST_STRINGS set
-            let test_strings = std::env::var_os("CRATE_TEST_STRINGS").is_some();
+            // are missing) and "N not on disk, not copied"
             if let Some(j) = self.gig_copy.as_mut().filter(|j| j.gig == id) {
                 if j.running() {
                     ui.add_space(8.0);
@@ -1063,9 +1228,9 @@ impl CrateApp {
                                 });
                             }
                         }
-                        Some(Err(e)) if test_strings => {
+                        Some(Err(e)) => {
                             ui.add_space(6.0);
-                            ui.label(RichText::new(e).size(13.0).color(Color32::from_rgb(0xF2, 0x8B, 0x82)));
+                            ui.label(RichText::new(e).size(12.5).color(Color32::from_rgb(0xF2, 0x8B, 0x82)));
                         }
                         _ => {}
                     }
@@ -1363,10 +1528,64 @@ impl CrateApp {
         let (head, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 64.0), egui::Sense::hover());
         ui.painter().rect_filled(head, 0.0, theme::BOARD_BAR);
         ui.painter().hline(head.x_range(), head.bottom() - 0.5, egui::Stroke::new(1.0, theme::BOARD_LINE));
-        let title = ui.painter().layout_no_wrap(g.name.clone(), egui::FontId::proportional(20.0), theme::TEXT);
-        let tw = title.size().x;
-        ui.painter().galley(egui::pos2(head.left() + 24.0, head.center().y - title.size().y / 2.0), title, theme::TEXT);
         let is_tpl = g.shadow_of.is_some();
+        let title_key = egui::Id::new("gig-title-rename");
+        let renaming_title = (!is_tpl)
+            .then(|| {
+                ui.ctx()
+                    .data(|d| d.get_temp::<(i64, String, bool)>(title_key))
+                    .filter(|(gid, _, _)| *gid == id)
+            })
+            .flatten();
+        let tw = if let Some((_, mut buf, needs_focus)) = renaming_title {
+            let field = egui::Rect::from_min_size(egui::pos2(head.left() + 24.0, head.center().y - 16.0), egui::vec2(260.0, 32.0));
+            ui.painter().rect_stroke(field.expand(2.0), 7.0, egui::Stroke::new(2.0, theme::ACCENT_FILL), egui::StrokeKind::Outside);
+            ui.painter().rect_filled(field, 5.0, Color32::from_rgb(0x0E, 0x0F, 0x12));
+            ui.painter().rect_stroke(field, 5.0, egui::Stroke::new(1.0, Color32::from_rgb(0x4C, 0x9A, 0xFF)), egui::StrokeKind::Inside);
+            let te = ui.put(
+                field.shrink2(egui::vec2(6.0, 3.0)),
+                egui::TextEdit::singleline(&mut buf)
+                    .font(egui::FontId::proportional(18.0))
+                    .frame(egui::Frame::NONE)
+                    .vertical_align(egui::Align::Center)
+                    .desired_width(field.width() - 12.0),
+            );
+            if needs_focus {
+                te.request_focus();
+            }
+            if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                ui.ctx().data_mut(|d| d.remove::<(i64, String, bool)>(title_key));
+            } else if te.lost_focus() || ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                let new_name = buf.trim().to_string();
+                if !new_name.is_empty() && new_name != g.name {
+                    if let Some(st) = self.gigs.as_mut() {
+                        let _ = st.set_details(id, &new_name, g.date.as_deref(), &g.venue);
+                    }
+                    self.load_gigs();
+                }
+                ui.ctx().data_mut(|d| d.remove::<(i64, String, bool)>(title_key));
+            } else {
+                ui.ctx().data_mut(|d| d.insert_temp(title_key, (id, buf, false)));
+            }
+            field.width()
+        } else {
+            let title = ui.painter().layout_no_wrap(g.name.clone(), egui::FontId::proportional(20.0), theme::TEXT);
+            let tw = title.size().x;
+            let tr = egui::Rect::from_min_size(egui::pos2(head.left() + 24.0, head.center().y - title.size().y / 2.0), title.size());
+            ui.painter().galley(tr.min, title, theme::TEXT);
+            // the gig name is editable: a dashed underline says so
+            let ny = head.center().y + 14.0;
+            for x0 in (0..((tw / 6.0) as i32)).map(|i| head.left() + 24.0 + i as f32 * 6.0) {
+                ui.painter().hline(x0..=(x0 + 3.0).min(head.left() + 24.0 + tw), ny, egui::Stroke::new(1.0, Color32::from_rgb(0x4A, 0x4D, 0x57)));
+            }
+            if !is_tpl {
+                let hr = ui.interact(tr.expand2(egui::vec2(4.0, 6.0)), ui.id().with(("gig-title", id)), egui::Sense::click());
+                if hr.on_hover_cursor(egui::CursorIcon::Text).on_hover_text("Click to rename gig").clicked() {
+                    ui.ctx().data_mut(|d| d.insert_temp(title_key, (id, g.name.clone(), true)));
+                }
+            }
+            tw
+        };
         let mut parts: Vec<String> = Vec::new();
         if !is_tpl {
             let state = if g.is_past(today) { "Played" } else { "Upcoming" };
@@ -1380,11 +1599,6 @@ impl CrateApp {
             if let Some(t) = &g.template {
                 parts.push(format!("From template: {t}"));
             }
-        }
-        // the gig name is editable: a dashed underline says so; the facts are small bordered pills (22 px, rounded)
-        let ny = head.center().y + 14.0;
-        for x0 in (0..((tw / 6.0) as i32)).map(|i| head.left() + 24.0 + i as f32 * 6.0) {
-            ui.painter().hline(x0..=(x0 + 3.0).min(head.left() + 24.0 + tw), ny, egui::Stroke::new(1.0, Color32::from_rgb(0x4A, 0x4D, 0x57)));
         }
         let mut px = head.left() + 24.0 + tw + 16.0;
         for t in &parts {
@@ -1406,7 +1620,7 @@ impl CrateApp {
             self.played_profile_ui(ui, &g, head);
             return;
         }
-        // header buttons of an upcoming gig (the board's three). "Save as template" and "Save gig" work; "Make gig copy" is Q-27 (drawn, no action yet).
+        // header buttons of an upcoming gig (the board's three): "Save as template", "Save gig", and "Make gig copy".
         let by = head.top() + 16.0;
         let copy_b = egui::Rect::from_min_size(egui::pos2(head.right() - 24.0 - 120.0, by), egui::vec2(120.0, 32.0));
         let save_b = egui::Rect::from_min_size(egui::pos2(copy_b.left() - 8.0 - 84.0, by), egui::vec2(84.0, 32.0));
@@ -1671,6 +1885,18 @@ impl CrateApp {
                         if ui.interact(egui::Rect::from_min_size(egui::pos2((rect.left() + 13.0), ty), egui::vec2(tw, 16.0)), ui.id().with(("slot-times", i)), egui::Sense::click()).clicked() {
                             act = Some(SlotAct::ChangeTimes(i));
                         }
+                    } else if !renaming && gigs::fixture_variant().is_none() {
+                        let gl = ui.painter().layout_no_wrap("+ Set times".to_string(), egui::FontId::proportional(11.5), theme::GREY);
+                        let (tw, ty) = (gl.size().x, rect.top() + 48.0);
+                        ui.painter().galley(egui::pos2(rect.left() + 13.0, ty), gl, theme::GREY);
+                        let mut x = rect.left() + 13.0;
+                        while x < rect.left() + 13.0 + tw {
+                            ui.painter().hline(x..=(x + 3.0).min(rect.left() + 13.0 + tw), ty + 14.0, egui::Stroke::new(1.0, Color32::from_rgb(0x4A, 0x4D, 0x57)));
+                            x += 6.0;
+                        }
+                        if ui.interact(egui::Rect::from_min_size(egui::pos2(rect.left() + 13.0, ty), egui::vec2(tw, 16.0)), ui.id().with(("slot-times", i)), egui::Sense::click()).clicked() {
+                            act = Some(SlotAct::ChangeTimes(i));
+                        }
                     }
                     // the clock time of a track: the slot's start plus the real lengths of the tracks before it (only where the slot has a start)
                     let mut run_min = 0.0f64;
@@ -1913,7 +2139,6 @@ impl CrateApp {
                                 "Move right" => *act = Some(SlotAct::Move(mi, mi + 1)),
                                 "Duplicate slot" => *act = Some(SlotAct::Duplicate(mi)),
                                 "Remove slot" => *act = Some(SlotAct::Remove(mi)),
-                                // "Change times…" is drawn and not built (Strategy: on the must-wire list); the menu closes
                                 _ => *act = Some(SlotAct::CloseMenu),
                             }
                         }
@@ -1999,6 +2224,8 @@ impl CrateApp {
                     if let Some(st) = self.gigs.as_mut() {
                         let _ = st.rename_list(lid, &name);
                     }
+                    self.gig_check = None;
+                    self.gig_fixes = None;
                 }
                 SlotAct::AddSongs(lid) => {
                     self.open_add_songs(id, lid);
@@ -2020,6 +2247,8 @@ impl CrateApp {
                             self.list_name.clear();
                             self.list_focus = true;
                             self.open_lists.insert(lid);
+                            self.gig_check = None;
+                            self.gig_fixes = None;
                         }
                     }
                 }
@@ -2038,6 +2267,8 @@ impl CrateApp {
                     let _ = st.reshape_slots(id, &order);
                     let _ = st.sync_shadow(id);
                 }
+                self.gig_check = None;
+                self.gig_fixes = None;
                 self.load_gigs();
             }
             if changed {
@@ -2045,6 +2276,8 @@ impl CrateApp {
                     let _ = st.replace_slots(id, &slots);
                     let _ = st.sync_shadow(id);
                 }
+                self.gig_check = None;
+                self.gig_fixes = None;
                 self.load_gigs();
             }
     }
@@ -2062,8 +2295,9 @@ impl CrateApp {
         let blank_raw = templates.iter().position(|t| t.name == "Blank");
         let mut order: Vec<usize> = (0..templates.len()).filter(|i| Some(*i) != blank_raw).chain(templates.len()..templates.len() + past.len()).collect();
         order.extend(blank_raw);
-        let mut cancel = false;
+        let mut cancel = ctx.input(|i| i.key_pressed(egui::Key::Escape));
         let mut create = false;
+        let mut created_id: Option<i64> = None;
         let mut fill_new: Option<i64> = None;
         let mut dlg = self.new_gig.take().unwrap();
         // a past gig named as the basis from a button: pick its row once
@@ -2266,6 +2500,7 @@ impl CrateApp {
                     if let Some(st) = self.gigs.as_mut() {
                         if let Ok(id) = st.create(dlg.name.trim(), d.as_deref(), dlg.venue.trim(), Some(&basis_name), &slots) {
                             self.gig_pick = Some(id);
+                            created_id = Some(id);
                             if let (true, true, Some(src)) = (basis_has_lists, dlg.copy_lists, basis_source) {
                                 let _ = st.copy_lists(src, id);
                                 fill_new = Some(id);
@@ -2284,6 +2519,9 @@ impl CrateApp {
                 self.fill_rule_lists(id);
             }
             self.load_gigs();
+            if let Some(id) = created_id {
+                self.open_gig(id);
+            }
         }
     }
 
@@ -2410,6 +2648,23 @@ mod tests_q61 {
         assert_eq!(chip_label(&timed, false), "Evening", "a Basis card chip is the name only");
         let plain = Slot { name: "One slot".into(), hours: None, colour: 1, start: None, end: None };
         assert_eq!(chip_label(&plain, true), "One slot");
+    }
+
+    #[test]
+    fn extra_check_fixes_resolve_short_lists_and_key_clashes() {
+        use super::{resolve_extra_fix, ExtraCheckFix};
+        let lists = vec![
+            crate::gigs::TrackList { id: 10, rule: None, slot: 0, name: "Opener".into(), tracks: vec![] },
+            crate::gigs::TrackList { id: 20, rule: None, slot: 1, name: "Closer".into(), tracks: vec![] },
+        ];
+        let slots = vec![
+            Slot { name: "Evening".into(), hours: None, colour: 1, start: None, end: None },
+            Slot { name: "Peak time".into(), hours: None, colour: 2, start: None, end: None },
+        ];
+        assert_eq!(resolve_extra_fix("List \"Closer\" is short", &lists, &slots), Some(ExtraCheckFix::FillShortList(20)));
+        assert_eq!(resolve_extra_fix("Key clash in \"Opener\"", &lists, &slots), Some(ExtraCheckFix::OpenLists(vec![10])));
+        assert_eq!(resolve_extra_fix("Key clash at Evening to Peak time", &lists, &slots), Some(ExtraCheckFix::OpenLists(vec![10, 20])));
+        assert_eq!(resolve_extra_fix("List \"Missing\" is short", &lists, &slots), None);
     }
 }
 

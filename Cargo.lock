@@ -1054,7 +1054,7 @@ dependencies = [
 
 [[package]]
 name = "combine-package-manager"
-version = "0.1.0"
+version = "0.2.3"
 dependencies = [
  "combine-api",
  "serde",
@@ -1270,7 +1270,7 @@ dependencies = [
 
 [[package]]
 name = "crate"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "aes",
  "cbc",
@@ -1287,6 +1287,7 @@ dependencies = [
  "rusqlite",
  "sha2 0.10.9",
  "symphonia",
+ "ureq",
 ]
 
 [[package]]

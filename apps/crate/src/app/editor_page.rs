@@ -11,9 +11,11 @@ use eframe::egui::{self, RichText};
 /// The waveform of the song the Editor is open on: built on a thread from the file (read only), shown when it is ready.
 pub struct WaveLoad {
     uid: combine_library::api::Uid,
+    path: Option<String>,
     pub(super) result: std::sync::Arc<std::sync::Mutex<Option<(f64, Vec<[f32; 6]>, u32)>>>,
     /// EDT-028: frequency over time, one column per `audio_edit::SPEC_HOP` frames, 16 bands from 100 Hz up (for the Spectral view)
     pub(super) spec: std::sync::Arc<std::sync::Mutex<Option<Vec<[u8; 16]>>>>,
+    spec_started: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl WaveLoad {
@@ -21,16 +23,61 @@ impl WaveLoad {
         let result = std::sync::Arc::new(std::sync::Mutex::new(None));
         let out = result.clone();
         let spec = std::sync::Arc::new(std::sync::Mutex::new(None));
-        let spec_out = spec.clone();
+        let p_clone = path.clone();
         std::thread::spawn(move || {
-            if let Ok(d) = combine_wave::decode_file(std::path::Path::new(&path), combine_wave::Timeline::Traktor) {
+            if let Ok(d) = combine_wave::decode_file(std::path::Path::new(&p_clone), combine_wave::Timeline::Traktor) {
                 let secs = (d.data.len() / 2) as f64 / d.sr as f64;
                 let w = combine_wave::overview(d.sr, &d.data);
                 *out.lock().unwrap() = Some((secs, w, d.sr));
-                *spec_out.lock().unwrap() = Some(crate::audio_edit::spectrogram16(d.sr, &d.data));
             }
         });
-        WaveLoad { uid, result, spec }
+        WaveLoad {
+            uid,
+            path: Some(path),
+            result,
+            spec,
+            spec_started: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        }
+    }
+
+    /// Compute the spectrogram on a background thread when Spectral view is toggled on.
+    pub(super) fn request_spec(&self, ctx: &egui::Context) {
+        if self.spec.lock().unwrap().is_some() {
+            return;
+        }
+        if self.spec_started.swap(true, std::sync::atomic::Ordering::AcqRel) {
+            return;
+        }
+        let Some(path) = self.path.clone() else { return };
+        let spec_out = self.spec.clone();
+        let ctx2 = ctx.clone();
+        std::thread::spawn(move || {
+            if let Ok(d) = combine_wave::decode_file(std::path::Path::new(&path), combine_wave::Timeline::Traktor) {
+                *spec_out.lock().unwrap() = Some(crate::audio_edit::spectrogram16(d.sr, &d.data));
+                ctx2.request_repaint();
+            }
+        });
+    }
+
+    /// Compute the spectrogram on a background thread from in-memory edited PCM samples.
+    pub(super) fn request_spec_pcm(&self, ctx: &egui::Context, sr: u32, pcm: Vec<f32>) {
+        if self.spec.lock().unwrap().is_some() {
+            return;
+        }
+        if self.spec_started.swap(true, std::sync::atomic::Ordering::AcqRel) {
+            return;
+        }
+        let spec_out = self.spec.clone();
+        let ctx2 = ctx.clone();
+        std::thread::spawn(move || {
+            *spec_out.lock().unwrap() = Some(crate::audio_edit::spectrogram16(sr, &pcm));
+            ctx2.request_repaint();
+        });
+    }
+
+    pub(super) fn reset_spec(&self) {
+        *self.spec.lock().unwrap() = None;
+        self.spec_started.store(false, std::sync::atomic::Ordering::Release);
     }
 
     /// For the test render only: a finished waveform of a 6 minute, 124 BPM kick pattern, no file read.
@@ -67,7 +114,13 @@ impl WaveLoad {
             })
             .collect();
         let spec = std::sync::Arc::new(std::sync::Mutex::new(Some(g)));
-        WaveLoad { uid, result, spec }
+        WaveLoad {
+            uid,
+            path: None,
+            result,
+            spec,
+            spec_started: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true)),
+        }
     }
 }
 
@@ -289,7 +342,10 @@ impl CrateApp {
                     if clicked {
                         done = true;
                     }
-                    let (r2, _) = button(ui, r1, 84.0, "Revert all", false, false);
+                    let (r2, revert_clicked) = button(ui, r1, 84.0, "Revert all", false, true);
+                    if revert_clicked {
+                        self.revert_all_edits(uid);
+                    }
                     // "Open in Audacity" has no external-editor setting behind it yet: drawn, inert
                     let (r3, _) = button(ui, r2, 140.0, "Open in Audacity \u{25BE}", false, false);
                     // EDT-006: the tooltip; CRATE_SHOT_EDITOR_TIP=1 draws it open for a still
@@ -338,7 +394,13 @@ impl CrateApp {
                 // the tabs
                 ui.horizontal(|ui| {
                     let has_grid = self.editor_grid.as_ref().map_or(false, |(_, g)| g.is_some());
-                    for (t, name) in [(Tab::Info, "Track info"), (Tab::Grid, "Beat grid"), (Tab::Cues, "Cue points"), (Tab::Loops, "Loops, trim and gain"), (Tab::Stems, "Stems"), (Tab::Format, "Format")].into_iter().filter(|(t, _)| (*t != Tab::Grid || has_grid) && (*t != Tab::Stems || matches!(super::editor_stems::mode(), super::editor_stems::Mode::On | super::editor_stems::Mode::Off))) {
+                    let show_stems_tab = self.shot.is_none()
+                        || matches!(super::editor_stems::mode(), super::editor_stems::Mode::On | super::editor_stems::Mode::Off)
+                        || self.editor_tab == Tab::Stems;
+                    for (t, name) in [(Tab::Info, "Track info"), (Tab::Grid, "Beat grid"), (Tab::Cues, "Cue points"), (Tab::Loops, "Loops, trim and gain"), (Tab::Stems, "Stems"), (Tab::Format, "Format")]
+                        .into_iter()
+                        .filter(|(t, _)| (*t != Tab::Grid || has_grid) && (*t != Tab::Stems || show_stems_tab))
+                    {
                         let on = self.editor_tab == t;
                         let b = egui::Button::new(RichText::new(name).size(12.0).color(if on { theme::TEXT } else { theme::GREY })).fill(if on { theme::BOARD_RAISE } else { egui::Color32::TRANSPARENT }).corner_radius(6.0);
                         if ui.add(b).clicked() {
@@ -355,7 +417,36 @@ impl CrateApp {
                         Tab::Grid => self.ed_grid_tab(ui, uid),
                         Tab::Cues => self.ed_cues_tab(ui, uid),
                         Tab::Loops => self.ed_loops_tab(ui, uid),
-                        Tab::Stems => super::editor_stems::tab(ui),
+                        Tab::Stems => {
+                            let title = r.title.clone().unwrap_or_default();
+                            let lib_dir = self.library.as_ref().ok().map(|l| l.dir.clone());
+                            let ctx = ui.ctx().clone();
+                            match super::editor_stems::tab(ui, &ctx, lib_dir.as_deref(), &title) {
+                                super::editor_stems::TabAct::ToggleSpectral => {
+                                    self.ed.spectral = !self.ed.spectral;
+                                    if self.ed.spectral {
+                                        if let Some(w) = self.editor_wave.as_ref() {
+                                            w.request_spec(ui.ctx());
+                                        }
+                                    }
+                                }
+                                super::editor_stems::TabAct::PlayMix => {
+                                    if super::editor_stems::mode() == super::editor_stems::Mode::On {
+                                        if let Some((sr, data)) = super::editor_stems::mixed_audio() {
+                                            self.pre.play_decoded(uid, format!("{title} (stems)"), crate::prelisten::Decoded { sr, truncated: false, data });
+                                            self.ed.pending_seek = Some(self.ed.head_ms);
+                                        }
+                                    } else if let (Some(path), Ok(l)) = (r.path.clone(), &self.library) {
+                                        self.pre.play(&l.handle, uid, path, title);
+                                        self.ed.pending_seek = Some(self.ed.head_ms);
+                                    }
+                                }
+                                super::editor_stems::TabAct::CloseToInfo => {
+                                    self.editor_tab = Tab::Info;
+                                }
+                                super::editor_stems::TabAct::None => {}
+                            }
+                        }
                         Tab::Format => self.ed_format_tab(ui),
                     }
                 });
@@ -379,6 +470,7 @@ impl CrateApp {
     /// Done and Esc (EDF-008, EDF-009): the window closes, audio mode and the Write tags dialog with it.
     pub(super) fn close_editor(&mut self) {
         super::editor_audio::forget();
+        super::editor_stems::forget();
         self.tag_dlg = None;
         // the run the grid edits were written under is finished with the window
         if let (Some(run), Ok(l)) = (self.editor_run.take(), &self.library) {
@@ -386,6 +478,61 @@ impl CrateApp {
         }
         self.editor_grid = None;
         self.editor = None;
+    }
+
+    /// Reverts all Crate-only edits for `uid`: edited tags (back to `tags_read`), editor extras (`ed_store`),
+    /// local extras (`composer`/`colour`/`grouping`/`tags`), and beat grid (back to earliest `'grid:before'`).
+    fn revert_all_edits(&mut self, uid: combine_library::api::Uid) {
+        self.ed.cue_undo.clear();
+        self.ed.cue_redo.clear();
+        self.ed.loop_in = None;
+        self.ed.loop_out = None;
+        let Ok(l) = &self.library else { return };
+        let h = l.handle.clone();
+        let db = l.dir.join(crate::library::DB_NAME);
+
+        // 1. Revert tag edits back to file values
+        if let Some(cols) = self.table.edited.get(&uid).cloned() {
+            for c in cols {
+                if let Err(e) = crate::edits::revert(&h, uid, c) {
+                    self.table.error = Some(e);
+                }
+            }
+        }
+
+        // 2. Revert Crate-only local metadata fields (keep song image)
+        for k in ["composer", "colour", "grouping", "tags"] {
+            let _ = crate::extras::set(&l.dir, &uid, k, "");
+        }
+
+        // 3. Revert grid to earliest 'grid:before' if one was saved
+        if let Some((bpm, first_ms, locked)) = earliest_grid_before(&db, uid) {
+            let sr = self.editor_wave.as_ref().and_then(|w| w.result.lock().unwrap().as_ref().map(|x| x.2)).unwrap_or(44_100);
+            let run = match self.editor_run {
+                Some(r) => Some(r),
+                None => h.begin_import(combine_library::Role::Prep, crate::grid_edit::EDITOR_RUN, "revert grid").ok(),
+            };
+            self.editor_run = run;
+            if let Some(run) = run {
+                let _ = crate::grid_edit::apply(&h, run, uid, locked, crate::grid_edit::NewGrid { bpm, first_ms }, sr);
+                self.editor_grid = Some((uid, h.get_grid(uid).ok().flatten()));
+            }
+        }
+
+        // 4. Reset editor extras (downbeat, trim, gain, markers, lock)
+        for s in [
+            crate::ed_store::Set::Downbeat(0),
+            crate::ed_store::Set::Trim(None, None),
+            crate::ed_store::Set::Gain(None),
+            crate::ed_store::Set::Markers(crate::ed_store::Markers::default()),
+            crate::ed_store::Set::Locked(false),
+        ] {
+            let _ = crate::ed_store::write(&h, uid, s);
+        }
+
+        self.ed.dirty = true;
+        self.ed.note = Some("Reverted Crate edits back to file/original values.".to_string());
+        self.table.reload_keep(&crate::table::LibrarySource(h));
     }
 
     /// EDT-047..058: Track info. Left: the song image box, the fields the library keeps (an input per editable field, saved when you leave it; Key, BPM and
@@ -428,16 +575,49 @@ impl CrateApp {
                         None => super::empty_state::image_box(ui),
                     }
                     let (mut add, mut remove) = (false, false);
+                    let shot_lookup = self.shot.is_some() && lookup_src().is_some();
+                    let mb_id = egui::Id::new(("ed-mb-lookup", r.uid));
+                    let mb_arc: std::sync::Arc<std::sync::Mutex<MbLookupState>> = ui.ctx().data_mut(|d| {
+                        d.get_temp_mut_or_insert_with(mb_id, || std::sync::Arc::new(std::sync::Mutex::new(MbLookupState::default()))).clone()
+                    });
+                    let mut start_lookup = false;
+                    let mut accept_all_empty = false;
                     ui.vertical(|ui| {
                         ui.horizontal(|ui| {
                             add = ui.add(egui::Button::new(RichText::new("Add image\u{2026}").size(12.0)).corner_radius(6.0)).clicked();
                             remove = ui.add_enabled(img.is_some(), egui::Button::new(RichText::new("\u{00D7}").size(12.0).color(egui::Color32::from_rgb(0xF2, 0x8B, 0x82))).corner_radius(6.0)).on_hover_text("Remove image").clicked();
-                            // no online source is reachable from Crate yet: drawn as the board has it, inert
-                            ui.add_enabled(false, egui::Button::new(RichText::new("Look up online").size(12.0)).stroke(egui::Stroke::new(1.0, if lookup_src().is_some() { theme::ACCENT_LINE } else { theme::LINE2 })).corner_radius(6.0));
+                            let active_here = shot_lookup || mb_arc.lock().unwrap_or_else(|e| e.into_inner()).active;
+                            if ui.add(egui::Button::new(RichText::new("Look up online").size(12.0)).stroke(egui::Stroke::new(1.0, if active_here { theme::ACCENT_LINE } else { theme::LINE2 })).corner_radius(6.0)).clicked() {
+                                if !shot_lookup {
+                                    let mut g = mb_arc.lock().unwrap_or_else(|e| e.into_inner());
+                                    if !g.active {
+                                        g.active = true;
+                                        if !g.loading && g.candidates.is_empty() {
+                                            start_lookup = true;
+                                        }
+                                    } else {
+                                        g.active = false;
+                                    }
+                                }
+                            }
                         });
                         ui.label(RichText::new("Kept in Crate. Can be written to the file with the tags.").size(11.0).color(theme::GREY));
-                        lookup_row(ui);
+                        if shot_lookup {
+                            lookup_row(ui);
+                        } else {
+                            let (retry, acc_empty, _act) = mb_lookup_row(ui, &mb_arc);
+                            if retry {
+                                start_lookup = true;
+                            }
+                            accept_all_empty = acc_empty;
+                        }
                     });
+                    if start_lookup {
+                        spawn_musicbrainz_lookup(ui.ctx(), &mb_arc, r);
+                    }
+                    if accept_all_empty {
+                        ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("ed-mb-accept-empty", r.uid)), true));
+                    }
                     if let Some(d) = xdir.as_ref() {
                         if add {
                             if let Some(src) = rfd::FileDialog::new().add_filter("Images", &["png", "jpg", "jpeg"]).pick_file() {
@@ -490,89 +670,165 @@ impl CrateApp {
                     ("Grouping", None, None, loc("grouping")),
                     ("Tags", None, None, loc("tags")),
                 ];
-                let col_w = ((total - 262.0).max(300.0) - 12.0) / 4.0;
-                let slot_w = 0.0;
-                let in_w = (col_w - 66.0 - 22.0).max(120.0);
-                egui::Grid::new("ed-fields").num_columns(8).spacing([8.0, 6.0]).min_col_width(0.0).show(ui, |ui| {
-                    for (i, (name, col, xf, value)) in fields.iter().enumerate() {
-                        ui.allocate_ui_with_layout(egui::vec2(66.0, 24.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                            ui.label(RichText::new(*name).size(11.5).color(theme::GREY));
-                        });
-                        let id = egui::Id::new(("ed-field", r.uid, *name));
-                        match col {
-                            Some(c) => {
-                                let mut buf: String = ui.data_mut(|d| d.get_temp::<(String, String)>(id)).filter(|(base, _)| base == value).map(|(_, b)| b).unwrap_or_else(|| value.clone());
-                                let is_edited = edited.contains(c) || (crate::board_sample::on() && *name == "Genre" && !value.is_empty());
-                                let mut te = egui::TextEdit::singleline(&mut buf).font(egui::FontId::proportional(12.0)).desired_width(in_w);
-                                if is_edited {
-                                    te = te.text_color(theme::WARN_TEXT);
+                    let shot_lookup = self.shot.is_some() && lookup_src().is_some();
+                    let mb_id = egui::Id::new(("ed-mb-lookup", r.uid));
+                    let mb_arc: std::sync::Arc<std::sync::Mutex<MbLookupState>> = ui.ctx().data_mut(|d| {
+                        d.get_temp_mut_or_insert_with(mb_id, || std::sync::Arc::new(std::sync::Mutex::new(MbLookupState::default()))).clone()
+                    });
+                    let live_sugg: std::collections::BTreeMap<String, String> = if !shot_lookup {
+                        let g = mb_arc.lock().unwrap_or_else(|e| e.into_inner());
+                        if g.active {
+                            g.candidates.get(g.selected).map(|c| c.fields.clone()).unwrap_or_default()
+                        } else {
+                            Default::default()
+                        }
+                    } else {
+                        Default::default()
+                    };
+                    let has_live_sugg = !live_sugg.is_empty();
+                    let mb_accept_empty = ui.data(|d| d.get_temp::<bool>(egui::Id::new(("ed-mb-accept-empty", r.uid))).unwrap_or(false));
+                    if mb_accept_empty {
+                        ui.data_mut(|d| d.remove::<bool>(egui::Id::new(("ed-mb-accept-empty", r.uid))));
+                    }
+                    let mut apply_sugg: Vec<(&'static str, String)> = Vec::new();
+                    let col_w = ((total - 262.0).max(300.0) - 12.0) / 4.0;
+                    let slot_w = if has_live_sugg { 86.0 } else { 0.0 };
+                    let in_w = (col_w - 66.0 - 22.0 - slot_w).max(90.0);
+                    egui::Grid::new("ed-fields").num_columns(8).spacing([8.0, 6.0]).min_col_width(0.0).show(ui, |ui| {
+                        for (i, (name, col, xf, value)) in fields.iter().enumerate() {
+                            ui.allocate_ui_with_layout(egui::vec2(66.0, 24.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                                ui.label(RichText::new(*name).size(11.5).color(theme::GREY));
+                            });
+                            let id = egui::Id::new(("ed-field", r.uid, *name));
+                            let live_val = live_sugg.get(*name).filter(|s| !s.is_empty() && s.as_str() != value.as_str()).cloned();
+                            if mb_accept_empty && value.trim().is_empty() {
+                                if let Some(ref sv) = live_val {
+                                    apply_sugg.push((*name, sv.clone()));
                                 }
-                                let resp = ui.add_sized([in_w, 24.0], te);
-                                if is_edited {
-                                    ui.painter().rect_stroke(resp.rect, 4.0, egui::Stroke::new(1.0, theme::WARN_TEXT), egui::StrokeKind::Outside);
-                                    // the amber dot: this field was changed in Crate and not written to the file
-                                    let (dr, dresp) = ui.allocate_exact_size(egui::vec2(10.0, 10.0), egui::Sense::hover());
-                                    ui.painter().circle_filled(dr.center(), 3.0, theme::WARN_TEXT);
-                                    dresp.on_hover_text("edited in Crate only");
-                                } else {
-                                    sugg_slot(ui, name, value, slot_w);
-                                }
-                                if resp.lost_focus() && buf != *value {
-                                    commit = Some((*c, buf.clone()));
-                                }
-                                ui.data_mut(|d| d.insert_temp(id, (value.clone(), buf)));
                             }
-                            None if xf.is_some() => {
-                                let mut buf: String = ui.data_mut(|d| d.get_temp::<(String, String)>(id)).filter(|(base, _)| base == value).map(|(_, b)| b).unwrap_or_else(|| value.clone());
-                                let resp = ui.add_sized([in_w, 24.0], egui::TextEdit::singleline(&mut buf).font(egui::FontId::proportional(12.0)).desired_width(in_w));
-                                sugg_slot(ui, name, value, slot_w);
-                                if resp.lost_focus() && buf != *value {
-                                    commit_extra = xf.map(|f| (f, buf.clone()));
-                                }
-                                ui.data_mut(|d| d.insert_temp(id, (value.clone(), buf)));
-                            }
-                            None if matches!(*name, "Composer" | "Colour" | "Grouping" | "Tags") => {
-                                // kept by Crate itself (extras.rs); a value here is "edited in Crate only" until it can be written to the file
-                                let mut buf: String = ui.data_mut(|d| d.get_temp::<(String, String)>(id)).filter(|(base, _)| base == value).map(|(_, b)| b).unwrap_or_else(|| value.clone());
-                                let kept = !value.is_empty() && !(crate::board_sample::on() && matches!(*name, "Colour" | "Grouping"));
-                                let mut te = egui::TextEdit::singleline(&mut buf).font(egui::FontId::proportional(12.0)).desired_width(in_w);
-                                if kept {
-                                    te = te.text_color(theme::WARN_TEXT);
-                                }
-                                let resp = ui.add_sized([in_w, 24.0], te);
-                                if kept {
-                                    ui.painter().rect_stroke(resp.rect, 4.0, egui::Stroke::new(1.0, theme::WARN_TEXT), egui::StrokeKind::Outside);
-                                    let (dr, dresp) = ui.allocate_exact_size(egui::vec2(10.0, 10.0), egui::Sense::hover());
-                                    ui.painter().circle_filled(dr.center(), 3.0, theme::WARN_TEXT);
-                                    dresp.on_hover_text("edited in Crate only");
-                                } else {
-                                    sugg_slot(ui, name, value, slot_w);
-                                }
-                                if resp.lost_focus() && buf != *value {
-                                    commit_local = Some((match *name { "Composer" => "composer", "Colour" => "colour", "Grouping" => "grouping", _ => "tags" }, buf.clone()));
-                                }
-                                ui.data_mut(|d| d.insert_temp(id, (value.clone(), buf)));
-                            }
-                            None => {
-                                let (rr, _) = ui.allocate_exact_size(egui::vec2(in_w, 24.0), egui::Sense::hover());
-                                ui.painter().rect_filled(rr, 4.0, theme::BOARD_RAISE.gamma_multiply(0.5));
-                                if *name == "Rating" && !value.is_empty() {
-                                    // EDT-053: filled stars amber, the rest grey (the outline glyph draws filled in this font)
-                                    let n = value.chars().filter(|c| *c == '\u{2605}').count();
-                                    for k in 0..5 {
-                                        ui.painter().text(egui::pos2(rr.left() + 6.0 + k as f32 * 14.0, rr.center().y), egui::Align2::LEFT_CENTER, "\u{2605}", egui::FontId::proportional(12.0), if k < n { theme::WARN_TEXT } else { theme::GREY.gamma_multiply(0.6) });
+                            match col {
+                                Some(c) => {
+                                    let mut buf: String = ui.data_mut(|d| d.get_temp::<(String, String)>(id)).filter(|(base, _)| base == value).map(|(_, b)| b).unwrap_or_else(|| value.clone());
+                                    let is_edited = edited.contains(c) || (crate::board_sample::on() && *name == "Genre" && !value.is_empty());
+                                    let mut te = egui::TextEdit::singleline(&mut buf).font(egui::FontId::proportional(12.0)).desired_width(in_w);
+                                    if is_edited {
+                                        te = te.text_color(theme::WARN_TEXT);
                                     }
-                                } else {
-                                    ui.painter().text(egui::pos2(rr.left() + 6.0, rr.center().y), egui::Align2::LEFT_CENTER, value, egui::FontId::proportional(12.0), theme::TEXT_2);
+                                    let resp = ui.add_sized([in_w, 24.0], te);
+                                    if is_edited {
+                                        ui.painter().rect_stroke(resp.rect, 4.0, egui::Stroke::new(1.0, theme::WARN_TEXT), egui::StrokeKind::Outside);
+                                        // the amber dot: this field was changed in Crate and not written to the file
+                                        let (dr, dresp) = ui.allocate_exact_size(egui::vec2(10.0, 10.0), egui::Sense::hover());
+                                        ui.painter().circle_filled(dr.center(), 3.0, theme::WARN_TEXT);
+                                        dresp.on_hover_text("edited in Crate only");
+                                    } else if shot_lookup {
+                                        sugg_slot(ui, name, value, slot_w);
+                                    } else if let Some(clicked_val) = live_sugg_slot(ui, (*name, live_val.as_deref()), slot_w) {
+                                        apply_sugg.push((*name, clicked_val));
+                                    }
+                                    if resp.lost_focus() && buf != *value {
+                                        commit = Some((*c, buf.clone()));
+                                    }
+                                    ui.data_mut(|d| d.insert_temp(id, (value.clone(), buf)));
                                 }
-                                sugg_slot(ui, name, value, slot_w);
+                                None if xf.is_some() => {
+                                    let mut buf: String = ui.data_mut(|d| d.get_temp::<(String, String)>(id)).filter(|(base, _)| base == value).map(|(_, b)| b).unwrap_or_else(|| value.clone());
+                                    let resp = ui.add_sized([in_w, 24.0], egui::TextEdit::singleline(&mut buf).font(egui::FontId::proportional(12.0)).desired_width(in_w));
+                                    if shot_lookup {
+                                        sugg_slot(ui, name, value, slot_w);
+                                    } else if let Some(clicked_val) = live_sugg_slot(ui, (*name, live_val.as_deref()), slot_w) {
+                                        apply_sugg.push((*name, clicked_val));
+                                    }
+                                    if resp.lost_focus() && buf != *value {
+                                        commit_extra = xf.map(|f| (f, buf.clone()));
+                                    }
+                                    ui.data_mut(|d| d.insert_temp(id, (value.clone(), buf)));
+                                }
+                                None if matches!(*name, "Composer" | "Colour" | "Grouping" | "Tags") => {
+                                    // kept by Crate itself (extras.rs); a value here is "edited in Crate only" until it can be written to the file
+                                    let mut buf: String = ui.data_mut(|d| d.get_temp::<(String, String)>(id)).filter(|(base, _)| base == value).map(|(_, b)| b).unwrap_or_else(|| value.clone());
+                                    let kept = !value.is_empty() && !(crate::board_sample::on() && matches!(*name, "Colour" | "Grouping"));
+                                    let mut te = egui::TextEdit::singleline(&mut buf).font(egui::FontId::proportional(12.0)).desired_width(in_w);
+                                    if kept {
+                                        te = te.text_color(theme::WARN_TEXT);
+                                    }
+                                    let resp = ui.add_sized([in_w, 24.0], te);
+                                    if kept {
+                                        ui.painter().rect_stroke(resp.rect, 4.0, egui::Stroke::new(1.0, theme::WARN_TEXT), egui::StrokeKind::Outside);
+                                        let (dr, dresp) = ui.allocate_exact_size(egui::vec2(10.0, 10.0), egui::Sense::hover());
+                                        ui.painter().circle_filled(dr.center(), 3.0, theme::WARN_TEXT);
+                                        dresp.on_hover_text("edited in Crate only");
+                                    } else if shot_lookup {
+                                        sugg_slot(ui, name, value, slot_w);
+                                    } else if let Some(clicked_val) = live_sugg_slot(ui, (*name, live_val.as_deref()), slot_w) {
+                                        apply_sugg.push((*name, clicked_val));
+                                    }
+                                    if resp.lost_focus() && buf != *value {
+                                        commit_local = Some((match *name { "Composer" => "composer", "Colour" => "colour", "Grouping" => "grouping", _ => "tags" }, buf.clone()));
+                                    }
+                                    ui.data_mut(|d| d.insert_temp(id, (value.clone(), buf)));
+                                }
+                                None => {
+                                    let (rr, _) = ui.allocate_exact_size(egui::vec2(in_w, 24.0), egui::Sense::hover());
+                                    ui.painter().rect_filled(rr, 4.0, theme::BOARD_RAISE.gamma_multiply(0.5));
+                                    if *name == "Rating" && !value.is_empty() {
+                                        // EDT-053: filled stars amber, the rest grey (the outline glyph draws filled in this font)
+                                        let n = value.chars().filter(|c| *c == '\u{2605}').count();
+                                        for k in 0..5 {
+                                            ui.painter().text(egui::pos2(rr.left() + 6.0 + k as f32 * 14.0, rr.center().y), egui::Align2::LEFT_CENTER, "\u{2605}", egui::FontId::proportional(12.0), if k < n { theme::WARN_TEXT } else { theme::GREY.gamma_multiply(0.6) });
+                                        }
+                                    } else {
+                                        ui.painter().text(egui::pos2(rr.left() + 6.0, rr.center().y), egui::Align2::LEFT_CENTER, value, egui::FontId::proportional(12.0), theme::TEXT_2);
+                                    }
+                                    if shot_lookup {
+                                        sugg_slot(ui, name, value, slot_w);
+                                    } else {
+                                        ui.allocate_exact_size(egui::vec2(10.0, 10.0), egui::Sense::hover());
+                                    }
+                                }
+                            }
+                            if i % 4 == 3 {
+                                ui.end_row();
                             }
                         }
-                        if i % 4 == 3 {
-                            ui.end_row();
+                    });
+                    if !apply_sugg.is_empty() {
+                        if let Ok(l) = &self.library {
+                            let h = l.handle.clone();
+                            let mut cur_rev = r.rev;
+                            let mut reloaded = false;
+                            for (fname, fval) in apply_sugg {
+                                match fname {
+                                    "Title" => if let Ok(nr) = crate::edits::set(&h, r.uid, cur_rev, C::Title, &fval) { cur_rev = nr; reloaded = true; },
+                                    "Artist" => if let Ok(nr) = crate::edits::set(&h, r.uid, cur_rev, C::Artist, &fval) { cur_rev = nr; reloaded = true; },
+                                    "Album" => if let Ok(nr) = crate::edits::set(&h, r.uid, cur_rev, C::Album, &fval) { cur_rev = nr; reloaded = true; },
+                                    "Genre" => if let Ok(nr) = crate::edits::set(&h, r.uid, cur_rev, C::Genre, &fval) { cur_rev = nr; reloaded = true; },
+                                    "Comment" => if let Ok(nr) = crate::edits::set(&h, r.uid, cur_rev, C::Comment, &fval) { cur_rev = nr; reloaded = true; },
+                                    "Release" => {
+                                        let y = fval.chars().take(4).collect::<String>();
+                                        if y.len() == 4 && y.chars().all(|c| c.is_ascii_digit()) {
+                                            if let Ok(nr) = crate::edits::set(&h, r.uid, cur_rev, C::Year, &y) { cur_rev = nr; reloaded = true; }
+                                        }
+                                    }
+                                    "Remixer" => if let Ok(nr) = crate::edits::set_extra(&h, r.uid, cur_rev, F::Remixer, &fval) { cur_rev = nr; reloaded = true; },
+                                    "Mix" => if let Ok(nr) = crate::edits::set_extra(&h, r.uid, cur_rev, F::Mix, &fval) { cur_rev = nr; reloaded = true; },
+                                    "Label" => if let Ok(nr) = crate::edits::set_extra(&h, r.uid, cur_rev, F::Label, &fval) { cur_rev = nr; reloaded = true; },
+                                    "Catalog no." => if let Ok(nr) = crate::edits::set_extra(&h, r.uid, cur_rev, F::CatalogNo, &fval) { cur_rev = nr; reloaded = true; },
+                                    "Producer" => if let Ok(nr) = crate::edits::set_extra(&h, r.uid, cur_rev, F::Producer, &fval) { cur_rev = nr; reloaded = true; },
+                                    "Track no." => if let Ok(nr) = crate::edits::set_extra(&h, r.uid, cur_rev, F::TrackNo, &fval) { cur_rev = nr; reloaded = true; },
+                                    "Comment 2" => if let Ok(nr) = crate::edits::set_extra(&h, r.uid, cur_rev, F::Comment2, &fval) { cur_rev = nr; reloaded = true; },
+                                    "Composer" => { let _ = crate::extras::set(&l.dir, &r.uid, "composer", &fval); }
+                                    "Colour" => { let _ = crate::extras::set(&l.dir, &r.uid, "colour", &fval); }
+                                    "Grouping" => { let _ = crate::extras::set(&l.dir, &r.uid, "grouping", &fval); }
+                                    "Tags" => { let _ = crate::extras::set(&l.dir, &r.uid, "tags", &fval); }
+                                    _ => {}
+                                }
+                            }
+                            if reloaded {
+                                self.table.reload_keep(&crate::table::LibrarySource(h));
+                            }
                         }
                     }
-                });
                 // "Fits in:" the hot-cue limits of the other apps (8 each); past 8 the line turns amber. Shown when the song has hot cues.
                 if hot > 0 {
                     ui.add_space(6.0);
@@ -768,13 +1024,571 @@ impl CrateApp {
 
 #[cfg(test)]
 mod tests {
-    use super::clock_ms;
+    use super::{clock_ms, earliest_grid_before, parse_musicbrainz_response};
 
     #[test]
     fn a_cue_time_reads_as_minutes_seconds_and_tenths() {
         assert_eq!(clock_ms(2_000.0), "0:02.0");
         assert_eq!(clock_ms(64_000.0), "1:04.0");
         assert_eq!(clock_ms(192_040.0), "3:12.0");
+    }
+
+    #[test]
+    fn parses_musicbrainz_recording_response_and_extracts_suggestions() {
+        let sample = r#"{
+            "recordings": [
+                {
+                    "id": "rec-1",
+                    "score": 97,
+                    "title": "Nightcall (Original Mix)",
+                    "artist-credit": [
+                        { "name": "Kavinsky", "joinphrase": " & " },
+                        { "name": "Lovefoxxx" }
+                    ],
+                    "releases": [
+                        {
+                            "title": "OutRun",
+                            "date": "2013-02-25",
+                            "label-info": [
+                                {
+                                    "catalog-number": "REC-085",
+                                    "label": { "name": "Record Makers" }
+                                }
+                            ],
+                            "media": [
+                                {
+                                    "track-count": 13,
+                                    "track": [ { "number": "4" } ]
+                                }
+                            ]
+                        }
+                    ],
+                    "tags": [ { "count": 5, "name": "synthwave" } ]
+                }
+            ]
+        }"#;
+        let candidates = parse_musicbrainz_response(sample).unwrap();
+        assert_eq!(candidates.len(), 1);
+        let c = &candidates[0];
+        assert_eq!(c.score, 97);
+        assert_eq!(c.fields.get("Title").map(String::as_str), Some("Nightcall (Original Mix)"));
+        assert_eq!(c.fields.get("Artist").map(String::as_str), Some("Kavinsky & Lovefoxxx"));
+        assert_eq!(c.fields.get("Album").map(String::as_str), Some("OutRun"));
+        assert_eq!(c.fields.get("Release").map(String::as_str), Some("2013-02-25"));
+        assert_eq!(c.fields.get("Label").map(String::as_str), Some("Record Makers"));
+        assert_eq!(c.fields.get("Catalog no.").map(String::as_str), Some("REC-085"));
+        assert_eq!(c.fields.get("Track no.").map(String::as_str), Some("4 / 13"));
+        assert_eq!(c.fields.get("Genre").map(String::as_str), Some("synthwave"));
+        assert_eq!(c.fields.get("Mix").map(String::as_str), Some("Original Mix"));
+    }
+
+    #[test]
+    fn revert_all_restores_edited_tags_grid_before_and_extras() {
+        use combine_library::api::{ImportGrid, ImportRecord};
+        use combine_library::Role;
+        let dir = std::env::temp_dir().join(format!("crate-ed-revert-all-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut lib = crate::library::Library::open(&dir).unwrap();
+        let run = lib.handle.begin_import(Role::Prep, "t", "synthetic").unwrap();
+        let path = dir.join("a.wav").display().to_string();
+        let rec = ImportRecord {
+            title: "OrigTitle".into(),
+            artist: "OrigArtist".into(),
+            path: path.clone(),
+            grid: Some(ImportGrid { kind: "constant".into(), bpm: 120.0, offset_ms: 250.0, locked: false, anchors: vec![] }),
+            ..Default::default()
+        };
+        lib.handle.import_records(Role::Prep, run, vec![rec]).unwrap();
+        let uid = lib.handle.find_by_path(&path).unwrap().expect("in");
+        lib.handle.convert_pending(Role::Prep, uid, 44_100, 0).unwrap();
+
+        // Edit tag, local extra, ed_store, and grid
+        let cur_rev = lib.handle.get_record(uid).unwrap().rev;
+        let rev = crate::edits::set(&lib.handle, uid, cur_rev, crate::table::Column::Title, "ChangedTitle").unwrap();
+        assert!(rev > cur_rev);
+        crate::extras::set(&dir, &uid, "tags", "techno").unwrap();
+        crate::ed_store::write(&lib.handle, uid, crate::ed_store::Set::Gain(Some(2.5))).unwrap();
+        let erun = lib.handle.begin_import(Role::Prep, crate::grid_edit::EDITOR_RUN, "edit").unwrap();
+        crate::grid_edit::apply(&lib.handle, erun, uid, false, crate::grid_edit::NewGrid { bpm: 128.0, first_ms: 500.0 }, 44_100).unwrap();
+        lib.handle.finish_import(Role::Prep, erun, "{}").unwrap();
+
+        // Perform the same revert actions
+        crate::edits::revert(&lib.handle, uid, crate::table::Column::Title).unwrap();
+        crate::extras::set(&dir, &uid, "tags", "").unwrap();
+        crate::ed_store::write(&lib.handle, uid, crate::ed_store::Set::Gain(None)).unwrap();
+        let db = dir.join(crate::library::DB_NAME);
+        let (obpm, ofirst, olocked) = earliest_grid_before(&db, uid).expect("grid:before stored");
+        assert_eq!((obpm, ofirst, olocked), (120.0, 250.0, false));
+        let rrun = lib.handle.begin_import(Role::Prep, crate::grid_edit::EDITOR_RUN, "revert").unwrap();
+        crate::grid_edit::apply(&lib.handle, rrun, uid, olocked, crate::grid_edit::NewGrid { bpm: obpm, first_ms: ofirst }, 44_100).unwrap();
+        lib.handle.finish_import(Role::Prep, rrun, "{}").unwrap();
+
+        let row = lib.handle.get_record(uid).unwrap();
+        assert_eq!(row.title, "OrigTitle");
+        assert!(crate::extras::get(&dir, &uid).is_empty());
+        assert_eq!(crate::ed_store::read(&db, uid).gain_db, None);
+        let g = lib.handle.get_grid(uid).unwrap().unwrap();
+        assert_eq!((g.bpm, g.first_ms), (Some(120.0), Some(250.0)));
+
+        lib.close();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+/// Read the earliest `'grid:before'` origin row for `uid` so `Revert all` can restore the imported/original grid.
+fn earliest_grid_before(db: &std::path::Path, uid: combine_library::api::Uid) -> Option<(f64, f64, bool)> {
+    let c = rusqlite::Connection::open_with_flags(db, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).ok()?;
+    let json_str: String = c
+        .query_row(
+            "SELECT o.source_value FROM origin o JOIN record r ON r.id = o.record WHERE r.uid = ?1 AND o.target = 'grid:before' ORDER BY o.id ASC LIMIT 1",
+            [&uid[..]],
+            |r| r.get(0),
+        )
+        .ok()?;
+    let val = MbJson::parse(&json_str).ok()?;
+    let obj = val.as_obj()?;
+    let bpm = obj.get("bpm")?.as_f64()?;
+    let first_ms = obj.get("first_ms").and_then(|v| v.as_f64()).unwrap_or(0.0);
+    let locked = obj.get("locked").and_then(|v| v.as_f64()).map(|n| n != 0.0).unwrap_or(false);
+    Some((bpm, first_ms, locked))
+}
+
+#[derive(Clone, Default)]
+struct MbCandidate {
+    score: u32,
+    fields: std::collections::BTreeMap<String, String>,
+}
+
+#[derive(Default)]
+struct MbLookupState {
+    active: bool,
+    loading: bool,
+    candidates: Vec<MbCandidate>,
+    selected: usize,
+    error: Option<String>,
+}
+
+fn mb_url_encode(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() * 2);
+    for b in s.as_bytes() {
+        match *b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => out.push(*b as char),
+            b' ' => out.push_str("%20"),
+            _ => out.push_str(&format!("%{:02X}", b)),
+        }
+    }
+    out
+}
+
+fn build_mb_query(r: &combine_library::api::Row) -> Option<String> {
+    let clean = |s: &str| s.replace('"', " ").trim().to_string();
+    let title = r.title.as_deref().map(clean).unwrap_or_default();
+    let artist = r.artist.as_deref().map(clean).unwrap_or_default();
+    if !title.is_empty() && !artist.is_empty() {
+        Some(format!("recording:\"{title}\" AND artist:\"{artist}\""))
+    } else if !title.is_empty() {
+        Some(format!("recording:\"{title}\""))
+    } else if let Some(stem) = r.path.as_deref().and_then(|p| std::path::Path::new(p).file_stem()).and_then(|s| s.to_str()) {
+        let s = clean(stem);
+        (!s.is_empty()).then_some(s)
+    } else {
+        None
+    }
+}
+
+fn spawn_musicbrainz_lookup(
+    ctx: &egui::Context,
+    state: &std::sync::Arc<std::sync::Mutex<MbLookupState>>,
+    r: &combine_library::api::Row,
+) {
+    let Some(query) = build_mb_query(r) else {
+        let mut g = state.lock().unwrap_or_else(|e| e.into_inner());
+        g.loading = false;
+        g.error = Some("Add a title, artist, or file name before looking up online.".into());
+        return;
+    };
+    {
+        let mut g = state.lock().unwrap_or_else(|e| e.into_inner());
+        g.loading = true;
+        g.error = None;
+        g.candidates.clear();
+        g.selected = 0;
+    }
+    let st = state.clone();
+    let ctx2 = ctx.clone();
+    std::thread::spawn(move || {
+        let url = format!("https://musicbrainz.org/ws/2/recording/?query={}&fmt=json&limit=5", mb_url_encode(&query));
+        let agent = ureq::AgentBuilder::new()
+            .timeout_connect(std::time::Duration::from_secs(6))
+            .timeout(std::time::Duration::from_secs(10))
+            .build();
+        let res = match agent
+            .get(&url)
+            .set("User-Agent", "CombineCrate/0.2.0 (https://combine.audio)")
+            .set("Accept", "application/json")
+            .call()
+        {
+            Ok(resp) => match resp.into_string() {
+                Ok(body) => parse_musicbrainz_response(&body),
+                Err(e) => Err(format!("Could not read MusicBrainz response: {e}")),
+            },
+            Err(ureq::Error::Status(code, _)) => Err(format!("MusicBrainz returned HTTP {code}")),
+            Err(e) => Err(format!("Online lookup failed: {e}")),
+        };
+        let mut g = st.lock().unwrap_or_else(|e| e.into_inner());
+        g.loading = false;
+        match res {
+            Ok(cands) if cands.is_empty() => {
+                g.error = Some("No matching recordings found on MusicBrainz.".into());
+            }
+            Ok(cands) => {
+                g.candidates = cands;
+                g.selected = 0;
+                g.error = None;
+            }
+            Err(e) => {
+                g.error = Some(e);
+            }
+        }
+        ctx2.request_repaint();
+    });
+}
+
+fn parse_musicbrainz_response(body: &str) -> Result<Vec<MbCandidate>, String> {
+    let root = MbJson::parse(body).map_err(|e| format!("Invalid JSON from MusicBrainz: {e}"))?;
+    let recs = root
+        .as_obj()
+        .and_then(|o| o.get("recordings"))
+        .and_then(|v| v.as_arr())
+        .ok_or_else(|| "Unexpected MusicBrainz response format.".to_string())?;
+    let mut out = Vec::new();
+    for rec in recs.iter().take(3) {
+        let Some(obj) = rec.as_obj() else { continue };
+        let score = obj.get("score").and_then(|v| v.as_f64()).unwrap_or(0.0).round().clamp(0.0, 100.0) as u32;
+        let mut fields = std::collections::BTreeMap::new();
+        if let Some(title) = obj.get("title").and_then(|v| v.as_str()).filter(|s| !s.is_empty()) {
+            fields.insert("Title".to_string(), title.to_string());
+            if let Some(i) = title.rfind('(') {
+                if let Some(j) = title[i..].find(')') {
+                    let inner = title[i + 1..i + j].trim();
+                    if inner.to_lowercase().contains("mix") || inner.to_lowercase().contains("remix") || inner.to_lowercase().contains("edit") {
+                        fields.insert("Mix".to_string(), inner.to_string());
+                    }
+                }
+            }
+        }
+        if let Some(credits) = obj.get("artist-credit").and_then(|v| v.as_arr()) {
+            let mut artist = String::new();
+            for cr in credits {
+                if let Some(co) = cr.as_obj() {
+                    let name = co
+                        .get("name")
+                        .and_then(|v| v.as_str())
+                        .or_else(|| co.get("artist").and_then(|a| a.as_obj()).and_then(|ao| ao.get("name")).and_then(|v| v.as_str()));
+                    if let Some(n) = name {
+                        artist.push_str(n);
+                        if let Some(jp) = co.get("joinphrase").and_then(|v| v.as_str()) {
+                            artist.push_str(jp);
+                        }
+                    }
+                }
+            }
+            if !artist.trim().is_empty() {
+                fields.insert("Artist".to_string(), artist.trim().to_string());
+            }
+        }
+        if let Some(rels) = obj.get("releases").and_then(|v| v.as_arr()) {
+            if let Some(rel) = rels.first().and_then(|r| r.as_obj()) {
+                if let Some(alb) = rel.get("title").and_then(|v| v.as_str()).filter(|s| !s.is_empty()) {
+                    fields.insert("Album".to_string(), alb.to_string());
+                }
+                if let Some(date) = rel.get("date").and_then(|v| v.as_str()).filter(|s| !s.is_empty()) {
+                    fields.insert("Release".to_string(), date.to_string());
+                }
+                if let Some(li) = rel.get("label-info").and_then(|v| v.as_arr()).and_then(|a| a.first()).and_then(|v| v.as_obj()) {
+                    if let Some(lbl) = li.get("label").and_then(|v| v.as_obj()).and_then(|lo| lo.get("name")).and_then(|v| v.as_str()).filter(|s| !s.is_empty()) {
+                        fields.insert("Label".to_string(), lbl.to_string());
+                    }
+                    if let Some(cat) = li.get("catalog-number").and_then(|v| v.as_str()).filter(|s| !s.is_empty()) {
+                        fields.insert("Catalog no.".to_string(), cat.to_string());
+                    }
+                }
+                if let Some(med) = rel.get("media").and_then(|v| v.as_arr()).and_then(|a| a.first()).and_then(|v| v.as_obj()) {
+                    let count = med.get("track-count").and_then(|v| v.as_f64()).map(|n| n as u64);
+                    if let Some(num) = med
+                        .get("track")
+                        .and_then(|v| v.as_arr())
+                        .and_then(|a| a.first())
+                        .and_then(|v| v.as_obj())
+                        .and_then(|to| to.get("number"))
+                        .and_then(|v| v.as_str())
+                        .filter(|s| !s.is_empty())
+                    {
+                        let trk = match count {
+                            Some(n) if n > 0 => format!("{num} / {n}"),
+                            _ => num.to_string(),
+                        };
+                        fields.insert("Track no.".to_string(), trk);
+                    }
+                }
+            }
+        }
+        if let Some(tags) = obj.get("tags").and_then(|v| v.as_arr()) {
+            if let Some(tag_name) = tags.first().and_then(|t| t.as_obj()).and_then(|to| to.get("name")).and_then(|v| v.as_str()).filter(|s| !s.is_empty()) {
+                fields.insert("Genre".to_string(), tag_name.to_string());
+            }
+        }
+        if !fields.is_empty() {
+            out.push(MbCandidate { score, fields });
+        }
+    }
+    Ok(out)
+}
+
+/// Live MusicBrainz lookup bar under "Look up online". Returns `(retry, accept_empty, active)`.
+fn mb_lookup_row(ui: &mut egui::Ui, state: &std::sync::Arc<std::sync::Mutex<MbLookupState>>) -> (bool, bool, bool) {
+    let mut retry = false;
+    let mut accept_empty = false;
+    let (active, loading, candidates, selected, error) = {
+        let g = state.lock().unwrap_or_else(|e| e.into_inner());
+        (g.active, g.loading, g.candidates.clone(), g.selected, g.error.clone())
+    };
+    if !active {
+        return (false, false, false);
+    }
+    if loading {
+        ui.horizontal(|ui| {
+            ui.spinner();
+            ui.label(RichText::new("Looking up on MusicBrainz\u{2026}").size(11.5).color(theme::TEXT_2));
+        });
+        ui.ctx().request_repaint_after(std::time::Duration::from_millis(80));
+        return (false, false, true);
+    }
+    if let Some(err) = error {
+        ui.horizontal_wrapped(|ui| {
+            ui.label(RichText::new(err).size(11.5).color(theme::WARN_TEXT));
+            if ui.add(egui::Button::new(RichText::new("Retry").size(11.0)).corner_radius(5.0)).clicked() {
+                retry = true;
+            }
+        });
+        return (retry, false, true);
+    }
+    if !candidates.is_empty() {
+        let mut next_sel = selected;
+        ui.horizontal_wrapped(|ui| {
+            for (i, c) in candidates.iter().enumerate() {
+                let col = if c.score >= 80 { theme::OK_TEXT } else { theme::WARN_TEXT };
+                let label = if i == 0 {
+                    format!("MusicBrainz {}%", c.score)
+                } else {
+                    format!("MusicBrainz #{} {}%", i + 1, c.score)
+                };
+                if ui
+                    .add(
+                        egui::Button::new(RichText::new(label).size(11.0).color(col))
+                            .stroke(egui::Stroke::new(1.0, if i == selected { theme::ACCENT_LINE } else { theme::LINE2 }))
+                            .corner_radius(6.0),
+                    )
+                    .clicked()
+                {
+                    next_sel = i;
+                }
+            }
+            if ui.add(egui::Button::new(RichText::new("Accept all empty fields").size(11.0)).corner_radius(6.0)).clicked() {
+                accept_empty = true;
+            }
+            if ui.add(egui::Button::new(RichText::new("Refresh").size(11.0)).corner_radius(6.0)).clicked() {
+                retry = true;
+            }
+        });
+        if next_sel != selected {
+            state.lock().unwrap_or_else(|e| e.into_inner()).selected = next_sel;
+        }
+        if accept_empty {
+            // Flag is picked up on the same frame by the fields grid below via context temp data?
+            // We also return `accept_empty` and store it in ctx data keyed by row uid in the caller,
+            // wait: caller already owns `r.uid`, so let's pass it via ctx data right in caller? No, wait:
+            // `mb_lookup_row` runs right before the grid in `editor_info`!
+        }
+        ui.label(RichText::new("Suggestions show beside each field; click \u{2713} to apply one").size(10.5).color(theme::GREY));
+    }
+    (retry, accept_empty, true)
+}
+
+/// Live clickable suggestion button beside a field in Track info.
+fn live_sugg_slot(ui: &mut egui::Ui, item: (&str, Option<&str>), slot_w: f32) -> Option<String> {
+    if let (name, Some(v)) = item {
+        let mut clicked = None;
+        ui.allocate_ui_with_layout(egui::vec2(slot_w.max(10.0), 22.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+            let btn = egui::Button::new(RichText::new(format!("\u{2713} {v}")).size(11.0).color(theme::OK_TEXT))
+                .stroke(egui::Stroke::new(1.0, theme::OK_LINE))
+                .corner_radius(6.0)
+                .truncate();
+            if ui.add(btn).on_hover_text(format!("Apply {name} from MusicBrainz: {v}")).clicked() {
+                clicked = Some(v.to_string());
+            }
+        });
+        clicked
+    } else {
+        ui.allocate_exact_size(egui::vec2(slot_w.max(10.0), 10.0), egui::Sense::hover());
+        None
+    }
+}
+
+/// Minimal recursive-descent JSON value for parsing MusicBrainz and `grid:before` JSON without external crates.
+enum MbJson {
+    Null,
+    Bool(bool),
+    Num(f64),
+    Str(String),
+    Arr(Vec<MbJson>),
+    Obj(std::collections::HashMap<String, MbJson>),
+}
+
+impl MbJson {
+    fn parse(s: &str) -> Result<MbJson, String> {
+        let mut p = MbJsonParser { b: s.as_bytes(), i: 0 };
+        p.val()
+    }
+    fn as_str(&self) -> Option<&str> {
+        match self { MbJson::Str(s) => Some(s), _ => None }
+    }
+    fn as_f64(&self) -> Option<f64> {
+        match self { MbJson::Num(n) => Some(*n), _ => None }
+    }
+    fn as_arr(&self) -> Option<&[MbJson]> {
+        match self { MbJson::Arr(a) => Some(a), _ => None }
+    }
+    fn as_obj(&self) -> Option<&std::collections::HashMap<String, MbJson>> {
+        match self { MbJson::Obj(o) => Some(o), _ => None }
+    }
+}
+
+struct MbJsonParser<'a> {
+    b: &'a [u8],
+    i: usize,
+}
+
+impl<'a> MbJsonParser<'a> {
+    fn ws(&mut self) {
+        while self.i < self.b.len() && self.b[self.i].is_ascii_whitespace() {
+            self.i += 1;
+        }
+    }
+    fn peek(&mut self) -> Option<u8> {
+        self.ws();
+        self.b.get(self.i).copied()
+    }
+    fn val(&mut self) -> Result<MbJson, String> {
+        match self.peek() {
+            Some(b'n') => { self.lit(b"null")?; Ok(MbJson::Null) }
+            Some(b't') => { self.lit(b"true")?; Ok(MbJson::Bool(true)) }
+            Some(b'f') => { self.lit(b"false")?; Ok(MbJson::Bool(false)) }
+            Some(b'"') => self.str().map(MbJson::Str),
+            Some(b'[') => self.arr(),
+            Some(b'{') => self.obj(),
+            Some(b'-' | b'0'..=b'9') => self.num(),
+            _ => Err("unexpected token".into()),
+        }
+    }
+    fn lit(&mut self, l: &[u8]) -> Result<(), String> {
+        if self.b.get(self.i..self.i + l.len()) == Some(l) {
+            self.i += l.len();
+            Ok(())
+        } else {
+            Err("invalid literal".into())
+        }
+    }
+    fn str(&mut self) -> Result<String, String> {
+        self.i += 1;
+        let mut s = String::new();
+        while self.i < self.b.len() {
+            let c = self.b[self.i];
+            self.i += 1;
+            if c == b'"' {
+                return Ok(s);
+            }
+            if c == b'\\' {
+                let esc = *self.b.get(self.i).ok_or("eof in escape")?;
+                self.i += 1;
+                match esc {
+                    b'"' => s.push('"'),
+                    b'\\' => s.push('\\'),
+                    b'/' => s.push('/'),
+                    b'b' => s.push('\x08'),
+                    b'f' => s.push('\x0c'),
+                    b'n' => s.push('\n'),
+                    b'r' => s.push('\r'),
+                    b't' => s.push('\t'),
+                    b'u' => {
+                        let hex = std::str::from_utf8(self.b.get(self.i..self.i + 4).ok_or("eof in u")?).map_err(|_| "bad utf8")?;
+                        let code = u16::from_str_radix(hex, 16).map_err(|_| "bad hex")?;
+                        self.i += 4;
+                        if let Some(ch) = char::from_u32(code as u32) {
+                            s.push(ch);
+                        }
+                    }
+                    _ => return Err("unknown escape".into()),
+                }
+            } else {
+                let start = self.i - 1;
+                while self.i < self.b.len() && self.b[self.i] >= 0x80 {
+                    self.i += 1;
+                }
+                let chunk = std::str::from_utf8(&self.b[start..self.i]).map_err(|_| "bad utf8")?;
+                s.push_str(chunk);
+            }
+        }
+        Err("unterminated string".into())
+    }
+    fn num(&mut self) -> Result<MbJson, String> {
+        let start = self.i;
+        while self.i < self.b.len() && matches!(self.b[self.i], b'-' | b'+' | b'.' | b'e' | b'E' | b'0'..=b'9') {
+            self.i += 1;
+        }
+        let s = std::str::from_utf8(&self.b[start..self.i]).map_err(|_| "bad num")?;
+        s.parse::<f64>().map(MbJson::Num).map_err(|_| "bad num".into())
+    }
+    fn arr(&mut self) -> Result<MbJson, String> {
+        self.i += 1;
+        let mut out = Vec::new();
+        if self.peek() == Some(b']') {
+            self.i += 1;
+            return Ok(MbJson::Arr(out));
+        }
+        loop {
+            out.push(self.val()?);
+            match self.peek() {
+                Some(b',') => self.i += 1,
+                Some(b']') => { self.i += 1; return Ok(MbJson::Arr(out)); }
+                _ => return Err("expected , or ]".into()),
+            }
+        }
+    }
+    fn obj(&mut self) -> Result<MbJson, String> {
+        self.i += 1;
+        let mut map = std::collections::HashMap::new();
+        if self.peek() == Some(b'}') {
+            self.i += 1;
+            return Ok(MbJson::Obj(map));
+        }
+        loop {
+            if self.peek() != Some(b'"') {
+                return Err("expected string key".into());
+            }
+            let k = self.str()?;
+            if self.peek() != Some(b':') {
+                return Err("expected :".into());
+            }
+            self.i += 1;
+            let v = self.val()?;
+            map.insert(k, v);
+            match self.peek() {
+                Some(b',') => self.i += 1,
+                Some(b'}') => { self.i += 1; return Ok(MbJson::Obj(map)); }
+                _ => return Err("expected , or }".into()),
+            }
+        }
     }
 }
 

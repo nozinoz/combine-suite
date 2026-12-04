@@ -44,6 +44,23 @@ impl Default for Params {
 }
 
 type Decode = Arc<Mutex<Option<Result<(u32, Vec<f32>), String>>>>;
+type SaveJob = Arc<Mutex<Option<Result<String, String>>>>;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SaveFmt {
+    Wav16,
+    Wav24,
+    Mp3_320,
+}
+
+impl SaveFmt {
+    fn ext(self) -> &'static str {
+        match self {
+            SaveFmt::Wav16 | SaveFmt::Wav24 => "wav",
+            SaveFmt::Mp3_320 => "mp3",
+        }
+    }
+}
 
 struct Aud {
     uid: [u8; 16],
@@ -66,7 +83,8 @@ struct Aud {
     played_rev: u64,
     play_end: Option<f64>,
     looping: bool,
-    wave_job: Option<Arc<Mutex<Option<Vec<[f32; 6]>>>>>,
+    wave_job: Option<Arc<Mutex<Option<(Vec<[f32; 6]>, Option<Vec<[u8; 16]>>)>>>>,
+    save_job: Option<SaveJob>,
     text: (String, String, u64),
     title: String,
 }
@@ -82,6 +100,16 @@ fn with<R>(f: impl FnOnce(&mut Aud) -> R) -> Option<R> {
 /// Whether the Editor is in audio mode now.
 pub fn active() -> bool {
     AUD.with(|a| a.borrow().as_ref().is_some_and(|a| a.on))
+}
+
+/// Whether the decoded audio session is ready in audio mode.
+pub fn has_session() -> bool {
+    AUD.with(|a| a.borrow().as_ref().is_some_and(|a| a.on && a.ses.is_some()))
+}
+
+/// Copy of the current edited audio session PCM `(sr, interleaved_stereo)`.
+pub fn session_pcm() -> Option<(u32, Vec<f32>)> {
+    with(|a| a.ses.as_ref().map(|s| (s.sr, s.data.clone()))).flatten()
 }
 
 /// The edits made and not saved as a new file.
@@ -147,7 +175,7 @@ impl CrateApp {
             return;
         }
         let decode: Decode = Arc::new(Mutex::new(None));
-        let mut a = Aud { uid, on: true, ses: None, decode: None, sel: None, tool: SelTool::Range, snap: true, follow: true, effect: "Fade out", p: Params::default(), menu: None, note: None, orig_wave: None, rev: 0, played_rev: u64::MAX, play_end: None, looping: false, wave_job: None, text: (String::new(), String::new(), u64::MAX), title };
+        let mut a = Aud { uid, on: true, ses: None, decode: None, sel: None, tool: SelTool::Range, snap: true, follow: true, effect: "Fade out", p: Params::default(), menu: None, note: None, orig_wave: None, rev: 0, played_rev: u64::MAX, play_end: None, looping: false, wave_job: None, save_job: None, text: (String::new(), String::new(), u64::MAX), title };
         if self.shot.is_some() && std::env::var_os("CRATE_SHOT_EDITOR_AUDIO").is_some() {
             // test render only: a song of 365 s kept at 100 frames a second, with the board's four steps done
             let data: Vec<f32> = (0..36_500).flat_map(|i| [((i as f32) * 0.05).sin() * 0.3, ((i as f32) * 0.05).sin() * 0.3]).collect();
@@ -226,6 +254,7 @@ impl CrateApp {
                 .flatten();
                 if let (Some(w), Some(l)) = (restore, self.editor_wave.as_ref()) {
                     *l.result.lock().unwrap() = Some(w);
+                    l.reset_spec();
                 }
             }
             HeaderAct::SaveMenu(p) => with(|a| a.menu = if a.menu.is_some() { None } else { Some(p) }).unwrap_or(()),
@@ -235,88 +264,118 @@ impl CrateApp {
     /// The small menu under "Save as new file ▾" and the work it starts.
     pub(super) fn aud_menu(&mut self, ctx: &egui::Context) {
         let Some(pos) = with(|a| a.menu).flatten() else { return };
-        let mut chosen: Option<u16> = None;
+        let mut chosen: Option<SaveFmt> = None;
+        let busy = with(|a| a.save_job.is_some()).unwrap_or(false);
         let area = egui::Area::new(egui::Id::new("aud-save-menu")).order(egui::Order::Tooltip).fixed_pos(pos).show(ctx, |ui| {
             egui::Frame::new().fill(theme::BOARD_RAISE).stroke(egui::Stroke::new(1.0, theme::LINE2)).corner_radius(8.0).inner_margin(4.0).show(ui, |ui| {
-                ui.set_width(210.0);
-                for (label, bits) in [("Save as WAV \u{00B7} 16-bit", 16u16), ("Save as WAV \u{00B7} 24-bit", 24)] {
-                    if ui.add(egui::Button::new(RichText::new(label).size(12.5)).fill(Color32::TRANSPARENT).min_size(egui::vec2(202.0, 26.0))).clicked() {
-                        chosen = Some(bits);
+                ui.set_width(216.0);
+                for (label, fmt) in [
+                    ("Save as WAV \u{00B7} 16-bit", SaveFmt::Wav16),
+                    ("Save as WAV \u{00B7} 24-bit", SaveFmt::Wav24),
+                    ("Save as MP3 \u{00B7} 320 kbps", SaveFmt::Mp3_320),
+                ] {
+                    if ui.add_enabled(!busy, egui::Button::new(RichText::new(label).size(12.5)).fill(Color32::TRANSPARENT).min_size(egui::vec2(208.0, 26.0))).clicked() {
+                        chosen = Some(fmt);
                     }
                 }
                 ui.label(RichText::new("A new file in Crate's Edits folder; the original is not touched.").size(10.5).color(theme::GREY));
             });
         });
-        if let Some(b) = chosen {
+        if let Some(fmt) = chosen {
             with(|a| a.menu = None);
-            self.aud_save(b);
+            self.aud_save(ctx, fmt);
         } else if ctx.input(|i| i.pointer.any_click()) && !area.response.rect.contains(ctx.input(|i| i.pointer.interact_pos()).unwrap_or_default()) {
             with(|a| a.menu = None);
         }
     }
 
-    /// The new file: a WAV in `Edits`, added to the library as a track (read by the library from the file, with the cues and the grid mapped through the edits).
-    fn aud_save(&mut self, bits: u16) {
+    /// The new file: a WAV or MP3 in `Edits`, encoded on a background thread and added to the library as a track (with cues and grid mapped through the edits).
+    fn aud_save(&mut self, ctx: &egui::Context, fmt: SaveFmt) {
         let Some(h) = self.library.as_ref().ok().map(|l| l.handle.clone()) else { return };
         let dir = self.dir.join("Edits");
         let cues = self.panel_cues.clone();
         let grid = self.editor_grid.as_ref().and_then(|(_, g)| g.clone());
         let row = with(|a| a.uid).and_then(|u| self.table.rows.iter().find(|r| r.uid == u).cloned());
-        let r = with(|a| -> Result<String, String> {
+        let prep = with(|a| -> Result<(u32, Vec<f32>, Vec<combine_library::api::ImportCue>, Option<combine_library::api::ImportGrid>, combine_library::api::Row, f64), String> {
             let (Some(s), Some(row)) = (a.ses.as_ref(), row.as_ref()) else { return Err("there is nothing to save yet".into()) };
-            std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-            let base: String = row.title.clone().unwrap_or_else(|| "track".into()).chars().map(|c| if c.is_alphanumeric() || " -_()".contains(c) { c } else { '_' }).collect();
-            let mut path = dir.join(format!("{base} (edit).wav"));
-            let mut n = 2;
-            while path.exists() {
-                path = dir.join(format!("{base} (edit {n}).wav"));
-                n += 1;
+            if a.save_job.is_some() {
+                return Err("a save is already in progress".into());
             }
-            std::fs::write(&path, ae::wav_bytes(&s.data, s.sr, bits)).map_err(|e| e.to_string())?;
-            let ps = path.display().to_string();
-            let run = h.begin_import(combine_library::Role::Prep, "Audio edit", &ps).map_err(|e| format!("{e:?}"))?;
-            let mut rec = combine_library::api::ImportRecord {
-                title: format!("{} (edit)", row.title.clone().unwrap_or_default()),
-                artist: row.artist.clone().unwrap_or_default(),
-                album: row.album.clone().unwrap_or_default(),
-                genre: row.genre.clone().unwrap_or_default(),
-                key: row.key.clone().unwrap_or_default(),
-                bpm: row.bpm,
-                year: row.year,
-                length_s: Some(s.seconds()),
-                comment: format!("Edited from: {}", row.title.clone().unwrap_or_default()),
-                path: ps.clone(),
-                original_path: ps.clone(),
-                ..Default::default()
-            };
+            let mut imp_cues = Vec::new();
+            let mut imp_grid = None;
             if a.follow {
                 if let Some((_, cs)) = cues {
                     for c in cs {
                         let ms = c.pos_ms.or_else(|| c.pos_frames.map(|f| f as f64 * 1000.0 / s.sr as f64));
                         let Some(ms) = ms else { continue };
-                        rec.cues.push(combine_library::api::ImportCue { kind: c.kind.clone(), slot: c.slot, name: c.name.clone(), pos_ms: s.map_ms(ms), len_ms: c.len_ms });
+                        imp_cues.push(combine_library::api::ImportCue { kind: c.kind.clone(), slot: c.slot, name: c.name.clone(), pos_ms: s.map_ms(ms), len_ms: c.len_ms });
                     }
                 }
                 if let Some(g) = grid.as_ref() {
                     if let (Some(b), Some(ms)) = (g.bpm, g.first_ms) {
-                        rec.grid = Some(combine_library::api::ImportGrid { kind: "constant".into(), bpm: b, offset_ms: s.map_ms(ms), locked: false, anchors: vec![] });
+                        imp_grid = Some(combine_library::api::ImportGrid { kind: "constant".into(), bpm: b, offset_ms: s.map_ms(ms), locked: false, anchors: vec![] });
                     }
                 }
             }
-            h.import_records(combine_library::Role::Prep, run, vec![rec]).map_err(|e| format!("{e:?}"))?;
-            a.ses.as_mut().map(|s| s.saved = s.cursor);
-            Ok(ps)
+            Ok((s.sr, s.data.clone(), imp_cues, imp_grid, row.clone(), s.seconds()))
         });
-        let note = match r {
-            Some(Ok(p)) => format!("Saved as a new track: {p}"),
-            Some(Err(e)) => format!("Not saved: {e}"),
+        let (sr, data, imp_cues, imp_grid, row, secs) = match prep {
+            Some(Ok(v)) => v,
+            Some(Err(e)) => {
+                with(|a| a.note = Some(format!("Not saved: {e}")));
+                return;
+            }
             None => return,
         };
-        with(|a| a.note = Some(note));
-        crate::related::forget();
-        if let Some(s) = self.source.as_ref() {
-            self.table.reset(s.as_ref());
-        }
+        let slot: SaveJob = Arc::new(Mutex::new(None));
+        let slot_out = slot.clone();
+        let ctx2 = ctx.clone();
+        with(|a| {
+            a.save_job = Some(slot);
+            a.note = Some("Saving new copy into Crate's Edits folder\u{2026}".into());
+        });
+        std::thread::spawn(move || {
+            let res = (|| -> Result<String, String> {
+                std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+                let base: String = row.title.clone().unwrap_or_else(|| "track".into()).chars().map(|c| if c.is_alphanumeric() || " -_()".contains(c) { c } else { '_' }).collect();
+                let base = if base.trim().is_empty() { "track".to_string() } else { base };
+                let ext = fmt.ext();
+                let mut path = dir.join(format!("{base} (edit).{ext}"));
+                let mut n = 2;
+                while path.exists() {
+                    path = dir.join(format!("{base} (edit {n}).{ext}"));
+                    n += 1;
+                }
+                let bytes = match fmt {
+                    SaveFmt::Wav16 => ae::wav_bytes(&data, sr, 16),
+                    SaveFmt::Wav24 => ae::wav_bytes(&data, sr, 24),
+                    SaveFmt::Mp3_320 => mp3_bytes_320(sr, &data)?,
+                };
+                std::fs::write(&path, bytes).map_err(|e| e.to_string())?;
+                let ps = path.display().to_string();
+                let run = h.begin_import(combine_library::Role::Prep, "Audio edit", &ps).map_err(|e| format!("{e:?}"))?;
+                let rec = combine_library::api::ImportRecord {
+                    title: format!("{} (edit)", row.title.clone().unwrap_or_default()),
+                    artist: row.artist.clone().unwrap_or_default(),
+                    album: row.album.clone().unwrap_or_default(),
+                    genre: row.genre.clone().unwrap_or_default(),
+                    key: row.key.clone().unwrap_or_default(),
+                    bpm: row.bpm,
+                    year: row.year,
+                    length_s: Some(secs),
+                    comment: format!("Edited from: {}", row.title.clone().unwrap_or_default()),
+                    path: ps.clone(),
+                    original_path: ps.clone(),
+                    cues: imp_cues,
+                    grid: imp_grid,
+                    ..Default::default()
+                };
+                h.import_records(combine_library::Role::Prep, run, vec![rec]).map_err(|e| format!("{e:?}"))?;
+                Ok(ps)
+            })();
+            *slot_out.lock().unwrap_or_else(|e| e.into_inner()) = Some(res);
+            ctx2.request_repaint();
+        });
     }
 
     /// Each frame in audio mode: the decode finishing, the waveform following the edits, the stop at the end of a played selection.
@@ -354,6 +413,34 @@ impl CrateApp {
     }
 
     fn aud_follow(&mut self, ctx: &egui::Context) {
+        // background save completion
+        let saved = with(|a| {
+            let r = a.save_job.as_ref().and_then(|j| j.lock().unwrap_or_else(|e| e.into_inner()).take());
+            if r.is_some() {
+                a.save_job = None;
+            }
+            r
+        })
+        .flatten();
+        if let Some(res) = saved {
+            match res {
+                Ok(p) => {
+                    with(|a| {
+                        if let Some(s) = a.ses.as_mut() {
+                            s.saved = s.cursor;
+                        }
+                        a.note = Some(format!("Saved as a new track: {p}"));
+                    });
+                    crate::related::forget();
+                    if let Some(s) = self.source.as_ref() {
+                        self.table.reset(s.as_ref());
+                    }
+                }
+                Err(e) => {
+                    with(|a| a.note = Some(format!("Not saved: {e}")));
+                }
+            }
+        }
         // the waveform of the edited song replaces the one on screen when its job is done
         let ready = with(|a| {
             let r = a.wave_job.as_ref().and_then(|j| j.lock().unwrap().take());
@@ -363,13 +450,19 @@ impl CrateApp {
             r
         })
         .flatten();
-        if let (Some(w), Some(l)) = (ready, self.editor_wave.as_ref()) {
+        if let (Some((w, sp)), Some(l)) = (ready, self.editor_wave.as_ref()) {
             let sr = with(|a| a.ses.as_ref().map(|s| (s.sr, s.seconds()))).flatten();
             if let Some((sr, secs)) = sr {
                 *l.result.lock().unwrap() = Some((secs, w, sr));
+                if let Some(g) = sp {
+                    *l.spec.lock().unwrap() = Some(g);
+                } else {
+                    l.reset_spec();
+                }
+                self.ed.head_ms = self.ed.head_ms.min(secs * 1000.0);
             }
         }
-        if with(|a| a.wave_job.is_some() || a.decode.is_some()).unwrap_or(false) {
+        if with(|a| a.wave_job.is_some() || a.decode.is_some() || a.save_job.is_some()).unwrap_or(false) {
             ctx.request_repaint_after(std::time::Duration::from_millis(100));
         }
         // a played selection stops at its end (or goes round)
@@ -388,22 +481,25 @@ impl CrateApp {
         }
     }
 
-    /// The waveform is worked out again from the edited song, on a thread.
+    /// The waveform (and spectrogram if enabled) is worked out again from the edited song, on a thread.
     fn aud_rewave(&mut self) {
+        let want_spec = self.ed.spectral;
         with(|a| {
             let Some(s) = a.ses.as_ref() else { return };
             let (sr, data) = (s.sr, s.data.clone());
             let out = Arc::new(Mutex::new(None));
             let o = out.clone();
             std::thread::spawn(move || {
-                *o.lock().unwrap() = Some(combine_wave::overview(sr, &data));
+                let ov = combine_wave::overview(sr, &data);
+                let sp = want_spec.then(|| ae::spectrogram16(sr, &data));
+                *o.lock().unwrap() = Some((ov, sp));
             });
             a.wave_job = Some(out);
             a.rev += 1;
         });
     }
 
-    fn aud_play(&mut self, uid: [u8; 16], from_ms: f64, to_ms: Option<f64>, looping: bool) {
+    pub(super) fn aud_play(&mut self, uid: [u8; 16], from_ms: f64, to_ms: Option<f64>, looping: bool) {
         let Some((sr, need, title)) = with(|a| {
             a.play_end = to_ms;
             a.looping = looping;
@@ -923,7 +1019,7 @@ impl CrateApp {
         let effect = effect_of(name, &p);
         with(|a| a.p = p);
         ui.add_space(6.0);
-        let has_sel = self.sel_frames().is_some();
+        let _has_sel = self.sel_frames().is_some();
         let mut preview = false;
         let mut apply = false;
         ui.horizontal(|ui| {
@@ -1154,4 +1250,56 @@ fn tool_path(tip: &str) -> Option<&'static str> {
         "Redo" => "M15 14l5-5-5-5M20 9H9a5 5 0 0 0 0 10h3",
         _ => return None,
     })
+}
+
+/// Encode stereo f32 PCM at `sr` to 320 kbps MP3 using LAME (resampling to 48 kHz if `sr` is unsupported by MP3).
+fn mp3_bytes_320(sr: u32, data: &[f32]) -> Result<Vec<u8>, String> {
+    use mp3lame_encoder::{Bitrate, Builder, DualPcm, FlushNoGap, Quality};
+    const SUPPORTED: [u32; 9] = [8000, 11025, 12000, 16000, 22050, 24000, 32000, 44100, 48000];
+    let (enc_sr, owned): (u32, Option<Vec<f32>>) = if SUPPORTED.contains(&sr) {
+        (sr, None)
+    } else {
+        let target = 48_000u32;
+        let in_frames = data.len() / 2;
+        let out_frames = ((in_frames as f64) * target as f64 / sr.max(1) as f64).round() as usize;
+        let mut resampled = Vec::with_capacity(out_frames * 2);
+        for i in 0..out_frames {
+            let pos = i as f64 * sr as f64 / target as f64;
+            let i0 = (pos.floor() as usize).min(in_frames.saturating_sub(1));
+            let i1 = (i0 + 1).min(in_frames.saturating_sub(1));
+            let f = (pos - pos.floor()) as f32;
+            resampled.push(data[i0 * 2] * (1.0 - f) + data[i1 * 2] * f);
+            resampled.push(data[i0 * 2 + 1] * (1.0 - f) + data[i1 * 2 + 1] * f);
+        }
+        (target, Some(resampled))
+    };
+    let pcm = owned.as_deref().unwrap_or(data);
+    let mut b = Builder::new().ok_or("the MP3 encoder could not start")?;
+    b.set_num_channels(2).map_err(|e| format!("{e:?}"))?;
+    b.set_sample_rate(enc_sr).map_err(|e| format!("{e:?}"))?;
+    b.set_brate(Bitrate::Kbps320).map_err(|e| format!("{e:?}"))?;
+    b.set_quality(Quality::Best).map_err(|e| format!("{e:?}"))?;
+    let mut enc = b.build().map_err(|e| format!("{e:?}"))?;
+    let mut rng = 0x2545_F491_4F6C_DD1Du64;
+    let mut next_dither = || -> f32 {
+        rng ^= rng << 13;
+        rng ^= rng >> 7;
+        rng ^= rng << 17;
+        let a = (rng >> 40) as f32 / (1u64 << 24) as f32 - 0.5;
+        rng ^= rng << 13;
+        rng ^= rng >> 7;
+        rng ^= rng << 17;
+        let b = (rng >> 40) as f32 / (1u64 << 24) as f32 - 0.5;
+        a + b
+    };
+    let (mut l, mut r) = (Vec::with_capacity(pcm.len() / 2), Vec::with_capacity(pcm.len() / 2));
+    for f in pcm.chunks_exact(2) {
+        l.push((f[0] * 32767.0 + next_dither()).round().clamp(-32768.0, 32767.0) as i16);
+        r.push((f[1] * 32767.0 + next_dither()).round().clamp(-32768.0, 32767.0) as i16);
+    }
+    let mut out = Vec::with_capacity(mp3lame_encoder::max_required_buffer_size(l.len()));
+    enc.encode_to_vec(DualPcm { left: &l, right: &r }, &mut out).map_err(|e| format!("{e:?}"))?;
+    out.reserve(7200);
+    enc.flush_to_vec::<FlushNoGap>(&mut out).map_err(|e| format!("{e:?}"))?;
+    Ok(out)
 }

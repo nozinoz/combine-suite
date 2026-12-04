@@ -1,6 +1,6 @@
 [package]
 name = "crate"
-version = "0.1.1"
+version = "0.2.0"
 edition = "2021"
 description = "Crate: the library and audio-file tool of the Combine suite (first runnable window)"
 
@@ -20,6 +20,7 @@ rfd = "0.17.2"
 symphonia = { version = "0.6.1", features = ["all"] }
 combine-wave = { path = "../../crates/combine-wave" }
 image = { version = "0.25.10", default-features = false, features = ["png", "jpeg"] }
+ureq = "2"
 
 
 [features]

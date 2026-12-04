@@ -345,19 +345,31 @@ impl CrateApp {
             });
         }
         ui.add_space(16.0);
-        // "Export" writes into the chosen folder or stick; only "Other" (M3U, text list) has a writer so far, so the other targets keep it dimmed.
+        // "Export" writes into the chosen folder or stick for all six targets (Traktor, Serato, rekordbox, VirtualDJ, Mixxx, Other).
         // "Cancel" clears every choice back to the defaults.
         let dests = self.export.dests();
         let running = self.export.job.as_mut().map_or(false, |j| j.running());
         let can_export = (f == OTHER || f == TRAKTOR || f == MIXXX || f == VIRTUALDJ || f == SERATO || f == REKORDBOX) && tracks > 0 && !dests.is_empty() && !running;
         let mut go = false;
         ui.horizontal(|ui| {
-            let b = egui::Button::new(RichText::new("Export").size(13.0).color(theme::ACCENT_TEXT)).fill(theme::ACCENT_FILL).stroke(egui::Stroke::new(1.0, theme::ACCENT_LINE)).corner_radius(8.0).min_size(egui::vec2(96.0, 36.0));
-            // EXP-070: drawn as the board's bright primary button; it does nothing until there is something to write and somewhere to write it
+            let b = if can_export {
+                egui::Button::new(RichText::new("Export").size(13.0).color(theme::ACCENT_TEXT)).fill(theme::ACCENT_FILL).stroke(egui::Stroke::new(1.0, theme::ACCENT_LINE))
+            } else {
+                egui::Button::new(RichText::new(if running { "Exporting\u{2026}" } else { "Export" }).size(13.0).color(theme::GREY)).fill(theme::BOARD_RAISE).stroke(egui::Stroke::new(1.0, theme::LINE2))
+            }
+            .corner_radius(8.0)
+            .min_size(egui::vec2(96.0, 36.0));
             let r = ui.add(b);
             go = r.clicked() && can_export;
             if !can_export {
-                r.on_hover_text("Choose what to export and where first");
+                let why = if running {
+                    "Export in progress"
+                } else if tracks == 0 {
+                    "Choose what to export first"
+                } else {
+                    "Choose a folder or USB stick first"
+                };
+                r.on_hover_text(why);
             }
             let c = egui::Button::new(RichText::new("Cancel").size(13.0).color(Color32::from_rgb(0xF2, 0x8B, 0x82))).fill(theme::DANGER_FILL).stroke(egui::Stroke::new(1.0, theme::DANGER_LINE)).corner_radius(8.0).min_size(egui::vec2(96.0, 36.0));
             if ui.add(c).on_hover_text("Clears every choice back to the defaults").clicked() {
@@ -369,25 +381,53 @@ impl CrateApp {
         if go {
             self.start_export(dests, bytes);
         }
-        // the progress and result lines are not on the board: they show only with CRATE_TEST_STRINGS set, until the user curates them
-        if std::env::var_os("CRATE_TEST_STRINGS").is_some() {
-            if let Some(j) = self.export.job.as_mut() {
-                ui.add_space(8.0);
-                if j.running() {
-                    ui.label(RichText::new(format!("Writing {} of {}", size_text(j.done.load(std::sync::atomic::Ordering::Relaxed)), size_text(j.total))).size(11.5).color(theme::TEXT_2));
-                    ui.ctx().request_repaint_after(std::time::Duration::from_millis(250));
+        let copy_on = self.export.how.copy;
+        if let Some(j) = self.export.job.as_mut() {
+            ui.add_space(10.0);
+            if j.running() {
+                let done = j.done.load(std::sync::atomic::Ordering::Relaxed);
+                let msg = if copy_on && j.total > 0 {
+                    format!("Writing {} of {}", size_text(done.min(j.total)), size_text(j.total))
                 } else {
-                    match j.result.as_ref() {
-                        Some(Ok(w)) => {
-                            for x in w {
-                                ui.label(RichText::new(format!("Written to {}", x.folder.display())).size(11.5).color(theme::OK_TEXT));
+                    "Writing export files\u{2026}".to_string()
+                };
+                ui.label(RichText::new(msg).size(12.0).color(theme::TEXT_2));
+                if copy_on && j.total > 0 {
+                    ui.add_space(4.0);
+                    let (bar, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 6.0), egui::Sense::hover());
+                    ui.painter().rect_filled(bar, 3.0, Color32::from_rgb(0x26, 0x29, 0x30));
+                    let share = (done as f32 / j.total as f32).clamp(0.0, 1.0);
+                    ui.painter().rect_filled(egui::Rect::from_min_size(bar.min, egui::vec2(bar.width() * share, 6.0)), 3.0, Color32::from_rgb(0x4C, 0x9A, 0xFF));
+                }
+                ui.ctx().request_repaint_after(std::time::Duration::from_millis(150));
+            } else {
+                match j.result.as_ref() {
+                    Some(Ok(w)) => {
+                        for x in w {
+                            ui.label(RichText::new(format!("\u{2713} Written to {}", x.folder.display())).size(12.0).color(theme::OK_TEXT));
+                            let mut stats = vec![format!("{} files", x.files)];
+                            if x.copied > 0 {
+                                stats.push(format!("{} copied", x.copied));
+                            }
+                            if x.converted > 0 {
+                                stats.push(format!("{} converted", x.converted));
+                            }
+                            if x.tagged > 0 {
+                                stats.push(format!("{} tagged", x.tagged));
+                            }
+                            if x.cues > 0 {
+                                stats.push(format!("{} cues", x.cues));
+                            }
+                            ui.label(RichText::new(stats.join(" \u{00B7} ")).size(11.5).color(theme::GREY));
+                            if x.missing > 0 {
+                                ui.label(RichText::new(format!("{} files not on disk, skipped", x.missing)).size(11.5).color(theme::WARN_TEXT));
                             }
                         }
-                        Some(Err(e)) => {
-                            ui.label(RichText::new(e).size(11.5).color(Color32::from_rgb(0xF2, 0x8B, 0x82)));
-                        }
-                        None => {}
                     }
+                    Some(Err(e)) => {
+                        ui.label(RichText::new(e).size(12.0).color(Color32::from_rgb(0xF2, 0x8B, 0x82)));
+                    }
+                    None => {}
                 }
             }
         }
@@ -411,13 +451,14 @@ impl CrateApp {
         let (virtualdj, mixxx) = (self.export.format == VIRTUALDJ, self.export.format == MIXXX);
         let serato = self.export.format == SERATO;
         let rekordbox = self.export.format == REKORDBOX;
+        let tag = self.export.how.tag;
         // "Convert files the target cannot play": ticked, with its choice (AIFF 16-bit or MP3 320), and only with the music copied
         let convert = (self.export.how.convert && self.export.how.copy).then(|| if self.export.how.aiff { crate::export_convert::To::Aiff16 } else { crate::export_convert::To::Mp3_320 });
         let done = std::sync::Arc::new(AtomicU64::new(0));
         let d2 = done.clone();
         let (tx, rx) = channel();
         std::thread::spawn(move || {
-            let _ = tx.send(run_export(&h, gigs, nodes, all, copy, traktor, cues, flat, virtualdj, mixxx, serato, rekordbox, convert, dests, &d2));
+            let _ = tx.send(run_export_with_tag(&h, gigs, nodes, all, copy, traktor, cues, flat, virtualdj, mixxx, serato, rekordbox, convert, tag, dests, &d2));
         });
         self.export.job = Some(ExportJob { done, total, rx, result: None, started: std::time::Instant::now(), speed_dir: self.dir.clone(), dests: self.export.dests(), logged: false });
     }
@@ -425,6 +466,11 @@ impl CrateApp {
 
 /// The whole export: the library's playlists read (read only), then the plan written into each destination.
 pub fn run_export(h: &LibraryHandle, gigs: Vec<GigOut>, nodes: Vec<(String, Option<String>, i64)>, all: bool, copy: bool, traktor: bool, cues: bool, flat: bool, virtualdj: bool, mixxx: bool, serato: bool, rekordbox: bool, convert: Option<crate::export_convert::To>, dests: Vec<std::path::PathBuf>, done: &AtomicU64) -> Result<Vec<Written>, String> {
+    run_export_with_tag(h, gigs, nodes, all, copy, traktor, cues, flat, virtualdj, mixxx, serato, rekordbox, convert, false, dests, done)
+}
+
+/// The whole export with optional `lofty` metadata tag writing into copied files.
+pub fn run_export_with_tag(h: &LibraryHandle, gigs: Vec<GigOut>, nodes: Vec<(String, Option<String>, i64)>, all: bool, copy: bool, traktor: bool, cues: bool, flat: bool, virtualdj: bool, mixxx: bool, serato: bool, rekordbox: bool, convert: Option<crate::export_convert::To>, tag: bool, dests: Vec<std::path::PathBuf>, done: &AtomicU64) -> Result<Vec<Written>, String> {
     let mut playlists: Vec<Plist> = Vec::new();
     if all {
         playlists.push(Plist { name: "All music".to_string(), times: String::new(), tracks: library_tracks(h, Filter::default()) });
@@ -436,7 +482,23 @@ pub fn run_export(h: &LibraryHandle, gigs: Vec<GigOut>, nodes: Vec<(String, Opti
         };
         playlists.push(Plist { name, times: String::new(), tracks: library_tracks(h, f) });
     }
-    let mut plan = Plan { gigs, playlists, copy, traktor, cues, flat, virtualdj, mixxx, serato, rekordbox, convert };
+    let mut plan = Plan { gigs, playlists, copy, traktor, cues, flat, virtualdj, mixxx, serato, rekordbox, convert, tag };
+    // Enrich gig tracks with full library metadata (album, genre, comment, rating) when available
+    if !plan.gigs.is_empty() {
+        let by_uid: HashMap<[u8; 16], Track> = library_tracks(h, Filter::default()).into_iter().filter_map(|t| t.uid.map(|u| (u, t))).collect();
+        for t in plan.gigs.iter_mut().flat_map(|g| g.lists.iter_mut()).flat_map(|l| l.1.tracks.iter_mut()) {
+            if let Some(u) = t.uid {
+                if let Some(lib_t) = by_uid.get(&u) {
+                    if t.album.is_empty() { t.album = lib_t.album.clone(); }
+                    if t.genre.is_empty() { t.genre = lib_t.genre.clone(); }
+                    if t.comment.is_empty() { t.comment = lib_t.comment.clone(); }
+                    if t.rating.is_none() { t.rating = lib_t.rating; }
+                    if t.bpm.is_none() { t.bpm = lib_t.bpm; }
+                    if t.key.is_empty() { t.key = lib_t.key.clone(); }
+                }
+            }
+        }
+    }
     if wants_cues(traktor, rekordbox || virtualdj || mixxx, serato, cues) {
         for t in plan.gigs.iter_mut().flat_map(|g| g.lists.iter_mut()).flat_map(|l| l.1.tracks.iter_mut()).chain(plan.playlists.iter_mut().flat_map(|l| l.tracks.iter_mut())) {
             if t.cues.is_empty() {
@@ -659,6 +721,83 @@ mod tests {
         let list = std::fs::read_to_string(w[0].folder.join("Playlists").join("All music.m3u8")).unwrap();
         assert_eq!(list.lines().filter(|l| l.starts_with("#EXTINF")).count(), n, "one entry per song");
         assert_eq!(lib.handle.status().unwrap().records, before, "the library is unchanged");
+        drop(lib);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn run_export_with_tag_enriches_gig_tracks_and_writes_all_targets_safely() {
+        use combine_library::api::ImportRecord;
+        use combine_library::Role;
+
+        let d = std::env::temp_dir().join(format!("crate-export-all6-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        let (lib_dir, music, out) = (d.join("lib"), d.join("music"), d.join("out"));
+        std::fs::create_dir_all(&music).unwrap();
+        let mp3 = music.join("song.mp3");
+        std::fs::write(&mp3, crate::export_tags::tests::mp3_bytes()).unwrap();
+        let before = std::fs::read(&mp3).unwrap();
+
+        let lib = crate::library::Library::open(&lib_dir).unwrap();
+        let run = lib.handle.begin_import(Role::Prep, "t", "synthetic").unwrap();
+        lib.handle
+            .import_records(
+                Role::Prep,
+                run,
+                vec![ImportRecord {
+                    title: "Club Anthem".into(),
+                    artist: "Artist X".into(),
+                    album: "Night Album".into(),
+                    genre: "Techno".into(),
+                    comment: "Banger".into(),
+                    bpm: Some(130.0),
+                    key: "8A".into(),
+                    length_s: Some(1.0),
+                    path: mp3.display().to_string(),
+                    ..Default::default()
+                }],
+            )
+            .unwrap();
+        let uid = lib.handle.find_by_path(&mp3.display().to_string()).unwrap().unwrap();
+        let gig = GigOut {
+            root: "Friday Gig".into(),
+            lists: vec![(
+                1,
+                Plist {
+                    name: "Peak".into(),
+                    times: "23:00–01:00".into(),
+                    tracks: vec![Track {
+                        title: "Club Anthem".into(),
+                        artist: "Artist X".into(),
+                        path: mp3.display().to_string(),
+                        uid: Some(uid),
+                        ..Default::default()
+                    }],
+                },
+            )],
+        };
+        let done = AtomicU64::new(0);
+        // Export to Traktor with tag=true (copies + writes metadata into copies only)
+        let w = run_export_with_tag(&lib.handle, vec![gig.clone()], vec![], false, true, true, true, false, false, false, false, false, None, true, vec![out.join("export-t")], &done).unwrap();
+        assert_eq!(w[0].tagged, 1);
+        assert!(w[0].folder.join("collection.nml").is_file());
+        let nml = std::fs::read_to_string(w[0].folder.join("collection.nml")).unwrap();
+        assert!(nml.contains("Night Album") && nml.contains("Techno"));
+
+        // Export to rekordbox, Serato, VirtualDJ, Mixxx, Other
+        let wr = run_export_with_tag(&lib.handle, vec![gig.clone()], vec![], false, true, false, true, false, false, false, false, true, None, true, vec![out.join("export-rb")], &done).unwrap();
+        assert!(wr[0].folder.join("rekordbox.xml").is_file());
+        let ws = run_export_with_tag(&lib.handle, vec![gig.clone()], vec![], false, true, false, true, false, false, false, true, false, None, true, vec![out.join("export-s")], &done).unwrap();
+        assert!(ws[0].folder.join("_Serato_").join("Subcrates").join("Friday Gig.crate").is_file());
+        let wv = run_export_with_tag(&lib.handle, vec![gig.clone()], vec![], false, true, false, true, true, true, false, false, false, None, true, vec![out.join("export-v")], &done).unwrap();
+        assert!(wv[0].folder.join("database.xml").is_file());
+        let wm = run_export_with_tag(&lib.handle, vec![gig.clone()], vec![], false, true, false, true, true, false, true, false, false, None, true, vec![out.join("export-m")], &done).unwrap();
+        assert!(wm[0].folder.join("mixxxdb.sqlite").is_file());
+        let wo = run_export_with_tag(&lib.handle, vec![gig], vec![], false, true, false, false, false, false, false, false, false, None, false, vec![out.join("export-o")], &done).unwrap();
+        assert!(wo[0].folder.join("Friday Gig").join("01 Peak.m3u8").is_file());
+
+        // Original audio file strictly untouched
+        assert_eq!(std::fs::read(&mp3).unwrap(), before);
         drop(lib);
         let _ = std::fs::remove_dir_all(&d);
     }

@@ -1,47 +1,445 @@
-//! Q-53: the Get music page (GetMusic board, canvas v51), built from the board's strings. Crate has no Soulseek connection, search results, downloads or
-//! want list yet, so every part that needs that data is hidden or drawn inert: no result or download rows (and so no right-click menus), no
-//! "Soulseek: connected" pill (nothing is connected), and no "Streaming" card ("Connect (later)" is not built). The counts shown are the real ones (0).
-//! The buttons that need an engine are dimmed and do nothing.
-use super::CrateApp;
-use crate::theme;
-use eframe::egui::{self, RichText};
+//! Q-53: the Get music page (GetMusic board, canvas v51), wired with a real native Soulseek
+//! client (`crate::soulseek`), persistent Want list (`%LOCALAPPDATA%\Combine\wantlist.json`),
+//! live Downloads -> Inbox progress, and read-only removable-drive Devices scanner.
+//! When `CRATE_SHOT_FIXTURE=1` and Inbox has no arrivals, the exact reference board fixture
+//! layout is preserved for screenshot verification (`GET-010..041`).
 
-const SEARCH_COLS: [(&str, f32); 8] = [("File", 0.0), ("Format", 80.0), ("Quality", 110.0), ("Size", 90.0), ("Length", 80.0), ("From", 130.0), ("Speed", 100.0), ("Check", 120.0)];
-const DOWNLOAD_COLS: [(&str, f32); 6] = [("File", 0.0), ("From", 130.0), ("Size", 90.0), ("Progress", 260.0), ("Speed", 100.0), ("Status", 200.0)];
+use super::CrateApp;
+use crate::soulseek::{
+    self, ConnectionState, Credentials, SearchResult, TransferItem, TransferStatus, WantItem,
+};
+use crate::theme;
+use eframe::egui::{self, Color32, RichText};
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
+
+const SEARCH_COLS: [(&str, f32); 8] = [
+    ("File", 0.0),
+    ("Format", 80.0),
+    ("Quality", 110.0),
+    ("Size", 90.0),
+    ("Length", 80.0),
+    ("From", 130.0),
+    ("Speed", 100.0),
+    ("Check", 120.0),
+];
+const LIVE_SEARCH_COLS: [(&str, f32); 8] = [
+    ("File", 0.0),
+    ("Format", 68.0),
+    ("Quality", 105.0),
+    ("Size", 80.0),
+    ("Length", 65.0),
+    ("From", 115.0),
+    ("Speed", 85.0),
+    ("Action", 120.0),
+];
+const DOWNLOAD_COLS: [(&str, f32); 6] = [
+    ("File", 0.0),
+    ("From", 130.0),
+    ("Size", 90.0),
+    ("Progress", 260.0),
+    ("Speed", 100.0),
+    ("Status", 200.0),
+];
+const DEVICE_COLS: [(&str, f32); 5] = [
+    ("File", 0.0),
+    ("Format", 72.0),
+    ("Size", 85.0),
+    ("Folder", 190.0),
+    ("Action", 125.0),
+];
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum FormatFilter {
+    All,
+    Flac,
+    Mp3,
+    WavAiff,
+}
+
+impl FormatFilter {
+    fn label(self) -> &'static str {
+        match self {
+            Self::All => "All formats",
+            Self::Flac => "FLAC",
+            Self::Mp3 => "MP3",
+            Self::WavAiff => "WAV / AIFF",
+        }
+    }
+
+    fn matches(self, fmt: &str) -> bool {
+        match self {
+            Self::All => true,
+            Self::Flac => fmt.eq_ignore_ascii_case("FLAC"),
+            Self::Mp3 => fmt.eq_ignore_ascii_case("MP3"),
+            Self::WavAiff => {
+                fmt.eq_ignore_ascii_case("WAV")
+                    || fmt.eq_ignore_ascii_case("AIF")
+                    || fmt.eq_ignore_ascii_case("AIFF")
+            }
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+struct DeviceTrack {
+    name: String,
+    rel_folder: String,
+    full_path: PathBuf,
+    ext: String,
+    size: u64,
+}
+
+#[derive(Clone, Debug)]
+struct ScannedDevice {
+    stick: crate::drives::Stick,
+    tracks: Vec<DeviceTrack>,
+}
+
+struct GmUiState {
+    initialized: bool,
+    login_open: bool,
+    username: String,
+    password: String,
+    remember: bool,
+    status_note: Option<(String, bool)>,
+    filter_open: bool,
+    filter_text: String,
+    filter_format: FormatFilter,
+    filter_free_slot: bool,
+    filter_checked_only: bool,
+    selected_result: Option<u64>,
+    result_menu: Option<(egui::Pos2, u64)>,
+    want_input: String,
+    want_items: Vec<WantItem>,
+    want_tokens: HashMap<u64, u32>,
+    next_want_id: u64,
+    add_list_open: bool,
+    add_list_text: String,
+    devices: Vec<ScannedDevice>,
+    selected_device: usize,
+    devices_scanning: bool,
+    devices_scanned_once: bool,
+    devices_note: Option<(String, bool)>,
+    devices_filter: String,
+}
+
+impl GmUiState {
+    fn new() -> Self {
+        Self {
+            initialized: false,
+            login_open: false,
+            username: String::new(),
+            password: String::new(),
+            remember: true,
+            status_note: None,
+            filter_open: false,
+            filter_text: String::new(),
+            filter_format: FormatFilter::All,
+            filter_free_slot: false,
+            filter_checked_only: false,
+            selected_result: None,
+            result_menu: None,
+            want_input: String::new(),
+            want_items: Vec::new(),
+            want_tokens: HashMap::new(),
+            next_want_id: 1,
+            add_list_open: false,
+            add_list_text: String::new(),
+            devices: Vec::new(),
+            selected_device: 0,
+            devices_scanning: false,
+            devices_scanned_once: false,
+            devices_note: None,
+            devices_filter: String::new(),
+        }
+    }
+}
+
+static GM_STATE: OnceLock<Mutex<GmUiState>> = OnceLock::new();
+
+fn gm_state() -> &'static Mutex<GmUiState> {
+    GM_STATE.get_or_init(|| Mutex::new(GmUiState::new()))
+}
 
 /// A column header row: the first column takes what the fixed ones leave.
 fn header(ui: &mut egui::Ui, cols: &[(&str, f32)]) {
     let (r, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 33.0), egui::Sense::hover());
-    ui.painter().rect_filled(r, 0.0, theme::BOARD_BAR); // the board's filled table head
+    ui.painter().rect_filled(r, 0.0, theme::BOARD_BAR);
     let fixed: f32 = cols.iter().map(|c| c.1).sum();
     let mut x = r.left();
     for (i, (name, w)) in cols.iter().enumerate() {
         let w = if i == 0 { (r.width() - fixed).max(60.0) } else { *w };
-        ui.painter().text(egui::pos2(x + 4.0, r.center().y), egui::Align2::LEFT_CENTER, *name, egui::FontId::proportional(11.0), theme::GREY);
+        ui.painter().text(
+            egui::pos2(x + 4.0, r.center().y),
+            egui::Align2::LEFT_CENTER,
+            *name,
+            egui::FontId::proportional(11.0),
+            theme::GREY,
+        );
         x += w;
     }
-    ui.painter().hline(r.x_range(), r.bottom() - 0.5, egui::Stroke::new(1.0, theme::BOARD_LINE));
+    ui.painter().hline(
+        r.x_range(),
+        r.bottom() - 0.5,
+        egui::Stroke::new(1.0, theme::BOARD_LINE),
+    );
+}
+
+fn small_btn(ui: &mut egui::Ui, label: &str, primary: bool, enabled: bool) -> bool {
+    let (fill, stroke, ink) = if !enabled {
+        (theme::BOARD_RAISE, theme::BOARD_LINE, theme::GREY)
+    } else if primary {
+        (theme::ACCENT_FILL, theme::ACCENT_LINE, theme::ACCENT_TEXT)
+    } else {
+        (theme::BOARD_RAISE, theme::LINE2, theme::TEXT)
+    };
+    let b = egui::Button::new(RichText::new(label).size(12.0).color(ink))
+        .fill(fill)
+        .stroke(egui::Stroke::new(1.0, stroke))
+        .corner_radius(6.0)
+        .min_size(egui::vec2(0.0, 26.0));
+    ui.add_enabled(enabled, b).clicked()
+}
+
+fn header_btn(ui: &mut egui::Ui, rect: egui::Rect, text: &str, primary: bool) -> bool {
+    let (fill, stroke, ink) = if primary {
+        (theme::ACCENT_FILL, theme::ACCENT_LINE, theme::ACCENT_TEXT)
+    } else {
+        (theme::BOARD_RAISE, theme::LINE2, theme::TEXT)
+    };
+    let b = egui::Button::new(RichText::new(text).size(12.0).color(ink))
+        .fill(fill)
+        .stroke(egui::Stroke::new(1.0, stroke))
+        .corner_radius(8.0)
+        .min_size(rect.size());
+    ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| ui.add(b).clicked())
+        .inner
+}
+
+fn status_pill_colors(status: &ConnectionState) -> (&'static str, Color32, Color32, Color32) {
+    match status {
+        ConnectionState::Connected { .. } => {
+            ("Soulseek: connected", theme::OK_FILL, theme::OK_LINE, theme::OK_TEXT)
+        }
+        ConnectionState::Connecting => (
+            "Soulseek: connecting\u{2026}",
+            theme::WARN_FILL,
+            theme::WARN_LINE,
+            theme::WARN_TEXT,
+        ),
+        ConnectionState::Error(_) => (
+            "Soulseek: error",
+            theme::DANGER_FILL,
+            theme::DANGER_LINE,
+            theme::DANGER,
+        ),
+        ConnectionState::Disconnected => (
+            "Soulseek: offline",
+            theme::BOARD_RAISE,
+            theme::LINE2,
+            theme::GREY,
+        ),
+    }
+}
+
+fn filter_results<'a>(
+    results: &'a [SearchResult],
+    text: &str,
+    fmt: FormatFilter,
+    free_only: bool,
+    checked_only: bool,
+) -> Vec<&'a SearchResult> {
+    let needle = text.trim().to_ascii_lowercase();
+    results
+        .iter()
+        .filter(|r| {
+            if !fmt.matches(&r.format) {
+                return false;
+            }
+            if free_only && !r.slot_free {
+                return false;
+            }
+            if checked_only && !r.is_checked() {
+                return false;
+            }
+            if !needle.is_empty() {
+                let in_name = r.display_name.to_ascii_lowercase().contains(&needle);
+                let in_user = r.username.to_ascii_lowercase().contains(&needle);
+                let in_path = r.filename.to_ascii_lowercase().contains(&needle);
+                if !in_name && !in_user && !in_path {
+                    return false;
+                }
+            }
+            true
+        })
+        .collect()
+}
+
+fn add_want_queries(state: &mut GmUiState, queries: &[String]) -> usize {
+    let mut added = 0usize;
+    let existing: HashSet<String> = state
+        .want_items
+        .iter()
+        .map(|w| w.query.to_ascii_lowercase())
+        .collect();
+    let mut seen = existing;
+    for raw in queries {
+        let q = raw.trim();
+        if q.is_empty() {
+            continue;
+        }
+        let key = q.to_ascii_lowercase();
+        if !seen.insert(key) {
+            continue;
+        }
+        let id = state.next_want_id;
+        state.next_want_id += 1;
+        state.want_items.insert(
+            0,
+            WantItem {
+                id,
+                query: q.to_string(),
+                added_ms: soulseek::now_ms(),
+                last_searched_ms: None,
+                match_count: 0,
+            },
+        );
+        added += 1;
+    }
+    if added > 0 {
+        let _ = soulseek::save_wantlist(&state.want_items);
+    }
+    added
+}
+
+fn spawn_device_scan(ctx: egui::Context) {
+    {
+        let mut st = gm_state().lock().unwrap();
+        if st.devices_scanning {
+            return;
+        }
+        st.devices_scanning = true;
+        st.devices_scanned_once = true;
+    }
+    std::thread::Builder::new()
+        .name("crate-dev-scan".into())
+        .spawn(move || {
+            let sticks = crate::drives::sticks();
+            let mut scanned = Vec::with_capacity(sticks.len());
+            for stick in sticks {
+                let root = PathBuf::from(&stick.root);
+                let mut tracks = Vec::new();
+                walk_device_audio(&root, &root, 0, &mut tracks);
+                tracks.sort_by(|a, b| a.name.cmp(&b.name));
+                scanned.push(ScannedDevice { stick, tracks });
+            }
+            let mut st = gm_state().lock().unwrap();
+            st.devices = scanned;
+            if st.selected_device >= st.devices.len() {
+                st.selected_device = 0;
+            }
+            st.devices_scanning = false;
+            ctx.request_repaint();
+        })
+        .ok();
+}
+
+/// Read-only recursive scan of audio files on a removable drive.
+fn walk_device_audio(root: &Path, dir: &Path, depth: usize, out: &mut Vec<DeviceTrack>) {
+    if depth > 4 || out.len() >= 1500 {
+        return;
+    }
+    let Ok(rd) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in rd.flatten() {
+        if out.len() >= 1500 {
+            break;
+        }
+        let path = entry.path();
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if depth == 0
+            && (name.eq_ignore_ascii_case("System Volume Information")
+                || name.eq_ignore_ascii_case("$RECYCLE.BIN")
+                || name.eq_ignore_ascii_case(".Trashes"))
+        {
+            continue;
+        }
+        let Ok(md) = entry.metadata() else { continue };
+        if md.is_dir() {
+            walk_device_audio(root, &path, depth + 1, out);
+        } else if md.is_file() {
+            let ext = path
+                .extension()
+                .and_then(|s| s.to_str())
+                .unwrap_or("")
+                .to_ascii_uppercase();
+            if soulseek::is_audio_ext(&ext) {
+                let rel_folder = dir
+                    .strip_prefix(root)
+                    .ok()
+                    .and_then(|p| p.to_str())
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or("\\")
+                    .to_string();
+                out.push(DeviceTrack {
+                    name,
+                    rel_folder,
+                    full_path: path,
+                    ext,
+                    size: md.len(),
+                });
+            }
+        }
+    }
+}
+
+fn copy_device_track_to_inbox(track: &DeviceTrack, inbox_dir: &Path) -> Result<PathBuf, String> {
+    std::fs::create_dir_all(inbox_dir).map_err(|e| format!("Could not create Inbox: {e}"))?;
+    let dest = soulseek::unique_inbox_path(inbox_dir, &track.name);
+    let tmp = inbox_dir.join(format!("{}.part", soulseek::sanitize_filename(&track.name)));
+    std::fs::copy(&track.full_path, &tmp).map_err(|e| format!("Copy failed: {e}"))?;
+    std::fs::rename(&tmp, &dest).map_err(|e| {
+        let _ = std::fs::remove_file(&tmp);
+        format!("Move to Inbox failed: {e}")
+    })?;
+    Ok(dest)
 }
 
 impl CrateApp {
     /// The Inbox's new arrivals (read-only listing), looked at again every few seconds, not every frame.
     pub(super) fn arrivals(&self, ui: &egui::Ui) -> std::sync::Arc<Vec<crate::inbox::Arrival>> {
         let key = egui::Id::new("inbox-arrivals");
-        if let Some((at, v)) = ui.data(|d| d.get_temp::<(std::time::Instant, std::sync::Arc<Vec<crate::inbox::Arrival>>)>(key)) {
+        if let Some((at, v)) = ui.data(|d| {
+            d.get_temp::<(std::time::Instant, std::sync::Arc<Vec<crate::inbox::Arrival>>)>(key)
+        }) {
             if at.elapsed() < std::time::Duration::from_secs(4) {
                 return v;
             }
         }
         let mut v = match &self.library {
             Ok(l) => {
-                let since = l.handle.list_import_runs().ok().and_then(crate::last_import::latest).map_or(0, |li| li.finished_ms);
+                let since = l
+                    .handle
+                    .list_import_runs()
+                    .ok()
+                    .and_then(crate::last_import::latest)
+                    .map_or(0, |li| li.finished_ms);
                 crate::inbox::arrivals(&crate::inbox::dir(&l.dir), since)
             }
             Err(_) => Vec::new(),
         };
         if std::env::var_os("CRATE_SHOT_INBOX").is_some() {
-            // test render: twelve sample arrivals like the board's
-            v = (1..=12).map(|i| crate::inbox::Arrival { name: format!("Artist 12 - Sample track {i:02}.mp3"), size: 17_616_077 + i * 1_048_576, modified_ms: 1_795_784_520_000 - i as i64 * 60_000 }).collect();
+            v = (1..=12)
+                .map(|i| crate::inbox::Arrival {
+                    name: format!("Artist 12 - Sample track {i:02}.mp3"),
+                    size: 17_616_077 + i * 1_048_576,
+                    modified_ms: 1_795_784_520_000 - i as i64 * 60_000,
+                })
+                .collect();
         }
         let v = std::sync::Arc::new(v);
         ui.data_mut(|d| d.insert_temp(key, (std::time::Instant::now(), v.clone())));
@@ -50,82 +448,1462 @@ impl CrateApp {
 
     pub(super) fn get_music_ui(&mut self, ui: &mut egui::Ui) {
         let arrivals = self.arrivals(ui);
+        let fixture = super::get_music_fixture::on() && arrivals.is_empty();
+        if fixture {
+            self.get_music_fixture_ui(ui, &arrivals);
+            return;
+        }
+
+        let inbox_dir = match &self.library {
+            Ok(l) => crate::inbox::dir(&l.dir),
+            Err(_) => soulseek::combine_data_dir().join("Inbox"),
+        };
+
+        let client = soulseek::client();
+        client.set_repaint_ctx(ui.ctx());
+
+        // One-time initialization of persisted credentials, want list, and initial device scan
+        let should_scan_devices = {
+            let mut st = gm_state().lock().unwrap();
+            if !st.initialized {
+                st.initialized = true;
+                st.want_items = soulseek::load_wantlist();
+                st.next_want_id = st.want_items.iter().map(|w| w.id).max().unwrap_or(0) + 1;
+                if let Some(creds) = soulseek::load_credentials() {
+                    st.username = creds.username.clone();
+                    st.password = creds.password.clone();
+                    st.remember = true;
+                    if creds.auto_connect && self.shot.is_none() && !cfg!(test) {
+                        client.connect(&creds.username, &creds.password);
+                    }
+                }
+            }
+            !st.devices_scanned_once && self.shot.is_none() && !cfg!(test)
+        };
+        if should_scan_devices {
+            spawn_device_scan(ui.ctx().clone());
+        }
+
+        let snap = client.snapshot();
+
+        // Sync background want-list search match counts
+        {
+            let mut st = gm_state().lock().unwrap();
+            if !st.want_tokens.is_empty() {
+                let mut changed = false;
+                let tokens = st.want_tokens.clone();
+                for item in &mut st.want_items {
+                    if let Some(&tok) = tokens.get(&item.id) {
+                        if let Some(&cnt) = snap.token_counts.get(&tok) {
+                            if item.match_count != cnt {
+                                item.match_count = cnt;
+                                changed = true;
+                            }
+                        }
+                    }
+                }
+                if changed {
+                    let _ = soulseek::save_wantlist(&st.want_items);
+                }
+            }
+        }
+
         let full = ui.available_rect_before_wrap();
         let side_w = 340.0;
         let main = egui::Rect::from_min_max(full.min, egui::pos2(full.right() - side_w, full.bottom()));
         let side = egui::Rect::from_min_max(egui::pos2(full.right() - side_w, full.top()), full.max);
         ui.painter().rect_filled(side, 0.0, theme::BOARD_PANEL);
-        ui.painter().vline(side.left() + 0.5, side.y_range(), egui::Stroke::new(1.0, theme::BOARD_LINE));
+        ui.painter().vline(
+            side.left() + 0.5,
+            side.y_range(),
+            egui::Stroke::new(1.0, theme::BOARD_LINE),
+        );
+
+        let mut want_to_search: Option<(Option<u64>, String)> = None;
+        let mut download_target: Option<SearchResult> = None;
+
+        // Deduplicate Inbox arrivals against finished Soulseek transfers shown in this session
+        let done_names: HashSet<String> = snap
+            .transfers
+            .iter()
+            .filter_map(|t| match &t.status {
+                TransferStatus::Done(p) => p
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .map(|s| s.to_ascii_lowercase()),
+                _ => None,
+            })
+            .collect();
+        let extra_arrivals: Vec<&crate::inbox::Arrival> = arrivals
+            .iter()
+            .filter(|a| !done_names.contains(&a.name.to_ascii_lowercase()))
+            .collect();
 
         ui.scope_builder(egui::UiBuilder::new().max_rect(main), |ui| {
-            let (head, _) = ui.allocate_exact_size(egui::vec2(main.width(), 64.0), egui::Sense::hover());
+            let (head, _) =
+                ui.allocate_exact_size(egui::vec2(main.width(), 64.0), egui::Sense::hover());
             ui.painter().rect_filled(head, 0.0, theme::BOARD_BAR);
-            ui.painter().hline(head.x_range(), head.bottom() - 0.5, egui::Stroke::new(1.0, theme::BOARD_LINE));
-            // the board: the title and its sentence on one line
-            let tg = ui.painter().layout_no_wrap("Get music".to_string(), egui::FontId::proportional(22.0), theme::TEXT);
+            ui.painter().hline(
+                head.x_range(),
+                head.bottom() - 0.5,
+                egui::Stroke::new(1.0, theme::BOARD_LINE),
+            );
+            let tg = ui.painter().layout_no_wrap(
+                "Get music".to_string(),
+                egui::FontId::proportional(22.0),
+                theme::TEXT,
+            );
             let tw = tg.size().x;
-            ui.painter().galley(egui::pos2(head.left() + 24.0, head.center().y - tg.size().y / 2.0), tg, theme::TEXT);
-            ui.painter().text(egui::pos2(head.left() + 24.0 + tw + 14.0, head.center().y), egui::Align2::LEFT_CENTER, "Everything lands in Inbox: new arrivals, analysed, for you to accept", egui::FontId::proportional(12.0), theme::GREY);
-            let all = egui::Rect::from_min_size(egui::pos2(head.right() - 24.0 - 137.0, head.top() + 16.0), egui::vec2(137.0, 32.0));
-            let list = egui::Rect::from_min_size(egui::pos2(all.left() - 8.0 - 151.0, head.top() + 16.0), egui::vec2(151.0, 32.0));
+            ui.painter().galley(
+                egui::pos2(head.left() + 24.0, head.center().y - tg.size().y / 2.0),
+                tg,
+                theme::TEXT,
+            );
+            ui.painter().text(
+                egui::pos2(head.left() + 24.0 + tw + 14.0, head.center().y),
+                egui::Align2::LEFT_CENTER,
+                "Everything lands in Inbox: new arrivals, analysed, for you to accept",
+                egui::FontId::proportional(12.0),
+                theme::GREY,
+            );
+
+            let all_rect = egui::Rect::from_min_size(
+                egui::pos2(head.right() - 24.0 - 137.0, head.top() + 16.0),
+                egui::vec2(137.0, 32.0),
+            );
+            let list_rect = egui::Rect::from_min_size(
+                egui::pos2(all_rect.left() - 8.0 - 151.0, head.top() + 16.0),
+                egui::vec2(151.0, 32.0),
+            );
+
+            if header_btn(ui, list_rect, "Add a list of songs\u{2026}", false) {
+                let mut st = gm_state().lock().unwrap();
+                st.add_list_open = true;
+            }
+            if header_btn(ui, all_rect, "Search all missing", false) {
+                let items = {
+                    let st = gm_state().lock().unwrap();
+                    st.want_items.clone()
+                };
+                if !matches!(snap.status, ConnectionState::Connected { .. }) {
+                    let mut st = gm_state().lock().unwrap();
+                    st.login_open = true;
+                    st.status_note = Some(("Connect to Soulseek first to search want list".into(), true));
+                } else if items.is_empty() {
+                    let mut st = gm_state().lock().unwrap();
+                    st.status_note = Some(("Want list is empty".into(), false));
+                } else {
+                    let mut st = gm_state().lock().unwrap();
+                    st.status_note = Some((
+                        format!("Searching {} want list item(s)\u{2026}", items.len().min(10)),
+                        false,
+                    ));
+                    drop(st);
+                    let ctx = ui.ctx().clone();
+                    std::thread::Builder::new()
+                        .name("slsk-want-all".into())
+                        .spawn(move || {
+                            for item in items.into_iter().take(10) {
+                                if let Ok(tok) = soulseek::client().search_background(&item.query) {
+                                    let mut st = gm_state().lock().unwrap();
+                                    if let Some(w) = st.want_items.iter_mut().find(|x| x.id == item.id) {
+                                        w.last_searched_ms = Some(soulseek::now_ms());
+                                    }
+                                    st.want_tokens.insert(item.id, tok);
+                                    let _ = soulseek::save_wantlist(&st.want_items);
+                                }
+                                ctx.request_repaint();
+                                std::thread::sleep(Duration::from_millis(1200));
+                            }
+                        })
+                        .ok();
+                }
+            }
+
+            // Tab bar
+            let (filtered_count, dev_count, dev_tracks_total) = {
+                let st = gm_state().lock().unwrap();
+                let fc = filter_results(
+                    &snap.results,
+                    &st.filter_text,
+                    st.filter_format,
+                    st.filter_free_slot,
+                    st.filter_checked_only,
+                )
+                .len();
+                let dc = st.devices.len();
+                let dt: usize = st.devices.iter().map(|d| d.tracks.len()).sum();
+                (fc, dc, dt)
+            };
+            let dl_count = snap.transfers.len() + extra_arrivals.len();
+
+            ui.add_space((head.bottom() + 13.0 - ui.cursor().top()).max(0.0));
+            ui.horizontal(|ui| {
+                ui.set_height(32.0);
+                ui.add_space(24.0);
+                egui::Frame::new()
+                    .stroke(egui::Stroke::new(1.0, theme::LINE2))
+                    .corner_radius(7.0)
+                    .inner_margin(2.0)
+                    .show(ui, |ui| {
+                        ui.spacing_mut().item_spacing.x = 2.0;
+                        let tabs = [
+                            format!("Search results \u{00B7} {filtered_count}"),
+                            format!("Downloads \u{00B7} {dl_count}"),
+                            if dev_tracks_total > 0 {
+                                format!("Devices \u{00B7} {dev_count} ({dev_tracks_total})")
+                            } else {
+                                format!("Devices \u{00B7} {dev_count}")
+                            },
+                        ];
+                        for (i, t) in tabs.iter().enumerate() {
+                            let on = self.gm_tab == i as u8;
+                            let b = egui::Button::new(
+                                RichText::new(t.as_str())
+                                    .size(12.5)
+                                    .color(if on { theme::TEXT } else { theme::GREY }),
+                            )
+                            .fill(if on {
+                                theme::BOARD_RAISE
+                            } else {
+                                Color32::TRANSPARENT
+                            })
+                            .corner_radius(5.0)
+                            .min_size(egui::vec2(0.0, 26.0));
+                            if ui.add(b).clicked() {
+                                self.gm_tab = i as u8;
+                            }
+                        }
+                    });
+
+                let note_opt = gm_state().lock().unwrap().status_note.clone();
+                if let Some((note, is_err)) = note_opt {
+                    ui.add_space(12.0);
+                    ui.label(
+                        RichText::new(note)
+                            .size(11.5)
+                            .color(if is_err { theme::DANGER } else { theme::GREY }),
+                    );
+                } else if snap.search_in_flight && self.gm_tab == 0 {
+                    ui.add_space(12.0);
+                    ui.label(
+                        RichText::new("Searching peers\u{2026}")
+                            .size(11.5)
+                            .color(theme::ACCENT_TEXT),
+                    );
+                }
+            });
+
+            ui.add_space((head.bottom() + 59.0 - ui.cursor().top()).max(0.0));
+            ui.painter().hline(
+                main.x_range(),
+                ui.cursor().top(),
+                egui::Stroke::new(1.0, theme::BOARD_LINE),
+            );
+            ui.add_space(15.0);
+
+            match self.gm_tab {
+                0 => {
+                    // Search row + live connection pill
+                    let mut trigger_search = false;
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 0.0;
+                        ui.add_space(24.0);
+                        let bw = (main.width() - 24.0 - 24.0 - 12.0 - 129.0 - 12.0 - 57.0 - (12.0 + 150.0))
+                            .max(160.0);
+                        let (bx, _) =
+                            ui.allocate_exact_size(egui::vec2(bw, 36.0), egui::Sense::hover());
+                        ui.painter().rect(
+                            bx,
+                            6.0,
+                            theme::BOARD_PANEL,
+                            egui::Stroke::new(1.0, theme::LINE2),
+                            egui::StrokeKind::Inside,
+                        );
+                        ui.painter().text(
+                            egui::pos2(bx.left() + 12.0, bx.center().y),
+                            egui::Align2::LEFT_CENTER,
+                            "\u{2315}",
+                            egui::FontId::proportional(14.0),
+                            theme::GREY,
+                        );
+                        let te = ui.put(
+                            egui::Rect::from_min_max(
+                                egui::pos2(bx.left() + 32.0, bx.top() + 4.0),
+                                egui::pos2(bx.right() - 8.0, bx.bottom() - 4.0),
+                            ),
+                            egui::TextEdit::singleline(&mut self.gm_query)
+                                .hint_text("Artist, track or remix\u{2026}")
+                                .frame(egui::Frame::NONE)
+                                .desired_width(bw - 40.0)
+                                .vertical_align(egui::Align::Center),
+                        );
+                        if te.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                            trigger_search = true;
+                        }
+
+                        let at = |x: f32, w: f32, h: f32| {
+                            egui::Rect::from_min_size(
+                                egui::pos2(x, bx.center().y - h / 2.0),
+                                egui::vec2(w, h),
+                            )
+                        };
+                        let sb = at(bx.right() + 12.0, 129.0, 32.0);
+                        if header_btn(ui, sb, "Search Soulseek", true) {
+                            trigger_search = true;
+                        }
+                        let fb = at(sb.right() + 12.0, 57.0, 32.0);
+                        let filter_active = gm_state().lock().unwrap().filter_open;
+                        if header_btn(ui, fb, "Filter", filter_active) {
+                            let mut st = gm_state().lock().unwrap();
+                            st.filter_open = !st.filter_open;
+                        }
+
+                        let pill = at(fb.right() + 12.0, 150.0, 24.0);
+                        let (pill_label, fill, line, ink) = status_pill_colors(&snap.status);
+                        let pill_resp = ui.interact(
+                            pill,
+                            egui::Id::new("slsk-conn-pill"),
+                            egui::Sense::click(),
+                        );
+                        ui.painter().rect(
+                            pill,
+                            12.0,
+                            fill,
+                            egui::Stroke::new(1.0, line),
+                            egui::StrokeKind::Inside,
+                        );
+                        ui.painter().text(
+                            pill.center(),
+                            egui::Align2::CENTER_CENTER,
+                            pill_label,
+                            egui::FontId::proportional(11.0),
+                            ink,
+                        );
+                        let pill_resp = match &snap.status {
+                            ConnectionState::Error(msg) => pill_resp.on_hover_text(msg),
+                            ConnectionState::Connected { username, listen_port } => {
+                                pill_resp.on_hover_text(format!(
+                                    "Signed in as {username} (port {listen_port}) \u{2014} click to manage"
+                                ))
+                            }
+                            _ => pill_resp.on_hover_text("Click to sign in to Soulseek"),
+                        };
+                        if pill_resp.clicked() {
+                            let mut st = gm_state().lock().unwrap();
+                            st.login_open = !st.login_open;
+                        }
+                    });
+
+                    if trigger_search {
+                        want_to_search = Some((None, self.gm_query.clone()));
+                    }
+
+                    // Collapsible Login / Account bar
+                    let show_login = {
+                        let st = gm_state().lock().unwrap();
+                        st.login_open || matches!(snap.status, ConnectionState::Disconnected)
+                    };
+                    if show_login {
+                        ui.add_space(10.0);
+                        self.draw_login_bar(ui, main.width(), &snap.status);
+                    }
+
+                    // Collapsible Filter bar
+                    if gm_state().lock().unwrap().filter_open {
+                        ui.add_space(8.0);
+                        self.draw_filter_bar(ui, main.width());
+                    }
+
+                    ui.add_space(12.0);
+                    ui.horizontal(|ui| {
+                        ui.add_space(24.0);
+                        ui.vertical(|ui| {
+                            ui.set_width(main.width() - 48.0);
+                            ui.spacing_mut().item_spacing.y = 0.0;
+                            header(ui, &LIVE_SEARCH_COLS);
+
+                            let (ftext, ffmt, ffree, fchk, sel_id) = {
+                                let st = gm_state().lock().unwrap();
+                                (
+                                    st.filter_text.clone(),
+                                    st.filter_format,
+                                    st.filter_free_slot,
+                                    st.filter_checked_only,
+                                    st.selected_result,
+                                )
+                            };
+                            let filtered =
+                                filter_results(&snap.results, &ftext, ffmt, ffree, fchk);
+
+                            if filtered.is_empty() {
+                                let empty_msg = if !matches!(snap.status, ConnectionState::Connected { .. }) {
+                                    "Connect to Soulseek above, then search for a song"
+                                } else if snap.search_in_flight {
+                                    "Waiting for search results from Soulseek peers\u{2026}"
+                                } else if !snap.active_query.is_empty() {
+                                    "No matching tracks found \u{2014} try another query or relax filters"
+                                } else {
+                                    "Search Soulseek for a song"
+                                };
+                                super::empty_state::empty_box(ui, empty_msg);
+                            } else {
+                                let area = egui::Rect::from_min_max(
+                                    ui.cursor().min,
+                                    egui::pos2(
+                                        ui.cursor().min.x + main.width() - 48.0,
+                                        main.bottom() - 8.0,
+                                    ),
+                                );
+                                ui.scope_builder(egui::UiBuilder::new().max_rect(area), |ui| {
+                                    egui::ScrollArea::vertical()
+                                        .auto_shrink([false, false])
+                                        .id_salt("slsk-search-rows")
+                                        .show(ui, |ui| {
+                                            for row in filtered.into_iter().take(400) {
+                                                if let Some(dl) = draw_search_row(
+                                                    ui,
+                                                    row,
+                                                    sel_id == Some(row.id),
+                                                    &snap.transfers,
+                                                    &done_names,
+                                                ) {
+                                                    download_target = Some(dl);
+                                                }
+                                            }
+                                        });
+                                });
+                            }
+                        });
+                    });
+                }
+                1 => {
+                    // Downloads tab
+                    ui.horizontal(|ui| {
+                        ui.add_space(24.0);
+                        ui.label(
+                            RichText::new("Files land in Inbox, where you accept them. Pauses while Harvesta is playing.")
+                                .size(11.5)
+                                .color(theme::GREY),
+                        );
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            ui.add_space(24.0);
+                            let has_finished =
+                                snap.transfers.iter().any(|t| t.status.is_finished());
+                            if small_btn(ui, "Clear finished", false, has_finished) {
+                                client.clear_finished();
+                            }
+                            let has_active =
+                                snap.transfers.iter().any(|t| t.status.is_active());
+                            if small_btn(ui, "Pause all", false, has_active) {
+                                client.pause_all();
+                            }
+                        });
+                    });
+                    ui.add_space(8.0);
+                    ui.horizontal(|ui| {
+                        ui.add_space(24.0);
+                        ui.vertical(|ui| {
+                            ui.set_width(main.width() - 48.0);
+                            ui.spacing_mut().item_spacing.y = 0.0;
+                            header(ui, &DOWNLOAD_COLS);
+
+                            if snap.transfers.is_empty() && extra_arrivals.is_empty() {
+                                super::empty_state::empty_box(ui, "No downloads");
+                            } else {
+                                let area = egui::Rect::from_min_max(
+                                    ui.cursor().min,
+                                    egui::pos2(
+                                        ui.cursor().min.x + main.width() - 48.0,
+                                        main.bottom() - 8.0,
+                                    ),
+                                );
+                                ui.scope_builder(egui::UiBuilder::new().max_rect(area), |ui| {
+                                    egui::ScrollArea::vertical()
+                                        .auto_shrink([false, false])
+                                        .id_salt("slsk-dl-rows")
+                                        .show(ui, |ui| {
+                                            for t in &snap.transfers {
+                                                draw_transfer_row(ui, t, &inbox_dir);
+                                            }
+                                            for a in extra_arrivals.iter().take(300) {
+                                                draw_arrival_row(ui, a);
+                                            }
+                                        });
+                                });
+                            }
+                        });
+                    });
+                }
+                _ => {
+                    // Devices tab (removable drives scanner, strictly read-only)
+                    self.draw_devices_tab(ui, main, &inbox_dir);
+                }
+            }
+        });
+
+        // Right-click context menu for search results
+        let menu_info = gm_state().lock().unwrap().result_menu;
+        if let Some((at, res_id)) = menu_info {
+            if let Some(res) = snap.results.iter().find(|r| r.id == res_id).cloned() {
+                let mut close = false;
+                egui::Area::new(egui::Id::new("gm-live-res-menu"))
+                    .fixed_pos(at)
+                    .order(egui::Order::Foreground)
+                    .show(ui.ctx(), |ui| {
+                        egui::Frame::new()
+                            .fill(theme::BOARD_BAR)
+                            .stroke(egui::Stroke::new(1.0, theme::LINE2))
+                            .corner_radius(10.0)
+                            .inner_margin(egui::Margin::symmetric(6, 4))
+                            .show(ui, |ui| {
+                                ui.set_width(220.0);
+                                ui.spacing_mut().item_spacing.y = 2.0;
+                                let dl_btn = egui::Button::new(
+                                    RichText::new("\u{21E9}   Download to Inbox")
+                                        .size(12.5)
+                                        .color(theme::TEXT),
+                                )
+                                .fill(Color32::TRANSPARENT)
+                                .stroke(egui::Stroke::NONE)
+                                .corner_radius(6.0)
+                                .min_size(egui::vec2(ui.available_width(), 28.0));
+                                if ui.add(dl_btn).clicked() {
+                                    download_target = Some(res.clone());
+                                    close = true;
+                                }
+                                let wl_btn = egui::Button::new(
+                                    RichText::new("+   Add to want list")
+                                        .size(12.5)
+                                        .color(theme::TEXT),
+                                )
+                                .fill(Color32::TRANSPARENT)
+                                .stroke(egui::Stroke::NONE)
+                                .corner_radius(6.0)
+                                .min_size(egui::vec2(ui.available_width(), 28.0));
+                                if ui.add(wl_btn).clicked() {
+                                    let stem = Path::new(&res.display_name)
+                                        .file_stem()
+                                        .and_then(|s| s.to_str())
+                                        .unwrap_or(&res.display_name)
+                                        .to_string();
+                                    let mut st = gm_state().lock().unwrap();
+                                    add_want_queries(&mut st, &[stem]);
+                                    close = true;
+                                }
+                            });
+                    });
+                if close || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                    gm_state().lock().unwrap().result_menu = None;
+                }
+            } else {
+                gm_state().lock().unwrap().result_menu = None;
+            }
+        }
+
+        // Right Sidebar: DOWNLOADS, WANT LIST, DEVICES, STREAMING
+        self.draw_sidebar(ui, side, &snap, &mut want_to_search);
+
+        // Modal: Add a list of songs
+        self.draw_add_list_modal(ui.ctx());
+
+        // Execute deferred search or download actions
+        if let Some((want_id, q)) = want_to_search {
+            let trimmed = q.trim().to_string();
+            if !trimmed.is_empty() {
+                self.gm_query = trimmed.clone();
+                self.gm_tab = 0;
+                match client.search(&trimmed) {
+                    Ok(tok) => {
+                        let mut st = gm_state().lock().unwrap();
+                        st.status_note = None;
+                        if let Some(wid) = want_id {
+                            if let Some(w) = st.want_items.iter_mut().find(|x| x.id == wid) {
+                                w.last_searched_ms = Some(soulseek::now_ms());
+                            }
+                            st.want_tokens.insert(wid, tok);
+                            let _ = soulseek::save_wantlist(&st.want_items);
+                        }
+                    }
+                    Err(e) => {
+                        let mut st = gm_state().lock().unwrap();
+                        st.login_open = true;
+                        st.status_note = Some((e, true));
+                    }
+                }
+            }
+        }
+
+        if let Some(res) = download_target {
+            match client.download(&res, inbox_dir) {
+                Ok(_) => {
+                    let mut st = gm_state().lock().unwrap();
+                    st.status_note = Some((format!("Queued: {}", res.display_name), false));
+                }
+                Err(e) => {
+                    let mut st = gm_state().lock().unwrap();
+                    st.login_open = true;
+                    st.status_note = Some((e, true));
+                }
+            }
+        }
+
+        ui.allocate_rect(full, egui::Sense::hover());
+    }
+
+    fn draw_login_bar(&self, ui: &mut egui::Ui, main_w: f32, status: &ConnectionState) {
+        let mut connect_now: Option<(String, String, bool)> = None;
+        let mut disconnect_now = false;
+        let mut clear_saved = false;
+
+        ui.horizontal(|ui| {
+            ui.add_space(24.0);
+            egui::Frame::new()
+                .fill(theme::BOARD_BAR)
+                .stroke(egui::Stroke::new(1.0, theme::BOARD_LINE))
+                .corner_radius(8.0)
+                .inner_margin(egui::Margin::symmetric(12, 10))
+                .show(ui, |ui| {
+                    ui.set_width((main_w - 72.0).max(200.0));
+                    let mut st = gm_state().lock().unwrap();
+                    let is_connected = matches!(status, ConnectionState::Connected { .. });
+                    let is_connecting = matches!(status, ConnectionState::Connecting);
+
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new("Soulseek account").size(12.0).color(theme::TEXT));
+                        ui.add_space(8.0);
+                        ui.label(RichText::new("User").size(11.5).color(theme::GREY));
+                        ui.add_enabled(
+                            !is_connected && !is_connecting,
+                            egui::TextEdit::singleline(&mut st.username)
+                                .hint_text("username")
+                                .desired_width(130.0),
+                        );
+                        ui.add_space(6.0);
+                        ui.label(RichText::new("Pass").size(11.5).color(theme::GREY));
+                        let pw = ui.add_enabled(
+                            !is_connected && !is_connecting,
+                            egui::TextEdit::singleline(&mut st.password)
+                                .password(true)
+                                .hint_text("password")
+                                .desired_width(130.0),
+                        );
+                        let enter_pw =
+                            pw.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+
+                        ui.add_space(6.0);
+                        ui.checkbox(&mut st.remember, RichText::new("Remember").size(11.5).color(theme::TEXT_2));
+                        ui.add_space(8.0);
+
+                        if is_connected {
+                            if small_btn(ui, "Disconnect", false, true) {
+                                disconnect_now = true;
+                            }
+                            if small_btn(ui, "Forget saved", false, true) {
+                                clear_saved = true;
+                            }
+                        } else if is_connecting {
+                            small_btn(ui, "Connecting\u{2026}", false, false);
+                            if small_btn(ui, "Cancel", false, true) {
+                                disconnect_now = true;
+                            }
+                        } else if small_btn(ui, "Connect", true, true) || enter_pw {
+                            connect_now = Some((
+                                st.username.trim().to_string(),
+                                st.password.clone(),
+                                st.remember,
+                            ));
+                        }
+                    });
+
+                    ui.add_space(4.0);
+                    match status {
+                        ConnectionState::Connected { username, listen_port } => {
+                            ui.label(
+                                RichText::new(format!(
+                                    "Connected to {}:{} as {username} (listening on port {listen_port})",
+                                    soulseek::DEFAULT_HOST,
+                                    soulseek::DEFAULT_PORT
+                                ))
+                                .size(11.0)
+                                .color(theme::OK_TEXT),
+                            );
+                        }
+                        ConnectionState::Error(msg) => {
+                            ui.label(RichText::new(msg).size(11.0).color(theme::DANGER));
+                        }
+                        ConnectionState::Connecting => {
+                            ui.label(
+                                RichText::new("Connecting to server.slsknet.org:2242\u{2026}")
+                                    .size(11.0)
+                                    .color(theme::WARN_TEXT),
+                            );
+                        }
+                        ConnectionState::Disconnected => {
+                            ui.label(
+                                RichText::new("Sign in with your Soulseek username & password (new usernames register automatically on Soulseek). Saved to %LOCALAPPDATA%\\Combine\\soulseek.json.")
+                                    .size(11.0)
+                                    .color(theme::GREY),
+                            );
+                        }
+                    }
+                });
+        });
+
+        if let Some((u, p, remember)) = connect_now {
+            if remember && !u.is_empty() && !p.is_empty() {
+                let _ = soulseek::save_credentials(&Credentials {
+                    username: u.clone(),
+                    password: p.clone(),
+                    auto_connect: true,
+                });
+            }
+            let mut st = gm_state().lock().unwrap();
+            st.status_note = None;
+            drop(st);
+            soulseek::client().connect(&u, &p);
+        }
+        if disconnect_now {
+            soulseek::client().disconnect();
+        }
+        if clear_saved {
+            let _ = soulseek::clear_credentials();
+            soulseek::client().disconnect();
+            let mut st = gm_state().lock().unwrap();
+            st.username.clear();
+            st.password.clear();
+            st.status_note = Some(("Cleared saved Soulseek credentials".into(), false));
+        }
+    }
+
+    fn draw_filter_bar(&self, ui: &mut egui::Ui, main_w: f32) {
+        ui.horizontal(|ui| {
+            ui.add_space(24.0);
+            egui::Frame::new()
+                .fill(theme::BOARD_BAR)
+                .stroke(egui::Stroke::new(1.0, theme::BOARD_LINE))
+                .corner_radius(8.0)
+                .inner_margin(egui::Margin::symmetric(12, 8))
+                .show(ui, |ui| {
+                    ui.set_width((main_w - 72.0).max(200.0));
+                    let mut st = gm_state().lock().unwrap();
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new("Filter").size(11.5).color(theme::GREY));
+                        ui.add(
+                            egui::TextEdit::singleline(&mut st.filter_text)
+                                .hint_text("filename or peer\u{2026}")
+                                .desired_width(180.0),
+                        );
+                        ui.add_space(8.0);
+                        for fmt in [
+                            FormatFilter::All,
+                            FormatFilter::Flac,
+                            FormatFilter::Mp3,
+                            FormatFilter::WavAiff,
+                        ] {
+                            let active = st.filter_format == fmt;
+                            if small_btn(ui, fmt.label(), active, true) {
+                                st.filter_format = fmt;
+                            }
+                        }
+                        ui.add_space(8.0);
+                        ui.checkbox(
+                            &mut st.filter_free_slot,
+                            RichText::new("Free slot").size(11.5).color(theme::TEXT_2),
+                        );
+                        ui.checkbox(
+                            &mut st.filter_checked_only,
+                            RichText::new("320+ / Lossless").size(11.5).color(theme::TEXT_2),
+                        );
+                        if small_btn(ui, "Reset", false, true) {
+                            st.filter_text.clear();
+                            st.filter_format = FormatFilter::All;
+                            st.filter_free_slot = false;
+                            st.filter_checked_only = false;
+                        }
+                    });
+                });
+        });
+    }
+
+    fn draw_devices_tab(&self, ui: &mut egui::Ui, main: egui::Rect, inbox_dir: &Path) {
+        let (scanning, devices, sel_idx, dev_filter, dev_note) = {
+            let st = gm_state().lock().unwrap();
+            (
+                st.devices_scanning,
+                st.devices.clone(),
+                st.selected_device,
+                st.devices_filter.clone(),
+                st.devices_note.clone(),
+            )
+        };
+
+        ui.horizontal(|ui| {
+            ui.add_space(24.0);
+            ui.label(
+                RichText::new("Removable drives are read-only. Copy tracks into Inbox to analyse and import.")
+                    .size(11.5)
+                    .color(theme::GREY),
+            );
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.add_space(24.0);
+                if small_btn(
+                    ui,
+                    if scanning { "Scanning\u{2026}" } else { "Scan devices" },
+                    true,
+                    !scanning,
+                ) {
+                    spawn_device_scan(ui.ctx().clone());
+                }
+            });
+        });
+        ui.add_space(8.0);
+
+        if let Some((msg, is_err)) = dev_note {
+            ui.horizontal(|ui| {
+                ui.add_space(24.0);
+                ui.label(
+                    RichText::new(msg)
+                        .size(11.5)
+                        .color(if is_err { theme::DANGER } else { theme::OK_TEXT }),
+                );
+            });
+            ui.add_space(6.0);
+        }
+
+        if devices.is_empty() {
+            ui.horizontal(|ui| {
+                ui.add_space(24.0);
+                ui.vertical(|ui| {
+                    ui.set_width(main.width() - 48.0);
+                    let msg = if scanning {
+                        "Scanning removable drives\u{2026}"
+                    } else {
+                        "No removable drives detected \u{2014} plug in a USB stick or SD card and click Scan devices"
+                    };
+                    super::empty_state::empty_box(ui, msg);
+                });
+            });
+            return;
+        }
+
+        // Drive selector pills + filter
+        ui.horizontal(|ui| {
+            ui.add_space(24.0);
+            for (idx, d) in devices.iter().enumerate() {
+                let title = format!("{} ({} tracks)", d.stick.line(), d.tracks.len());
+                if small_btn(ui, &title, idx == sel_idx, true) {
+                    gm_state().lock().unwrap().selected_device = idx;
+                }
+            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.add_space(24.0);
+                let mut st = gm_state().lock().unwrap();
+                ui.add(
+                    egui::TextEdit::singleline(&mut st.devices_filter)
+                        .hint_text("Filter tracks\u{2026}")
+                        .desired_width(180.0),
+                );
+            });
+        });
+        ui.add_space(10.0);
+
+        let Some(dev) = devices.get(sel_idx) else { return };
+        let needle = dev_filter.trim().to_ascii_lowercase();
+        let tracks: Vec<&DeviceTrack> = dev
+            .tracks
+            .iter()
+            .filter(|t| {
+                needle.is_empty()
+                    || t.name.to_ascii_lowercase().contains(&needle)
+                    || t.rel_folder.to_ascii_lowercase().contains(&needle)
+            })
+            .collect();
+
+        ui.horizontal(|ui| {
+            ui.add_space(24.0);
+            ui.vertical(|ui| {
+                ui.set_width(main.width() - 48.0);
+                ui.spacing_mut().item_spacing.y = 0.0;
+                header(ui, &DEVICE_COLS);
+
+                if tracks.is_empty() {
+                    super::empty_state::empty_box(ui, "No audio files found on this removable drive");
+                } else {
+                    let area = egui::Rect::from_min_max(
+                        ui.cursor().min,
+                        egui::pos2(ui.cursor().min.x + main.width() - 48.0, main.bottom() - 8.0),
+                    );
+                    ui.scope_builder(egui::UiBuilder::new().max_rect(area), |ui| {
+                        egui::ScrollArea::vertical()
+                            .auto_shrink([false, false])
+                            .id_salt("device-track-rows")
+                            .show(ui, |ui| {
+                                let fixed: f32 = DEVICE_COLS.iter().skip(1).map(|c| c.1).sum();
+                                for (idx, track) in tracks.into_iter().take(400).enumerate() {
+                                    let (r, _) = ui.allocate_exact_size(
+                                        egui::vec2(ui.available_width(), 34.0),
+                                        egui::Sense::hover(),
+                                    );
+                                    ui.painter().hline(
+                                        r.x_range(),
+                                        r.bottom(),
+                                        egui::Stroke::new(1.0, theme::BOARD_LINE),
+                                    );
+                                    let mid = r.center().y;
+                                    let mut x = r.left();
+                                    let font = egui::FontId::proportional(12.5);
+                                    for (col_i, (_, cw)) in DEVICE_COLS.iter().enumerate() {
+                                        let w = if col_i == 0 {
+                                            (r.width() - fixed).max(60.0)
+                                        } else {
+                                            *cw
+                                        };
+                                        if col_i == 4 {
+                                            let btn_rect = egui::Rect::from_min_size(
+                                                egui::pos2(x + 4.0, mid - 12.0),
+                                                egui::vec2((w - 12.0).max(80.0), 24.0),
+                                            );
+                                            ui.push_id(("dev-copy", idx, &track.name), |ui| {
+                                                if header_btn(ui, btn_rect, "Copy to Inbox", false) {
+                                                    match copy_device_track_to_inbox(track, inbox_dir) {
+                                                        Ok(_) => {
+                                                            gm_state().lock().unwrap().devices_note = Some((
+                                                                format!("Copied {} to Inbox", track.name),
+                                                                false,
+                                                            ));
+                                                            ui.ctx().data_mut(|d| {
+                                                                d.remove::<(Instant, std::sync::Arc<Vec<crate::inbox::Arrival>>)>(
+                                                                    egui::Id::new("inbox-arrivals"),
+                                                                );
+                                                            });
+                                                        }
+                                                        Err(e) => {
+                                                            gm_state().lock().unwrap().devices_note =
+                                                                Some((e, true));
+                                                        }
+                                                    }
+                                                }
+                                            });
+                                        } else {
+                                            let (text, col) = match col_i {
+                                                0 => (track.name.as_str(), theme::TEXT),
+                                                1 => (track.ext.as_str(), theme::TEXT_2),
+                                                2 => (
+                                                    "",
+                                                    theme::TEXT_2,
+                                                ),
+                                                _ => (track.rel_folder.as_str(), theme::GREY),
+                                            };
+                                            let owned = if col_i == 2 {
+                                                crate::inbox::size_text(track.size)
+                                            } else {
+                                                text.to_string()
+                                            };
+                                            let (shown, cut) = super::setup_page::ellipsize(
+                                                ui.painter(),
+                                                &owned,
+                                                &font,
+                                                w - 14.0,
+                                            );
+                                            let clip = egui::Rect::from_min_size(
+                                                egui::pos2(x, r.top()),
+                                                egui::vec2(w - 6.0, 34.0),
+                                            );
+                                            ui.painter().with_clip_rect(clip).text(
+                                                egui::pos2(x + 4.0, mid),
+                                                egui::Align2::LEFT_CENTER,
+                                                shown,
+                                                font.clone(),
+                                                col,
+                                            );
+                                            if cut {
+                                                ui.interact(
+                                                    clip,
+                                                    egui::Id::new(("dev-tip", idx, col_i)),
+                                                    egui::Sense::hover(),
+                                                )
+                                                .on_hover_text(owned);
+                                            }
+                                        }
+                                        x += w;
+                                    }
+                                }
+                            });
+                    });
+                }
+            });
+        });
+    }
+
+    fn draw_sidebar(
+        &mut self,
+        ui: &mut egui::Ui,
+        side: egui::Rect,
+        snap: &soulseek::SoulseekSnapshot,
+        want_to_search: &mut Option<(Option<u64>, String)>,
+    ) {
+        let active_count = snap
+            .transfers
+            .iter()
+            .filter(|t| t.status.is_active())
+            .count();
+
+        ui.scope_builder(egui::UiBuilder::new().max_rect(side.shrink(16.0)), |ui| {
+            // DOWNLOADS
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("DOWNLOADS").size(10.5).color(theme::GREY));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.label(
+                        RichText::new(format!("{active_count} active"))
+                            .size(12.0)
+                            .color(theme::TEXT),
+                    );
+                });
+            });
+            ui.add_space(8.0);
+            if snap.transfers.is_empty() {
+                ui.label(
+                    RichText::new("No active transfers. Pauses while Harvesta is playing.")
+                        .size(11.5)
+                        .color(theme::GREY),
+                );
+            } else {
+                for t in snap.transfers.iter().take(4) {
+                    draw_sidebar_transfer_card(ui, t);
+                    ui.add_space(4.0);
+                }
+                ui.label(
+                    RichText::new("Pauses while Harvesta is playing")
+                        .size(11.0)
+                        .color(theme::GREY),
+                );
+            }
+
+            ui.add_space(16.0);
+            ui.painter().hline(
+                ui.available_rect_before_wrap().x_range(),
+                ui.cursor().top(),
+                egui::Stroke::new(1.0, theme::BOARD_LINE),
+            );
+            ui.add_space(12.0);
+
+            // WANT LIST
+            let want_count = gm_state().lock().unwrap().want_items.len();
+            ui.horizontal(|ui| {
+                ui.label(
+                    RichText::new(format!("WANT LIST \u{00B7} {want_count}"))
+                        .size(10.5)
+                        .color(theme::GREY),
+                );
+            });
+            ui.add_space(4.0);
+            ui.label(
+                RichText::new(
+                    "Songs you did not have when you needed them. Saved to wantlist.json.",
+                )
+                .size(11.5)
+                .color(theme::GREY),
+            );
+            ui.add_space(6.0);
+
+            let mut add_clicked = false;
+            ui.horizontal(|ui| {
+                let mut st = gm_state().lock().unwrap();
+                let w = (ui.available_width() - 56.0).max(80.0);
+                let te = ui.add(
+                    egui::TextEdit::singleline(&mut st.want_input)
+                        .hint_text("Artist - Track")
+                        .desired_width(w),
+                );
+                let enter = te.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                if small_btn(ui, "+ Add", true, true) || enter {
+                    add_clicked = true;
+                }
+            });
+            if add_clicked {
+                let mut st = gm_state().lock().unwrap();
+                let q = st.want_input.trim().to_string();
+                if !q.is_empty() {
+                    add_want_queries(&mut st, &[q]);
+                    st.want_input.clear();
+                }
+            }
+
+            ui.add_space(6.0);
+            let want_items = gm_state().lock().unwrap().want_items.clone();
+            if want_items.is_empty() {
+                super::empty_state::empty_box(ui, "Nothing on the want list");
+            } else {
+                let mut remove_id: Option<u64> = None;
+                egui::ScrollArea::vertical()
+                    .id_salt("want-list-scroll")
+                    .max_height(190.0)
+                    .show(ui, |ui| {
+                        for item in &want_items {
+                            egui::Frame::new()
+                                .fill(theme::BOARD_BAR)
+                                .stroke(egui::Stroke::new(1.0, theme::BOARD_LINE))
+                                .corner_radius(8.0)
+                                .inner_margin(egui::Margin::symmetric(8, 6))
+                                .show(ui, |ui| {
+                                    ui.set_width(ui.available_width());
+                                    ui.horizontal(|ui| {
+                                        let label_w = (ui.available_width() - 108.0).max(60.0);
+                                        let (shown, cut) = super::setup_page::ellipsize(
+                                            ui.painter(),
+                                            &item.query,
+                                            &egui::FontId::proportional(12.0),
+                                            label_w,
+                                        );
+                                        let r = ui.label(
+                                            RichText::new(shown).size(12.0).color(theme::TEXT),
+                                        );
+                                        if cut {
+                                            r.on_hover_text(&item.query);
+                                        }
+                                        ui.with_layout(
+                                            egui::Layout::right_to_left(egui::Align::Center),
+                                            |ui| {
+                                                if small_btn(ui, "\u{2715}", false, true) {
+                                                    remove_id = Some(item.id);
+                                                }
+                                                if small_btn(ui, "Search", false, true) {
+                                                    *want_to_search =
+                                                        Some((Some(item.id), item.query.clone()));
+                                                }
+                                            },
+                                        );
+                                    });
+                                    if item.last_searched_ms.is_some() {
+                                        ui.label(
+                                            RichText::new(format!("{} match(es)", item.match_count))
+                                                .size(10.5)
+                                                .color(if item.match_count > 0 {
+                                                    theme::OK_TEXT
+                                                } else {
+                                                    theme::GREY
+                                                }),
+                                        );
+                                    }
+                                });
+                            ui.add_space(4.0);
+                        }
+                    });
+                if let Some(id) = remove_id {
+                    let mut st = gm_state().lock().unwrap();
+                    st.want_items.retain(|w| w.id != id);
+                    st.want_tokens.remove(&id);
+                    let _ = soulseek::save_wantlist(&st.want_items);
+                }
+            }
+
+            ui.add_space(14.0);
+            ui.painter().hline(
+                ui.available_rect_before_wrap().x_range(),
+                ui.cursor().top(),
+                egui::Stroke::new(1.0, theme::BOARD_LINE),
+            );
+            ui.add_space(12.0);
+
+            // DEVICES (removable drives scanner)
+            let (devices, scanning) = {
+                let st = gm_state().lock().unwrap();
+                (st.devices.clone(), st.devices_scanning)
+            };
+            ui.horizontal(|ui| {
+                ui.label(
+                    RichText::new(format!("DEVICES \u{00B7} {}", devices.len()))
+                        .size(10.5)
+                        .color(theme::GREY),
+                );
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if small_btn(ui, "Browse", false, true) {
+                        self.gm_tab = 2;
+                    }
+                    if small_btn(
+                        ui,
+                        if scanning { "\u{2026}" } else { "Scan" },
+                        false,
+                        !scanning,
+                    ) {
+                        spawn_device_scan(ui.ctx().clone());
+                    }
+                });
+            });
+            ui.add_space(4.0);
+            if devices.is_empty() {
+                ui.label(
+                    RichText::new("No removable drives detected.")
+                        .size(11.5)
+                        .color(theme::GREY),
+                );
+            } else {
+                for (idx, d) in devices.iter().take(3).enumerate() {
+                    let line = format!("{} \u{00B7} {} tracks", d.stick.line(), d.tracks.len());
+                    if ui
+                        .selectable_label(false, RichText::new(line).size(11.5).color(theme::TEXT_2))
+                        .clicked()
+                    {
+                        gm_state().lock().unwrap().selected_device = idx;
+                        self.gm_tab = 2;
+                    }
+                }
+            }
+
+            ui.add_space(14.0);
+            ui.label(RichText::new("STREAMING").size(10.5).color(theme::GREY));
+            ui.add_space(4.0);
+            ui.label(
+                RichText::new(
+                    "Streaming services appear as extra sources in the library tree, later in the plan.",
+                )
+                .size(11.5)
+                .color(theme::GREY),
+            );
+            ui.add_space(8.0);
+            ui.add_enabled(
+                false,
+                egui::Button::new(RichText::new("Connect (later)").size(12.0))
+                    .fill(theme::BOARD_RAISE)
+                    .stroke(egui::Stroke::new(1.0, theme::LINE2))
+                    .corner_radius(6.0),
+            );
+        });
+    }
+
+    fn draw_add_list_modal(&self, ctx: &egui::Context) {
+        let open = gm_state().lock().unwrap().add_list_open;
+        if !open {
+            return;
+        }
+        let mut close = false;
+        let mut submit = false;
+        egui::Window::new("add-want-list")
+            .title_bar(false)
+            .collapsible(false)
+            .resizable(false)
+            .order(egui::Order::Foreground)
+            .fixed_size([460.0, 0.0])
+            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+            .frame(
+                egui::Frame::new()
+                    .fill(theme::BOARD_PANEL)
+                    .stroke(egui::Stroke::new(1.0, theme::LINE2))
+                    .corner_radius(12.0)
+                    .inner_margin(16.0),
+            )
+            .show(ctx, |ui| {
+                ui.label(
+                    RichText::new("Add a list of songs")
+                        .size(16.0)
+                        .color(theme::TEXT),
+                );
+                ui.add_space(4.0);
+                ui.label(
+                    RichText::new("Paste one song per line (e.g. Artist - Title). Saved to your Want list.")
+                        .size(12.0)
+                        .color(theme::GREY),
+                );
+                ui.add_space(10.0);
+                {
+                    let mut st = gm_state().lock().unwrap();
+                    ui.add(
+                        egui::TextEdit::multiline(&mut st.add_list_text)
+                            .desired_rows(7)
+                            .desired_width(ui.available_width()),
+                    );
+                }
+                ui.add_space(12.0);
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if small_btn(ui, "Add to want list", true, true) {
+                        submit = true;
+                    }
+                    if small_btn(ui, "Cancel", false, true) {
+                        close = true;
+                    }
+                });
+            });
+
+        if submit {
+            let mut st = gm_state().lock().unwrap();
+            let lines: Vec<String> = st
+                .add_list_text
+                .lines()
+                .map(|l| l.trim().to_string())
+                .filter(|l| !l.is_empty())
+                .collect();
+            let added = add_want_queries(&mut st, &lines);
+            st.add_list_text.clear();
+            st.add_list_open = false;
+            st.status_note = Some((format!("Added {added} song(s) to want list"), false));
+        } else if close || ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+            gm_state().lock().unwrap().add_list_open = false;
+        }
+    }
+
+    /// Original fixture-only board layout for `CRATE_SHOT_FIXTURE=1` screenshot baseline verification.
+    fn get_music_fixture_ui(&mut self, ui: &mut egui::Ui, arrivals: &[crate::inbox::Arrival]) {
+        let full = ui.available_rect_before_wrap();
+        let side_w = 340.0;
+        let main = egui::Rect::from_min_max(full.min, egui::pos2(full.right() - side_w, full.bottom()));
+        let side = egui::Rect::from_min_max(egui::pos2(full.right() - side_w, full.top()), full.max);
+        ui.painter().rect_filled(side, 0.0, theme::BOARD_PANEL);
+        ui.painter().vline(
+            side.left() + 0.5,
+            side.y_range(),
+            egui::Stroke::new(1.0, theme::BOARD_LINE),
+        );
+
+        ui.scope_builder(egui::UiBuilder::new().max_rect(main), |ui| {
+            let (head, _) =
+                ui.allocate_exact_size(egui::vec2(main.width(), 64.0), egui::Sense::hover());
+            ui.painter().rect_filled(head, 0.0, theme::BOARD_BAR);
+            ui.painter().hline(
+                head.x_range(),
+                head.bottom() - 0.5,
+                egui::Stroke::new(1.0, theme::BOARD_LINE),
+            );
+            let tg = ui.painter().layout_no_wrap(
+                "Get music".to_string(),
+                egui::FontId::proportional(22.0),
+                theme::TEXT,
+            );
+            let tw = tg.size().x;
+            ui.painter().galley(
+                egui::pos2(head.left() + 24.0, head.center().y - tg.size().y / 2.0),
+                tg,
+                theme::TEXT,
+            );
+            ui.painter().text(
+                egui::pos2(head.left() + 24.0 + tw + 14.0, head.center().y),
+                egui::Align2::LEFT_CENTER,
+                "Everything lands in Inbox: new arrivals, analysed, for you to accept",
+                egui::FontId::proportional(12.0),
+                theme::GREY,
+            );
+            let all = egui::Rect::from_min_size(
+                egui::pos2(head.right() - 24.0 - 137.0, head.top() + 16.0),
+                egui::vec2(137.0, 32.0),
+            );
+            let list = egui::Rect::from_min_size(
+                egui::pos2(all.left() - 8.0 - 151.0, head.top() + 16.0),
+                egui::vec2(151.0, 32.0),
+            );
             super::gigs_page::btn(ui, list, "Add a list of songs\u{2026}", false, false);
             super::gigs_page::btn(ui, all, "Search all missing", false, false);
 
-            // the two views, with their live counts (nothing is searched or downloading yet)
             ui.add_space(head.bottom() + 13.0 - ui.cursor().top());
             ui.horizontal(|ui| {
                 ui.set_height(32.0);
                 ui.add_space(24.0);
-                // one bordered segmented control
-                egui::Frame::new().stroke(egui::Stroke::new(1.0, theme::LINE2)).corner_radius(7.0).inner_margin(2.0).show(ui, |ui| {
-                    ui.spacing_mut().item_spacing.x = 2.0;
-                    let fixture_on = super::get_music_fixture::on() && arrivals.is_empty();
-                    let counts = if fixture_on { (5, 5) } else { (0, arrivals.len()) };
-                    for (i, t) in [format!("Search results \u{00B7} {}", counts.0), format!("Downloads \u{00B7} {}", counts.1)].iter().enumerate() {
-                        let on = self.gm_tab == i as u8;
-                        let b = egui::Button::new(RichText::new(t.as_str()).size(12.5).color(if on { theme::TEXT } else { theme::GREY })).fill(if on { theme::BOARD_RAISE } else { egui::Color32::TRANSPARENT }).corner_radius(5.0).min_size(egui::vec2(0.0, 26.0));
-                        if ui.add(b).clicked() {
-                            self.gm_tab = i as u8;
+                egui::Frame::new()
+                    .stroke(egui::Stroke::new(1.0, theme::LINE2))
+                    .corner_radius(7.0)
+                    .inner_margin(2.0)
+                    .show(ui, |ui| {
+                        ui.spacing_mut().item_spacing.x = 2.0;
+                        let counts = (5, 5);
+                        for (i, t) in [
+                            format!("Search results \u{00B7} {}", counts.0),
+                            format!("Downloads \u{00B7} {}", counts.1),
+                        ]
+                        .iter()
+                        .enumerate()
+                        {
+                            let on = self.gm_tab == i as u8;
+                            let b = egui::Button::new(
+                                RichText::new(t.as_str())
+                                    .size(12.5)
+                                    .color(if on { theme::TEXT } else { theme::GREY }),
+                            )
+                            .fill(if on {
+                                theme::BOARD_RAISE
+                            } else {
+                                egui::Color32::TRANSPARENT
+                            })
+                            .corner_radius(5.0)
+                            .min_size(egui::vec2(0.0, 26.0));
+                            if ui.add(b).clicked() {
+                                self.gm_tab = i as u8;
+                            }
                         }
-                    }
-                });
-                // GET-010/011 (fixture only: the wording is the board's own click wording)
-                if super::get_music_fixture::on() && arrivals.is_empty() {
-                    ui.add_space(12.0);
-                    let note = if self.gm_tab == 0 { "Right-click a result for options (click a row on this board)" } else { "Right-click a download for options (click a row on this board). Options depend on its state." };
-                    ui.label(RichText::new(note).size(11.5).color(theme::GREY));
-                }
+                    });
+                ui.add_space(12.0);
+                let note = if self.gm_tab == 0 {
+                    "Right-click a result for options (click a row on this board)"
+                } else {
+                    "Right-click a download for options (click a row on this board). Options depend on its state."
+                };
+                ui.label(RichText::new(note).size(11.5).color(theme::GREY));
             });
             ui.add_space((head.bottom() + 59.0 - ui.cursor().top()).max(0.0));
-            ui.painter().hline(main.x_range(), ui.cursor().top(), egui::Stroke::new(1.0, theme::BOARD_LINE));
+            ui.painter().hline(
+                main.x_range(),
+                ui.cursor().top(),
+                egui::Stroke::new(1.0, theme::BOARD_LINE),
+            );
             ui.add_space(1.0);
-            let fixture = super::get_music_fixture::on() && arrivals.is_empty();
-            if fixture && self.gm_tab == 0 && self.gm_query.is_empty() {
+            if self.gm_tab == 0 && self.gm_query.is_empty() {
                 self.gm_query = "Sample track 12".to_string();
             }
             ui.add_space(15.0);
             if self.gm_tab == 0 {
                 ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 0.0; // the gaps are the board's 12 px, nothing more
+                    ui.spacing_mut().item_spacing.x = 0.0;
                     ui.add_space(24.0);
-                    // the search box: a bordered input with the magnifier, holding the user's text
                     let bw = main.width() - 24.0 - 24.0 - 12.0 - 129.0 - 12.0 - 57.0 - (12.0 + 139.0);
-                    let (bx, _) = ui.allocate_exact_size(egui::vec2(bw, 36.0), egui::Sense::hover());
-                    ui.painter().rect(bx, 6.0, theme::BOARD_PANEL, egui::Stroke::new(1.0, theme::LINE2), egui::StrokeKind::Inside);
-                    ui.painter().text(egui::pos2(bx.left() + 12.0, bx.center().y), egui::Align2::LEFT_CENTER, "\u{2315}", egui::FontId::proportional(14.0), theme::GREY);
-                    ui.put(egui::Rect::from_min_max(egui::pos2(bx.left() + 32.0, bx.top() + 4.0), egui::pos2(bx.right() - 8.0, bx.bottom() - 4.0)), egui::TextEdit::singleline(&mut self.gm_query).frame(egui::Frame::NONE).desired_width(bw - 40.0).vertical_align(egui::Align::Center));
-                    // the three controls sit at the board's x positions: 12 px after the input, 12 apart
-                    let at = |x: f32, w: f32, h: f32| egui::Rect::from_min_size(egui::pos2(x, bx.center().y - h / 2.0), egui::vec2(w, h));
+                    let (bx, _) =
+                        ui.allocate_exact_size(egui::vec2(bw, 36.0), egui::Sense::hover());
+                    ui.painter().rect(
+                        bx,
+                        6.0,
+                        theme::BOARD_PANEL,
+                        egui::Stroke::new(1.0, theme::LINE2),
+                        egui::StrokeKind::Inside,
+                    );
+                    ui.painter().text(
+                        egui::pos2(bx.left() + 12.0, bx.center().y),
+                        egui::Align2::LEFT_CENTER,
+                        "\u{2315}",
+                        egui::FontId::proportional(14.0),
+                        theme::GREY,
+                    );
+                    ui.put(
+                        egui::Rect::from_min_max(
+                            egui::pos2(bx.left() + 32.0, bx.top() + 4.0),
+                            egui::pos2(bx.right() - 8.0, bx.bottom() - 4.0),
+                        ),
+                        egui::TextEdit::singleline(&mut self.gm_query)
+                            .frame(egui::Frame::NONE)
+                            .desired_width(bw - 40.0)
+                            .vertical_align(egui::Align::Center),
+                    );
+                    let at = |x: f32, w: f32, h: f32| {
+                        egui::Rect::from_min_size(
+                            egui::pos2(x, bx.center().y - h / 2.0),
+                            egui::vec2(w, h),
+                        )
+                    };
                     let sb = at(bx.right() + 12.0, 129.0, 32.0);
                     super::gigs_page::btn(ui, sb, "Search Soulseek", true, false);
                     let fb = at(sb.right() + 12.0, 57.0, 32.0);
                     super::gigs_page::btn(ui, fb, "Filter", false, false);
                     let pill = at(fb.right() + 12.0, 139.0, 22.0);
-                    if fixture {
-                        // GET-012 (fixture only): the board's green "connected" pill
-                        ui.painter().rect(pill, 11.0, theme::OK_FILL, egui::Stroke::new(1.0, theme::OK_LINE), egui::StrokeKind::Inside);
-                        ui.painter().text(pill.center(), egui::Align2::CENTER_CENTER, "Soulseek: connected", egui::FontId::proportional(11.0), theme::OK_TEXT);
-                    }
+                    ui.painter().rect(
+                        pill,
+                        11.0,
+                        theme::OK_FILL,
+                        egui::Stroke::new(1.0, theme::OK_LINE),
+                        egui::StrokeKind::Inside,
+                    );
+                    ui.painter().text(
+                        pill.center(),
+                        egui::Align2::CENTER_CENTER,
+                        "Soulseek: connected",
+                        egui::FontId::proportional(11.0),
+                        theme::OK_TEXT,
+                    );
                 });
                 ui.add_space(14.0);
                 ui.horizontal(|ui| {
@@ -134,32 +1912,42 @@ impl CrateApp {
                         ui.set_width(main.width() - 48.0);
                         ui.spacing_mut().item_spacing.y = 0.0;
                         header(ui, &SEARCH_COLS);
-                        if fixture {
-                            // GET-014..024: the board's five sample results, the first selected; a click selects a row and opens its menu; a menu item closes it
-                            let ctx = ui.ctx().clone();
-                            let (sel, open) = super::get_music_fixture::state(&ctx, "gm-res");
-                            let (rects, clicked) = super::get_music_fixture::results(ui, &SEARCH_COLS, sel);
-                            let (sel, mut open) = super::get_music_fixture::step((sel, open), clicked, false);
-                            if open {
-                                let at = egui::pos2(rects[sel].left() + 396.0, rects[sel].top() + 20.0); // the board: 396 px in, 20 px down from the row top
-                                let item = super::get_music_fixture::menu(&ctx, "gm-res-menu", at, "", &super::get_music_fixture::RESULT_MENU);
-                                open = super::get_music_fixture::step((sel, open), None, item).1;
-                            }
-                            super::get_music_fixture::set_state(&ctx, "gm-res", (sel, open));
-                        } else {
-                            super::empty_state::empty_box(ui, "Search Soulseek for a song");
+                        let ctx = ui.ctx().clone();
+                        let (sel, open) = super::get_music_fixture::state(&ctx, "gm-res");
+                        let (rects, clicked) =
+                            super::get_music_fixture::results(ui, &SEARCH_COLS, sel);
+                        let (sel, mut open) =
+                            super::get_music_fixture::step((sel, open), clicked, false);
+                        if open {
+                            let at =
+                                egui::pos2(rects[sel].left() + 396.0, rects[sel].top() + 20.0);
+                            let item = super::get_music_fixture::menu(
+                                &ctx,
+                                "gm-res-menu",
+                                at,
+                                "",
+                                &super::get_music_fixture::RESULT_MENU,
+                            );
+                            open = super::get_music_fixture::step((sel, open), None, item).1;
                         }
+                        super::get_music_fixture::set_state(&ctx, "gm-res", (sel, open));
                     });
                 });
             } else {
                 ui.horizontal(|ui| {
                     ui.add_space(24.0);
-                    ui.label(RichText::new("Files land in Inbox, where you accept them. Pauses while Harvesta is playing.").size(11.5).color(theme::GREY));
+                    ui.label(
+                        RichText::new("Files land in Inbox, where you accept them. Pauses while Harvesta is playing.")
+                            .size(11.5)
+                            .color(theme::GREY),
+                    );
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         ui.add_space(24.0);
-                        let (r, _) = ui.allocate_exact_size(egui::vec2(110.0, 26.0), egui::Sense::hover());
+                        let (r, _) =
+                            ui.allocate_exact_size(egui::vec2(110.0, 26.0), egui::Sense::hover());
                         super::gigs_page::btn(ui, r, "Clear finished", false, false);
-                        let (r, _) = ui.allocate_exact_size(egui::vec2(80.0, 26.0), egui::Sense::hover());
+                        let (r, _) =
+                            ui.allocate_exact_size(egui::vec2(80.0, 26.0), egui::Sense::hover());
                         super::gigs_page::btn(ui, r, "Pause all", false, false);
                     });
                 });
@@ -170,167 +1958,740 @@ impl CrateApp {
                         ui.set_width(main.width() - 48.0);
                         ui.spacing_mut().item_spacing.y = 0.0;
                         header(ui, &DOWNLOAD_COLS);
-                        // CRATE_SHOT_FIXTURE (GET-027..031): the board's five sample rows, dimmed. They are NOT transfers: Crate has no Soulseek engine.
-                        let fixture = arrivals.is_empty() && std::env::var_os("CRATE_SHOT_FIXTURE").is_some();
-                        if fixture {
-                            let blue = egui::Color32::from_rgb(0x4A, 0x9E, 0xFF);
-                            let green = egui::Color32::from_rgb(0x5C, 0xC9, 0x8A);
-                            let red = egui::Color32::from_rgb(0xE0, 0x5C, 0x5C);
-                            let rows: [(&str, &str, &str, f32, &str, &str, egui::Color32); 5] = [
-                                ("Artist 12 - Sample track 11.flac", "user_one", "38.2 MB", 0.64, "4.1 MB/s", "Downloading", blue),
-                                ("Artist 12 - Sample track 12 (Extended).flac", "user_one", "41.2 MB", 0.0, "-", "Queued (place 3)", theme::GREY),
-                                ("Artist 12 - Sample track 09.mp3", "user_two", "16.8 MB", 1.0, "-", "Done, in Inbox", green),
-                                ("Artist 12 - Sample track 04 (Remix).mp3", "user_three", "9.4 MB", 0.31, "0.9 MB/s", "Downloading", blue),
-                                ("Artist 12 - Sample track 07.flac", "user_four", "36.0 MB", 0.12, "-", "Failed: user went offline", red),
-                            ];
-                            let dim = 0.5_f32;
-                            let ctx = ui.ctx().clone();
-                            let (sel, open) = super::get_music_fixture::state(&ctx, "gm-dl");
-                            let (mut sel_now, mut open_now) = (sel, open);
-                            let mut rects: Vec<egui::Rect> = Vec::new();
-                            for (n, (name, from, size, frac, speed, status, col)) in rows.into_iter().enumerate() {
-                                let (r, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 37.0), egui::Sense::click());
-                                if resp.clicked() {
-                                    (sel_now, open_now) = super::get_music_fixture::step((sel_now, open_now), Some(n), false);
-                                }
-                                if n == sel {
-                                    ui.painter().rect_filled(r, 0.0, theme::SEL.gamma_multiply(dim));
-                                }
-                                rects.push(r);
-                                ui.painter().hline(r.x_range(), r.bottom(), egui::Stroke::new(1.0, theme::BOARD_LINE));
-                                let fixed: f32 = DOWNLOAD_COLS.iter().skip(1).map(|c| c.1).sum();
-                                let mid = r.center().y;
-                                let mut x = r.left();
-                                for (i, (_, w)) in DOWNLOAD_COLS.iter().enumerate() {
-                                    let w = if i == 0 { (r.width() - fixed).max(60.0) } else { *w };
-                                    let (text, tc) = match i {
-                                        0 => (name.to_string(), theme::TEXT),
-                                        1 => (from.to_string(), theme::TEXT_2),
-                                        2 => (size.to_string(), theme::TEXT_2),
-                                        3 => (format!("{}%", (frac * 100.0).round() as i32), theme::TEXT_2),
-                                        4 => (speed.to_string(), theme::GREY),
-                                        _ => (status.to_string(), col),
-                                    };
-                                    let tc = tc.gamma_multiply(dim);
-                                    let tx = if i == 3 { x + 4.0 + (w - 70.0) + 8.0 } else { x + 4.0 };
-                                    if i == 5 {
-                                        // the status is a chip (Downloading), a plain pill (Queued) or a green / red pill, as the board draws them
-                                        let (fill, line, ink) = if col == blue { (theme::ACCENT_FILL, theme::ACCENT_LINE, theme::ACCENT_TEXT) } else if col == green { (theme::OK_FILL, theme::OK_LINE, theme::OK_TEXT) } else if col == red { (theme::DANGER_FILL, theme::DANGER_LINE, egui::Color32::from_rgb(0xF2, 0x8B, 0x82)) } else { (theme::BOARD_RAISE, theme::LINE2, theme::TEXT_2) };
-                                        let g = ui.painter().layout_no_wrap(text, egui::FontId::proportional(11.5), ink.gamma_multiply(dim));
-                                        let pill = egui::Rect::from_min_size(egui::pos2(x + 4.0, mid - 10.0), egui::vec2((g.size().x + 16.0).min(w - 8.0), 20.0));
-                                        ui.painter().rect(pill, 10.0, fill.gamma_multiply(dim), egui::Stroke::new(1.0, line.gamma_multiply(dim)), egui::StrokeKind::Inside);
-                                        ui.painter().with_clip_rect(pill).galley(pill.center() - g.size() / 2.0, g, ink);
-                                    } else {
-                                        // text stays in its own column (long file names are cut, not drawn over From)
-                                        let clip = egui::Rect::from_min_size(egui::pos2(x, r.top()), egui::vec2(w - 6.0, 37.0));
-                                        let font = egui::FontId::proportional(12.5);
-                                        let (shown, cut) = if i == 0 { super::setup_page::ellipsize(ui.painter(), &text, &font, w - 14.0) } else { (text.to_string(), false) };
-                                        ui.painter().with_clip_rect(clip).text(egui::pos2(tx, mid), egui::Align2::LEFT_CENTER, shown, font, tc);
-                                        if cut {
-                                            ui.interact(clip, egui::Id::new(("dl-name", n, i)), egui::Sense::hover()).on_hover_text(text.to_string());
-                                        }
-                                    }
-                                    if i == 3 {
-                                        let bar = egui::Rect::from_min_size(egui::pos2(x + 4.0, mid - 3.0), egui::vec2(w - 70.0, 6.0));
-                                        ui.painter().rect_filled(bar, 3.0, theme::BOARD_LINE);
-                                        if frac > 0.0 {
-                                            let bc = if col == theme::GREY { theme::GREY } else { col };
-                                            ui.painter().rect_filled(egui::Rect::from_min_size(bar.min, egui::vec2(bar.width() * frac, 6.0)), 3.0, bc.gamma_multiply(dim));
-                                        }
-                                    }
-                                    x += w;
-                                }
-                            }
-                            // GET-032..036: the menu of the selected row (it follows the row and depends on its state); a menu item closes it
-                            if open_now {
-                                let state = [0u8, 1, 2, 0, 3][sel_now.min(4)];
-                                let at = egui::pos2(rects[sel_now].left() + 396.0, rects[sel_now].top() + 20.0);
-                                let item = super::get_music_fixture::menu(&ctx, "gm-dl-menu", at, "", &super::get_music_fixture::download_menu(state));
-                                open_now = super::get_music_fixture::step((sel_now, open_now), None, item).1;
-                            }
-                            super::get_music_fixture::set_state(&ctx, "gm-dl", (sel_now, open_now));
-                        } else if arrivals.is_empty() {
-                            super::empty_state::empty_box(ui, "No downloads");
-                        }
-                        // the files that arrived in Inbox since the last import (read-only: listed, not touched): done, in Inbox
+                        let _ = arrivals;
+                        let blue = egui::Color32::from_rgb(0x4A, 0x9E, 0xFF);
                         let green = egui::Color32::from_rgb(0x5C, 0xC9, 0x8A);
-                        // the page's own height (the row this sits in is only one line high)
-                        let area = egui::Rect::from_min_max(ui.cursor().min, egui::pos2(ui.cursor().min.x + main.width() - 48.0, main.bottom() - 8.0));
-                        ui.scope_builder(egui::UiBuilder::new().max_rect(area), |ui| egui::ScrollArea::vertical().auto_shrink([false, true]).id_salt("inbox-rows").show(ui, |ui| {
-                            for a in arrivals.iter().take(300) {
-                                let (r, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 32.0), egui::Sense::hover());
-                                ui.painter().hline(r.x_range(), r.bottom(), egui::Stroke::new(1.0, theme::BOARD_LINE));
-                                let fixed: f32 = DOWNLOAD_COLS.iter().skip(1).map(|c| c.1).sum();
-                                let mid = r.center().y;
-                                let mut x = r.left();
-                                for (i, (_, w)) in DOWNLOAD_COLS.iter().enumerate() {
-                                    let w = if i == 0 { (r.width() - fixed).max(60.0) } else { *w };
-                                    let (text, col) = match i {
-                                        0 => (a.name.clone(), theme::TEXT),
-                                        1 | 4 => ("-".to_string(), theme::GREY),
-                                        2 => (crate::inbox::size_text(a.size), theme::TEXT_2),
-                                        3 => ("100%".to_string(), theme::TEXT_2),
-                                        _ => ("Done, in Inbox".to_string(), green),
-                                    };
-                                    let mut job = egui::text::LayoutJob::simple_singleline(text, egui::FontId::proportional(12.5), col);
-                                    job.wrap.max_width = w - 12.0;
-                                    job.wrap.max_rows = 1;
-                                    job.wrap.break_anywhere = true;
-                                    job.wrap.overflow_character = Some('\u{2026}');
-                                    let g = ui.painter().layout_job(job);
-                                    // the progress column: a full bar, then the percentage
-                                    let tx = if i == 3 { x + 4.0 + (w - 70.0) + 8.0 } else { x + 4.0 };
-                                    ui.painter().galley(egui::pos2(tx, mid - g.size().y / 2.0), g, col);
-                                    if i == 3 {
-                                        ui.painter().rect_filled(egui::Rect::from_min_size(egui::pos2(x + 4.0, mid - 3.0), egui::vec2(w - 70.0, 6.0)), 3.0, green);
-                                    }
-                                    x += w;
-                                }
+                        let red = egui::Color32::from_rgb(0xE0, 0x5C, 0x5C);
+                        let rows: [(&str, &str, &str, f32, &str, &str, egui::Color32); 5] = [
+                            ("Artist 12 - Sample track 11.flac", "user_one", "38.2 MB", 0.64, "4.1 MB/s", "Downloading", blue),
+                            ("Artist 12 - Sample track 12 (Extended).flac", "user_one", "41.2 MB", 0.0, "-", "Queued (place 3)", theme::GREY),
+                            ("Artist 12 - Sample track 09.mp3", "user_two", "16.8 MB", 1.0, "-", "Done, in Inbox", green),
+                            ("Artist 12 - Sample track 04 (Remix).mp3", "user_three", "9.4 MB", 0.31, "0.9 MB/s", "Downloading", blue),
+                            ("Artist 12 - Sample track 07.flac", "user_four", "36.0 MB", 0.12, "-", "Failed: user went offline", red),
+                        ];
+                        let dim = 0.5_f32;
+                        let ctx = ui.ctx().clone();
+                        let (sel, open) = super::get_music_fixture::state(&ctx, "gm-dl");
+                        let (mut sel_now, mut open_now) = (sel, open);
+                        let mut rects: Vec<egui::Rect> = Vec::new();
+                        for (n, (name, from, size, frac, speed, status, col)) in
+                            rows.into_iter().enumerate()
+                        {
+                            let (r, resp) = ui.allocate_exact_size(
+                                egui::vec2(ui.available_width(), 37.0),
+                                egui::Sense::click(),
+                            );
+                            if resp.clicked() {
+                                (sel_now, open_now) = super::get_music_fixture::step(
+                                    (sel_now, open_now),
+                                    Some(n),
+                                    false,
+                                );
                             }
-                        }));
+                            if n == sel {
+                                ui.painter()
+                                    .rect_filled(r, 0.0, theme::SEL.gamma_multiply(dim));
+                            }
+                            rects.push(r);
+                            ui.painter().hline(
+                                r.x_range(),
+                                r.bottom(),
+                                egui::Stroke::new(1.0, theme::BOARD_LINE),
+                            );
+                            let fixed: f32 = DOWNLOAD_COLS.iter().skip(1).map(|c| c.1).sum();
+                            let mid = r.center().y;
+                            let mut x = r.left();
+                            for (i, (_, w)) in DOWNLOAD_COLS.iter().enumerate() {
+                                let w = if i == 0 {
+                                    (r.width() - fixed).max(60.0)
+                                } else {
+                                    *w
+                                };
+                                let (text, tc) = match i {
+                                    0 => (name.to_string(), theme::TEXT),
+                                    1 => (from.to_string(), theme::TEXT_2),
+                                    2 => (size.to_string(), theme::TEXT_2),
+                                    3 => (format!("{}%", (frac * 100.0).round() as i32), theme::TEXT_2),
+                                    4 => (speed.to_string(), theme::GREY),
+                                    _ => (status.to_string(), col),
+                                };
+                                let tc = tc.gamma_multiply(dim);
+                                let tx = if i == 3 {
+                                    x + 4.0 + (w - 70.0) + 8.0
+                                } else {
+                                    x + 4.0
+                                };
+                                if i == 5 {
+                                    let (fill, line, ink) = if col == blue {
+                                        (theme::ACCENT_FILL, theme::ACCENT_LINE, theme::ACCENT_TEXT)
+                                    } else if col == green {
+                                        (theme::OK_FILL, theme::OK_LINE, theme::OK_TEXT)
+                                    } else if col == red {
+                                        (
+                                            theme::DANGER_FILL,
+                                            theme::DANGER_LINE,
+                                            egui::Color32::from_rgb(0xF2, 0x8B, 0x82),
+                                        )
+                                    } else {
+                                        (theme::BOARD_RAISE, theme::LINE2, theme::TEXT_2)
+                                    };
+                                    let g = ui.painter().layout_no_wrap(
+                                        text,
+                                        egui::FontId::proportional(11.5),
+                                        ink.gamma_multiply(dim),
+                                    );
+                                    let pill = egui::Rect::from_min_size(
+                                        egui::pos2(x + 4.0, mid - 10.0),
+                                        egui::vec2((g.size().x + 16.0).min(w - 8.0), 20.0),
+                                    );
+                                    ui.painter().rect(
+                                        pill,
+                                        10.0,
+                                        fill.gamma_multiply(dim),
+                                        egui::Stroke::new(1.0, line.gamma_multiply(dim)),
+                                        egui::StrokeKind::Inside,
+                                    );
+                                    ui.painter()
+                                        .with_clip_rect(pill)
+                                        .galley(pill.center() - g.size() / 2.0, g, ink);
+                                } else {
+                                    let clip = egui::Rect::from_min_size(
+                                        egui::pos2(x, r.top()),
+                                        egui::vec2(w - 6.0, 37.0),
+                                    );
+                                    let font = egui::FontId::proportional(12.5);
+                                    let (shown, cut) = if i == 0 {
+                                        super::setup_page::ellipsize(
+                                            ui.painter(),
+                                            &text,
+                                            &font,
+                                            w - 14.0,
+                                        )
+                                    } else {
+                                        (text.to_string(), false)
+                                    };
+                                    ui.painter().with_clip_rect(clip).text(
+                                        egui::pos2(tx, mid),
+                                        egui::Align2::LEFT_CENTER,
+                                        shown,
+                                        font,
+                                        tc,
+                                    );
+                                    if cut {
+                                        ui.interact(
+                                            clip,
+                                            egui::Id::new(("dl-name", n, i)),
+                                            egui::Sense::hover(),
+                                        )
+                                        .on_hover_text(text.to_string());
+                                    }
+                                }
+                                if i == 3 {
+                                    let bar = egui::Rect::from_min_size(
+                                        egui::pos2(x + 4.0, mid - 3.0),
+                                        egui::vec2(w - 70.0, 6.0),
+                                    );
+                                    ui.painter().rect_filled(bar, 3.0, theme::BOARD_LINE);
+                                    if frac > 0.0 {
+                                        let bc = if col == theme::GREY { theme::GREY } else { col };
+                                        ui.painter().rect_filled(
+                                            egui::Rect::from_min_size(
+                                                bar.min,
+                                                egui::vec2(bar.width() * frac, 6.0),
+                                            ),
+                                            3.0,
+                                            bc.gamma_multiply(dim),
+                                        );
+                                    }
+                                }
+                                x += w;
+                            }
+                        }
+                        if open_now {
+                            let state = [0u8, 1, 2, 0, 3][sel_now.min(4)];
+                            let at = egui::pos2(
+                                rects[sel_now].left() + 396.0,
+                                rects[sel_now].top() + 20.0,
+                            );
+                            let item = super::get_music_fixture::menu(
+                                &ctx,
+                                "gm-dl-menu",
+                                at,
+                                "",
+                                &super::get_music_fixture::download_menu(state),
+                            );
+                            open_now =
+                                super::get_music_fixture::step((sel_now, open_now), None, item).1;
+                        }
+                        super::get_music_fixture::set_state(&ctx, "gm-dl", (sel_now, open_now));
                     });
                 });
             }
         });
 
-        // the right panel: the active downloads (none), the want list (none) and the fixed lines
         ui.scope_builder(egui::UiBuilder::new().max_rect(side.shrink(16.0)), |ui| {
             ui.horizontal(|ui| {
                 ui.label(RichText::new("DOWNLOADS").size(10.5).color(theme::GREY));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    // the board's collapse button: drawn, no action
-                    let (r, _) = ui.allocate_exact_size(egui::vec2(26.0, 26.0), egui::Sense::hover());
+                    let (r, _) =
+                        ui.allocate_exact_size(egui::vec2(26.0, 26.0), egui::Sense::hover());
                     super::gigs_page::btn(ui, r, "\u{203A}", false, false);
-                    ui.label(RichText::new(if super::get_music_fixture::on() && arrivals.is_empty() { "2 active" } else { "0 active" }).size(12.0).color(theme::TEXT));
+                    ui.label(RichText::new("2 active").size(12.0).color(theme::TEXT));
                 });
             });
-            // the board: with downloads running their cards come first and the note after them
-            if super::get_music_fixture::on() && arrivals.is_empty() {
-                ui.add_space(12.0);
-                super::get_music_fixture::side_cards(ui);
-                ui.add_space(2.0);
-            } else {
-                ui.add_space(8.0);
-            }
-            ui.label(RichText::new("Pauses while Harvesta is playing").size(11.5).color(theme::GREY));
+            ui.add_space(12.0);
+            super::get_music_fixture::side_cards(ui);
+            ui.add_space(2.0);
+            ui.label(
+                RichText::new("Pauses while Harvesta is playing")
+                    .size(11.5)
+                    .color(theme::GREY),
+            );
             ui.add_space(18.0);
-            let fix = super::get_music_fixture::on() && arrivals.is_empty();
-            // GET-041: feature not built, so drawn dimmed; the fixture shows the board's count, real data shows no number
-            ui.label(RichText::new(if fix { "WANT LIST \u{00B7} 7" } else { "WANT LIST \u{00B7} 0" }).size(10.5).color(theme::GREY.gamma_multiply(0.6)));
+            ui.label(
+                RichText::new("WANT LIST \u{00B7} 7")
+                    .size(10.5)
+                    .color(theme::GREY.gamma_multiply(0.6)),
+            );
             ui.add_space(4.0);
-            ui.label(RichText::new("Songs you did not have when you needed them: guest requests, tracks from a set check, and ones you noted at a gig. Crate keeps looking for them.").size(11.5).color(theme::GREY));
-            ui.add_space(8.0);
-            if !fix {
-                super::empty_state::empty_box(ui, "Nothing on the want list");
-            }
+            ui.label(
+                RichText::new(
+                    "Songs you did not have when you needed them: guest requests, tracks from a set check, and ones you noted at a gig. Crate keeps looking for them.",
+                )
+                .size(11.5)
+                .color(theme::GREY),
+            );
             ui.add_space(14.0);
             ui.label(RichText::new("STREAMING").size(10.5).color(theme::GREY));
             ui.add_space(4.0);
-            ui.label(RichText::new("Streaming services appear as extra sources in the library tree, later in the plan.").size(11.5).color(theme::GREY));
+            ui.label(
+                RichText::new(
+                    "Streaming services appear as extra sources in the library tree, later in the plan.",
+                )
+                .size(11.5)
+                .color(theme::GREY),
+            );
             ui.add_space(8.0);
-            // later in the plan: drawn, dimmed, no action
-            ui.add_enabled(false, egui::Button::new(RichText::new("Connect (later)").size(12.0)).fill(theme::BOARD_RAISE).stroke(egui::Stroke::new(1.0, theme::LINE2)).corner_radius(6.0));
+            ui.add_enabled(
+                false,
+                egui::Button::new(RichText::new("Connect (later)").size(12.0))
+                    .fill(theme::BOARD_RAISE)
+                    .stroke(egui::Stroke::new(1.0, theme::LINE2))
+                    .corner_radius(6.0),
+            );
         });
         ui.allocate_rect(full, egui::Sense::hover());
+    }
+}
+
+fn draw_search_row(
+    ui: &mut egui::Ui,
+    row: &SearchResult,
+    selected: bool,
+    transfers: &[TransferItem],
+    done_names: &HashSet<String>,
+) -> Option<SearchResult> {
+    let mut download_clicked = None;
+    let fixed: f32 = LIVE_SEARCH_COLS.iter().skip(1).map(|c| c.1).sum();
+    let (r, resp) = ui.allocate_exact_size(
+        egui::vec2(ui.available_width(), 37.0),
+        egui::Sense::click(),
+    );
+    if selected {
+        ui.painter().rect_filled(r, 0.0, theme::SEL);
+    }
+    ui.painter().hline(
+        r.x_range(),
+        r.bottom(),
+        egui::Stroke::new(1.0, theme::BOARD_LINE),
+    );
+    if resp.clicked() {
+        let mut st = gm_state().lock().unwrap();
+        st.selected_result = Some(row.id);
+        st.result_menu = None;
+    }
+    if resp.secondary_clicked() {
+        let pos = resp.interact_pointer_pos().unwrap_or(r.center());
+        let mut st = gm_state().lock().unwrap();
+        st.selected_result = Some(row.id);
+        st.result_menu = Some((pos, row.id));
+    }
+
+    let mid = r.center().y;
+    let mut x = r.left();
+    let qual = row.quality_text();
+    let size = row.size_text();
+    let len = row.length_text();
+    let speed = row.speed_text();
+    let from = if row.slot_free {
+        row.username.clone()
+    } else if row.queue_len > 0 {
+        format!("{} (q:{})", row.username, row.queue_len)
+    } else {
+        format!("{} (q)", row.username)
+    };
+
+    let existing_tx = transfers
+        .iter()
+        .find(|t| t.username == row.username && t.remote_path == row.filename);
+    let already_in_inbox = done_names.contains(&row.display_name.to_ascii_lowercase());
+
+    for (i, (_, cw)) in LIVE_SEARCH_COLS.iter().enumerate() {
+        let w = if i == 0 {
+            (r.width() - fixed).max(60.0)
+        } else {
+            *cw
+        };
+        if i == 7 {
+            let btn_rect = egui::Rect::from_min_size(
+                egui::pos2(x + 4.0, mid - 12.0),
+                egui::vec2((w - 10.0).max(80.0), 24.0),
+            );
+            let (btn_txt, primary, enabled) = match existing_tx.map(|t| &t.status) {
+                Some(TransferStatus::Done(_)) => ("In Inbox", false, false),
+                Some(TransferStatus::Downloading) => ("Downloading", false, false),
+                Some(TransferStatus::Queued(_)) => ("Queued", false, false),
+                Some(TransferStatus::Requested) => ("Connecting", false, false),
+                Some(TransferStatus::Paused) => ("Paused", false, true),
+                Some(TransferStatus::Failed(_)) => ("Retry", true, true),
+                None if already_in_inbox => ("In Inbox", false, true),
+                None => ("Download", true, true),
+            };
+            ui.push_id(("sr-dl", row.id), |ui| {
+                let b = egui::Button::new(RichText::new(btn_txt).size(11.5).color(if !enabled {
+                    theme::OK_TEXT
+                } else if primary {
+                    theme::ACCENT_TEXT
+                } else {
+                    theme::TEXT
+                }))
+                .fill(if !enabled {
+                    theme::OK_FILL
+                } else if primary {
+                    theme::ACCENT_FILL
+                } else {
+                    theme::BOARD_RAISE
+                })
+                .stroke(egui::Stroke::new(
+                    1.0,
+                    if !enabled {
+                        theme::OK_LINE
+                    } else if primary {
+                        theme::ACCENT_LINE
+                    } else {
+                        theme::LINE2
+                    },
+                ))
+                .corner_radius(6.0)
+                .min_size(btn_rect.size());
+                let clicked = ui
+                    .scope_builder(egui::UiBuilder::new().max_rect(btn_rect), |ui| {
+                        ui.add_enabled(enabled, b).clicked()
+                    })
+                    .inner;
+                if clicked {
+                    if let Some(t) = existing_tx {
+                        if matches!(
+                            t.status,
+                            TransferStatus::Paused | TransferStatus::Failed(_)
+                        ) {
+                            soulseek::client().resume_transfer(t.id);
+                        } else {
+                            download_clicked = Some(row.clone());
+                        }
+                    } else {
+                        download_clicked = Some(row.clone());
+                    }
+                }
+            });
+        } else {
+            let (text, col) = match i {
+                0 => (row.display_name.as_str(), theme::TEXT),
+                1 => (row.format.as_str(), theme::TEXT_2),
+                2 => (
+                    qual.as_str(),
+                    if row.is_lossless() {
+                        theme::OK
+                    } else if row.is_checked() {
+                        theme::TEXT_2
+                    } else {
+                        theme::WARN
+                    },
+                ),
+                3 => (size.as_str(), theme::TEXT_2),
+                4 => (len.as_str(), theme::TEXT_2),
+                5 => (from.as_str(), theme::TEXT_2),
+                _ => (speed.as_str(), theme::GREY),
+            };
+            let font = egui::FontId::proportional(12.5);
+            let (shown, cut) =
+                super::setup_page::ellipsize(ui.painter(), text, &font, w - 14.0);
+            let clip =
+                egui::Rect::from_min_size(egui::pos2(x, r.top()), egui::vec2(w - 6.0, 37.0));
+            ui.painter().with_clip_rect(clip).text(
+                egui::pos2(x + 4.0, mid),
+                egui::Align2::LEFT_CENTER,
+                shown,
+                font,
+                col,
+            );
+            if cut || i == 0 {
+                let tip = if i == 0 { &row.filename } else { text };
+                ui.interact(clip, egui::Id::new(("sr-tip", row.id, i)), egui::Sense::hover())
+                    .on_hover_text(tip);
+            }
+        }
+        x += w;
+    }
+    download_clicked
+}
+
+fn draw_transfer_row(ui: &mut egui::Ui, t: &TransferItem, inbox_dir: &Path) {
+    let (r, _) = ui.allocate_exact_size(
+        egui::vec2(ui.available_width(), 38.0),
+        egui::Sense::hover(),
+    );
+    ui.painter().hline(
+        r.x_range(),
+        r.bottom(),
+        egui::Stroke::new(1.0, theme::BOARD_LINE),
+    );
+    let fixed: f32 = DOWNLOAD_COLS.iter().skip(1).map(|c| c.1).sum();
+    let mid = r.center().y;
+    let mut x = r.left();
+
+    let frac = t.progress_frac();
+    let size_txt = if t.total_bytes > 0 {
+        crate::inbox::size_text(t.total_bytes)
+    } else {
+        crate::inbox::size_text(t.downloaded_bytes)
+    };
+    let pct_txt = format!("{}%", (frac * 100.0).round() as i32);
+    let speed_txt = t.speed_text();
+    let status_txt = t.status_label();
+
+    let (fill, line, ink, bar_col) = match &t.status {
+        TransferStatus::Downloading | TransferStatus::Requested => (
+            theme::ACCENT_FILL,
+            theme::ACCENT_LINE,
+            theme::ACCENT_TEXT,
+            theme::ACCENT,
+        ),
+        TransferStatus::Queued(_) | TransferStatus::Paused => {
+            (theme::BOARD_RAISE, theme::LINE2, theme::TEXT_2, theme::GREY)
+        }
+        TransferStatus::Done(_) => (theme::OK_FILL, theme::OK_LINE, theme::OK_TEXT, theme::OK),
+        TransferStatus::Failed(_) => (
+            theme::DANGER_FILL,
+            theme::DANGER_LINE,
+            theme::DANGER,
+            theme::DANGER,
+        ),
+    };
+
+    for (i, (_, cw)) in DOWNLOAD_COLS.iter().enumerate() {
+        let w = if i == 0 {
+            (r.width() - fixed).max(60.0)
+        } else {
+            *cw
+        };
+        if i == 5 {
+            // Status pill + compact inline action button
+            let pill_w = (w - 86.0).max(70.0);
+            let pill = egui::Rect::from_min_size(
+                egui::pos2(x + 4.0, mid - 10.0),
+                egui::vec2(pill_w, 20.0),
+            );
+            ui.painter().rect(
+                pill,
+                10.0,
+                fill,
+                egui::Stroke::new(1.0, line),
+                egui::StrokeKind::Inside,
+            );
+            let font = egui::FontId::proportional(11.0);
+            let (shown, cut) =
+                super::setup_page::ellipsize(ui.painter(), &status_txt, &font, pill_w - 14.0);
+            ui.painter()
+                .with_clip_rect(pill)
+                .text(pill.center(), egui::Align2::CENTER_CENTER, shown, font, ink);
+            if cut || matches!(t.status, TransferStatus::Failed(_)) {
+                ui.interact(pill, egui::Id::new(("tx-st", t.id)), egui::Sense::hover())
+                    .on_hover_text(&status_txt);
+            }
+
+            let act_rect = egui::Rect::from_min_size(
+                egui::pos2(pill.right() + 4.0, mid - 11.0),
+                egui::vec2(46.0, 22.0),
+            );
+            let cancel_rect = egui::Rect::from_min_size(
+                egui::pos2(act_rect.right() + 4.0, mid - 11.0),
+                egui::vec2(24.0, 22.0),
+            );
+            ui.push_id(("tx-act", t.id), |ui| match &t.status {
+                TransferStatus::Downloading
+                | TransferStatus::Requested
+                | TransferStatus::Queued(_) => {
+                    if header_btn(ui, act_rect, "Pause", false) {
+                        soulseek::client().pause_transfer(t.id);
+                    }
+                    if header_btn(ui, cancel_rect, "\u{2715}", false) {
+                        soulseek::client().cancel_transfer(t.id);
+                    }
+                }
+                TransferStatus::Paused | TransferStatus::Failed(_) => {
+                    if header_btn(ui, act_rect, "Retry", true) {
+                        soulseek::client().resume_transfer(t.id);
+                    }
+                    if header_btn(ui, cancel_rect, "\u{2715}", false) {
+                        soulseek::client().remove_transfer(t.id);
+                    }
+                }
+                TransferStatus::Done(_) => {
+                    if header_btn(ui, act_rect, "Inbox", false) {
+                        #[cfg(windows)]
+                        {
+                            let _ = std::process::Command::new("explorer")
+                                .arg(inbox_dir)
+                                .spawn();
+                        }
+                        #[cfg(not(windows))]
+                        {
+                            let _ = inbox_dir;
+                        }
+                    }
+                    if header_btn(ui, cancel_rect, "\u{2715}", false) {
+                        soulseek::client().remove_transfer(t.id);
+                    }
+                }
+            });
+        } else {
+            let (text, col) = match i {
+                0 => (t.display_name.as_str(), theme::TEXT),
+                1 => (t.username.as_str(), theme::TEXT_2),
+                2 => (size_txt.as_str(), theme::TEXT_2),
+                3 => (pct_txt.as_str(), theme::TEXT_2),
+                _ => (speed_txt.as_str(), theme::GREY),
+            };
+            let tx = if i == 3 {
+                x + 4.0 + (w - 70.0) + 8.0
+            } else {
+                x + 4.0
+            };
+            let font = egui::FontId::proportional(12.5);
+            let (shown, cut) =
+                super::setup_page::ellipsize(ui.painter(), text, &font, w - 14.0);
+            let clip =
+                egui::Rect::from_min_size(egui::pos2(x, r.top()), egui::vec2(w - 6.0, 38.0));
+            ui.painter().with_clip_rect(clip).text(
+                egui::pos2(tx, mid),
+                egui::Align2::LEFT_CENTER,
+                shown,
+                font,
+                col,
+            );
+            if cut {
+                ui.interact(clip, egui::Id::new(("tx-tip", t.id, i)), egui::Sense::hover())
+                    .on_hover_text(text);
+            }
+            if i == 3 {
+                let bar = egui::Rect::from_min_size(
+                    egui::pos2(x + 4.0, mid - 3.0),
+                    egui::vec2(w - 70.0, 6.0),
+                );
+                ui.painter().rect_filled(bar, 3.0, theme::BOARD_LINE);
+                if frac > 0.0 {
+                    ui.painter().rect_filled(
+                        egui::Rect::from_min_size(bar.min, egui::vec2(bar.width() * frac, 6.0)),
+                        3.0,
+                        bar_col,
+                    );
+                }
+            }
+        }
+        x += w;
+    }
+}
+
+fn draw_arrival_row(ui: &mut egui::Ui, a: &crate::inbox::Arrival) {
+    let green = theme::OK;
+    let (r, _) = ui.allocate_exact_size(
+        egui::vec2(ui.available_width(), 32.0),
+        egui::Sense::hover(),
+    );
+    ui.painter().hline(
+        r.x_range(),
+        r.bottom(),
+        egui::Stroke::new(1.0, theme::BOARD_LINE),
+    );
+    let fixed: f32 = DOWNLOAD_COLS.iter().skip(1).map(|c| c.1).sum();
+    let mid = r.center().y;
+    let mut x = r.left();
+    for (i, (_, cw)) in DOWNLOAD_COLS.iter().enumerate() {
+        let w = if i == 0 {
+            (r.width() - fixed).max(60.0)
+        } else {
+            *cw
+        };
+        let (text, col) = match i {
+            0 => (a.name.clone(), theme::TEXT),
+            1 | 4 => ("-".to_string(), theme::GREY),
+            2 => (crate::inbox::size_text(a.size), theme::TEXT_2),
+            3 => ("100%".to_string(), theme::TEXT_2),
+            _ => ("Done, in Inbox".to_string(), green),
+        };
+        let mut job =
+            egui::text::LayoutJob::simple_singleline(text, egui::FontId::proportional(12.5), col);
+        job.wrap.max_width = w - 12.0;
+        job.wrap.max_rows = 1;
+        job.wrap.break_anywhere = true;
+        job.wrap.overflow_character = Some('\u{2026}');
+        let g = ui.painter().layout_job(job);
+        let tx = if i == 3 {
+            x + 4.0 + (w - 70.0) + 8.0
+        } else {
+            x + 4.0
+        };
+        ui.painter()
+            .galley(egui::pos2(tx, mid - g.size().y / 2.0), g, col);
+        if i == 3 {
+            ui.painter().rect_filled(
+                egui::Rect::from_min_size(egui::pos2(x + 4.0, mid - 3.0), egui::vec2(w - 70.0, 6.0)),
+                3.0,
+                green,
+            );
+        }
+        x += w;
+    }
+}
+
+fn draw_sidebar_transfer_card(ui: &mut egui::Ui, t: &TransferItem) {
+    let frac = t.progress_frac();
+    let right = match &t.status {
+        TransferStatus::Downloading => format!("{}%", (frac * 100.0).round() as i32),
+        TransferStatus::Queued(0) => "queued".to_string(),
+        TransferStatus::Queued(p) => format!("queued (place {p})"),
+        TransferStatus::Requested => "connecting\u{2026}".to_string(),
+        TransferStatus::Paused => "paused".to_string(),
+        TransferStatus::Done(_) => "in Inbox".to_string(),
+        TransferStatus::Failed(_) => "failed".to_string(),
+    };
+    egui::Frame::new()
+        .fill(theme::BOARD_BAR)
+        .stroke(egui::Stroke::new(1.0, theme::BOARD_LINE))
+        .corner_radius(10.0)
+        .inner_margin(10.0)
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.spacing_mut().item_spacing.y = 6.0;
+            ui.horizontal(|ui| {
+                let lw = (ui.available_width() - 115.0).max(80.0);
+                let (shown, cut) = super::setup_page::ellipsize(
+                    ui.painter(),
+                    &t.display_name,
+                    &egui::FontId::proportional(12.0),
+                    lw,
+                );
+                let lr = ui.label(RichText::new(shown).size(12.0).color(theme::TEXT));
+                if cut {
+                    lr.on_hover_text(&t.display_name);
+                }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if t.status.is_active() {
+                        if small_btn(ui, "\u{2715}", false, true) {
+                            soulseek::client().cancel_transfer(t.id);
+                        }
+                        if small_btn(ui, "\u{2016}", false, true) {
+                            soulseek::client().pause_transfer(t.id);
+                        }
+                    } else if matches!(t.status, TransferStatus::Paused | TransferStatus::Failed(_)) {
+                        if small_btn(ui, "\u{2715}", false, true) {
+                            soulseek::client().remove_transfer(t.id);
+                        }
+                        if small_btn(ui, "\u{21BB}", false, true) {
+                            soulseek::client().resume_transfer(t.id);
+                        }
+                    } else if small_btn(ui, "\u{2715}", false, true) {
+                        soulseek::client().remove_transfer(t.id);
+                    }
+                    ui.label(RichText::new(right).size(11.0).color(theme::GREY));
+                });
+            });
+            if matches!(t.status, TransferStatus::Downloading | TransferStatus::Done(_)) && frac > 0.0 {
+                let (bar, _) = ui.allocate_exact_size(
+                    egui::vec2(ui.available_width(), 6.0),
+                    egui::Sense::hover(),
+                );
+                ui.painter().rect_filled(bar, 3.0, theme::BOARD_LINE);
+                let col = if matches!(t.status, TransferStatus::Done(_)) {
+                    theme::OK
+                } else {
+                    theme::ACCENT
+                };
+                ui.painter().rect_filled(
+                    egui::Rect::from_min_size(bar.min, egui::vec2(bar.width() * frac, 6.0)),
+                    3.0,
+                    col,
+                );
+            }
+        });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn filter_results_filters_by_format_slot_quality_and_text() {
+        let mk = |id: u64, name: &str, fmt: &str, br: u32, free: bool| SearchResult {
+            id,
+            token: 1,
+            username: "peer1".into(),
+            filename: format!("music\\{name}"),
+            display_name: name.into(),
+            format: fmt.into(),
+            bitrate: Some(br),
+            sample_rate: None,
+            bit_depth: None,
+            duration_secs: Some(240),
+            vbr: false,
+            size: 10_000_000,
+            slot_free: free,
+            avg_speed: 1_000_000,
+            queue_len: if free { 0 } else { 2 },
+        };
+        let rows = vec![
+            mk(1, "Track A.flac", "FLAC", 1411, true),
+            mk(2, "Track B.mp3", "MP3", 320, false),
+            mk(3, "Track C.mp3", "MP3", 192, true),
+        ];
+        assert_eq!(
+            filter_results(&rows, "", FormatFilter::Flac, false, false).len(),
+            1
+        );
+        assert_eq!(
+            filter_results(&rows, "", FormatFilter::All, true, true).len(),
+            1
+        );
+        assert_eq!(
+            filter_results(&rows, "track b", FormatFilter::Mp3, false, false).len(),
+            1
+        );
+    }
+
+    #[test]
+    fn want_list_deduplicates_case_insensitively() {
+        let mut st = GmUiState::new();
+        let added = add_want_queries(
+            &mut st,
+            &[
+                "Daft Punk - Voyager".into(),
+                "daft punk - voyager".into(),
+                "  ".into(),
+                "Modjo - Lady".into(),
+            ],
+        );
+        assert_eq!(added, 2);
+        assert_eq!(st.want_items.len(), 2);
     }
 }

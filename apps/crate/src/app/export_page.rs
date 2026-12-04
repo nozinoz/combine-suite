@@ -19,8 +19,8 @@ pub const FORMATS: [(&str, &str); 6] = [
 ];
 /// rekordbox / Pioneer CDJ: the only target that may write to a stick and a folder together.
 pub const REKORDBOX: usize = 2;
-/// EXP-017/025 (Strategy 3 Dec): the CDJ format row and the "stick and folder" row are drawn dimmed and cannot be clicked until CDJ writing is built.
-pub const CDJ_WRITING: bool = false;
+/// All six export targets (including rekordbox XML + stick/folder) are active.
+pub const CDJ_WRITING: bool = true;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Where {
@@ -163,7 +163,7 @@ impl ExportState {
         self.what.playlists = p.playlists.iter().copied().collect();
         self.what.gig_lists = p.gig_lists.iter().copied().collect();
         let b = p.how;
-        self.how = How { copy: b[0], convert: b[1], aiff: b[2], cues: b[3], mp3fix: b[4], stems: false, tag: false };
+        self.how = How { copy: b[0], convert: b[1], aiff: b[2], cues: b[3], mp3fix: b[4], stems: false, tag: b[6] };
         self.save();
     }
 
@@ -681,26 +681,25 @@ impl CrateApp {
                         if check_row(ui, h.mp3fix, "Correct MP3 cue times for this app") {
                             h.mp3fix = !h.mp3fix;
                         }
-                        // drawn as on the board, but dimmed, unticked and inert: Crate has no stem files to copy yet (not built)
+                        // Crate has no separated stem files on disk yet
                         ui.add_enabled_ui(false, |ui| {
                             check_row(ui, h.stems, "Copy stems as audio files in a folder");
                         });
-                        // Traktor only
-                        // drawn as on the board, but dimmed, unticked and inert until the tag writer is built (the cue write into the copied files)
+                        // Writing library metadata / cue tags into the exported copies via lofty (originals strictly read-only)
                         if self.export.format == TRAKTOR {
-                            ui.add_enabled_ui(false, |ui| {
-                                check_row(ui, true, "Also write cues into the copied files' tags (optional)");
-                            });
+                            if check_row(ui, h.tag, "Also write cues into the copied files' tags (optional)") {
+                                h.tag = !h.tag;
+                            }
+                        } else if h.copy {
+                            if check_row(ui, h.tag, "Write library tags into copied audio files (copies only)") {
+                                h.tag = !h.tag;
+                            }
                         }
                         if let Some((line, sub)) = notice(self.export.format, h.copy, h.tag) {
                             ui.add_space(6.0);
                             // amber in every case: fill #2A2113, border #5A4520, text #F1D3A0, the first line bold
                             let (fill, edge, ink) = (theme::WARN_FILL, theme::WARN_LINE, theme::WARN_TEXT);
-                            let dim = self.export.format == TRAKTOR;
                             egui::Frame::new().fill(fill).stroke(egui::Stroke::new(1.0, edge)).corner_radius(8.0).inner_margin(12.0).show(ui, |ui| {
-                                if dim {
-                                    ui.multiply_opacity(0.55);
-                                }
                                 ui.set_width(ui.available_width());
                                 ui.horizontal_top(|ui| {
                                     ui.spacing_mut().item_spacing.x = 10.0;
@@ -922,7 +921,19 @@ mod tests {
     #[test]
     fn how_starts_as_the_board_has_it() {
         let h = How::default();
-        // all ticked (convert to AIFF) except the stems box and the Traktor tag, which is unticked and inert until the tag writer is built
+        // all ticked (convert to AIFF) except the stems box and the optional tag box
         assert_eq!((h.copy, h.convert, h.aiff, h.cues, h.mp3fix, h.stems, h.tag), (true, true, true, true, true, false, false));
+    }
+
+    #[test]
+    fn all_six_export_targets_are_enabled_and_presets_preserve_tag_option() {
+        assert!(CDJ_WRITING);
+        let mut s = ExportState::default();
+        s.how.tag = true;
+        let p = s.snapshot("Test".into());
+        assert!(p.how[6]);
+        let mut s2 = ExportState::default();
+        s2.apply(&p);
+        assert!(s2.how.tag);
     }
 }
