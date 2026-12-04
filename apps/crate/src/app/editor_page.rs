@@ -299,8 +299,9 @@ impl CrateApp {
                     if std::env::var_os("CRATE_SHOT_EDITOR_TIP").is_some() {
                         let g = ui.painter().layout_no_wrap(tip.to_string(), egui::FontId::proportional(12.0), theme::TEXT);
                         let tr = egui::Rect::from_min_size(egui::pos2(brect.left(), brect.bottom() + 6.0), g.size() + egui::vec2(16.0, 10.0));
-                        ui.painter().rect(tr, 4.0, theme::BOARD_RAISE, egui::Stroke::new(1.0, theme::LINE2), egui::StrokeKind::Inside);
-                        ui.painter().galley(tr.min + egui::vec2(8.0, 5.0), g, theme::TEXT);
+                        let tp = ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Tooltip, ui.id().with("audacity-tip-layer")));
+                        tp.rect(tr, 4.0, theme::BOARD_RAISE, egui::Stroke::new(1.0, theme::LINE2), egui::StrokeKind::Inside);
+                        tp.galley(tr.min + egui::vec2(8.0, 5.0), g, theme::TEXT);
                     }
                     let (_, edit) = button(ui, r3, 106.0, "Edit audio", false, true);
                     if edit {
@@ -487,8 +488,8 @@ impl CrateApp {
                     ("Tags", None, None, loc("tags")),
                 ];
                 let col_w = ((total - 262.0).max(300.0) - 12.0) / 4.0;
-                let slot_w = if lookup_src().is_some() { 96.0 } else { 0.0 }; // a look-up pill gets a fixed slot so the grid cannot outgrow the window (EDT-051)
-                let in_w = (col_w - 66.0 - 22.0 - slot_w).max(60.0);
+                let slot_w = if lookup_src().is_some() { 168.0 } else { 0.0 }; // a look-up pill gets a fixed slot so the grid cannot outgrow the window (EDT-051)
+                let in_w = (col_w - 66.0 - 22.0 - slot_w).max(80.0);
                 egui::Grid::new("ed-fields").num_columns(8).spacing([8.0, 6.0]).min_col_width(0.0).show(ui, |ui| {
                     for (i, (name, col, xf, value)) in fields.iter().enumerate() {
                         ui.allocate_ui_with_layout(egui::vec2(66.0, 24.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
@@ -499,7 +500,7 @@ impl CrateApp {
                             Some(c) => {
                                 let mut buf: String = ui.data_mut(|d| d.get_temp::<(String, String)>(id)).filter(|(base, _)| base == value).map(|(_, b)| b).unwrap_or_else(|| value.clone());
                                 let is_edited = edited.contains(c) || (crate::board_sample::on() && *name == "Genre" && !value.is_empty());
-                                let mut te = egui::TextEdit::singleline(&mut buf).font(egui::FontId::proportional(12.0));
+                                let mut te = egui::TextEdit::singleline(&mut buf).font(egui::FontId::proportional(12.0)).desired_width(in_w);
                                 if is_edited {
                                     te = te.text_color(theme::WARN_TEXT);
                                 }
@@ -520,7 +521,7 @@ impl CrateApp {
                             }
                             None if xf.is_some() => {
                                 let mut buf: String = ui.data_mut(|d| d.get_temp::<(String, String)>(id)).filter(|(base, _)| base == value).map(|(_, b)| b).unwrap_or_else(|| value.clone());
-                                let resp = ui.add_sized([in_w, 24.0], egui::TextEdit::singleline(&mut buf).font(egui::FontId::proportional(12.0)));
+                                let resp = ui.add_sized([in_w, 24.0], egui::TextEdit::singleline(&mut buf).font(egui::FontId::proportional(12.0)).desired_width(in_w));
                                 sugg_slot(ui, name, value, slot_w);
                                 if resp.lost_focus() && buf != *value {
                                     commit_extra = xf.map(|f| (f, buf.clone()));
@@ -531,7 +532,7 @@ impl CrateApp {
                                 // kept by Crate itself (extras.rs); a value here is "edited in Crate only" until it can be written to the file
                                 let mut buf: String = ui.data_mut(|d| d.get_temp::<(String, String)>(id)).filter(|(base, _)| base == value).map(|(_, b)| b).unwrap_or_else(|| value.clone());
                                 let kept = !value.is_empty() && !(crate::board_sample::on() && matches!(*name, "Colour" | "Grouping"));
-                                let mut te = egui::TextEdit::singleline(&mut buf).font(egui::FontId::proportional(12.0));
+                                let mut te = egui::TextEdit::singleline(&mut buf).font(egui::FontId::proportional(12.0)).desired_width(in_w);
                                 if kept {
                                     te = te.text_color(theme::WARN_TEXT);
                                 }

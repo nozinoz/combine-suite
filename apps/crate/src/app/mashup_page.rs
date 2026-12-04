@@ -523,13 +523,13 @@ impl CrateApp {
             let legend = "M mute \u{00B7} S solo \u{00B7} \u{21BB} loops \u{00B7} dashed = copy";
             let font = egui::FontId::proportional(12.0);
             let lw = ui.painter().layout_no_wrap(legend.to_string(), font.clone(), theme::GREY).size().x;
-            let room = ui.available_width() - lw - 24.0 - 16.0;
+            let room = ui.available_width() - lw - 20.0;
             if room > 40.0 {
                 let shown = super::setup_page::ellipsize(ui.painter(), &sub, &font, room).0;
                 ui.label(RichText::new(shown).size(12.0).color(theme::GREY));
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.add_space(24.0);
+                ui.add_space(12.0);
                 ui.label(RichText::new(legend).size(12.0).color(theme::GREY));
             });
         });
@@ -749,7 +749,7 @@ impl CrateApp {
             }
         });
         // MSH-043: when the label and the five buttons do not fit beside the transport row (1440 wide), the "Selected: ..." text is left out and only the buttons stay, so Delete is never cut off
-        let narrow = outer.right() - (outer.left() + 380.0) < 820.0;
+        let narrow = outer.right() - (outer.left() + 380.0) < 620.0;
         let srow = Rect::from_min_max(pos2(outer.left() + 380.0, t0), pos2(outer.right(), t0 + 30.0));
         ui.scope_builder(egui::UiBuilder::new().max_rect(srow).layout(egui::Layout::left_to_right(egui::Align::Center)), |ui| {
             ui.spacing_mut().item_spacing.x = 8.0;

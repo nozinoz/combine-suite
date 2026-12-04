@@ -127,11 +127,10 @@ fn rows() -> Vec<Row> {
         v.push((125.0, "9B", 348.0, "Deep house", 3, 5, 0));
     }
     let on = |k: &str| std::env::var_os(k).is_some();
-    // Organise board: 11 = 122 7A, 12 = 125 9A, 16 = 127 8B
+    // Organise board: 11 = 122 7A, 12 = 125 9A, 16 = 127 9A
     if on("CRATE_SHOT_PAGE_ORGANISE") {
         v[10].0 = 122.0;
         v[11].1 = "9A";
-        v[15].1 = "8B";
     }
     // GigPrep board: 02 = 123 9A, 11 = 122 8A, 16 = 127 8B
     if on("CRATE_SHOT_PAGE_GIGS") || on("CRATE_SHOT_GIGS") {

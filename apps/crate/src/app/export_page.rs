@@ -305,7 +305,7 @@ fn what_row(ui: &mut egui::Ui, indent: f32, toggle: Option<&str>, state: u8, num
     let rw = rg.as_ref().map_or(0.0, |g| g.size().x + 10.0);
     // a name too long for the room before the figure wraps to a second line, as the board's row does (no ellipsis)
     let room = (ui.available_width() - xoff - rw).max(40.0);
-    let tg = note.is_empty().then(|| ui.painter().layout(title.to_string(), egui::FontId::proportional(13.0), theme::TEXT, room));
+    let tg = note.is_empty().then(|| ui.painter().layout_no_wrap(title.to_string(), egui::FontId::proportional(13.0), theme::TEXT));
     let h = match &tg {
         Some(g) => if num.is_some() { 28.0_f32 } else { 34.0 }.max(if g.size().y > 20.0 { 34.0 } else { 0.0 }),
         None => 44.0,

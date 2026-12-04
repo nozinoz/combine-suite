@@ -843,7 +843,7 @@ impl CrateApp {
     fn setup_step7(&mut self, ui: &mut egui::Ui) {
         // the board wraps this sentence at 885 px
         ui.scope(|ui| {
-            ui.set_max_width(885.0);
+            ui.set_max_width(ui.available_width().min(885.0));
             h1(ui, "Keep your other DJ apps working", "Traktor and rekordbox still point at the old locations. Crate can write an updated collection file for each one. It never edits their own files; you import the new one when you\u{2019}re ready.");
         });
         let Some(dir) = self.library.as_ref().ok().map(|l| l.dir.clone()) else { return };
@@ -855,7 +855,8 @@ impl CrateApp {
                 ui.set_width(ui.available_width().min(900.0) - 34.0);
                 ui.horizontal(|ui| {
                     // the board: name and note are centred on the 32 px button row; the name is left-aligned in a 130 px column (note at x 555)
-                    ui.allocate_ui_with_layout(egui::vec2(600.0, 32.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    let left_w = (ui.available_width() - 210.0).max(200.0);
+                    ui.allocate_ui_with_layout(egui::vec2(left_w, 32.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
                         ui.allocate_ui_with_layout(egui::vec2(130.0, 32.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
                             ui.set_min_width(130.0);
                             ui.label(RichText::new(*name).size(13.0).color(TEXT));

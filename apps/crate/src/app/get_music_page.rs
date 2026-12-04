@@ -109,7 +109,7 @@ impl CrateApp {
                     ui.spacing_mut().item_spacing.x = 0.0; // the gaps are the board's 12 px, nothing more
                     ui.add_space(24.0);
                     // the search box: a bordered input with the magnifier, holding the user's text
-                    let bw = main.width() - 24.0 - 24.0 - 12.0 - 129.0 - 12.0 - 57.0 - if fixture { 12.0 + 139.0 } else { 0.0 };
+                    let bw = main.width() - 24.0 - 24.0 - 12.0 - 129.0 - 12.0 - 57.0 - (12.0 + 139.0);
                     let (bx, _) = ui.allocate_exact_size(egui::vec2(bw, 36.0), egui::Sense::hover());
                     ui.painter().rect(bx, 6.0, theme::BOARD_PANEL, egui::Stroke::new(1.0, theme::LINE2), egui::StrokeKind::Inside);
                     ui.painter().text(egui::pos2(bx.left() + 12.0, bx.center().y), egui::Align2::LEFT_CENTER, "\u{2315}", egui::FontId::proportional(14.0), theme::GREY);
@@ -120,11 +120,15 @@ impl CrateApp {
                     super::gigs_page::btn(ui, sb, "Search Soulseek", true, false);
                     let fb = at(sb.right() + 12.0, 57.0, 32.0);
                     super::gigs_page::btn(ui, fb, "Filter", false, false);
+                    let pill = at(fb.right() + 12.0, 139.0, 22.0);
                     if fixture {
                         // GET-012 (fixture only): the board's green "connected" pill
-                        let pill = at(fb.right() + 12.0, 139.0, 22.0);
                         ui.painter().rect(pill, 11.0, theme::OK_FILL, egui::Stroke::new(1.0, theme::OK_LINE), egui::StrokeKind::Inside);
                         ui.painter().text(pill.center(), egui::Align2::CENTER_CENTER, "Soulseek: connected", egui::FontId::proportional(11.0), theme::OK_TEXT);
+                    } else {
+                        // EMP-017: empty state draws "Soulseek: not connected"
+                        ui.painter().rect(pill, 11.0, theme::BOARD_PANEL, egui::Stroke::new(1.0, theme::LINE2), egui::StrokeKind::Inside);
+                        ui.painter().text(pill.center(), egui::Align2::CENTER_CENTER, "Soulseek: not connected", egui::FontId::proportional(11.0), theme::GREY);
                     }
                 });
                 ui.add_space(14.0);

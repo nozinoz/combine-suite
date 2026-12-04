@@ -165,7 +165,7 @@ impl CrateApp {
         }
         let area = egui::Rect::from_min_max(egui::pos2(head.left() + 24.0, head.bottom() + 24.0), egui::pos2(head.right() - 24.0, ui.max_rect().bottom() - 8.0));
         let gap = 20.0;
-        let card_w = ((area.width() - gap) / 2.0).max(420.0);
+        let card_w = ((area.width() - gap) / 2.0).max(280.0);
         let mut p = Prefs::load(&self.dir);
         let before = p.clone();
         let lib_dir = self.dir.display().to_string();
@@ -269,7 +269,7 @@ impl CrateApp {
                             ui.horizontal(|ui| {
                                 label(ui, "Output");
                                 let mut chosen = if options.contains(&now) { now.clone() } else { String::new() };
-                                egui::ComboBox::from_id_salt("pre-output").selected_text(shown(&chosen)).width(340.0).show_ui(ui, |ui| {
+                                egui::ComboBox::from_id_salt("pre-output").selected_text(shown(&chosen)).width((ui.available_width() - 12.0).min(340.0).max(160.0)).show_ui(ui, |ui| {
                                     for o in &options {
                                         ui.selectable_value(&mut chosen, o.clone(), shown(o));
                                     }
