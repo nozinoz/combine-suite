@@ -1,33 +1,33 @@
 //! The dark theme only (user 27 Nov), colours taken from the approved design canvas (Main.dc.html).
 use eframe::egui::{self, Color32};
 
-pub const BG: Color32 = Color32::from_rgb(0x0E, 0x0F, 0x12);
-pub const PANEL: Color32 = Color32::from_rgb(0x1C, 0x1F, 0x24);
-pub const PANEL_2: Color32 = Color32::from_rgb(0x26, 0x29, 0x30);
-pub const LINE: Color32 = Color32::from_rgb(0x3A, 0x3F, 0x48);
-pub const TEXT: Color32 = Color32::from_rgb(0xE8, 0xE9, 0xEB);
-pub const GREY: Color32 = Color32::from_rgb(0x8A, 0x8F, 0x98);
-pub const ACCENT: Color32 = Color32::from_rgb(0x4C, 0x9A, 0xFF);
+pub const BG: Color32 = Color32::from_rgb(0x12, 0x12, 0x14);
+pub const PANEL: Color32 = Color32::from_rgb(0x1A, 0x1A, 0x1E);
+pub const PANEL_2: Color32 = Color32::from_rgb(0x23, 0x23, 0x29);
+pub const LINE: Color32 = Color32::from_rgb(0x2D, 0x2D, 0x35);
+pub const TEXT: Color32 = Color32::from_rgb(0xF4, 0xF4, 0xF5);
+pub const GREY: Color32 = Color32::from_rgb(0xA1, 0xA1, 0xAA);
+pub const ACCENT: Color32 = Color32::from_rgb(0xF5, 0x9E, 0x0B);
 
-// the approved Library board's tokens (Design Studio, 1 Dec)
-pub const BOARD_BAR: Color32 = Color32::from_rgb(0x15, 0x17, 0x1B);
-pub const BOARD_PANEL: Color32 = Color32::from_rgb(0x12, 0x14, 0x18);
-pub const BOARD_RAISE: Color32 = Color32::from_rgb(0x1E, 0x21, 0x27);
-pub const BOARD_LINE: Color32 = Color32::from_rgb(0x26, 0x29, 0x30);
-pub const BOARD_ROW_LINE: Color32 = Color32::from_rgb(0x1C, 0x1F, 0x24);
+// Analog Console suite tokens (Combine Suite, 4 Dec)
+pub const BOARD_BAR: Color32 = Color32::from_rgb(0x16, 0x16, 0x1A);
+pub const BOARD_PANEL: Color32 = Color32::from_rgb(0x12, 0x12, 0x14);
+pub const BOARD_RAISE: Color32 = Color32::from_rgb(0x23, 0x23, 0x29);
+pub const BOARD_LINE: Color32 = Color32::from_rgb(0x2D, 0x2D, 0x35);
+pub const BOARD_ROW_LINE: Color32 = Color32::from_rgb(0x1E, 0x1E, 0x24);
 pub const TEXT_2: Color32 = Color32::from_rgb(0xB9, 0xBD, 0xC4);
 pub const OK_TEXT: Color32 = Color32::from_rgb(0x9F, 0xE0, 0xB4);
 pub const OK: Color32 = Color32::from_rgb(0x5C, 0xC9, 0x8A);
 pub const DANGER: Color32 = Color32::from_rgb(0xF2, 0x8B, 0x82);
 pub const WARN: Color32 = Color32::from_rgb(0xE3, 0xC0, 0x6A);
-pub const SEL: Color32 = Color32::from_rgb(0x1D, 0x2A, 0x3D);
-pub const ART_TEXT: Color32 = Color32::from_rgb(0x6F, 0x74, 0x7D);
+pub const SEL: Color32 = Color32::from_rgb(0x2E, 0x25, 0x16);
+pub const ART_TEXT: Color32 = Color32::from_rgb(0x71, 0x71, 0x7A);
 
-pub const RAIL: Color32 = Color32::from_rgb(0x10, 0x12, 0x16);
-pub const LINE2: Color32 = Color32::from_rgb(0x30, 0x34, 0x3C);
-pub const ACCENT_FILL: Color32 = Color32::from_rgb(0x1D, 0x3A, 0x66);
-pub const ACCENT_LINE: Color32 = Color32::from_rgb(0x36, 0x50, 0x6F);
-pub const ACCENT_TEXT: Color32 = Color32::from_rgb(0xCF, 0xE2, 0xFF);
+pub const RAIL: Color32 = Color32::from_rgb(0x16, 0x16, 0x1A);
+pub const LINE2: Color32 = Color32::from_rgb(0x3E, 0x3E, 0x48);
+pub const ACCENT_FILL: Color32 = Color32::from_rgb(0x36, 0x27, 0x12);
+pub const ACCENT_LINE: Color32 = Color32::from_rgb(0x78, 0x4F, 0x12);
+pub const ACCENT_TEXT: Color32 = Color32::from_rgb(0xFD, 0xE6, 0x8A);
 pub const OK_FILL: Color32 = Color32::from_rgb(0x16, 0x25, 0x1C);
 pub const OK_LINE: Color32 = Color32::from_rgb(0x2C, 0x5A, 0x3E);
 pub const WARN_FILL: Color32 = Color32::from_rgb(0x2A, 0x21, 0x13);
