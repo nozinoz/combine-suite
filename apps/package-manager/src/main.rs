@@ -43,40 +43,45 @@ fn check_manifest_url(url: String) -> Result<Vec<ComponentView>, String> {
 }
 
 #[tauri::command]
-fn download_update(
+async fn download_update(
     slug: String,
     download_url: String,
     sha256: Option<String>,
     version: Option<String>,
 ) -> Result<String, String> {
-    let base = std::env::var_os("LOCALAPPDATA")
-        .map(PathBuf::from)
-        .unwrap_or_else(std::env::temp_dir);
-    let filename = download_url
-        .rsplit('/')
-        .next()
-        .filter(|s| !s.is_empty())
-        .unwrap_or("release.bin");
-    let dest = base.join("Combine").join("downloads").join(&slug).join(filename);
-    let bytes = download_release_asset(&download_url, &dest, sha256.as_deref().unwrap_or(""))?;
-    if slug == "package-manager" && dest.extension().and_then(|e| e.to_str()) == Some("exe") {
-        Command::new(&dest)
-            .spawn()
-            .map_err(|e| format!("Failed to launch updater {}: {e}", dest.display()))?;
-        std::process::exit(0);
-    }
-    let target_dir = install_dir_for(&slug);
-    install_downloaded_asset(&dest, &target_dir)?;
-    if let (Some(id), Some(ver)) = (
-        ComponentId::from_slug(&slug),
-        version.as_deref().and_then(SemVer::parse),
-    ) {
-        record_installed_version(&installed_state_path(), id, ver)?;
-    }
-    Ok(format!(
-        "Installed {bytes} bytes to {}",
-        target_dir.display()
-    ))
+    tauri::async_runtime::spawn_blocking(move || {
+        let base = std::env::var_os("LOCALAPPDATA")
+            .map(PathBuf::from)
+            .unwrap_or_else(std::env::temp_dir);
+        let filename = download_url
+            .rsplit('/')
+            .next()
+            .filter(|s| !s.is_empty())
+            .unwrap_or("release.bin");
+        let dest = base.join("Combine").join("downloads").join(&slug).join(filename);
+        let bytes = download_release_asset(&download_url, &dest, sha256.as_deref().unwrap_or(""))?;
+        if slug == "package-manager" && dest.extension().and_then(|e| e.to_str()) == Some("exe") {
+            Command::new(&dest)
+                .arg("/S")
+                .spawn()
+                .map_err(|e| format!("Failed to launch updater {}: {e}", dest.display()))?;
+            std::process::exit(0);
+        }
+        let target_dir = install_dir_for(&slug);
+        install_downloaded_asset(&dest, &target_dir)?;
+        if let (Some(id), Some(ver)) = (
+            ComponentId::from_slug(&slug),
+            version.as_deref().and_then(SemVer::parse),
+        ) {
+            record_installed_version(&installed_state_path(), id, ver)?;
+        }
+        Ok(format!(
+            "Installed {bytes} bytes to {}",
+            target_dir.display()
+        ))
+    })
+    .await
+    .map_err(|e| format!("Update task failed: {e}"))?
 }
 
 #[tauri::command]

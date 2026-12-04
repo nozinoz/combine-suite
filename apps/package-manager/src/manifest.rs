@@ -104,9 +104,9 @@ pub fn default_suite_manifest() -> Vec<ComponentRelease> {
                     "https://github.com/nozinoz/combine-suite-releases/releases/download/crate-v0.0.1/crate-v0.0.1-win64.zip".to_string(),
                 ),
                 ComponentId::PackageManager => (
-                    SemVer { major: 0, minor: 1, patch: 1 },
+                    SemVer { major: 0, minor: 1, patch: 2 },
                     String::new(),
-                    "https://github.com/nozinoz/combine-suite-releases/releases/download/package-manager-v0.1.1/Combine.Package.Manager_0.1.1_x64-setup.exe".to_string(),
+                    "https://github.com/nozinoz/combine-suite-releases/releases/download/package-manager-v0.1.2/Combine.Package.Manager_0.1.2_x64-setup.exe".to_string(),
                 ),
                 _ => (
                     SemVer { major: 0, minor: 0, patch: 0 },
@@ -144,7 +144,7 @@ pub fn default_installed_version(id: ComponentId) -> Option<SemVer> {
     match id {
         ComponentId::Decks => Some(SemVer { major: 1, minor: 2, patch: 0 }),
         ComponentId::Crate => Some(SemVer { major: 0, minor: 0, patch: 1 }),
-        ComponentId::PackageManager => Some(SemVer { major: 0, minor: 1, patch: 1 }),
+        ComponentId::PackageManager => Some(SemVer { major: 0, minor: 1, patch: 2 }),
         _ => None,
     }
 }
@@ -455,7 +455,11 @@ pub fn build_component_views(releases: &[ComponentRelease]) -> Vec<ComponentView
     releases
         .iter()
         .map(|rel| {
-            let installed = installed_map.get(&rel.id).copied();
+            let installed = if rel.id == ComponentId::PackageManager {
+                SemVer::parse(env!("CARGO_PKG_VERSION"))
+            } else {
+                installed_map.get(&rel.id).copied()
+            };
             let status = check_update(installed, rel);
             ComponentView {
                 id: rel.id,
