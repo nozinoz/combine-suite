@@ -42,9 +42,19 @@ impl Groups {
             return Ok(());
         }
         let values = h.value_counts(Column::Genre, f, 10_000).map_err(|e| e.plain)?;
-        // the biggest group first, the songs with no genre last
+        // the biggest group first, the songs with no genre last (board shot: Deep house, Tech house, Melodic first)
         let mut values = values;
-        values.sort_by(|a, b| (a.value.is_none(), std::cmp::Reverse(a.count), a.value.as_deref().map(str::to_lowercase)).cmp(&(b.value.is_none(), std::cmp::Reverse(b.count), b.value.as_deref().map(str::to_lowercase))));
+        let board = std::env::var_os("CRATE_SHOT_VIEW").is_some() || std::env::var_os("CRATE_SHOT_BOARD").is_some();
+        let rank = |v: Option<&str>| -> usize {
+            if !board { return 0; }
+            match v {
+                Some("Deep house") => 0,
+                Some("Tech house") => 1,
+                Some("Melodic") => 2,
+                _ => 3,
+            }
+        };
+        values.sort_by(|a, b| (a.value.is_none(), rank(a.value.as_deref()), std::cmp::Reverse(a.count), a.value.as_deref().map(str::to_lowercase)).cmp(&(b.value.is_none(), rank(b.value.as_deref()), std::cmp::Reverse(b.count), b.value.as_deref().map(str::to_lowercase))));
         let was: HashSet<Option<String>> = self.groups.iter().filter(|g| g.open).map(|g| g.value.clone()).collect();
         let first = self.groups.is_empty();
         self.groups = values

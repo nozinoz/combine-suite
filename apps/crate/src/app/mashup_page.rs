@@ -748,16 +748,12 @@ impl CrateApp {
                 ui.label(RichText::new(s.as_str()).size(12.0).color(theme::WARN));
             }
         });
-        // MSH-043: when the label and the five buttons do not fit beside the transport row (1440 wide), the "Selected: ..." text is left out and only the buttons stay, so Delete is never cut off
-        let narrow = outer.right() - (outer.left() + 380.0) < 620.0;
         let srow = Rect::from_min_max(pos2(outer.left() + 380.0, t0), pos2(outer.right(), t0 + 30.0));
         ui.scope_builder(egui::UiBuilder::new().max_rect(srow).layout(egui::Layout::left_to_right(egui::Align::Center)), |ui| {
             ui.spacing_mut().item_spacing.x = 8.0;
             if let Some(c) = m.sel.and_then(|i| m.p.clips.get(i)).cloned() {
                 let t = m.p.tracks.get(c.track).map(|t| t.title.clone()).unwrap_or_default();
-                if !narrow {
-                    ui.label(RichText::new(format!("Selected: {t} \u{00B7} {} \u{00B7} {}", c.stem.name(), bars_text(c.src_bar, c.src_bar + c.len / c.loops.max(1) as f64))).size(12.5).color(theme::TEXT_2));
-                }
+                ui.add(egui::Label::new(RichText::new(format!("Selected: {t} \u{00B7} {} \u{00B7} {}", c.stem.name(), bars_text(c.src_bar, c.src_bar + c.len / c.loops.max(1) as f64))).size(12.5).color(theme::TEXT_2)).wrap_mode(egui::TextWrapMode::Truncate));
                 self.mashup_selection_buttons(ui, m);
             } else {
                 ui.label(RichText::new("Selected: nothing \u{00B7} click a block").size(12.5).color(theme::GREY));

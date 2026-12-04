@@ -125,10 +125,6 @@ impl CrateApp {
                         // GET-012 (fixture only): the board's green "connected" pill
                         ui.painter().rect(pill, 11.0, theme::OK_FILL, egui::Stroke::new(1.0, theme::OK_LINE), egui::StrokeKind::Inside);
                         ui.painter().text(pill.center(), egui::Align2::CENTER_CENTER, "Soulseek: connected", egui::FontId::proportional(11.0), theme::OK_TEXT);
-                    } else {
-                        // EMP-017: empty state draws "Soulseek: not connected"
-                        ui.painter().rect(pill, 11.0, theme::BOARD_PANEL, egui::Stroke::new(1.0, theme::LINE2), egui::StrokeKind::Inside);
-                        ui.painter().text(pill.center(), egui::Align2::CENTER_CENTER, "Soulseek: not connected", egui::FontId::proportional(11.0), theme::GREY);
                     }
                 });
                 ui.add_space(14.0);

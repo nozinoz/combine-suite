@@ -1534,7 +1534,7 @@ impl CrateApp {
                         });
                     }
                     let w = (ui.available_width() - 70.0).max(40.0);
-                    te_resp = Some(ui.add(egui::TextEdit::singleline(&mut typed).frame(egui::Frame::NONE).hint_text("Search the library").desired_width(w).vertical_align(egui::Align::Center)));
+                    te_resp = Some(ui.add_sized([w, 20.0], egui::TextEdit::singleline(&mut typed).frame(egui::Frame::NONE).hint_text("Search the library").vertical_align(egui::Align::Center)));
                 });
             });
             let r = egui::Response { rect: box_r.response.rect, ..te_resp.clone().unwrap().clone() };

@@ -312,7 +312,7 @@
         if (isInstalled) {
           primaryBtn.onclick = () => handleLaunch(a.slug);
         } else if (isUpdate) {
-          primaryBtn.onclick = () => handleUpdate(a.slug, a.download_url);
+          primaryBtn.onclick = () => handleUpdate(a.slug, a.download_url, a.sha256 || null, a.available_version);
         }
         tr.querySelector(".btn-more").onclick = () => refreshFromGitHub();
         tbody.appendChild(tr);
@@ -333,16 +333,17 @@
       }
     }
 
-    async function handleUpdate(slug, downloadUrl) {
+    async function handleUpdate(slug, downloadUrl, sha256, version) {
       const statusLine = document.getElementById("status-line");
       statusLine.textContent = `DOWNLOADING ${slug.toUpperCase()}...`;
-      const promise = invokeTauri("download_update", { slug, downloadUrl, sha256: null });
+      const promise = invokeTauri("download_update", { slug, downloadUrl, sha256, version });
       if (!promise) {
         statusLine.textContent = `DOWNLOAD ${slug.toUpperCase()} REQUIRES TAURI RUNTIME`;
         return;
       }
       try {
         statusLine.textContent = (await promise).toUpperCase();
+        await loadInitial();
       } catch (err) {
         statusLine.textContent = `DOWNLOAD FAILED: ${err}`;
       }

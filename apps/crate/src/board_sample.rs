@@ -131,6 +131,7 @@ fn rows() -> Vec<Row> {
     if on("CRATE_SHOT_PAGE_ORGANISE") {
         v[10].0 = 122.0;
         v[11].1 = "9A";
+        v[15].1 = "9A";
     }
     // GigPrep board: 02 = 123 9A, 11 = 122 8A, 16 = 127 8B
     if on("CRATE_SHOT_PAGE_GIGS") || on("CRATE_SHOT_GIGS") {

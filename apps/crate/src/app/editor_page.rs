@@ -298,7 +298,10 @@ impl CrateApp {
                     ui.interact(brect, ui.id().with("audacity-tip"), egui::Sense::hover()).on_hover_text(tip);
                     if std::env::var_os("CRATE_SHOT_EDITOR_TIP").is_some() {
                         let g = ui.painter().layout_no_wrap(tip.to_string(), egui::FontId::proportional(12.0), theme::TEXT);
-                        let tr = egui::Rect::from_min_size(egui::pos2(brect.left(), brect.bottom() + 6.0), g.size() + egui::vec2(16.0, 10.0));
+                        let tw = g.size().x + 16.0;
+                        let th = g.size().y + 10.0;
+                        let x = brect.left().min(ui.ctx().screen_rect().right() - tw - 8.0);
+                        let tr = egui::Rect::from_min_size(egui::pos2(x, brect.bottom() + 6.0), egui::vec2(tw, th));
                         let tp = ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Tooltip, ui.id().with("audacity-tip-layer")));
                         tp.rect(tr, 4.0, theme::BOARD_RAISE, egui::Stroke::new(1.0, theme::LINE2), egui::StrokeKind::Inside);
                         tp.galley(tr.min + egui::vec2(8.0, 5.0), g, theme::TEXT);
@@ -488,8 +491,8 @@ impl CrateApp {
                     ("Tags", None, None, loc("tags")),
                 ];
                 let col_w = ((total - 262.0).max(300.0) - 12.0) / 4.0;
-                let slot_w = if lookup_src().is_some() { 168.0 } else { 0.0 }; // a look-up pill gets a fixed slot so the grid cannot outgrow the window (EDT-051)
-                let in_w = (col_w - 66.0 - 22.0 - slot_w).max(80.0);
+                let slot_w = 0.0;
+                let in_w = (col_w - 66.0 - 22.0).max(120.0);
                 egui::Grid::new("ed-fields").num_columns(8).spacing([8.0, 6.0]).min_col_width(0.0).show(ui, |ui| {
                     for (i, (name, col, xf, value)) in fields.iter().enumerate() {
                         ui.allocate_ui_with_layout(egui::vec2(66.0, 24.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {

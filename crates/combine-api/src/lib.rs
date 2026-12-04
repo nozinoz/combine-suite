@@ -2,6 +2,13 @@
 //!
 //! Boundary rule: zero dependencies on `egui`, `eframe`, `cpal`, `windows-sys`, `ort`, or `serde`.
 
+pub mod audiolink;
+pub mod console;
+pub mod crate_sync;
+pub mod plugin_host;
+pub mod trellis;
+pub mod ws_door;
+
 /// API contract version for Combine Engine <-> Module communication.
 pub const API_VERSION: u32 = 1;
 

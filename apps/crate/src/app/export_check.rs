@@ -197,8 +197,8 @@ pub fn preview_box(ui: &mut egui::Ui, p: &Preview) {
         ui.spacing_mut().item_spacing.y = 5.0;
         ui.horizontal(|ui| {
             ui.label(RichText::new(p.folder_glyph).size(12.0).color(Color32::from_rgb(0xE3, 0xA2, 0x4A)));
-            ui.label(RichText::new(&p.root).size(12.0).color(theme::TEXT));
-            ui.label(RichText::new(p.kind).size(11.0).color(theme::GREY));
+            ui.add(egui::Label::new(RichText::new(&p.root).size(12.0).color(theme::TEXT)).wrap_mode(egui::TextWrapMode::Truncate));
+            ui.add(egui::Label::new(RichText::new(p.kind).size(11.0).color(theme::GREY)).wrap_mode(egui::TextWrapMode::Extend));
         });
         for (name, times) in &p.shown {
             ui.horizontal(|ui| {

@@ -867,7 +867,7 @@ impl CrateApp {
                             _ => Some("pick the XML you exported from rekordbox".to_string()),
                         };
                         if let Some(n) = note {
-                            ui.label(RichText::new(n).size(12.0).color(MID));
+                            ui.add(egui::Label::new(RichText::new(n).size(12.0).color(MID)).wrap_mode(egui::TextWrapMode::Truncate));
                         }
                     });
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {

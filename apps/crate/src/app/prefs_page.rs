@@ -260,6 +260,7 @@ impl CrateApp {
                     let right = egui::Rect::from_min_size(egui::pos2(x0.x + card_w + gap, x0.y), egui::vec2(card_w, 0.0));
                     ui.scope_builder(egui::UiBuilder::new().max_rect(right).layout(egui::Layout::top_down(egui::Align::Min)), |ui| {
                         ui.set_width(card_w);
+                        ui.set_max_width(card_w);
                         let devices = crate::prelisten::devices();
                         card(ui, card_w, "Pre-listen audio", "Where Crate plays a track when you press \u{25B6} in the table or the editor. Usually your headphones.", |ui| {
                             let mut options = vec![String::new()];
@@ -269,7 +270,7 @@ impl CrateApp {
                             ui.horizontal(|ui| {
                                 label(ui, "Output");
                                 let mut chosen = if options.contains(&now) { now.clone() } else { String::new() };
-                                egui::ComboBox::from_id_salt("pre-output").selected_text(shown(&chosen)).width((ui.available_width() - 12.0).min(340.0).max(160.0)).show_ui(ui, |ui| {
+                                egui::ComboBox::from_id_salt("pre-output").selected_text(shown(&chosen)).truncate().width((ui.available_width() - 12.0).min(340.0).max(160.0)).show_ui(ui, |ui| {
                                     for o in &options {
                                         ui.selectable_value(&mut chosen, o.clone(), shown(o));
                                     }

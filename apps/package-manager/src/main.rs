@@ -1,15 +1,21 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use combine_package_manager::manifest::{
-    build_component_views, default_suite_manifest, download_release_asset, fetch_github_releases,
-    ComponentView, DEFAULT_GITHUB_REPO,
+    build_component_views, compute_manifest_signature, default_suite_manifest,
+    download_release_asset, fetch_github_releases, fetch_manifest_url, install_dir_for,
+    install_downloaded_asset, installed_state_path, load_manifest_file, manifest_cache_path,
+    record_installed_version, save_manifest_file, verify_manifest_signature, ComponentView,
+    SuiteManifest, DEFAULT_GITHUB_REPO,
 };
+use combine_package_manager::{ComponentId, SemVer};
 use std::path::PathBuf;
 use std::process::Command;
 
 #[tauri::command]
 fn get_suite_status() -> Vec<ComponentView> {
-    let manifest = default_suite_manifest();
+    let manifest = load_manifest_file(&manifest_cache_path())
+        .map(|m| m.components)
+        .unwrap_or_else(|_| default_suite_manifest());
     build_component_views(&manifest)
 }
 
@@ -17,11 +23,32 @@ fn get_suite_status() -> Vec<ComponentView> {
 fn check_updates(repo: Option<String>) -> Result<Vec<ComponentView>, String> {
     let target = repo.unwrap_or_else(|| DEFAULT_GITHUB_REPO.to_string());
     let releases = fetch_github_releases(&target)?;
+    let mut manifest = SuiteManifest {
+        schema_version: 1,
+        generated_at: None,
+        signature: None,
+        components: releases.clone(),
+    };
+    manifest.signature = compute_manifest_signature(&manifest).ok();
+    let _ = save_manifest_file(&manifest_cache_path(), &manifest);
     Ok(build_component_views(&releases))
 }
 
 #[tauri::command]
-fn download_update(slug: String, download_url: String, sha256: Option<String>) -> Result<String, String> {
+fn check_manifest_url(url: String) -> Result<Vec<ComponentView>, String> {
+    let manifest = fetch_manifest_url(&url)?;
+    verify_manifest_signature(&manifest)?;
+    save_manifest_file(&manifest_cache_path(), &manifest)?;
+    Ok(build_component_views(&manifest.components))
+}
+
+#[tauri::command]
+fn download_update(
+    slug: String,
+    download_url: String,
+    sha256: Option<String>,
+    version: Option<String>,
+) -> Result<String, String> {
     let base = std::env::var_os("LOCALAPPDATA")
         .map(PathBuf::from)
         .unwrap_or_else(std::env::temp_dir);
@@ -32,7 +59,18 @@ fn download_update(slug: String, download_url: String, sha256: Option<String>) -
         .unwrap_or("release.bin");
     let dest = base.join("Combine").join("downloads").join(&slug).join(filename);
     let bytes = download_release_asset(&download_url, &dest, sha256.as_deref().unwrap_or(""))?;
-    Ok(format!("Downloaded {bytes} bytes to {}", dest.display()))
+    let target_dir = install_dir_for(&slug);
+    install_downloaded_asset(&dest, &target_dir)?;
+    if let (Some(id), Some(ver)) = (
+        ComponentId::from_slug(&slug),
+        version.as_deref().and_then(SemVer::parse),
+    ) {
+        record_installed_version(&installed_state_path(), id, ver)?;
+    }
+    Ok(format!(
+        "Installed {bytes} bytes to {}",
+        target_dir.display()
+    ))
 }
 
 #[tauri::command]
@@ -43,13 +81,18 @@ fn launch_component(slug: String) -> Result<String, String> {
         "package-manager" => "combine-package-manager.exe",
         other => return Err(format!("No executable mapped for component '{other}'")),
     };
-    let current_dir = std::env::current_exe()
-        .ok()
-        .and_then(|p| p.parent().map(|d| d.to_path_buf()));
-    let candidate = current_dir
-        .map(|d| d.join(exe_name))
-        .filter(|p| p.exists())
-        .unwrap_or_else(|| PathBuf::from(exe_name));
+    let installed_candidate = install_dir_for(&slug).join(exe_name);
+    let candidate = if installed_candidate.exists() {
+        installed_candidate
+    } else {
+        let current_dir = std::env::current_exe()
+            .ok()
+            .and_then(|p| p.parent().map(|d| d.to_path_buf()));
+        current_dir
+            .map(|d| d.join(exe_name))
+            .filter(|p| p.exists())
+            .unwrap_or_else(|| PathBuf::from(exe_name))
+    };
 
     Command::new(&candidate)
         .spawn()
@@ -62,6 +105,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             get_suite_status,
             check_updates,
+            check_manifest_url,
             download_update,
             launch_component
         ])

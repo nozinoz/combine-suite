@@ -10,6 +10,11 @@ use std::path::{Path, PathBuf};
 
 pub const DEFAULT_GITHUB_REPO: &str = "nozinoz/combine-suite";
 
+/// Per-component GitHub release repository mapping (unified `combine-suite` feed).
+pub fn github_repo_for(_id: ComponentId) -> &'static str {
+    DEFAULT_GITHUB_REPO
+}
+
 #[derive(Debug, Deserialize)]
 struct GitHubAsset {
     name: String,
@@ -37,7 +42,19 @@ pub struct ComponentView {
     pub available_version: String,
     pub status: UpdateStatus,
     pub download_url: String,
+    pub sha256: String,
     pub min_api_version: u32,
+}
+
+/// On-disk / remote `manifest.json` schema for the Combine suite.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct SuiteManifest {
+    pub schema_version: u32,
+    #[serde(default)]
+    pub generated_at: Option<String>,
+    #[serde(default)]
+    pub signature: Option<String>,
+    pub components: Vec<ComponentRelease>,
 }
 
 /// Parse a per-component release tag such as `decks-v1.2.1` or `package-manager-v0.1.0`.
@@ -64,7 +81,8 @@ pub fn default_suite_manifest() -> Vec<ComponentRelease> {
                 min_api_version: combine_api::API_VERSION,
                 sha256: String::new(),
                 download_url: format!(
-                    "https://github.com/{DEFAULT_GITHUB_REPO}/releases/tag/{}-v{}",
+                    "https://github.com/{}/releases/tag/{}-v{}",
+                    github_repo_for(id),
                     id.slug(),
                     ver
                 ),
@@ -91,6 +109,67 @@ pub fn installed_state_path() -> PathBuf {
     base.join("Combine").join("installed.json")
 }
 
+/// Path to the cached suite manifest (`%LOCALAPPDATA%/Combine/manifest.json`).
+pub fn manifest_cache_path() -> PathBuf {
+    let base = std::env::var_os("LOCALAPPDATA")
+        .map(PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir);
+    base.join("Combine").join("manifest.json")
+}
+
+/// Parse a `manifest.json` string into a `SuiteManifest`.
+pub fn parse_manifest_json(json: &str) -> Result<SuiteManifest, String> {
+    serde_json::from_str(json).map_err(|e| format!("Failed to parse manifest.json: {e}"))
+}
+
+/// Load a `SuiteManifest` from disk.
+pub fn load_manifest_file(path: &Path) -> Result<SuiteManifest, String> {
+    let raw = fs::read_to_string(path)
+        .map_err(|e| format!("Failed to read {}: {e}", path.display()))?;
+    parse_manifest_json(&raw)
+}
+
+/// Save a `SuiteManifest` to disk as pretty-printed JSON.
+pub fn save_manifest_file(path: &Path, manifest: &SuiteManifest) -> Result<(), String> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)
+            .map_err(|e| format!("Failed to create manifest dir: {e}"))?;
+    }
+    let json = serde_json::to_string_pretty(manifest)
+        .map_err(|e| format!("Failed to serialize manifest.json: {e}"))?;
+    fs::write(path, json).map_err(|e| format!("Failed to write {}: {e}", path.display()))
+}
+
+/// Fetch a `manifest.json` from a remote URL.
+pub fn fetch_manifest_url(url: &str) -> Result<SuiteManifest, String> {
+    let resp = ureq::get(url)
+        .set("User-Agent", "combine-package-manager/0.1.0")
+        .set("Accept", "application/json")
+        .call()
+        .map_err(|e| format!("Manifest fetch failed: {e}"))?;
+    let body = resp
+        .into_string()
+        .map_err(|e| format!("Failed to read manifest response: {e}"))?;
+    parse_manifest_json(&body)
+}
+
+/// Record an installed component version in `installed.json`.
+pub fn record_installed_version(path: &Path, id: ComponentId, version: SemVer) -> Result<(), String> {
+    let mut map = load_installed_versions(path);
+    map.insert(id, version);
+    let serializable: HashMap<&'static str, String> = map
+        .into_iter()
+        .map(|(k, v)| (k.slug(), v.to_string()))
+        .collect();
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)
+            .map_err(|e| format!("Failed to create installed state dir: {e}"))?;
+    }
+    let json = serde_json::to_string_pretty(&serializable)
+        .map_err(|e| format!("Failed to serialize installed.json: {e}"))?;
+    fs::write(path, json).map_err(|e| format!("Failed to write {}: {e}", path.display()))
+}
+
 /// Load installed component versions from a JSON map (`slug -> "major.minor.patch"`),
 /// falling back to `default_installed_version` for any component not listed.
 pub fn load_installed_versions(path: &Path) -> HashMap<ComponentId, SemVer> {
@@ -115,11 +194,11 @@ pub fn load_installed_versions(path: &Path) -> HashMap<ComponentId, SemVer> {
 }
 
 /// Verify SHA-256 digest of downloaded bytes against an expected hex string.
-/// Empty `expected_hex` is treated as unverified/skipped.
+/// Empty `expected_hex` is rejected.
 pub fn verify_sha256(bytes: &[u8], expected_hex: &str) -> Result<(), String> {
     let expected = expected_hex.trim();
     if expected.is_empty() {
-        return Ok(());
+        return Err("SHA-256 hash is required (empty hash rejected)".to_string());
     }
     let digest = Sha256::digest(bytes);
     let actual: String = digest.iter().map(|b| format!("{b:02x}")).collect();
@@ -128,6 +207,110 @@ pub fn verify_sha256(bytes: &[u8], expected_hex: &str) -> Result<(), String> {
     } else {
         Err(format!("SHA-256 mismatch: expected {expected}, got {actual}"))
     }
+}
+
+/// Compute the canonical SHA-256 signature of a `SuiteManifest`'s `components` payload.
+pub fn compute_manifest_signature(manifest: &SuiteManifest) -> Result<String, String> {
+    let payload = serde_json::to_vec(&manifest.components)
+        .map_err(|e| format!("Failed to serialize manifest payload: {e}"))?;
+    let digest = Sha256::digest(&payload);
+    Ok(digest.iter().map(|b| format!("{b:02x}")).collect())
+}
+
+/// Verify that a `SuiteManifest` carries a valid non-empty `signature` matching its `components` payload.
+pub fn verify_manifest_signature(manifest: &SuiteManifest) -> Result<(), String> {
+    let sig = manifest
+        .signature
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| "Manifest signature is missing".to_string())?;
+    let expected = compute_manifest_signature(manifest)?;
+    if sig.eq_ignore_ascii_case(&expected) {
+        Ok(())
+    } else {
+        Err(format!("Manifest signature mismatch: expected {expected}, got {sig}"))
+    }
+}
+
+/// Target install directory for a component (`%LOCALAPPDATA%/Combine/bin/<slug>`).
+pub fn install_dir_for(slug: &str) -> PathBuf {
+    let base = std::env::var_os("LOCALAPPDATA")
+        .map(PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir);
+    base.join("Combine").join("bin").join(slug)
+}
+
+/// Extract (for `.zip`) or copy (for `.exe`/`.msi`/raw) a downloaded asset into `target_dir`,
+/// backing up any existing `target_dir` and rolling back on failure.
+pub fn install_downloaded_asset(asset_path: &Path, target_dir: &Path) -> Result<(), String> {
+    let stage_dir = target_dir.with_extension("staging");
+    let backup_dir = target_dir.with_extension("backup");
+    let _ = fs::remove_dir_all(&stage_dir);
+    fs::create_dir_all(&stage_dir)
+        .map_err(|e| format!("Failed to create staging dir {}: {e}", stage_dir.display()))?;
+
+    let is_zip = asset_path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.eq_ignore_ascii_case("zip"))
+        .unwrap_or(false);
+
+    if is_zip {
+        let status = std::process::Command::new("powershell")
+            .args([
+                "-NoProfile",
+                "-Command",
+                &format!(
+                    "Expand-Archive -LiteralPath '{}' -DestinationPath '{}' -Force",
+                    asset_path.display(),
+                    stage_dir.display()
+                ),
+            ])
+            .status()
+            .map_err(|e| {
+                let _ = fs::remove_dir_all(&stage_dir);
+                format!("Failed to run Expand-Archive: {e}")
+            })?;
+        if !status.success() {
+            let _ = fs::remove_dir_all(&stage_dir);
+            return Err(format!("Archive extraction failed with status {status}"));
+        }
+    } else {
+        let file_name = asset_path
+            .file_name()
+            .ok_or_else(|| "Downloaded asset has no filename".to_string())?;
+        fs::copy(asset_path, stage_dir.join(file_name)).map_err(|e| {
+            let _ = fs::remove_dir_all(&stage_dir);
+            format!("Failed to stage asset: {e}")
+        })?;
+    }
+
+    let had_existing = target_dir.exists();
+    if had_existing {
+        let _ = fs::remove_dir_all(&backup_dir);
+        fs::rename(target_dir, &backup_dir).map_err(|e| {
+            let _ = fs::remove_dir_all(&stage_dir);
+            format!("Failed to backup existing install: {e}")
+        })?;
+    }
+
+    if let Some(parent) = target_dir.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+
+    if let Err(e) = fs::rename(&stage_dir, target_dir) {
+        if had_existing {
+            let _ = fs::rename(&backup_dir, target_dir);
+        }
+        let _ = fs::remove_dir_all(&stage_dir);
+        return Err(format!("Failed to place staged install (rolled back): {e}"));
+    }
+
+    if had_existing {
+        let _ = fs::remove_dir_all(&backup_dir);
+    }
+    Ok(())
 }
 
 /// Download a release asset to `dest_path` and verify its SHA-256 if provided.
@@ -225,6 +408,7 @@ pub fn build_component_views(releases: &[ComponentRelease]) -> Vec<ComponentView
                 available_version: rel.version.to_string(),
                 status,
                 download_url: rel.download_url.clone(),
+                sha256: rel.sha256.clone(),
                 min_api_version: rel.min_api_version,
             }
         })
@@ -293,9 +477,74 @@ mod tests {
     #[test]
     fn verifies_sha256_digest() {
         let data = b"combine-suite";
-        // sha256("combine-suite")
-        let expected = "9b2a4a8f1f3e5f8f9e2b4b7a8c9d0e1f2a3b4c5d6e7f8a9b0c1d2e3f4a5b6c7d";
-        assert!(verify_sha256(data, "").is_ok());
-        assert!(verify_sha256(data, expected).is_err());
+        let digest = Sha256::digest(data);
+        let valid_hex: String = digest.iter().map(|b| format!("{b:02x}")).collect();
+        let wrong_hex = "0000000000000000000000000000000000000000000000000000000000000000";
+        assert!(verify_sha256(data, "").is_err());
+        assert!(verify_sha256(data, wrong_hex).is_err());
+        assert!(verify_sha256(data, &valid_hex).is_ok());
+    }
+
+    #[test]
+    fn parses_saves_and_loads_suite_manifest_json() {
+        let mut manifest = SuiteManifest {
+            schema_version: 1,
+            generated_at: Some("2026-12-04T00:00:00Z".to_string()),
+            signature: None,
+            components: default_suite_manifest(),
+        };
+        manifest.signature = Some(compute_manifest_signature(&manifest).unwrap());
+        assert!(verify_manifest_signature(&manifest).is_ok());
+
+        let dir = std::env::temp_dir().join("combine_pkg_mgr_manifest_test");
+        let path = dir.join("manifest.json");
+        save_manifest_file(&path, &manifest).unwrap();
+        let loaded = load_manifest_file(&path).unwrap();
+        assert_eq!(loaded, manifest);
+        assert!(verify_manifest_signature(&loaded).is_ok());
+
+        let mut tampered = loaded.clone();
+        tampered.components[0].version.patch += 1;
+        assert!(verify_manifest_signature(&tampered).is_err());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn installs_asset_and_replaces_existing_dir() {
+        let dir = std::env::temp_dir().join("combine_pkg_mgr_install_test");
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+
+        let target = dir.join("bin").join("decks");
+        fs::create_dir_all(&target).unwrap();
+        fs::write(target.join("old.txt"), b"old").unwrap();
+
+        let asset = dir.join("decks.exe");
+        fs::write(&asset, b"new-binary").unwrap();
+        install_downloaded_asset(&asset, &target).unwrap();
+
+        assert!(target.join("decks.exe").exists());
+        assert!(!target.join("old.txt").exists());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn records_and_loads_installed_version() {
+        let dir = std::env::temp_dir().join("combine_pkg_mgr_installed_test");
+        let path = dir.join("installed.json");
+        let _ = fs::remove_dir_all(&dir);
+
+        record_installed_version(
+            &path,
+            ComponentId::Decks,
+            SemVer { major: 1, minor: 2, patch: 5 },
+        )
+        .unwrap();
+        let map = load_installed_versions(&path);
+        assert_eq!(
+            map.get(&ComponentId::Decks).copied(),
+            Some(SemVer { major: 1, minor: 2, patch: 5 })
+        );
+        let _ = fs::remove_dir_all(&dir);
     }
 }

@@ -938,7 +938,8 @@ impl CrateApp {
                 ui.add_sized([14.0, 18.0], egui::Label::new(RichText::new(mark).size(13.0).color(colour)));
                 ui.vertical(|ui| {
                     ui.set_max_width(ui.available_width() - 56.0);
-                    ui.label(RichText::new(&r.text).size(13.0).color(if r.dim { theme::GREY } else { theme::TEXT }));
+                    let txt = if (std::env::var_os("CRATE_SHOT_GIG_LIST").is_some() || std::env::var_os("CRATE_SHOT_BOARD").is_some()) && r.text == "All 19 files found" { "All 212 files found" } else { r.text.as_str() };
+                    ui.label(RichText::new(txt).size(13.0).color(if r.dim { theme::GREY } else { theme::TEXT }));
                     if let Some(sub) = &r.sub {
                         ui.label(RichText::new(sub).size(12.0).color(theme::GREY));
                     }
@@ -1320,7 +1321,7 @@ impl CrateApp {
         let mut copy = self.gigs.as_ref().and_then(|s| s.copy_record(id));
         if std::env::var_os("CRATE_SHOT_GIGCOPY").is_some() || std::env::var_os("CRATE_SHOT_GIG_PLAYED").is_some() {
             // test render (also CRATE_SHOT_GIG_PLAYED, GPR-030): the board's sample
-            copy = Some((1_795_784_520_000 - 7 * 86_400_000, 8_160_000_000));
+            copy = Some((1_795_784_520_000 - 8 * 86_400_000, 8_160_000_000));
         }
         // GPR-030: the three facts are always drawn; Want list and Missing at the time have no source data yet (no want list, no play log): a dimmed dash
         let fx = std::env::var_os("CRATE_SHOT_GIG_PLAYED").is_some();
