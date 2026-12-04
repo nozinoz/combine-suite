@@ -238,50 +238,148 @@
   </div>
 
   <div class="statusbar">
-    <div>CHECKED JUST NOW · USING COMBINE MANIFEST &amp; GITHUB</div>
+    <div id="status-line">CHECKED JUST NOW · USING COMBINE MANIFEST &amp; GITHUB</div>
     <div>LIBRARY: C:\CrateLibrary · ENGINE API v1</div>
   </div>
 
   <script>
-    const apps = [
-      { code: "DK", name: "DECKS", desc: "Live 4-deck DJ performance, stems, mixer & ASIO engine", status: "INSTALLED", ver: "1.2.0", date: "Dec 3, 2026", author: "Combine" },
-      { code: "CR", name: "Crate", desc: "100k-track library, pre-listen, gigs & export tool", status: "AVAILABLE TO INSTALL", ver: "0.0.1", date: "Dec 4, 2026", author: "Combine" },
-      { code: "CC", name: "Combine Console", desc: "Companion desk & live monitor", status: "PLANNED", ver: "0.0.0", date: "—", author: "Combine" },
-      { code: "TR", name: "Trellis", desc: "Controller cue & automation sequences", status: "PLANNED", ver: "0.0.0", date: "—", author: "Combine" },
-      { code: "CK", name: "Combine Kit", desc: "Block contract, dev host & test bench", status: "PLANNED", ver: "0.0.0", date: "—", author: "Combine" },
-      { code: "CA", name: "Combine Assist", desc: "Local MCP assistant for set prep", status: "PLANNED", ver: "0.0.0", date: "—", author: "Combine" },
-      { code: "CL", name: "Combine Link", desc: "Wired laptop-to-laptop sync", status: "PLANNED", ver: "0.0.0", date: "—", author: "Combine" },
-      { code: "PM", name: "Package Manager", desc: "Unified suite installer & updater", status: "INSTALLED", ver: "0.1.0", date: "Dec 4, 2026", author: "Combine" }
+    const codeMap = {
+      "decks": "DK",
+      "crate": "CR",
+      "console": "CC",
+      "trellis": "TR",
+      "kit": "CK",
+      "assist": "CA",
+      "link": "CL",
+      "package-manager": "PM"
+    };
+
+    const fallbackApps = [
+      { slug: "decks", name: "DECKS", description: "Live 4-deck DJ performance, stems, mixer & ASIO engine", status: "up_to_date", installed_version: "1.2.0", available_version: "1.2.0", download_url: "" },
+      { slug: "crate", name: "Crate", description: "100k-track library, pre-listen, gigs & export tool", status: "up_to_date", installed_version: "0.0.1", available_version: "0.0.1", download_url: "" },
+      { slug: "console", name: "Combine Console", description: "Companion desk & live monitor", status: "not_installed", installed_version: null, available_version: "0.0.0", download_url: "" },
+      { slug: "trellis", name: "Trellis", description: "Controller cue & automation sequences", status: "not_installed", installed_version: null, available_version: "0.0.0", download_url: "" },
+      { slug: "kit", name: "Combine Kit", description: "Block contract, dev host & test bench", status: "not_installed", installed_version: null, available_version: "0.0.0", download_url: "" },
+      { slug: "assist", name: "Combine Assist", description: "Local MCP assistant for set prep", status: "not_installed", installed_version: null, available_version: "0.0.0", download_url: "" },
+      { slug: "link", name: "Combine Link", description: "Wired laptop-to-laptop sync", status: "not_installed", installed_version: null, available_version: "0.0.0", download_url: "" },
+      { slug: "package-manager", name: "Package Manager", description: "Unified suite installer & updater", status: "up_to_date", installed_version: "0.1.0", available_version: "0.1.0", download_url: "" }
     ];
-    const tbody = document.getElementById("rows");
-    apps.forEach(a => {
-      const tr = document.createElement("tr");
-      const isAvail = a.status === "AVAILABLE TO INSTALL";
-      const btnClass = isAvail ? "btn-install" : "btn-open";
-      const btnText = isAvail ? "INSTALL" : a.status === "INSTALLED" ? "OPEN" : "SOON";
-      tr.innerHTML = `
-        <td>
-          <div class="app-cell">
-            <div class="app-icon">${a.code}</div>
-            <div>
-              <div class="app-name">${a.name}</div>
-              <div class="app-desc">${a.desc}</div>
+
+    function invokeTauri(cmd, args) {
+      const tauri = window.__TAURI__;
+      if (tauri && tauri.core && typeof tauri.core.invoke === "function") {
+        return tauri.core.invoke(cmd, args);
+      }
+      return null;
+    }
+
+    function renderRows(apps) {
+      const tbody = document.getElementById("rows");
+      tbody.innerHTML = "";
+      apps.forEach(a => {
+        const tr = document.createElement("tr");
+        const isUpdate = a.status === "update_available";
+        const isInstalled = a.status === "up_to_date";
+        const statusLabel = isUpdate ? "UPDATE AVAILABLE" : isInstalled ? "INSTALLED" : "PLANNED";
+        const btnClass = isUpdate ? "btn-install" : "btn-open";
+        const btnText = isUpdate ? "UPDATE" : isInstalled ? "OPEN" : "SOON";
+        const verText = a.installed_version
+          ? (isUpdate ? `${a.installed_version} -> ${a.available_version}` : a.installed_version)
+          : a.available_version;
+        const code = codeMap[a.slug] || a.slug.slice(0, 2).toUpperCase();
+        tr.innerHTML = `
+          <td>
+            <div class="app-cell">
+              <div class="app-icon">${code}</div>
+              <div>
+                <div class="app-name">${a.name}</div>
+                <div class="app-desc">${a.description}</div>
+              </div>
             </div>
-          </div>
-        </td>
-        <td><span class="status-pill ${isAvail ? 'avail' : ''}">${a.status}</span></td>
-        <td class="mono">${a.ver}</td>
-        <td>${a.date}</td>
-        <td>${a.author}</td>
-        <td>
-          <div class="actions">
-            <button class="${btnClass}">${btnText}</button>
-            <button class="btn-more">···</button>
-          </div>
-        </td>
-      `;
-      tbody.appendChild(tr);
-    });
+          </td>
+          <td><span class="status-pill ${isUpdate ? 'avail' : ''}">${statusLabel}</span></td>
+          <td class="mono">${verText}</td>
+          <td>—</td>
+          <td>Combine</td>
+          <td>
+            <div class="actions">
+              <button class="${btnClass}" ${!isInstalled && !isUpdate ? 'disabled' : ''}>${btnText}</button>
+              <button class="btn-more" title="Check GitHub Releases">···</button>
+            </div>
+          </td>
+        `;
+        const primaryBtn = tr.querySelector(`.${btnClass}`);
+        if (isInstalled) {
+          primaryBtn.onclick = () => handleLaunch(a.slug);
+        } else if (isUpdate) {
+          primaryBtn.onclick = () => handleUpdate(a.slug, a.download_url);
+        }
+        tr.querySelector(".btn-more").onclick = () => refreshFromGitHub();
+        tbody.appendChild(tr);
+      });
+    }
+
+    async function handleLaunch(slug) {
+      const statusLine = document.getElementById("status-line");
+      const promise = invokeTauri("launch_component", { slug });
+      if (!promise) {
+        statusLine.textContent = `LAUNCH ${slug.toUpperCase()} REQUIRES TAURI RUNTIME`;
+        return;
+      }
+      try {
+        statusLine.textContent = (await promise).toUpperCase();
+      } catch (err) {
+        statusLine.textContent = `LAUNCH FAILED: ${err}`;
+      }
+    }
+
+    async function handleUpdate(slug, downloadUrl) {
+      const statusLine = document.getElementById("status-line");
+      statusLine.textContent = `DOWNLOADING ${slug.toUpperCase()}...`;
+      const promise = invokeTauri("download_update", { slug, downloadUrl, sha256: null });
+      if (!promise) {
+        statusLine.textContent = `DOWNLOAD ${slug.toUpperCase()} REQUIRES TAURI RUNTIME`;
+        return;
+      }
+      try {
+        statusLine.textContent = (await promise).toUpperCase();
+      } catch (err) {
+        statusLine.textContent = `DOWNLOAD FAILED: ${err}`;
+      }
+    }
+
+    async function refreshFromGitHub() {
+      const statusLine = document.getElementById("status-line");
+      statusLine.textContent = "CHECKING GITHUB RELEASES (decks-v*, crate-v*, ...)...";
+      const promise = invokeTauri("check_updates", {});
+      if (!promise) {
+        statusLine.textContent = "OFFLINE PREVIEW MODE (TAURI IPC UNAVAILABLE)";
+        return;
+      }
+      try {
+        const items = await promise;
+        renderRows(items);
+        statusLine.textContent = "MANIFEST UPDATED FROM GITHUB RELEASES";
+      } catch (err) {
+        statusLine.textContent = `OFFLINE / GITHUB CHECK FAILED: ${err}`;
+      }
+    }
+
+    async function loadInitial() {
+      const promise = invokeTauri("get_suite_status");
+      if (promise) {
+        try {
+          const items = await promise;
+          renderRows(items);
+          return;
+        } catch (err) {
+          document.getElementById("status-line").textContent = `LOCAL STATUS ERROR: ${err}`;
+        }
+      }
+      renderRows(fallbackApps);
+    }
+
+    loadInitial();
   </script>
 </body>
 </html>

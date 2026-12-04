@@ -2,10 +2,12 @@
 
 pub mod manifest;
 
+use serde::{Deserialize, Serialize};
 use std::fmt;
 
 /// The 8 suite components managed by the unified installer/updater.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
 pub enum ComponentId {
     Decks,
     Crate,
@@ -41,10 +43,40 @@ impl ComponentId {
             Self::PackageManager => "package-manager",
         }
     }
+
+    pub const fn display_name(self) -> &'static str {
+        match self {
+            Self::Decks => "DECKS",
+            Self::Crate => "Crate",
+            Self::Console => "Combine Console",
+            Self::Trellis => "Trellis",
+            Self::Kit => "Combine Kit",
+            Self::Assist => "Combine Assist",
+            Self::Link => "Combine Link",
+            Self::PackageManager => "Package Manager",
+        }
+    }
+
+    pub const fn description(self) -> &'static str {
+        match self {
+            Self::Decks => "Live 4-deck DJ performance, stems, mixer & ASIO engine.",
+            Self::Crate => "100k-track library, pre-listen, gigs & export tool.",
+            Self::Console => "Companion desk & live monitor.",
+            Self::Trellis => "Controller cue & automation sequences.",
+            Self::Kit => "Block contract, dev host & test bench.",
+            Self::Assist => "Local MCP assistant for set prep.",
+            Self::Link => "Wired laptop-to-laptop sync.",
+            Self::PackageManager => "Unified suite installer & updater.",
+        }
+    }
+
+    pub fn from_slug(slug: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|id| id.slug() == slug)
+    }
 }
 
 /// Simple semantic version (major.minor.patch) for component update checks.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct SemVer {
     pub major: u32,
     pub minor: u32,
@@ -75,7 +107,7 @@ impl fmt::Display for SemVer {
 }
 
 /// Release entry for a single suite component.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ComponentRelease {
     pub id: ComponentId,
     pub version: SemVer,
@@ -85,7 +117,8 @@ pub struct ComponentRelease {
 }
 
 /// Update status comparing installed vs. available manifest version.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum UpdateStatus {
     NotInstalled,
     UpToDate,
