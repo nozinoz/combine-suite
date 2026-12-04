@@ -300,7 +300,7 @@ impl CrateApp {
                         let g = ui.painter().layout_no_wrap(tip.to_string(), egui::FontId::proportional(12.0), theme::TEXT);
                         let tw = g.size().x + 16.0;
                         let th = g.size().y + 10.0;
-                        let x = brect.left().min(ui.ctx().screen_rect().right() - tw - 8.0);
+                        let x = brect.left().min(ui.ctx().content_rect().right() - tw - 8.0);
                         let tr = egui::Rect::from_min_size(egui::pos2(x, brect.bottom() + 6.0), egui::vec2(tw, th));
                         let tp = ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Tooltip, ui.id().with("audacity-tip-layer")));
                         tp.rect(tr, 4.0, theme::BOARD_RAISE, egui::Stroke::new(1.0, theme::LINE2), egui::StrokeKind::Inside);

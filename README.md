@@ -31,7 +31,7 @@ The easiest way to install, update, and launch **DECKS** and **Crate** is throug
 | App | What it does | Status |
 |---|---|---|
 | **DECKS** | 4-deck DJ performance app with real-time stem separation, Signalsmith keylock, external ASIO mixer routing, and native controller support. | `v1.2.1` |
-| **Crate** | Standalone library, prep, gig-planning, export, and Mashup manager. Organizes your collection without ever modifying your original audio files. | `v0.0.1` |
+| **Crate** | Standalone library, prep, gig-planning, export, and Mashup manager. Organizes your collection without ever modifying your original audio files. | `v0.0.2` |
 | **Combine Package Manager** | Unified installer, updater, and launcher for every app in the Combine Suite. | `v0.1.2` |
 
 ### Upcoming Modules
