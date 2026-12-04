@@ -28,7 +28,29 @@ struct GitHubRelease {
     draft: bool,
     html_url: String,
     #[serde(default)]
+    body: Option<String>,
+    #[serde(default)]
     assets: Vec<GitHubAsset>,
+}
+
+fn extract_sha256_from_body(body: Option<&str>) -> String {
+    let Some(text) = body else {
+        return String::new();
+    };
+    for line in text.lines() {
+        let lower = line.to_ascii_lowercase();
+        if let Some(pos) = lower.find("sha-256:") {
+            let rest = line[pos + 8..].trim();
+            let token: String = rest
+                .chars()
+                .take_while(|c| c.is_ascii_hexdigit())
+                .collect();
+            if token.len() == 64 {
+                return token.to_ascii_uppercase();
+            }
+        }
+    }
+    String::new()
 }
 
 /// UI-facing summary of a component's installed and available release state.
@@ -82,9 +104,9 @@ pub fn default_suite_manifest() -> Vec<ComponentRelease> {
                     "https://github.com/nozinoz/combine-suite-releases/releases/download/crate-v0.0.1/crate-v0.0.1-win64.zip".to_string(),
                 ),
                 ComponentId::PackageManager => (
-                    SemVer { major: 0, minor: 1, patch: 0 },
+                    SemVer { major: 0, minor: 1, patch: 1 },
                     String::new(),
-                    "https://github.com/nozinoz/combine-suite-releases/releases/download/package-manager-v0.1.0/Combine.Package.Manager_0.1.0_x64-setup.exe".to_string(),
+                    "https://github.com/nozinoz/combine-suite-releases/releases/download/package-manager-v0.1.1/Combine.Package.Manager_0.1.1_x64-setup.exe".to_string(),
                 ),
                 _ => (
                     SemVer { major: 0, minor: 0, patch: 0 },
@@ -122,7 +144,7 @@ pub fn default_installed_version(id: ComponentId) -> Option<SemVer> {
     match id {
         ComponentId::Decks => Some(SemVer { major: 1, minor: 2, patch: 0 }),
         ComponentId::Crate => Some(SemVer { major: 0, minor: 0, patch: 1 }),
-        ComponentId::PackageManager => Some(SemVer { major: 0, minor: 1, patch: 0 }),
+        ComponentId::PackageManager => Some(SemVer { major: 0, minor: 1, patch: 1 }),
         _ => None,
     }
 }
@@ -381,13 +403,14 @@ pub fn parse_github_releases_json(json: &str) -> Result<Vec<ComponentRelease>, S
                 .find(|a| a.name.ends_with(".zip") || a.name.ends_with(".msi") || a.name.ends_with(".exe"))
                 .map(|a| a.browser_download_url.clone())
                 .unwrap_or(rel.html_url);
+            let sha256 = extract_sha256_from_body(rel.body.as_deref());
             latest.insert(
                 id,
                 ComponentRelease {
                     id,
                     version,
                     min_api_version: combine_api::API_VERSION,
-                    sha256: String::new(),
+                    sha256,
                     download_url,
                 },
             );

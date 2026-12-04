@@ -1,0 +1,38 @@
+<#
+.SYNOPSIS
+    Repeatable SemVer package & release helper for Combine Suite components.
+.DESCRIPTION
+    Publishes a versioned component artifact to nozinoz/combine-suite-releases
+    under tag `<Component>-v<Version>` with `SHA-256: <hash>` in the release body
+    so Combine Package Manager can automatically discover and verify updates.
+    Never overwrites an already-published tag.
+#>
+param(
+    [Parameter(Mandatory)][ValidateSet("decks", "crate", "package-manager")]
+    [string]$Component,
+    [Parameter(Mandatory)]
+    [string]$Version,
+    [Parameter(Mandatory)]
+    [string]$ArtifactPath,
+    [string]$Notes = "",
+    [string]$ReleasesRepo = "nozinoz/combine-suite-releases"
+)
+
+$ErrorActionPreference = "Stop"
+if (-not (Test-Path $ArtifactPath)) { throw "Artifact not found: $ArtifactPath" }
+
+$tag = "$Component-v$Version"
+$prevPref = $ErrorActionPreference
+$ErrorActionPreference = "Continue"
+gh release view $tag --repo $ReleasesRepo 2>$null 1>$null
+$exists = ($LASTEXITCODE -eq 0)
+$ErrorActionPreference = $prevPref
+if ($exists) {
+    throw "Refused: $ReleasesRepo already has release $tag. Bump the version instead of overwriting."
+}
+
+$sha = (Get-FileHash $ArtifactPath -Algorithm SHA256).Hash.ToUpperInvariant()
+$body = if ($Notes) { "$Notes`n`nSHA-256: $sha" } else { "$Component v$Version`n`nSHA-256: $sha" }
+
+Write-Host "Publishing $tag ($sha) to $ReleasesRepo..."
+gh release create $tag $ArtifactPath --repo $ReleasesRepo --title "$($Component.ToUpper()) v$Version" --notes $body
