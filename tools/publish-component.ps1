@@ -15,11 +15,23 @@ param(
     [Parameter(Mandatory)]
     [string]$ArtifactPath,
     [string]$Notes = "",
-    [string]$ReleasesRepo = "nozinoz/combine-suite-releases"
+    [string]$ReleasesRepo = "nozinoz/combine-suite-releases",
+    [switch]$SkipUxGate
 )
 
 $ErrorActionPreference = "Stop"
 if (-not (Test-Path $ArtifactPath)) { throw "Artifact not found: $ArtifactPath" }
+
+if (-not $SkipUxGate) {
+    $harness = Join-Path $PSScriptRoot "ui-ux-harness.ps1"
+    if (Test-Path $harness) {
+        Write-Host "Running Layer 3 Pre-Publish UI/UX Gate for $Component..."
+        powershell -NoProfile -File $harness -Component $Component
+        if ($LASTEXITCODE -ne 0) {
+            throw "Refused: Layer 3 UI/UX gate failed for $Component (use -SkipUxGate to override)."
+        }
+    }
+}
 
 $tag = "$Component-v$Version"
 $prevPref = $ErrorActionPreference
