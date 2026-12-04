@@ -42,6 +42,27 @@ The easiest way to install, update, and launch **DECKS** and **Crate** is throug
 
 ---
 
+## Product Showcase
+
+### DECKS (`v1.2.0`) — 4-Deck Live Performance
+- **Real-time stem separation:** Isolate vocals, drums, bass, and instruments on the fly with chunked stem decoding and thermal/CPU guards.
+- **Signalsmith keylock & 60+ fps waveforms:** Native GPU-rendered waveforms and low-CPU pitch/time-stretching built for lean laptops.
+- **External mixer & controller parity:** 8-channel ASIO routing (e.g., Allen & Heath Xone:DB2) and direct USB support for dual NI Kontrol X1 MK1s, plus generic MIDI and `.tsi` import.
+- **Loop Recorder & Preparation queue:** Capture live loops and prep tracks without interrupting playback.
+
+### Crate (`v0.0.1`) — Library, Prep & Mashup Manager
+- **Strictly read-only:** Organizes your collection in a dedicated `CrateLibrary` without ever modifying, moving, or deleting your original audio files.
+- **Gig planning & export packs:** Build gig sets, verify missing files, and export self-contained packs.
+- **Floating track editor & Mashup timeline:** Edit beat grids, cue points, loops, and tags, or sketch multi-lane mashups.
+- **Performance-aware:** Heavy background jobs automatically pause when **DECKS** is running live.
+
+### System Requirements & Supported Hardware
+- **OS:** Windows 10 / 11 (64-bit)
+- **Audio:** ASIO-compatible interface (tested on Allen & Heath Xone:DB2, 48 kHz / 512 frames) or WASAPI
+- **Controllers:** Native NI Kontrol X1 MK1 (direct USB), generic MIDI controllers, and `.tsi` mappings
+
+---
+
 ## Safety & Philosophy
 
 - **Your music files are strictly read-only:** Neither **DECKS** nor **Crate** ever moves, renames, retags, or deletes your original audio files.
