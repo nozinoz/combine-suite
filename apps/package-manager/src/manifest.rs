@@ -112,19 +112,24 @@ pub fn default_suite_manifest() -> Vec<ComponentRelease> {
         .map(|id| {
             let (ver, sha256, download_url) = match id {
                 ComponentId::Decks => (
-                    SemVer { major: 1, minor: 2, patch: 0 },
-                    "6CFFAB311338E18BB5F96364A7F1E5EF8A7F577C4A5F85340F5B2F9BEECCF356".to_string(),
-                    "https://github.com/nozinoz/combine-suite-releases/releases/download/decks-v1.2.0/decks-v1.2.0-win64.zip".to_string(),
+                    SemVer { major: 1, minor: 5, patch: 0 },
+                    String::new(),
+                    "https://github.com/nozinoz/combine-suite-releases/releases/download/decks-v1.5.0/decks-v1.5.0-win64.zip".to_string(),
                 ),
                 ComponentId::Crate => (
-                    SemVer { major: 0, minor: 0, patch: 1 },
-                    "83BCC8933EBADD9AD226AB0CD137A523310A6F58738AD62EA05B83BC806326A6".to_string(),
-                    "https://github.com/nozinoz/combine-suite-releases/releases/download/crate-v0.0.1/crate-v0.0.1-win64.zip".to_string(),
+                    SemVer { major: 0, minor: 4, patch: 1 },
+                    String::new(),
+                    "https://github.com/nozinoz/combine-suite-releases/releases/download/crate-v0.4.1/crate-v0.4.1-win64.zip".to_string(),
+                ),
+                ComponentId::Console => (
+                    SemVer { major: 0, minor: 1, patch: 0 },
+                    String::new(),
+                    "https://github.com/nozinoz/combine-suite-releases/releases/download/console-v0.1.0/console-v0.1.0-win64.zip".to_string(),
                 ),
                 ComponentId::PackageManager => (
-                    SemVer { major: 0, minor: 2, patch: 1 },
+                    SemVer { major: 0, minor: 3, patch: 1 },
                     String::new(),
-                    "https://github.com/nozinoz/combine-suite-releases/releases/download/package-manager-v0.2.1/Combine.Package.Manager_0.2.1_x64-setup.exe".to_string(),
+                    "https://github.com/nozinoz/combine-suite-releases/releases/download/package-manager-v0.3.1/Combine.Package.Manager_0.3.1_x64-setup.exe".to_string(),
                 ),
                 _ => (
                     SemVer { major: 0, minor: 0, patch: 0 },
@@ -148,6 +153,7 @@ pub fn default_installed_version(id: ComponentId) -> Option<SemVer> {
     let exe_name = match id {
         ComponentId::Decks => "decks.exe",
         ComponentId::Crate => "crate.exe",
+        ComponentId::Console => "console.exe",
         ComponentId::PackageManager => "combine-package-manager.exe",
         _ => return None,
     };
@@ -160,9 +166,10 @@ pub fn default_installed_version(id: ComponentId) -> Option<SemVer> {
         return None;
     }
     match id {
-        ComponentId::Decks => Some(SemVer { major: 1, minor: 2, patch: 0 }),
-        ComponentId::Crate => Some(SemVer { major: 0, minor: 0, patch: 1 }),
-        ComponentId::PackageManager => Some(SemVer { major: 0, minor: 3, patch: 0 }),
+        ComponentId::Decks => Some(SemVer { major: 1, minor: 5, patch: 0 }),
+        ComponentId::Crate => Some(SemVer { major: 0, minor: 4, patch: 1 }),
+        ComponentId::Console => Some(SemVer { major: 0, minor: 1, patch: 0 }),
+        ComponentId::PackageManager => Some(SemVer { major: 0, minor: 3, patch: 1 }),
         _ => None,
     }
 }
@@ -422,6 +429,37 @@ pub fn list_component_releases(repo: &str, slug: &str) -> Result<Vec<ReleaseEntr
         });
     }
     Ok(out)
+}
+
+/// Generate an Ed25519 keypair, returning `(pkcs8_hex, pubkey_hex)`.
+pub fn keygen_ed25519() -> Result<(String, String), String> {
+    use ring::signature::{Ed25519KeyPair, KeyPair};
+    let rng = ring::rand::SystemRandom::new();
+    let pkcs8 = Ed25519KeyPair::generate_pkcs8(&rng)
+        .map_err(|_| "Failed to generate Ed25519 keypair".to_string())?;
+    let kp = Ed25519KeyPair::from_pkcs8(pkcs8.as_ref())
+        .map_err(|_| "Failed to parse generated PKCS8 key".to_string())?;
+    let pkcs8_hex: String = pkcs8.as_ref().iter().map(|b| format!("{b:02x}")).collect();
+    let pub_hex: String = kp.public_key().as_ref().iter().map(|b| format!("{b:02x}")).collect();
+    Ok((pkcs8_hex, pub_hex))
+}
+
+/// Sign `manifest.components` using a hex-encoded PKCS8 Ed25519 key, setting `manifest.signature_ed25519`.
+pub fn sign_manifest_ed25519(manifest: &mut SuiteManifest, pkcs8_hex: &str) -> Result<String, String> {
+    use ring::signature::Ed25519KeyPair;
+    let pkcs8_bytes = (0..pkcs8_hex.trim().len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(pkcs8_hex.trim().get(i..i + 2).unwrap_or(""), 16))
+        .collect::<Result<Vec<u8>, _>>()
+        .map_err(|_| "Invalid hex in Ed25519 PKCS8 key".to_string())?;
+    let kp = Ed25519KeyPair::from_pkcs8(&pkcs8_bytes)
+        .map_err(|_| "Invalid Ed25519 PKCS8 key".to_string())?;
+    let payload = serde_json::to_vec(&manifest.components)
+        .map_err(|e| format!("Failed to serialize manifest payload: {e}"))?;
+    let sig = kp.sign(&payload);
+    let sig_hex: String = sig.as_ref().iter().map(|b| format!("{b:02x}")).collect();
+    manifest.signature_ed25519 = Some(sig_hex.clone());
+    Ok(sig_hex)
 }
 
 /// Verify `signature_ed25519` (hex-encoded 64-byte Ed25519 signature) over canonical `components` JSON.
@@ -820,9 +858,9 @@ mod tests {
         assert_eq!(m[0].id, ComponentId::Decks);
         assert_eq!(m[0].version, SemVer { major: 1, minor: 3, patch: 0 });
         assert_eq!(m[0].download_url, "https://example.com/decks-win64.zip");
-        // Draft crate-v0.0.5 is ignored, so crate stays at default 0.0.1
+        // Draft crate-v0.0.5 is ignored, so crate stays at default 0.4.1
         assert_eq!(m[1].id, ComponentId::Crate);
-        assert_eq!(m[1].version, SemVer { major: 0, minor: 0, patch: 1 });
+        assert_eq!(m[1].version, SemVer { major: 0, minor: 4, patch: 1 });
     }
 
     #[test]

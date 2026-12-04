@@ -75,6 +75,39 @@ impl TrellisTakeover {
     }
 }
 
+/// A multi-lane Trellis automation deck (up to 4 decks, 5 core lanes).
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct TrellisDeck {
+    pub filter: TrellisTakeover,
+    pub fx_amount: TrellisTakeover,
+    pub fx_on_off: TrellisTakeover,
+}
+
+/// Multi-deck Trellis scene holding 4 decks and a named preset kind.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum TrellisPreset {
+    FilterSweep,
+    EchoBuild,
+    StemDrop,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct TrellisScene {
+    pub decks: [TrellisDeck; 4],
+}
+
+impl TrellisScene {
+    pub fn apply_preset(&mut self, deck_idx: usize, preset: TrellisPreset, tick: BeatTick) {
+        if let Some(d) = self.decks.get_mut(deck_idx) {
+            match preset {
+                TrellisPreset::FilterSweep => d.filter.on_hand_move(tick, 0.25),
+                TrellisPreset::EchoBuild => d.fx_amount.on_hand_move(tick, 0.75),
+                TrellisPreset::StemDrop => d.fx_on_off.on_hand_move(tick, 1.0),
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

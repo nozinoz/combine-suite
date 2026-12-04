@@ -594,14 +594,15 @@ impl CrateApp {
         let collection_drive = drive_of(self.traktor_file.as_deref().or(traktor_collection().as_deref()));
         let grid = egui::Rect::from_min_max(body.min, egui::pos2(panel.left(), (main.bottom() - 44.0).max(body.min.y)));
         ui.scope_builder(egui::UiBuilder::new().max_rect(grid.shrink2(egui::vec2(24.0, 12.0))), |ui| {
-            let mut area = egui::ScrollArea::vertical().id_salt("import-grid").auto_shrink([false, false]).scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded);
+            ui.style_mut().spacing.scroll = egui::style::ScrollStyle::solid();
+            let mut area = egui::ScrollArea::vertical().id_salt("import-grid").auto_shrink([false, false]).scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible);
             // screenshot hook: CRATE_SHOT_SCROLL=<pixels> shows the page scrolled down
             if let Some(y) = std::env::var("CRATE_SHOT_SCROLL").ok().and_then(|v| v.parse::<f32>().ok()) {
                 area = area.vertical_scroll_offset(y);
             }
             area.show(ui, |ui| {
                 let gap = 20.0;
-                let w = ((ui.available_width() - gap * 3.0) / 4.0).max(150.0);
+                let w = ((ui.available_width() - gap * 3.0 - 16.0) / 4.0).max(150.0);
                 ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("import-card-h"), (grid.height() - 24.0 - 44.0).max(300.0)));
                 ui.add_space(12.0);
                 ui.spacing_mut().item_spacing.x = gap;

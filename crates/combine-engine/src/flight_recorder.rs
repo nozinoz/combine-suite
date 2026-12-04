@@ -89,6 +89,39 @@ impl<const N: usize> Default for FlightRecorder<N> {
     }
 }
 
+/// Serializable flight-recorder dump (formatted with `std::fmt::Write`, zero `serde` dep).
+#[derive(Debug, Clone, PartialEq)]
+pub struct FlightDump {
+    pub trigger: &'static str,
+    pub overload: OverloadMeter,
+    pub records_count: usize,
+}
+
+impl FlightDump {
+    pub fn from_recorder<const N: usize>(trigger: &'static str, rec: &FlightRecorder<N>) -> Self {
+        Self {
+            trigger,
+            overload: rec.overload(),
+            records_count: rec.len(),
+        }
+    }
+
+    pub fn to_json(&self) -> String {
+        use std::fmt::Write;
+        let mut out = String::with_capacity(160);
+        let _ = write!(
+            out,
+            "{{\"trigger\":\"{}\",\"overloaded\":{},\"overload_count\":{},\"busy_ratio\":{:.4},\"records_count\":{}}}",
+            self.trigger,
+            self.overload.overloaded,
+            self.overload.overload_count,
+            self.overload.busy_ratio,
+            self.records_count
+        );
+        out
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

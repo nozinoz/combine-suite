@@ -1002,7 +1002,7 @@ impl eframe::App for CrateApp {
 
 impl CrateApp {
     fn ui_inner(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
-        let status = self.status_line();
+        let _status = self.status_line();
         self.follow_other_windows(ui.ctx());
         if matches!(self.page, Page::Library | Page::Gigs | Page::Export | Page::Import) && ui.ctx().input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::B)) {
             self.toggle_panel();

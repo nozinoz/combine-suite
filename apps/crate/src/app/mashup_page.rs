@@ -876,9 +876,9 @@ impl CrateApp {
             if c.loops > 1 {
                 ui.painter().text(pos2(r.right() - 6.0, r.top() + 8.0), egui::Align2::RIGHT_TOP, format!("\u{21BB} \u{00D7}{}", c.loops), egui::FontId::proportional(11.0), theme::TEXT_2);
             }
-            // the Volume tool: the curve over the block, and its points
-            if m.tool == Tool::Volume {
-                let line_y = |db: f64| r.bottom() - 6.0 - (((db + 24.0) / 30.0).clamp(0.0, 1.0) as f32) * (r.height() - 12.0);
+            // the Volume tool: the curve over the block, and its points (suppressed on muted lanes so "muted" stays crisp)
+            if m.tool == Tool::Volume && !muted {
+                let line_y = |db: f64| r.bottom() - 6.0 - (((db + 24.0) / 30.0).clamp(0.0, 1.0) as f32) * (r.height() - 26.0).max(10.0);
                 let mut pts: Vec<egui::Pos2> = Vec::new();
                 for k in 0..=24 {
                     let f = k as f64 / 24.0;

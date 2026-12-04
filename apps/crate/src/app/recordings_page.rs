@@ -49,7 +49,7 @@ fn with_cat<R>(dir: &Path, f: impl FnOnce(&mut Vec<Rec>, &mut Option<usize>) -> 
 
 /// CRATE_SHOT_RECORDINGS=1 (test renders only): the board's three recordings, the first one picked, with its five sample tracks.
 fn fixture() -> bool {
-    std::env::var_os("CRATE_SHOT_RECORDINGS").is_some() && std::env::var_os("CRATE_SHOT_PAGE_RECORDINGS").is_some()
+    (std::env::var_os("CRATE_SHOT_RECORDINGS").is_some() || std::env::var_os("CRATE_SHOT_RECORDINGS_SAMPLE").is_some()) && std::env::var_os("CRATE_SHOT_PAGE_RECORDINGS").is_some()
 }
 
 fn sample() -> Vec<Rec> {
@@ -195,21 +195,27 @@ impl CrateApp {
         ui.painter().rect_filled(head, 0.0, theme::BOARD_BAR);
         ui.painter().hline(head.x_range(), head.bottom() - 0.5, egui::Stroke::new(1.0, theme::BOARD_LINE));
         let title_g = ui.painter().layout_no_wrap("Recordings".to_string(), egui::FontId::proportional(20.0), theme::TEXT);
-        let title_w = title_g.size().x;
-        ui.painter().galley(egui::pos2(head.left() + 24.0, head.center().y - title_g.size().y / 2.0), title_g, theme::TEXT);
-        // REC-011: the sub line sits inline after the title; it names the recording
+        ui.painter().galley(egui::pos2(head.left() + 24.0, head.top() + 12.0), title_g, theme::TEXT);
+        // REC-011: the sub line sits directly beneath the title on narrower main areas so it never collides with buttons
         let pick = picked(&self.dir);
         let sub = pick.as_ref().map(|r| format!("Tracklist \u{00B7} {}", recordings::label(r))).unwrap_or_else(|| "Tracklist".to_string());
-        // EMP-019: the sub line stops where the buttons begin
-        let sub_clip = egui::Rect::from_min_max(head.min, egui::pos2((head.right() - 24.0 - 590.0).max(head.left() + 24.0 + title_w + 14.0 + 60.0), head.bottom()));
-        ui.painter().with_clip_rect(sub_clip).text(egui::pos2(head.left() + 24.0 + title_w + 14.0, head.center().y + 2.0), egui::Align2::LEFT_CENTER, sub, egui::FontId::proportional(12.0), theme::GREY);
+        let sub_max_w = (head.width() - 480.0).max(160.0);
+        ui.scope_builder(
+            egui::UiBuilder::new().max_rect(egui::Rect::from_min_max(
+                egui::pos2(head.left() + 24.0, head.top() + 38.0),
+                egui::pos2(head.left() + 24.0 + sub_max_w, head.bottom() - 4.0),
+            )),
+            |ui| {
+                ui.add(egui::Label::new(RichText::new(&sub).size(12.0).color(theme::GREY)).truncate());
+            },
+        );
 
         let entries = match (&pick, fixture()) {
             (Some(r), false) => tracklist_for(&r.path),
             _ => Vec::new(),
         };
         let has_pick = pick.is_some();
-        let file_ready = pick.as_ref().is_some_and(|r| r.path.is_file());
+        let file_ready = fixture() || pick.as_ref().is_some_and(|r| r.path.is_file());
         let mp3_busy = MP3_JOB.lock().unwrap().as_ref().is_some_and(|j| j.result.lock().unwrap().is_none());
         let status_key = egui::Id::new("recordings-status");
 
@@ -223,13 +229,13 @@ impl CrateApp {
                 .layout(egui::Layout::right_to_left(egui::Align::Center)),
             |ui| {
                 // EMP-019: in a narrow window the buttons that do not fit beside the title are left out (rightmost kept), never drawn over it
-                let room = head.width() - 48.0 - title_w - 14.0 - 90.0;
+                let room = head.width() - 48.0 - 240.0;
                 let mut used = 0.0;
                 for (i, t) in [
                     "Open in editor",
-                    "Save .cue sheet",
-                    if mp3_busy { "Exporting MP3\u{2026}" } else { "Export as MP3 for sharing" },
-                    "Make a playlist from it",
+                    "Save .cue",
+                    if mp3_busy { "Exporting\u{2026}" } else { "Export MP3" },
+                    "Make playlist",
                 ]
                 .into_iter()
                 .enumerate()

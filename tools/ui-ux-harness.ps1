@@ -4,11 +4,12 @@
 .DESCRIPTION
     Tests Combine Package Manager (JS syntax + Edge headless DOM/render),
     Combine Crate (unpackaged zip launch against a scratch CRATE_LIBRARY + 6 screens),
-    and DECKS (unpackaged zip launch + 2-deck & 4-deck mixer captures).
+    DECKS (unpackaged zip launch + 2-deck & 4-deck mixer captures),
+    and Combine Console (unpackaged zip launch + --build-info & demo monitor capture).
 #>
 param(
     [string]$OutDir = "C:\Users\nosta\.gemini\antigravity\brain\e6a1c41d-d5bc-4b7e-894e-31742ac285bc\scratch\ui-ux-run",
-    [ValidateSet("all", "package-manager", "crate", "decks")]
+    [ValidateSet("all", "package-manager", "crate", "decks", "console")]
     [string]$Component = "all"
 )
 
@@ -90,10 +91,10 @@ try {
                 $psi = New-Object System.Diagnostics.ProcessStartInfo
                 $psi.FileName = $crateExe
                 $psi.WorkingDirectory = $crateDir
-                $psi.Arguments = "--screenshot `"$png`" `"$crateLib`""
+                $psi.Arguments = "--screenshot `"$png`""
                 $psi.UseShellExecute = $false
                 $psi.CreateNoWindow = $true
-                $psi.EnvironmentVariables["CRATE_LIBRARY"] = $crateLib
+                $psi.EnvironmentVariables["CRATE_LIBRARY_DIR"] = $crateLib
                 foreach ($k in $s.env.Keys) { $psi.EnvironmentVariables[$k] = $s.env[$k] }
                 $proc = [System.Diagnostics.Process]::Start($psi)
                 $exited = $proc.WaitForExit(30000)
@@ -132,6 +133,39 @@ try {
                 if (-not $exited) { $proc.Kill(); Add-Result $s.name $false $png "Timed out after 30s"; continue }
                 $ok = ($proc.ExitCode -eq 0) -and (Test-Path $png) -and ((Get-Item $png).Length -gt 5000)
                 Add-Result $s.name $ok $png "exit=$($proc.ExitCode)"
+            }
+        }
+    }
+
+    # ---------------- 4. Combine Console ----------------
+    if ($Component -eq "all" -or $Component -eq "console") {
+        $consoleZip = Get-ChildItem (Join-Path $RepoRoot "target\release\console-v*-win64.zip") -ErrorAction SilentlyContinue |
+            Sort-Object LastWriteTime -Descending | Select-Object -First 1
+        if (-not $consoleZip) {
+            Add-Result "console-zip-locate" $false $null "No console-v*-win64.zip found in target/release"
+        } else {
+            $consoleDir = Join-Path $TempRoot "console"
+            Expand-Archive -Path $consoleZip.FullName -DestinationPath $consoleDir -Force
+            $consoleExe = Join-Path $consoleDir "console.exe"
+
+            & $consoleExe --build-info 2>&1 | Out-Null
+            Add-Result "console-build-info" ($LASTEXITCODE -eq 0) $null "exit=$LASTEXITCODE"
+
+            $cPng = Join-Path $OutDir "console-main.png"
+            $psi = New-Object System.Diagnostics.ProcessStartInfo
+            $psi.FileName = $consoleExe
+            $psi.WorkingDirectory = $consoleDir
+            $psi.Arguments = "--screenshot `"$cPng`" --demo"
+            $psi.UseShellExecute = $false
+            $psi.CreateNoWindow = $true
+            $proc = [System.Diagnostics.Process]::Start($psi)
+            $exited = $proc.WaitForExit(30000)
+            if (-not $exited) {
+                $proc.Kill()
+                Add-Result "console-main" $false $cPng "Timed out after 30s"
+            } else {
+                $ok = ($proc.ExitCode -eq 0) -and (Test-Path $cPng) -and ((Get-Item $cPng).Length -gt 5000)
+                Add-Result "console-main" $ok $cPng "exit=$($proc.ExitCode)"
             }
         }
     }

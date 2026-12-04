@@ -165,16 +165,17 @@ impl CrateApp {
         }
         let area = egui::Rect::from_min_max(egui::pos2(head.left() + 24.0, head.bottom() + 24.0), egui::pos2(head.right() - 24.0, ui.max_rect().bottom() - 8.0));
         let gap = 20.0;
-        let card_w = ((area.width() - gap) / 2.0).max(280.0);
+        let card_w = ((area.width() - gap - 16.0) / 2.0).max(280.0);
         let mut p = Prefs::load(&self.dir);
         let before = p.clone();
         let lib_dir = self.dir.display().to_string();
-        let harvesta_live = ui.ctx().data(|d| d.get_temp::<bool>(egui::Id::new("harvesta-live"))).unwrap_or(false);
+        let _harvesta_live = ui.ctx().data(|d| d.get_temp::<bool>(egui::Id::new("harvesta-live"))).unwrap_or(false);
         let mut pre_changed = false;
         let mut test_sound = false;
         let mut find = false;
         ui.scope_builder(egui::UiBuilder::new().max_rect(area), |ui| {
-            let mut area = egui::ScrollArea::vertical().auto_shrink([false, false]).scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded);
+            ui.style_mut().spacing.scroll = egui::style::ScrollStyle::solid();
+            let mut area = egui::ScrollArea::vertical().auto_shrink([false, false]).scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible);
             // screenshot hook: CRATE_SHOT_SCROLL=<pixels> shows the page scrolled down
             if let Some(y) = std::env::var("CRATE_SHOT_SCROLL").ok().and_then(|v| v.parse::<f32>().ok()) {
                 area = area.vertical_scroll_offset(y);
@@ -189,7 +190,7 @@ impl CrateApp {
                         card(ui, card_w, "DECKS and this library", "Crate builds and curates your library. DECKS loads the same library to play from, so a playlist, cue or grid changed in either one is the same everywhere.", |ui| {
                             ui.horizontal(|ui| {
                                 label(ui, "Library");
-                                ui.label(RichText::new(&lib_dir).size(12.5).color(theme::TEXT));
+                                ui.add(egui::Label::new(RichText::new(&lib_dir).size(12.5).color(theme::TEXT)).truncate()).on_hover_text(&lib_dir);
                             });
                             ui.horizontal(|ui| {
                                 label(ui, "DECKS");

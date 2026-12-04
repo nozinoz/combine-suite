@@ -1,0 +1,831 @@
+//! Watch-only Combine Console UI (`Scope::Observe`).
+//! Every meter, fader, EQ, filter, and badge is strictly read-only (`Sense::hover()`).
+
+use crate::telemetry::{
+    DeckTelemetry, FlightDumpSummary, HealthStatus, TelemetrySnapshot, TelemetryStore, CONSOLE_SCOPE,
+};
+use eframe::egui::{self, Color32, FontId, Pos2, Rect, RichText, Stroke, StrokeKind, Vec2};
+
+const BG: Color32 = Color32::from_rgb(0x0F, 0x10, 0x13);
+const PANEL: Color32 = Color32::from_rgb(0x15, 0x17, 0x1B);
+const PANEL_RAISE: Color32 = Color32::from_rgb(0x1E, 0x21, 0x27);
+const DIVIDER: Color32 = Color32::from_rgb(0x28, 0x2C, 0x34);
+const TEXT: Color32 = Color32::from_rgb(0xE8, 0xE9, 0xEB);
+const TEXT_2: Color32 = Color32::from_rgb(0xB9, 0xBD, 0xC4);
+const MUTED: Color32 = Color32::from_rgb(0x8A, 0x8F, 0x98);
+
+const ACCENT_BLUE: Color32 = Color32::from_rgb(0x4C, 0x9A, 0xFF);
+const STEM_PURPLE: Color32 = Color32::from_rgb(0x9B, 0x7B, 0xFF);
+const GOLD: Color32 = Color32::from_rgb(0xF5, 0x9E, 0x0B);
+
+const OK_GREEN: Color32 = Color32::from_rgb(0x5C, 0xC9, 0x8A);
+const OK_FILL: Color32 = Color32::from_rgb(0x16, 0x25, 0x1C);
+const OK_LINE: Color32 = Color32::from_rgb(0x2C, 0x5A, 0x3E);
+
+const WARN_AMBER: Color32 = Color32::from_rgb(0xE3, 0xC0, 0x6A);
+const WARN_FILL: Color32 = Color32::from_rgb(0x2A, 0x21, 0x13);
+const WARN_LINE: Color32 = Color32::from_rgb(0x5A, 0x45, 0x20);
+
+const DANGER_RED: Color32 = Color32::from_rgb(0xF2, 0x8B, 0x82);
+const DANGER_FILL: Color32 = Color32::from_rgb(0x3A, 0x1E, 0x1C);
+const DANGER_LINE: Color32 = Color32::from_rgb(0x6A, 0x2E, 0x2A);
+
+const INFO_FILL: Color32 = Color32::from_rgb(0x18, 0x27, 0x3C);
+const INFO_LINE: Color32 = Color32::from_rgb(0x2E, 0x52, 0x80);
+
+pub fn install_theme(ctx: &egui::Context) {
+    let mut visuals = egui::Visuals::dark();
+    visuals.panel_fill = BG;
+    visuals.window_fill = PANEL;
+    visuals.extreme_bg_color = BG;
+    visuals.override_text_color = Some(TEXT);
+    visuals.widgets.noninteractive.bg_fill = PANEL;
+    visuals.widgets.noninteractive.bg_stroke = Stroke::new(1.0, DIVIDER);
+    ctx.set_visuals(visuals);
+}
+
+pub fn render(ui: &mut egui::Ui, store: &mut TelemetryStore) {
+    let snap = store.snapshot.clone().unwrap_or_default();
+    let api_snap = snap.to_api_snapshot();
+    let dim_offline = store.status == HealthStatus::Offline && store.snapshot.is_none();
+
+    egui::Frame::new()
+        .fill(BG)
+        .inner_margin(egui::Margin::same(10))
+        .show(ui, |ui| {
+            ui.spacing_mut().item_spacing = Vec2::new(8.0, 8.0);
+
+            // 1. Top status bar
+            draw_top_bar(ui, store, &snap);
+
+            // 2. Corrupt JSON warning banner (if any)
+            if let Some(ref warn) = store.parse_warning {
+                egui::Frame::new()
+                    .fill(WARN_FILL)
+                    .stroke(Stroke::new(1.0, WARN_LINE))
+                    .corner_radius(4.0)
+                    .inner_margin(egui::Margin::symmetric(10, 6))
+                    .show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.label(RichText::new(warn).size(12.0).color(WARN_AMBER));
+                    });
+            }
+
+            let full = ui.available_rect_before_wrap();
+            let gap = 8.0;
+            let top_h = ((full.height() - gap) * 0.56).clamp(290.0, 440.0);
+            let main_w = 240.0;
+            let decks_w = (full.width() - main_w - gap).max(400.0);
+
+            let decks_rect = Rect::from_min_size(full.min, Vec2::new(decks_w, top_h));
+            let main_rect = Rect::from_min_size(
+                Pos2::new(decks_rect.right() + gap, full.top()),
+                Vec2::new(main_w, top_h),
+            );
+
+            // 3. Decks (A-D) + Main Channel strip
+            ui.scope_builder(egui::UiBuilder::new().max_rect(decks_rect), |ui| {
+                ui.columns(4, |cols| {
+                    for idx in 0..4 {
+                        let default_deck = DeckTelemetry {
+                            id: ["A", "B", "C", "D"][idx].to_string(),
+                            ..Default::default()
+                        };
+                        let deck = snap.decks.get(idx).unwrap_or(&default_deck);
+                        draw_deck_strip(&mut cols[idx], deck, top_h, dim_offline);
+                    }
+                });
+            });
+
+            ui.scope_builder(egui::UiBuilder::new().max_rect(main_rect), |ui| {
+                draw_main_strip(ui, &snap, &api_snap, top_h, dim_offline);
+            });
+
+            // 4. Health & Overload + Flight Dumps panel
+            let bottom_top = decks_rect.bottom() + gap;
+            let bottom_h = (full.bottom() - bottom_top).max(180.0);
+            let health_w = ((full.width() - gap) * 0.52).max(320.0);
+            let dumps_w = (full.width() - health_w - gap).max(280.0);
+
+            let health_rect =
+                Rect::from_min_size(Pos2::new(full.left(), bottom_top), Vec2::new(health_w, bottom_h));
+            let dumps_rect = Rect::from_min_size(
+                Pos2::new(health_rect.right() + gap, bottom_top),
+                Vec2::new(dumps_w, bottom_h),
+            );
+
+            ui.scope_builder(egui::UiBuilder::new().max_rect(health_rect), |ui| {
+                draw_health_panel(ui, &snap, &api_snap, bottom_h);
+            });
+
+            ui.scope_builder(egui::UiBuilder::new().max_rect(dumps_rect), |ui| {
+                draw_flight_dumps_panel(ui, store, bottom_h);
+            });
+
+            ui.allocate_rect(full, egui::Sense::hover());
+        });
+}
+
+fn draw_top_bar(ui: &mut egui::Ui, store: &TelemetryStore, snap: &TelemetrySnapshot) {
+    egui::Frame::new()
+        .fill(PANEL)
+        .stroke(Stroke::new(1.0, DIVIDER))
+        .corner_radius(4.0)
+        .inner_margin(egui::Margin::symmetric(12, 8))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("Combine Console").size(16.0).strong().color(TEXT));
+                pill(ui, "WATCH ONLY", INFO_FILL, INFO_LINE, ACCENT_BLUE);
+
+                let (st_fill, st_line, st_ink) = match store.status {
+                    HealthStatus::Live => (OK_FILL, OK_LINE, OK_GREEN),
+                    HealthStatus::Stale => (WARN_FILL, WARN_LINE, WARN_AMBER),
+                    HealthStatus::Offline => (DANGER_FILL, DANGER_LINE, DANGER_RED),
+                    HealthStatus::Demo => (INFO_FILL, INFO_LINE, ACCENT_BLUE),
+                };
+                let st_text = match store.status {
+                    HealthStatus::Live | HealthStatus::Stale => {
+                        format!("{} · {} ms", store.status.label(), store.age_ms)
+                    }
+                    _ => store.status.label().to_string(),
+                };
+                pill(ui, &st_text, st_fill, st_line, st_ink);
+
+                ui.separator();
+
+                kv_badge(
+                    ui,
+                    "MASTER",
+                    &if snap.master_bpm > 0.0 {
+                        format!("{:.2} BPM", snap.master_bpm)
+                    } else {
+                        "— BPM".to_string()
+                    },
+                    TEXT,
+                );
+                kv_badge(ui, "CLOCK", &snap.clock_source, TEXT_2);
+
+                let dev_label = format!(
+                    "{} ({:.1} kHz / {})",
+                    snap.audio_device,
+                    snap.sample_rate as f32 / 1000.0,
+                    snap.buffer_frames
+                );
+                kv_badge(ui, "AUDIO", &dev_label, TEXT_2);
+
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.label(
+                        RichText::new(format!("EPOCH #{}", snap.epoch))
+                            .monospace()
+                            .size(11.5)
+                            .color(MUTED),
+                    );
+                    if snap.recording {
+                        pill(
+                            ui,
+                            &format!("● REC {}", format_hms(snap.recording_secs)),
+                            DANGER_FILL,
+                            DANGER_LINE,
+                            DANGER_RED,
+                        );
+                    } else {
+                        pill(ui, "REC OFF", PANEL_RAISE, DIVIDER, MUTED);
+                    }
+                    if snap.gig_mode {
+                        pill(ui, "GIG MODE", WARN_FILL, WARN_LINE, GOLD);
+                    } else {
+                        pill(ui, "GIG OFF", PANEL_RAISE, DIVIDER, MUTED);
+                    }
+                });
+            });
+        });
+}
+
+fn draw_deck_strip(ui: &mut egui::Ui, deck: &DeckTelemetry, height: f32, dim: bool) {
+    let header_col = match deck.deck_type.to_ascii_lowercase().as_str() {
+        "stems" => STEM_PURPLE,
+        "remix" | "live" => GOLD,
+        _ => ACCENT_BLUE,
+    };
+    let alpha = if dim { 0.45 } else { 1.0 };
+
+    egui::Frame::new()
+        .fill(PANEL)
+        .stroke(Stroke::new(1.0, DIVIDER))
+        .corner_radius(4.0)
+        .inner_margin(egui::Margin::same(8))
+        .show(ui, |ui| {
+            ui.set_min_height((height - 18.0).max(220.0));
+            ui.set_width(ui.available_width());
+
+            // Deck header bar
+            let (hdr_rect, _) =
+                ui.allocate_exact_size(Vec2::new(ui.available_width(), 26.0), egui::Sense::hover());
+            ui.painter().rect_filled(
+                hdr_rect,
+                3.0,
+                header_col.gamma_multiply(0.18 * alpha),
+            );
+            ui.painter().rect_stroke(
+                hdr_rect,
+                3.0,
+                Stroke::new(1.0, header_col.gamma_multiply(0.55 * alpha)),
+                StrokeKind::Inside,
+            );
+            ui.painter().text(
+                Pos2::new(hdr_rect.left() + 8.0, hdr_rect.center().y),
+                egui::Align2::LEFT_CENTER,
+                format!("DECK {}", deck.id),
+                FontId::proportional(12.5),
+                GOLD.gamma_multiply(alpha),
+            );
+            ui.painter().text(
+                hdr_rect.center(),
+                egui::Align2::CENTER_CENTER,
+                deck.deck_type.to_uppercase(),
+                FontId::proportional(10.5),
+                header_col.gamma_multiply(alpha),
+            );
+            ui.painter().text(
+                Pos2::new(hdr_rect.right() - 8.0, hdr_rect.center().y),
+                egui::Align2::RIGHT_CENTER,
+                &deck.route,
+                FontId::proportional(10.5),
+                TEXT_2.gamma_multiply(alpha),
+            );
+
+            ui.add_space(6.0);
+
+            // Title (single-line ellipsized)
+            let title_text = if deck.title.trim().is_empty() {
+                "No track loaded".to_string()
+            } else {
+                deck.title.clone()
+            };
+            let title_col = if deck.title.trim().is_empty() {
+                MUTED
+            } else {
+                TEXT
+            }
+            .gamma_multiply(alpha);
+            let mut job = egui::text::LayoutJob::simple_singleline(
+                title_text,
+                FontId::proportional(12.0),
+                title_col,
+            );
+            job.wrap.max_width = ui.available_width();
+            job.wrap.max_rows = 1;
+            job.wrap.overflow_character = Some('\u{2026}');
+            ui.label(job);
+
+            ui.add_space(4.0);
+
+            // Play status + BPM
+            ui.horizontal(|ui| {
+                if deck.playing {
+                    pill(ui, "PLAY", OK_FILL, OK_LINE, OK_GREEN);
+                } else {
+                    pill(ui, "STOP", PANEL_RAISE, DIVIDER, MUTED);
+                }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let bpm_str = if deck.bpm > 0.0 {
+                        format!("{:.2} BPM", deck.bpm)
+                    } else {
+                        "— BPM".to_string()
+                    };
+                    ui.label(
+                        RichText::new(bpm_str)
+                            .monospace()
+                            .size(12.5)
+                            .color(TEXT.gamma_multiply(alpha)),
+                    );
+                });
+            });
+
+            ui.add_space(4.0);
+
+            // Read-only status badges: CUE, KEY LOCK, SYNC, STEMS
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 4.0;
+                state_chip(ui, "CUE", deck.cue_active, GOLD);
+                state_chip(ui, "KEY", deck.key_lock, ACCENT_BLUE);
+                state_chip(ui, "SYNC", deck.sync, OK_GREEN);
+                state_chip(ui, "STEMS", deck.stems_on, STEM_PURPLE);
+            });
+
+            ui.add_space(8.0);
+
+            // Read-only EQ, Filter, Fader, and Peak Meter
+            draw_bipolar_bar(ui, "EQ HI", deck.eq_hi, ACCENT_BLUE);
+            draw_bipolar_bar(ui, "EQ MID", deck.eq_mid, ACCENT_BLUE);
+            draw_bipolar_bar(ui, "EQ LO", deck.eq_lo, ACCENT_BLUE);
+            draw_bipolar_bar(ui, "FILTER", deck.filter, WARN_AMBER);
+            draw_level_bar(ui, "FADER", deck.fader, TEXT_2);
+            ui.add_space(4.0);
+            draw_peak_meter_horiz(ui, "PEAK", deck.level_peak);
+        });
+}
+
+fn draw_main_strip(
+    ui: &mut egui::Ui,
+    snap: &TelemetrySnapshot,
+    api_snap: &combine_api::console::ConsoleSnapshot,
+    height: f32,
+    dim: bool,
+) {
+    let alpha = if dim { 0.45 } else { 1.0 };
+    egui::Frame::new()
+        .fill(PANEL)
+        .stroke(Stroke::new(1.0, DIVIDER))
+        .corner_radius(4.0)
+        .inner_margin(egui::Margin::same(10))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.set_min_height((height - 22.0).max(220.0));
+
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("MAIN").size(13.0).strong().color(TEXT));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    pill(ui, &snap.mixing_mode.to_uppercase(), PANEL_RAISE, DIVIDER, TEXT_2);
+                });
+            });
+            ui.add_space(10.0);
+
+            ui.horizontal(|ui| {
+                let meter_h = (height - 84.0).clamp(140.0, 290.0);
+                let (m_rect, _) =
+                    ui.allocate_exact_size(Vec2::new(34.0, meter_h), egui::Sense::hover());
+                draw_vertical_meter(ui.painter(), m_rect, snap.master_level * alpha);
+
+                ui.add_space(10.0);
+                ui.vertical(|ui| {
+                    ui.label(RichText::new("MASTER PEAK").size(10.5).color(MUTED));
+                    ui.label(
+                        RichText::new(format!("{:.0}%", (snap.master_level.clamp(0.0, 1.0)) * 100.0))
+                            .monospace()
+                            .size(18.0)
+                            .color(TEXT),
+                    );
+                    ui.add_space(12.0);
+                    ui.label(RichText::new("LIMITER GR").size(10.5).color(MUTED));
+                    let gr_col = if snap.limiter_gr_db < -3.0 {
+                        WARN_AMBER
+                    } else {
+                        TEXT_2
+                    };
+                    ui.label(
+                        RichText::new(format!("{:.1} dB", snap.limiter_gr_db))
+                            .monospace()
+                            .size(15.0)
+                            .color(gr_col),
+                    );
+                    let gr_frac = ((-snap.limiter_gr_db).clamp(0.0, 12.0)) / 12.0;
+                    draw_level_bar(ui, "GR", gr_frac, WARN_AMBER);
+                    ui.add_space(14.0);
+                    ui.label(RichText::new("SCOPE").size(10.5).color(MUTED));
+                    ui.label(
+                        RichText::new(format!("Scope::{CONSOLE_SCOPE:?} (read-only)"))
+                            .size(11.5)
+                            .color(ACCENT_BLUE),
+                    );
+                    ui.add_space(6.0);
+                    ui.label(
+                        RichText::new(if api_snap.gig_mode {
+                            "Gig lock active"
+                        } else {
+                            "Standard mode"
+                        })
+                        .size(11.0)
+                        .color(MUTED),
+                    );
+                });
+            });
+        });
+}
+
+fn draw_health_panel(
+    ui: &mut egui::Ui,
+    snap: &TelemetrySnapshot,
+    api_snap: &combine_api::console::ConsoleSnapshot,
+    height: f32,
+) {
+    egui::Frame::new()
+        .fill(PANEL)
+        .stroke(Stroke::new(1.0, DIVIDER))
+        .corner_radius(4.0)
+        .inner_margin(egui::Margin::same(10))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.set_min_height((height - 22.0).max(160.0));
+
+            ui.horizontal(|ui| {
+                ui.label(
+                    RichText::new("HEALTH & OVERLOAD")
+                        .size(12.0)
+                        .strong()
+                        .color(TEXT),
+                );
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if api_snap.overload.overloaded {
+                        pill(ui, "OVERLOADED", DANGER_FILL, DANGER_LINE, DANGER_RED);
+                    } else {
+                        pill(ui, "ENGINE OK", OK_FILL, OK_LINE, OK_GREEN);
+                    }
+                });
+            });
+            ui.add_space(6.0);
+
+            // Busy ratio bar with 50% budget threshold line
+            let busy = api_snap.overload.busy_ratio.clamp(0.0, 1.5);
+            let busy_col = if busy >= 0.90 {
+                DANGER_RED
+            } else if busy >= 0.50 {
+                WARN_AMBER
+            } else {
+                OK_GREEN
+            };
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("Audio callback busy").size(11.5).color(TEXT_2));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.label(
+                        RichText::new(format!("{:.1}%", busy * 100.0))
+                            .monospace()
+                            .size(12.5)
+                            .color(busy_col),
+                    );
+                });
+            });
+            let (bar, _) =
+                ui.allocate_exact_size(Vec2::new(ui.available_width(), 12.0), egui::Sense::hover());
+            ui.painter().rect_filled(bar, 3.0, PANEL_RAISE);
+            let fill_w = bar.width() * busy.clamp(0.0, 1.0);
+            if fill_w > 0.0 {
+                ui.painter().rect_filled(
+                    Rect::from_min_size(bar.min, Vec2::new(fill_w, bar.height())),
+                    3.0,
+                    busy_col,
+                );
+            }
+            let budget_x = bar.left() + bar.width() * 0.5;
+            ui.painter().vline(
+                budget_x,
+                bar.y_range(),
+                Stroke::new(1.5, TEXT_2.gamma_multiply(0.7)),
+            );
+
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 14.0;
+                kv_badge(
+                    ui,
+                    "OVERLOADS",
+                    &api_snap.overload.overload_count.to_string(),
+                    if api_snap.overload.overload_count > 0 {
+                        WARN_AMBER
+                    } else {
+                        TEXT
+                    },
+                );
+                kv_badge(
+                    ui,
+                    "XRUNS",
+                    &snap.xruns.to_string(),
+                    if snap.xruns > 0 { DANGER_RED } else { TEXT },
+                );
+                kv_badge(
+                    ui,
+                    "LATE",
+                    &snap.late_callbacks.to_string(),
+                    if snap.late_callbacks > 0 {
+                        WARN_AMBER
+                    } else {
+                        TEXT
+                    },
+                );
+                kv_badge(ui, "API", &format!("v{}", snap.api_version), MUTED);
+            });
+
+            ui.add_space(6.0);
+            ui.label(
+                RichText::new("60s Busy Ratio History (50% budget line)")
+                    .size(11.0)
+                    .color(MUTED),
+            );
+            let chart_h = (ui.available_height() - 4.0).max(70.0);
+            let (chart_rect, _) = ui.allocate_exact_size(
+                Vec2::new(ui.available_width(), chart_h),
+                egui::Sense::hover(),
+            );
+            draw_busy_sparkline(ui.painter(), chart_rect, &snap.busy_history);
+        });
+}
+
+fn draw_flight_dumps_panel(ui: &mut egui::Ui, store: &mut TelemetryStore, height: f32) {
+    egui::Frame::new()
+        .fill(PANEL)
+        .stroke(Stroke::new(1.0, DIVIDER))
+        .corner_radius(4.0)
+        .inner_margin(egui::Margin::same(10))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.set_min_height((height - 22.0).max(160.0));
+
+            ui.horizontal(|ui| {
+                ui.label(
+                    RichText::new(format!("FLIGHT DUMPS · {}", store.dumps.len()))
+                        .size(12.0)
+                        .strong()
+                        .color(TEXT),
+                );
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.label(RichText::new("Read-only").size(11.0).color(MUTED));
+                });
+            });
+            ui.add_space(4.0);
+
+            if store.dumps.is_empty() {
+                ui.label(
+                    RichText::new("No overload flight dumps in flight-dumps/")
+                        .size(12.0)
+                        .color(MUTED),
+                );
+                return;
+            }
+
+            let list_h = (ui.available_height() * 0.40).clamp(58.0, 115.0);
+            egui::ScrollArea::vertical()
+                .id_salt("flight-dumps-list")
+                .max_height(list_h)
+                .show(ui, |ui| {
+                    for (idx, d) in store.dumps.iter().enumerate() {
+                        let selected = store.selected_dump == Some(idx);
+                        let row_txt = format!(
+                            "{} · {} · {:.0}% busy · {} xruns · {} B",
+                            d.file_name,
+                            d.trigger,
+                            d.busy_ratio * 100.0,
+                            d.xruns,
+                            d.size_bytes
+                        );
+                        if ui
+                            .selectable_label(
+                                selected,
+                                RichText::new(row_txt)
+                                    .monospace()
+                                    .size(11.0)
+                                    .color(if selected { TEXT } else { TEXT_2 }),
+                            )
+                            .clicked()
+                        {
+                            store.selected_dump = Some(idx);
+                        }
+                    }
+                });
+
+            ui.add_space(6.0);
+            if let Some(d) = store.selected_dump.and_then(|i| store.dumps.get(i)) {
+                draw_dump_inspector(ui, d);
+            }
+        });
+}
+
+fn draw_dump_inspector(ui: &mut egui::Ui, d: &FlightDumpSummary) {
+    ui.label(
+        RichText::new(format!("Inspector: {}", d.file_name))
+            .size(11.0)
+            .color(MUTED),
+    );
+    egui::Frame::new()
+        .fill(BG)
+        .stroke(Stroke::new(1.0, DIVIDER))
+        .corner_radius(3.0)
+        .inner_margin(egui::Margin::same(6))
+        .show(ui, |ui| {
+            egui::ScrollArea::vertical()
+                .id_salt("flight-dump-json")
+                .max_height(ui.available_height().max(60.0))
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.label(
+                        RichText::new(&d.raw_pretty)
+                            .monospace()
+                            .size(10.5)
+                            .color(TEXT_2),
+                    );
+                });
+        });
+}
+
+fn draw_busy_sparkline(painter: &egui::Painter, rect: Rect, history: &[f32]) {
+    painter.rect_filled(rect, 3.0, BG);
+    painter.rect_stroke(rect, 3.0, Stroke::new(1.0, DIVIDER), StrokeKind::Inside);
+
+    // 50% budget line
+    let y50 = rect.bottom() - rect.height() * 0.5;
+    painter.extend(egui::Shape::dashed_line(
+        &[Pos2::new(rect.left(), y50), Pos2::new(rect.right(), y50)],
+        Stroke::new(1.0, WARN_AMBER.gamma_multiply(0.55)),
+        4.0,
+        4.0,
+    ));
+
+    if history.is_empty() {
+        painter.text(
+            rect.center(),
+            egui::Align2::CENTER_CENTER,
+            "Waiting for callback history",
+            FontId::proportional(11.0),
+            MUTED,
+        );
+        return;
+    }
+
+    let n = history.len().max(2);
+    let mut pts = Vec::with_capacity(history.len());
+    for (i, &val) in history.iter().enumerate() {
+        let x = rect.left() + (i as f32 / (n - 1) as f32) * rect.width();
+        let y = rect.bottom() - val.clamp(0.0, 1.0) * rect.height();
+        pts.push(Pos2::new(x, y));
+    }
+    if pts.len() >= 2 {
+        painter.add(egui::Shape::line(pts, Stroke::new(1.8, ACCENT_BLUE)));
+    } else if let Some(&p) = pts.first() {
+        painter.circle_filled(p, 2.5, ACCENT_BLUE);
+    }
+}
+
+fn draw_vertical_meter(painter: &egui::Painter, rect: Rect, level: f32) {
+    painter.rect_filled(rect, 3.0, BG);
+    painter.rect_stroke(rect, 3.0, Stroke::new(1.0, DIVIDER), StrokeKind::Inside);
+    let segments = 20usize;
+    let gap = 2.0;
+    let inner = rect.shrink(3.0);
+    let seg_h = ((inner.height() - gap * (segments as f32 - 1.0)) / segments as f32).max(2.0);
+    let active = (level.clamp(0.0, 1.0) * segments as f32).round() as usize;
+
+    for i in 0..segments {
+        let frac = (i + 1) as f32 / segments as f32;
+        let col = if frac > 0.85 {
+            DANGER_RED
+        } else if frac > 0.65 {
+            WARN_AMBER
+        } else {
+            OK_GREEN
+        };
+        let y_bottom = inner.bottom() - i as f32 * (seg_h + gap);
+        let seg_rect = Rect::from_min_max(
+            Pos2::new(inner.left(), y_bottom - seg_h),
+            Pos2::new(inner.right(), y_bottom),
+        );
+        let fill = if i < active {
+            col
+        } else {
+            PANEL_RAISE
+        };
+        painter.rect_filled(seg_rect, 1.5, fill);
+    }
+}
+
+fn draw_bipolar_bar(ui: &mut egui::Ui, label: &str, value: f32, col: Color32) {
+    let v = value.clamp(0.0, 1.0);
+    ui.horizontal(|ui| {
+        ui.allocate_ui(Vec2::new(46.0, 14.0), |ui| {
+            ui.label(RichText::new(label).size(10.0).color(MUTED));
+        });
+        let w = (ui.available_width() - 36.0).max(40.0);
+        let (rect, _) = ui.allocate_exact_size(Vec2::new(w, 8.0), egui::Sense::hover());
+        ui.painter().rect_filled(rect, 2.0, PANEL_RAISE);
+        let mid = rect.center().x;
+        let target = rect.left() + rect.width() * v;
+        let (x0, x1) = if target >= mid {
+            (mid, target)
+        } else {
+            (target, mid)
+        };
+        if (x1 - x0) >= 1.5 {
+            ui.painter().rect_filled(
+                Rect::from_min_max(Pos2::new(x0, rect.top()), Pos2::new(x1, rect.bottom())),
+                2.0,
+                col,
+            );
+        }
+        ui.painter()
+            .vline(mid, rect.y_range(), Stroke::new(1.0, DIVIDER));
+        ui.label(
+            RichText::new(format!("{:+.0}", (v - 0.5) * 200.0))
+                .monospace()
+                .size(10.0)
+                .color(TEXT_2),
+        );
+    });
+}
+
+fn draw_level_bar(ui: &mut egui::Ui, label: &str, value: f32, col: Color32) {
+    let v = value.clamp(0.0, 1.0);
+    ui.horizontal(|ui| {
+        ui.allocate_ui(Vec2::new(46.0, 14.0), |ui| {
+            ui.label(RichText::new(label).size(10.0).color(MUTED));
+        });
+        let w = (ui.available_width() - 36.0).max(40.0);
+        let (rect, _) = ui.allocate_exact_size(Vec2::new(w, 8.0), egui::Sense::hover());
+        ui.painter().rect_filled(rect, 2.0, PANEL_RAISE);
+        if v > 0.0 {
+            ui.painter().rect_filled(
+                Rect::from_min_size(rect.min, Vec2::new(rect.width() * v, rect.height())),
+                2.0,
+                col,
+            );
+        }
+        ui.label(
+            RichText::new(format!("{:.0}%", v * 100.0))
+                .monospace()
+                .size(10.0)
+                .color(TEXT_2),
+        );
+    });
+}
+
+fn draw_peak_meter_horiz(ui: &mut egui::Ui, label: &str, level: f32) {
+    let v = level.clamp(0.0, 1.0);
+    ui.horizontal(|ui| {
+        ui.allocate_ui(Vec2::new(46.0, 14.0), |ui| {
+            ui.label(RichText::new(label).size(10.0).color(MUTED));
+        });
+        let w = (ui.available_width() - 36.0).max(40.0);
+        let (rect, _) = ui.allocate_exact_size(Vec2::new(w, 10.0), egui::Sense::hover());
+        ui.painter().rect_filled(rect, 2.0, BG);
+        let segs = 14usize;
+        let gap = 1.5;
+        let sw = ((rect.width() - gap * (segs as f32 - 1.0)) / segs as f32).max(2.0);
+        let active = (v * segs as f32).round() as usize;
+        for i in 0..segs {
+            let frac = (i + 1) as f32 / segs as f32;
+            let col = if frac > 0.85 {
+                DANGER_RED
+            } else if frac > 0.65 {
+                WARN_AMBER
+            } else {
+                OK_GREEN
+            };
+            let sr = Rect::from_min_size(
+                Pos2::new(rect.left() + i as f32 * (sw + gap), rect.top() + 1.0),
+                Vec2::new(sw, rect.height() - 2.0),
+            );
+            ui.painter()
+                .rect_filled(sr, 1.0, if i < active { col } else { PANEL_RAISE });
+        }
+        ui.label(
+            RichText::new(format!("{:.0}%", v * 100.0))
+                .monospace()
+                .size(10.0)
+                .color(TEXT_2),
+        );
+    });
+}
+
+fn pill(ui: &mut egui::Ui, text: &str, fill: Color32, line: Color32, ink: Color32) {
+    egui::Frame::new()
+        .fill(fill)
+        .stroke(Stroke::new(1.0, line))
+        .corner_radius(3.0)
+        .inner_margin(egui::Margin::symmetric(7, 2))
+        .show(ui, |ui| {
+            ui.label(RichText::new(text).size(10.5).strong().color(ink));
+        });
+}
+
+fn state_chip(ui: &mut egui::Ui, label: &str, active: bool, active_col: Color32) {
+    let (fill, line, ink) = if active {
+        (
+            active_col.gamma_multiply(0.18),
+            active_col.gamma_multiply(0.65),
+            active_col,
+        )
+    } else {
+        (PANEL_RAISE, DIVIDER, MUTED)
+    };
+    egui::Frame::new()
+        .fill(fill)
+        .stroke(Stroke::new(1.0, line))
+        .corner_radius(3.0)
+        .inner_margin(egui::Margin::symmetric(5, 2))
+        .show(ui, |ui| {
+            ui.label(RichText::new(label).size(9.5).strong().color(ink));
+        });
+}
+
+fn kv_badge(ui: &mut egui::Ui, key: &str, val: &str, val_col: Color32) {
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 4.0;
+        ui.label(RichText::new(key).size(10.0).color(MUTED));
+        ui.label(RichText::new(val).monospace().size(11.5).color(val_col));
+    });
+}
+
+fn format_hms(secs: u64) -> String {
+    let h = secs / 3600;
+    let m = (secs % 3600) / 60;
+    let s = secs % 60;
+    format!("{h:02}:{m:02}:{s:02}")
+}

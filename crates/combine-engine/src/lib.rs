@@ -6,11 +6,14 @@ pub mod audiolink;
 pub mod autogrid;
 pub mod clean_dsp;
 pub mod cmd_ring;
+pub mod deck_dsp;
 pub mod dsp_pick;
 pub mod flight_recorder;
+pub mod graph;
 pub mod isolator;
 pub mod mixer;
 pub mod orig_dsp;
+pub mod pattern_deck;
 pub mod trellis;
 pub mod truepeak;
 

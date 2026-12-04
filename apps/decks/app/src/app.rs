@@ -3360,6 +3360,55 @@ impl eframe::App for App {
                 crate::crate_sync::poll_deltas(&lib_dir, &mut self.entries);
             }
         }
+        let tel_override = std::env::var_os("COMBINE_TELEMETRY_PATH").is_some_and(|v| !v.is_empty());
+        if (self.shot_path.is_none() && self.soak.is_none()) || tel_override {
+            let snap = crate::console_telemetry::TelemetrySnapshot {
+                api_version: 1,
+                timestamp_ms: crate::console_telemetry::now_ms(),
+                epoch: 0,
+                master_bpm: eng.clock_bpm,
+                clock_source: "Master".into(),
+                gig_mode: false,
+                recording: false,
+                recording_secs: 0,
+                audio_device: "Default".into(),
+                sample_rate: 48000,
+                buffer_frames: 256,
+                mixing_mode: "Internal".into(),
+                master_level: 0.0,
+                limiter_gr_db: 0.0,
+                overloaded: false,
+                overload_count: 0,
+                busy_ratio: 0.0,
+                busy_history: vec![],
+                xruns: 0,
+                late_callbacks: 0,
+                decks: (0..4)
+                    .map(|i| crate::console_telemetry::DeckTelemetry {
+                        id: match i { 0 => "A", 1 => "B", 2 => "C", _ => "D" }.into(),
+                        deck_type: "Track".into(),
+                        title: eng.decks[i].track.as_ref().map(|t| t.title.clone()).unwrap_or_default(),
+                        playing: eng.decks[i].playing,
+                        bpm: eng.decks[i].bpm().unwrap_or(0.0),
+                        level_peak: 0.0,
+                        cue_active: false,
+                        key_lock: false,
+                        sync: eng.decks[i].sync,
+                        fader: 1.0,
+                        filter: eng.decks[i].filter,
+                        eq_hi: 0.5,
+                        eq_mid: 0.5,
+                        eq_lo: 0.5,
+                        stems_on: false,
+                        route: "1-2".into(),
+                    })
+                    .collect(),
+            };
+            let _ = crate::console_telemetry::write_atomic_json(
+                &crate::console_telemetry::telemetry_path(),
+                &snap.to_json(),
+            );
+        }
         crate::frameprof::mark("closing (save, recording, sound card off)");
 
         if self.show_settings && self.prefs_full {

@@ -1030,6 +1030,17 @@ name = "combine-api"
 version = "0.1.0"
 
 [[package]]
+name = "combine-console"
+version = "0.1.0"
+dependencies = [
+ "combine-api",
+ "eframe",
+ "image",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "combine-engine"
 version = "0.1.0"
 dependencies = [
@@ -1054,7 +1065,7 @@ dependencies = [
 
 [[package]]
 name = "combine-package-manager"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "combine-api",
  "ring",
@@ -1271,7 +1282,7 @@ dependencies = [
 
 [[package]]
 name = "crate"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "aes",
  "cbc",

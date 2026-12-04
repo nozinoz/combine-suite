@@ -1,4 +1,5 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+#![allow(deprecated, dead_code)]
 
 mod analysis;
 mod soulseek;

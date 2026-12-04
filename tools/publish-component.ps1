@@ -8,10 +8,12 @@
     Never overwrites an already-published tag.
 #>
 param(
-    [Parameter(Mandatory)][ValidateSet("decks", "crate", "package-manager")]
+    [Parameter(Mandatory)][ValidateSet("decks", "crate", "package-manager", "console")]
     [string]$Component,
     [Parameter(Mandatory)]
     [string]$Version,
+    [string]$SigningKey = $env:COMBINE_SIGNING_KEY,
+    [string]$ManifestPath = "",
     [Parameter(Mandatory)]
     [string]$ArtifactPath,
     [string]$Notes = "",
@@ -45,6 +47,18 @@ if ($exists) {
 
 $sha = (Get-FileHash $ArtifactPath -Algorithm SHA256).Hash.ToUpperInvariant()
 $body = if ($Notes) { "$Notes`n`nSHA-256: $sha" } else { "$Component v$Version`n`nSHA-256: $sha" }
+
+if ($SigningKey -and $ManifestPath) {
+    $pkgExe = Join-Path (Split-Path -Parent $PSScriptRoot) "target\release\combine-package-manager.exe"
+    if (-not (Test-Path $pkgExe)) {
+        throw "Refused: $pkgExe not found to sign manifest $ManifestPath"
+    }
+    Write-Host "Signing manifest $ManifestPath with Ed25519..."
+    & $pkgExe --sign-manifest $ManifestPath --key $SigningKey
+    if ($LASTEXITCODE -ne 0) {
+        throw "Refused: Ed25519 manifest signing failed with exit $LASTEXITCODE"
+    }
+}
 
 Write-Host "Publishing $tag ($sha) to $ReleasesRepo..."
 gh release create $tag $ArtifactPath --repo $ReleasesRepo --title "$($Component.ToUpper()) v$Version" --notes $body

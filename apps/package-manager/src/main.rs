@@ -4,10 +4,11 @@ use combine_package_manager::manifest::{
     build_component_views, compute_manifest_signature, config_path, default_suite_manifest,
     download_release_asset, export_offline_bundle as write_offline_bundle, fetch_github_releases,
     fetch_manifest_url, import_offline_bundle as read_offline_bundle, install_dir_for,
-    install_downloaded_asset, installed_state_path, list_component_releases as fetch_component_releases,
-    load_config, load_manifest_file, manifest_cache_path, record_installed_version,
-    restore_rollback, save_config as write_config, save_manifest_file, verify_manifest_ed25519,
-    ComponentView, PackageManagerConfig, ReleaseEntry, SuiteManifest, DEFAULT_GITHUB_REPO,
+    install_downloaded_asset, installed_state_path, keygen_ed25519,
+    list_component_releases as fetch_component_releases, load_config, load_manifest_file,
+    manifest_cache_path, record_installed_version, restore_rollback, save_config as write_config,
+    save_manifest_file, sign_manifest_ed25519, verify_manifest_ed25519, ComponentView,
+    PackageManagerConfig, ReleaseEntry, SuiteManifest, DEFAULT_GITHUB_REPO,
     RELEASE_PUBLIC_KEY_ED25519,
 };
 use combine_package_manager::{ComponentId, SemVer};
@@ -112,6 +113,7 @@ fn launch_component(slug: String) -> Result<String, String> {
     let exe_name = match slug.as_str() {
         "decks" => "decks.exe",
         "crate" => "crate.exe",
+        "console" => "console.exe",
         "package-manager" => "combine-package-manager.exe",
         other => return Err(format!("No executable mapped for component '{other}'")),
     };
@@ -191,7 +193,113 @@ fn import_offline_bundle(src_zip: String) -> Result<String, String> {
     read_offline_bundle(std::path::Path::new(&src_zip))
 }
 
+fn try_handle_cli() -> Option<i32> {
+    let args: Vec<String> = std::env::args().collect();
+    if let Some(pos) = args.iter().position(|a| a == "--keygen") {
+        let prefix = args.get(pos + 1).map(String::as_str).unwrap_or("combine-release");
+        match keygen_ed25519() {
+            Ok((pkcs8_hex, pub_hex)) => {
+                if let Err(e) = std::fs::write(format!("{prefix}.key"), &pkcs8_hex) {
+                    eprintln!("Failed writing {prefix}.key: {e}");
+                    return Some(1);
+                }
+                if let Err(e) = std::fs::write(format!("{prefix}.pub"), &pub_hex) {
+                    eprintln!("Failed writing {prefix}.pub: {e}");
+                    return Some(1);
+                }
+                println!("Generated {prefix}.key and {prefix}.pub (pubkey={pub_hex})");
+                return Some(0);
+            }
+            Err(e) => {
+                eprintln!("{e}");
+                return Some(1);
+            }
+        }
+    }
+    if let Some(pos) = args.iter().position(|a| a == "--sign-manifest") {
+        let Some(manifest_path) = args.get(pos + 1) else {
+            eprintln!("Usage: --sign-manifest <manifest.json> --key <key_path_or_env>");
+            return Some(1);
+        };
+        let key_arg = args
+            .iter()
+            .position(|a| a == "--key")
+            .and_then(|i| args.get(i + 1))
+            .map(String::as_str)
+            .unwrap_or("");
+        let pkcs8_hex = if std::path::Path::new(key_arg).exists() {
+            std::fs::read_to_string(key_arg).unwrap_or_default()
+        } else if !key_arg.is_empty() {
+            std::env::var(key_arg).unwrap_or_else(|_| key_arg.to_string())
+        } else {
+            eprintln!("Missing --key <key_path_or_env>");
+            return Some(1);
+        };
+        let mut manifest = match load_manifest_file(std::path::Path::new(manifest_path)) {
+            Ok(m) => m,
+            Err(e) => {
+                eprintln!("{e}");
+                return Some(1);
+            }
+        };
+        if let Err(e) = sign_manifest_ed25519(&mut manifest, &pkcs8_hex) {
+            eprintln!("{e}");
+            return Some(1);
+        }
+        if let Err(e) = save_manifest_file(std::path::Path::new(manifest_path), &manifest) {
+            eprintln!("{e}");
+            return Some(1);
+        }
+        println!("Signed {manifest_path}");
+        return Some(0);
+    }
+    if let Some(pos) = args.iter().position(|a| a == "--verify-manifest") {
+        let Some(manifest_path) = args.get(pos + 1) else {
+            eprintln!("Usage: --verify-manifest <manifest.json> [--pubkey <hex>]");
+            return Some(1);
+        };
+        let manifest = match load_manifest_file(std::path::Path::new(manifest_path)) {
+            Ok(m) => m,
+            Err(e) => {
+                eprintln!("{e}");
+                return Some(1);
+            }
+        };
+        let pub_bytes: Vec<u8> = if let Some(pk_hex) = args
+            .iter()
+            .position(|a| a == "--pubkey")
+            .and_then(|i| args.get(i + 1))
+        {
+            let pk_str = if std::path::Path::new(pk_hex).exists() {
+                std::fs::read_to_string(pk_hex).unwrap_or_default()
+            } else {
+                pk_hex.clone()
+            };
+            (0..pk_str.trim().len())
+                .step_by(2)
+                .filter_map(|i| u8::from_str_radix(pk_str.trim().get(i..i + 2)?, 16).ok())
+                .collect()
+        } else {
+            RELEASE_PUBLIC_KEY_ED25519.to_vec()
+        };
+        match verify_manifest_ed25519(&manifest, &pub_bytes) {
+            Ok(()) => {
+                println!("Verified {manifest_path}");
+                return Some(0);
+            }
+            Err(e) => {
+                eprintln!("Verification failed: {e}");
+                return Some(1);
+            }
+        }
+    }
+    None
+}
+
 fn main() {
+    if let Some(code) = try_handle_cli() {
+        std::process::exit(code);
+    }
     tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![
             get_suite_status,
