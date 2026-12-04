@@ -22,6 +22,7 @@ This repository is the unified **Combine** monorepo (`apps/decks`, `apps/crate`,
 ## 3. Naming & Compatibility
 
 - **Harvesta → DECKS:** The Harvesta app is renamed **DECKS** going forward (`apps/decks/`). Keep `harvesta_pro` / XML export compatibility aliases where required by `TA-01` until explicitly retired.
+- **Crate Disambiguation:** Always write **Combine Crate** (or capitalized **Crate**) for the `apps/crate/` app, **Rust package** (or `combine-*` package) for `crates/combine-*`, and **DJ crate** for track collections.
 
 ## 4. Planning, Quotes & Verification (`TA-17..TA-21`)
 
