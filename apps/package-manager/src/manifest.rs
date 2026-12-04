@@ -26,6 +26,10 @@ struct GitHubRelease {
     tag_name: String,
     #[serde(default)]
     draft: bool,
+    #[serde(default)]
+    prerelease: bool,
+    #[serde(default)]
+    published_at: Option<String>,
     html_url: String,
     #[serde(default)]
     body: Option<String>,
@@ -144,7 +148,7 @@ pub fn default_installed_version(id: ComponentId) -> Option<SemVer> {
     match id {
         ComponentId::Decks => Some(SemVer { major: 1, minor: 2, patch: 0 }),
         ComponentId::Crate => Some(SemVer { major: 0, minor: 0, patch: 1 }),
-        ComponentId::PackageManager => Some(SemVer { major: 0, minor: 2, patch: 2 }),
+        ComponentId::PackageManager => Some(SemVer { major: 0, minor: 2, patch: 3 }),
         _ => None,
     }
 }
@@ -281,12 +285,127 @@ pub fn verify_manifest_signature(manifest: &SuiteManifest) -> Result<(), String>
     }
 }
 
-/// Target install directory for a component (`%LOCALAPPDATA%/Combine/bin/<slug>`).
-pub fn install_dir_for(slug: &str) -> PathBuf {
+/// Persistent Package Manager configuration (`%LOCALAPPDATA%/Combine/config.json`).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct PackageManagerConfig {
+    pub install_dir: String,
+    pub auto_update: bool,
+    pub pre_release: bool,
+    pub gig_lock: bool,
+    pub theme: String,
+}
+
+impl Default for PackageManagerConfig {
+    fn default() -> Self {
+        let base = std::env::var_os("LOCALAPPDATA")
+            .map(PathBuf::from)
+            .unwrap_or_else(std::env::temp_dir);
+        Self {
+            install_dir: base.join("Combine").to_string_lossy().to_string(),
+            auto_update: true,
+            pre_release: false,
+            gig_lock: false,
+            theme: "dark".to_string(),
+        }
+    }
+}
+
+/// Path to `%LOCALAPPDATA%/Combine/config.json`.
+pub fn config_path() -> PathBuf {
     let base = std::env::var_os("LOCALAPPDATA")
         .map(PathBuf::from)
         .unwrap_or_else(std::env::temp_dir);
-    base.join("Combine").join("bin").join(slug)
+    base.join("Combine").join("config.json")
+}
+
+/// Load `PackageManagerConfig` from `path`, falling back to defaults.
+pub fn load_config(path: &Path) -> PackageManagerConfig {
+    let Ok(raw) = fs::read_to_string(path) else {
+        return PackageManagerConfig::default();
+    };
+    serde_json::from_str(&raw).unwrap_or_default()
+}
+
+/// Save `PackageManagerConfig` to `path`.
+pub fn save_config(path: &Path, cfg: &PackageManagerConfig) -> Result<(), String> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)
+            .map_err(|e| format!("Failed to create config dir: {e}"))?;
+    }
+    let json = serde_json::to_string_pretty(cfg)
+        .map_err(|e| format!("Failed to serialize config.json: {e}"))?;
+    fs::write(path, json).map_err(|e| format!("Failed to write {}: {e}", path.display()))
+}
+
+/// A single GitHub release entry for a component (for version picker & release notes).
+#[derive(Debug, Clone, Serialize)]
+pub struct ReleaseEntry {
+    pub tag_name: String,
+    pub version: String,
+    pub body: String,
+    pub download_url: String,
+    pub sha256: String,
+    pub published_at: String,
+    pub prerelease: bool,
+}
+
+/// Fetch all non-draft GitHub releases for `slug` from `repo`.
+pub fn list_component_releases(repo: &str, slug: &str) -> Result<Vec<ReleaseEntry>, String> {
+    let Some(target_id) = ComponentId::from_slug(slug) else {
+        return Err(format!("Unknown component '{slug}'"));
+    };
+    let url = format!("https://api.github.com/repos/{repo}/releases?per_page=30");
+    let resp = ureq::get(&url)
+        .set("User-Agent", "combine-package-manager/0.2.3")
+        .set("Accept", "application/vnd.github+json")
+        .call()
+        .map_err(|e| format!("GitHub API request failed: {e}"))?;
+    let body = resp
+        .into_string()
+        .map_err(|e| format!("Failed to read GitHub API response: {e}"))?;
+    let releases: Vec<GitHubRelease> =
+        serde_json::from_str(&body).map_err(|e| format!("Failed to parse GitHub releases: {e}"))?;
+
+    let mut out = Vec::new();
+    for rel in releases {
+        if rel.draft {
+            continue;
+        }
+        let Some((id, ver)) = parse_component_tag(&rel.tag_name) else {
+            continue;
+        };
+        if id != target_id {
+            continue;
+        }
+        let download_url = rel
+            .assets
+            .iter()
+            .find(|a| a.name.ends_with(".zip") || a.name.ends_with(".msi") || a.name.ends_with(".exe"))
+            .map(|a| a.browser_download_url.clone())
+            .unwrap_or(rel.html_url);
+        let sha256 = extract_sha256_from_body(rel.body.as_deref());
+        out.push(ReleaseEntry {
+            tag_name: rel.tag_name,
+            version: ver.to_string(),
+            body: rel.body.unwrap_or_default(),
+            download_url,
+            sha256,
+            published_at: rel.published_at.unwrap_or_default(),
+            prerelease: rel.prerelease,
+        });
+    }
+    Ok(out)
+}
+
+/// Target install directory for a component (`<config.install_dir>/bin/<slug>`).
+pub fn install_dir_for(slug: &str) -> PathBuf {
+    let cfg = load_config(&config_path());
+    let base = if cfg.install_dir.trim().is_empty() {
+        PackageManagerConfig::default().install_dir
+    } else {
+        cfg.install_dir
+    };
+    PathBuf::from(base).join("bin").join(slug)
 }
 
 /// Extract (for `.zip`) or copy (for `.exe`/`.msi`/raw) a downloaded asset into `target_dir`,

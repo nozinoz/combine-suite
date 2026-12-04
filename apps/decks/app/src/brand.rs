@@ -12,10 +12,10 @@ pub const MARK_BLACK_2X: &[u8] = include_bytes!("../../reference/brand/pack/2x/A
 pub const MARK_WHITE_2X: &[u8] = include_bytes!("../../reference/brand/pack/2x/Artboard-1-copy@2x.png");
 /// Lockup option 1 (the mark left of COMBINE / HARVESTA), white, 1x = 1132 x 317: the window's header.
 #[cfg(test)]
-pub const HORIZONTAL_WHITE_1X: &[u8] = include_bytes!("../../reference/brand/Harvesta/1x/Artboard-1@1x.png");
-/// Lockup option 2 (the mark above COMBINE / HARVESTA), white, 1x = 968 x 506 and 2x = 1937 x 1013: the splash and the installer's welcome.
-pub const STACKED_WHITE_1X: &[u8] = include_bytes!("../../reference/brand/Harvesta/1x/Artboard-1-copy-copy-copy@1x.png");
-pub const STACKED_WHITE_2X: &[u8] = include_bytes!("../../reference/brand/Harvesta/2x/Artboard-1-copy-copy-copy@2x.png");
+pub const HORIZONTAL_WHITE_1X: &[u8] = include_bytes!("../assets/combine-mark.png");
+/// Lockup option 2 (the mark above COMBINE / DECKS): the splash and the installer's welcome.
+pub const STACKED_WHITE_1X: &[u8] = include_bytes!("../assets/combine-mark.png");
+pub const STACKED_WHITE_2X: &[u8] = include_bytes!("../assets/combine-mark.png");
 
 /// HV-263: the user's mono mark (white, `monoArtboard-1-copy`), four scales, unchanged files (reference/brand/new logo). The opaque box of each
 /// (alpha > 8, x0, y0, x1, y1 with x1/y1 exclusive) is measured from the file and checked by a test; it is only used for layout.

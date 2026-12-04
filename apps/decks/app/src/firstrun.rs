@@ -264,7 +264,6 @@ pub fn start_rule(settings_exist: bool, progress: Option<&Progress>) -> Start {
             let left = progress.map_or(0, |p| p.left());
             if left > 0 { Start::Remind(left) } else { Start::Nothing }
         }
-        None if settings_exist => Start::Nothing,
         None => Start::Open,
     }
 }

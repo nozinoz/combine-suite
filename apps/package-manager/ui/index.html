@@ -231,6 +231,7 @@
       <div class="brand-sub">COMBINE APP SUITE</div>
     </div>
     <div class="topbar-actions">
+      <button id="update-all-btn" class="btn-install" style="display:none;margin-right:8px;">UPDATE ALL</button>
       <button class="icon-btn" title="Notifications">🔔</button>
       <button class="icon-btn" title="Settings">⚙</button>
     </div>
@@ -320,6 +321,19 @@
     function renderRows(apps) {
       const tbody = document.getElementById("rows");
       tbody.innerHTML = "";
+      const updatable = apps.filter(a => a.status === "update_available" && a.download_url);
+      const updateAllBtn = document.getElementById("update-all-btn");
+      if (updateAllBtn) {
+        updateAllBtn.style.display = updatable.length ? "inline-block" : "none";
+        updateAllBtn.textContent = `UPDATE ALL (${updatable.length})`;
+        updateAllBtn.onclick = async () => {
+          updateAllBtn.disabled = true;
+          for (const u of updatable) {
+            await handleUpdate(u.slug, u.download_url, u.sha256 || null, u.available_version);
+          }
+          updateAllBtn.disabled = false;
+        };
+      }
       const hidden = getHiddenSlugs();
       const hiddenBtn = Array.from(document.querySelectorAll(".tab-btn, button"))
         .find(b => b.textContent && b.textContent.includes("HIDDEN APPS"));
@@ -387,13 +401,31 @@
             menu.appendChild(b);
           };
           addItem("Check for updates", () => refreshFromGitHub());
-          addItem("Choose version", () => {
-            logActivity(`Selected ${a.name} v${a.available_version}`);
-            document.getElementById("status-line").textContent = `${a.name.toUpperCase()} PINNED TO v${a.available_version}`;
+          addItem("Choose version", async () => {
+            const p = invokeTauri("list_component_releases", { slug: a.slug, repo: null });
+            const list = p ? await p.catch(() => []) : [];
+            const modal = document.createElement("div");
+            modal.style.cssText = "position:fixed;inset:0;background:rgba(0,0,0,0.72);z-index:110;display:flex;align-items:center;justify-content:center;";
+            const rows = list.length
+              ? list.map(r => `<div style="display:flex;justify-content:space-between;align-items:center;padding:8px 0;border-bottom:1px solid #27272f;"><span class="mono">${r.version} (${r.tag_name})</span><button class="btn-install" data-url="${r.download_url}" data-sha="${r.sha256}" data-ver="${r.version}" style="padding:4px 10px;">Install</button></div>`).join("")
+              : `<div style="font-size:12px;color:#a1a1aa;">Current: v${a.available_version}</div>`;
+            modal.innerHTML = `<div style="width:460px;max-width:92vw;background:#141418;border:1px solid #2e2e36;border-radius:8px;padding:18px;color:#f4f4f5;"><div style="display:flex;justify-content:space-between;margin-bottom:12px;"><strong>Choose version — ${a.name}</strong><button id="ver-close" style="background:none;border:0;color:#a1a1aa;cursor:pointer;">✕</button></div>${rows}</div>`;
+            document.body.appendChild(modal);
+            modal.querySelectorAll("button[data-url]").forEach(btn => {
+              btn.onclick = () => { modal.remove(); handleUpdate(a.slug, btn.dataset.url, btn.dataset.sha || null, btn.dataset.ver); };
+            });
+            document.getElementById("ver-close").onclick = () => modal.remove();
           });
-          addItem("Release notes", () => {
-            logActivity(`Viewed release notes for ${a.name} v${a.available_version}`);
-            document.getElementById("status-line").textContent = `${a.name.toUpperCase()} v${a.available_version}: SIGNED MANIFEST & TAURI V2`;
+          addItem("Release notes", async () => {
+            const p = invokeTauri("list_component_releases", { slug: a.slug, repo: null });
+            const list = p ? await p.catch(() => []) : [];
+            const latest = list[0];
+            const body = latest && latest.body ? latest.body : `Release ${a.name} v${a.available_version} — Signed manifest & Tauri v2.`;
+            const modal = document.createElement("div");
+            modal.style.cssText = "position:fixed;inset:0;background:rgba(0,0,0,0.72);z-index:110;display:flex;align-items:center;justify-content:center;";
+            modal.innerHTML = `<div style="width:520px;max-width:92vw;max-height:70vh;overflow-y:auto;background:#141418;border:1px solid #2e2e36;border-radius:8px;padding:18px;color:#f4f4f5;"><div style="display:flex;justify-content:space-between;margin-bottom:12px;"><strong>Release notes — ${a.name} v${a.available_version}</strong><button id="notes-close" style="background:none;border:0;color:#a1a1aa;cursor:pointer;">✕</button></div><pre style="white-space:pre-wrap;font-size:12px;color:#d4d4d8;font-family:inherit;">${body}</pre></div>`;
+            document.body.appendChild(modal);
+            document.getElementById("notes-close").onclick = () => modal.remove();
           });
           if (isInstalled) {
             addItem("Show in Explorer", () => invokeTauri("open_install_folder", { slug: a.slug }));
@@ -514,7 +546,7 @@
             <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:18px;border-bottom:1px solid #27272f;padding-bottom:12px;">
               <div>
                 <div style="font-size:18px;font-weight:700;">Settings</div>
-                <div style="font-size:11px;color:#a1a1aa;letter-spacing:0.1em;">COMBINE PACKAGE MANAGER v0.2.2</div>
+                <div style="font-size:11px;color:#a1a1aa;letter-spacing:0.1em;">COMBINE PACKAGE MANAGER v0.2.3</div>
               </div>
               <button id="settings-close" style="background:#f4f4f5;color:#111113;border:0;border-radius:4px;padding:7px 16px;font-size:11px;font-weight:700;cursor:pointer;">DONE</button>
             </div>
@@ -526,6 +558,9 @@
                 </label>
                 <label style="display:flex;align-items:center;gap:8px;font-size:12px;margin-bottom:8px;cursor:pointer;">
                   <input id="pref-prerelease" type="checkbox" ${prefs.preRelease ? "checked" : ""} /> Include pre-release builds
+                </label>
+                <label style="display:flex;align-items:center;gap:8px;font-size:12px;margin-bottom:8px;cursor:pointer;">
+                  <input id="pref-gig-lock" type="checkbox" ${prefs.gigLock ? "checked" : ""} /> Gig Lock (freeze installs/updates)
                 </label>
                 <div style="font-size:11px;color:#71717a;">Feed: nozinoz/combine-suite-releases</div>
               </div>
@@ -543,19 +578,29 @@
               </div>
               <div style="border:1px solid #27272f;border-radius:8px;padding:14px;">
                 <div style="font-size:10px;letter-spacing:0.12em;color:#a1a1aa;margin-bottom:10px;">ABOUT</div>
-                <div style="font-size:12px;color:#d4d4d8;">Combine Package Manager <strong>v0.2.2</strong></div>
+                <div style="font-size:12px;color:#d4d4d8;">Combine Package Manager <strong>v0.2.3</strong></div>
                 <div style="font-size:11px;color:#71717a;margin-top:4px;">Unified suite installer &amp; updater · Zero-account</div>
               </div>
             </div>
           </div>
         `;
-        const saveAndClose = () => {
-          localStorage.setItem("combine_pm_prefs", JSON.stringify({
-            autoUpdate: document.getElementById("pref-auto-update").checked,
-            preRelease: document.getElementById("pref-prerelease").checked,
-            installDir: document.getElementById("pref-install-dir").value.trim() || "%LOCALAPPDATA%\\Combine",
+        const saveAndClose = async () => {
+          const nextCfg = {
+            install_dir: document.getElementById("pref-install-dir").value.trim() || "%LOCALAPPDATA%\\Combine",
+            auto_update: document.getElementById("pref-auto-update").checked,
+            pre_release: document.getElementById("pref-prerelease").checked,
+            gig_lock: document.getElementById("pref-gig-lock").checked,
             theme: document.getElementById("pref-theme").value
+          };
+          localStorage.setItem("combine_pm_prefs", JSON.stringify({
+            autoUpdate: nextCfg.auto_update,
+            preRelease: nextCfg.pre_release,
+            installDir: nextCfg.install_dir,
+            gigLock: nextCfg.gig_lock,
+            theme: nextCfg.theme
           }));
+          const p = invokeTauri("save_config", { config: nextCfg });
+          if (p) await p.catch(() => {});
           overlay.remove();
         };
         overlay.onclick = (e) => { if (e.target === overlay) saveAndClose(); };

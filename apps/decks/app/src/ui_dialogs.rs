@@ -1852,7 +1852,7 @@ impl App {
                             ui.close();
                         }
                         // HV-085
-                        if ui.button("Set Up Harvesta...").clicked() {
+                        if ui.button("Run Setup Guide...").clicked() {
                             self.open_rig_guide(0);
                             ui.close();
                         }

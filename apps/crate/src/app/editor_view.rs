@@ -44,11 +44,16 @@ pub struct EdState {
     pub grid_drag: Option<f64>,
     /// EDT-038: the zoomed section shows frequency over time instead of the waveform
     pub spectral: bool,
+    /// dragging loop In (true) or Out (false) edge on the zoomed waveform
+    pub loop_drag: Option<bool>,
+    /// cue undo/redo stacks
+    pub cue_undo: Vec<Vec<CueRow>>,
+    pub cue_redo: Vec<Vec<CueRow>>,
 }
 
 impl Default for EdState {
     fn default() -> Self {
-        EdState { uid: None, zoom: 2, head_ms: 0.0, pad: 1, jump: 2, loop_i: 3, loop_in: None, loop_out: None, metronome: true, cues: Vec::new(), extras: Extras::default(), dirty: true, taps: Vec::new(), name_for: None, name_buf: String::new(), gain_buf: String::new(), bpm_buf: String::new(), drag: None, cue_point_ms: 0.0, pending_seek: None, preset: 0, note: None, started: std::time::Instant::now(), grid_drag: None, spectral: false }
+        EdState { uid: None, zoom: 2, head_ms: 0.0, pad: 1, jump: 2, loop_i: 3, loop_in: None, loop_out: None, metronome: true, cues: Vec::new(), extras: Extras::default(), dirty: true, taps: Vec::new(), name_for: None, name_buf: String::new(), gain_buf: String::new(), bpm_buf: String::new(), drag: None, cue_point_ms: 0.0, pending_seek: None, preset: 0, note: None, started: std::time::Instant::now(), grid_drag: None, spectral: false, loop_drag: None, cue_undo: Vec::new(), cue_redo: Vec::new() }
     }
 }
 
@@ -216,6 +221,20 @@ impl CrateApp {
         if ctx.egui_wants_keyboard_input() {
             return;
         }
+        if ctx.input(|i| i.modifiers.command && i.key_pressed(egui::Key::Z)) {
+            if let Some(prev) = self.ed.cue_undo.pop() {
+                self.ed.cue_redo.push(self.ed.cues.clone());
+                self.ed.cues = prev;
+            }
+            return;
+        }
+        if ctx.input(|i| i.modifiers.command && i.key_pressed(egui::Key::Y)) {
+            if let Some(next) = self.ed.cue_redo.pop() {
+                self.ed.cue_undo.push(self.ed.cues.clone());
+                self.ed.cues = next;
+            }
+            return;
+        }
         let (space, key_i, key_o, key_l, num) = ctx.input(|i| {
             let nums = [
                 (egui::Key::Num1, 1i64), (egui::Key::Num2, 2), (egui::Key::Num3, 3), (egui::Key::Num4, 4),
@@ -265,6 +284,8 @@ impl CrateApp {
     }
 
     fn ed_write_cue(&mut self, uid: [u8; 16], e: Edit) {
+        self.ed.cue_undo.push(self.ed.cues.clone());
+        self.ed.cue_redo.clear();
         if let Ok(l) = &self.library {
             if let Err(m) = cue_edit::write(&l.handle, uid, e) {
                 self.ed.note = Some(m);
@@ -584,6 +605,30 @@ if self.shot.is_some() && std::env::var_os("CRATE_SHOT_EDITOR_AUDIO").is_some() 
                             let uidc = uid;
                             let frames = self.ed_frames(ms);
                             self.ed_write_cue(uidc, Edit::Move { id: did, pos_frames: frames, end_frames: end });
+                        }
+                    }
+                }
+            }
+            // Loop In/Out edge dragging on the zoomed waveform
+            if let (Some(lin), Some(lout)) = (self.ed.loop_in, self.ed.loop_out) {
+                if lout > lin {
+                    for (is_in, ms) in [(true, lin), (false, lout)] {
+                        let ex = x_at(ms);
+                        if ex >= zr.left() - 6.0 && ex <= zr.right() + 6.0 {
+                            let er = egui::Rect::from_center_size(egui::pos2(ex, zr.center().y), egui::vec2(10.0, zr.height()));
+                            let lr = ui.interact(er, ui.id().with(("ed-loop-edge", is_in)), egui::Sense::drag()).on_hover_cursor(egui::CursorIcon::ResizeHorizontal);
+                            if lr.dragged() {
+                                over_flag = true;
+                                if let Some(pos) = lr.interact_pointer_pos() {
+                                    let nms = ms_at(pos.x).clamp(0.0, secs_ms);
+                                    if is_in {
+                                        self.ed.loop_in = Some(nms.min(lout - 10.0));
+                                    } else {
+                                        self.ed.loop_out = Some(nms.max(lin + 10.0));
+                                    }
+                                    self.pre.set_loop(self.ed.loop_in, self.ed.loop_out);
+                                }
+                            }
                         }
                     }
                 }

@@ -1,11 +1,12 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use combine_package_manager::manifest::{
-    build_component_views, compute_manifest_signature, default_suite_manifest,
+    build_component_views, compute_manifest_signature, config_path, default_suite_manifest,
     download_release_asset, fetch_github_releases, fetch_manifest_url, install_dir_for,
-    install_downloaded_asset, installed_state_path, load_manifest_file, manifest_cache_path,
-    record_installed_version, save_manifest_file, verify_manifest_signature, ComponentView,
-    SuiteManifest, DEFAULT_GITHUB_REPO,
+    install_downloaded_asset, installed_state_path, list_component_releases as fetch_component_releases,
+    load_config, load_manifest_file, manifest_cache_path, record_installed_version,
+    save_config as write_config, save_manifest_file, verify_manifest_signature, ComponentView,
+    PackageManagerConfig, ReleaseEntry, SuiteManifest, DEFAULT_GITHUB_REPO,
 };
 use combine_package_manager::{ComponentId, SemVer};
 use std::path::PathBuf;
@@ -43,12 +44,31 @@ fn check_manifest_url(url: String) -> Result<Vec<ComponentView>, String> {
 }
 
 #[tauri::command]
+fn get_config() -> PackageManagerConfig {
+    load_config(&config_path())
+}
+
+#[tauri::command]
+fn save_config(config: PackageManagerConfig) -> Result<(), String> {
+    write_config(&config_path(), &config)
+}
+
+#[tauri::command]
+fn list_component_releases(slug: String, repo: Option<String>) -> Result<Vec<ReleaseEntry>, String> {
+    let target = repo.unwrap_or_else(|| DEFAULT_GITHUB_REPO.to_string());
+    fetch_component_releases(&target, &slug)
+}
+
+#[tauri::command]
 async fn download_update(
     slug: String,
     download_url: String,
     sha256: Option<String>,
     version: Option<String>,
 ) -> Result<String, String> {
+    if load_config(&config_path()).gig_lock {
+        return Err("Gig Lock is enabled — installs and updates are frozen".to_string());
+    }
     tauri::async_runtime::spawn_blocking(move || {
         let base = std::env::var_os("LOCALAPPDATA")
             .map(PathBuf::from)
@@ -113,6 +133,9 @@ fn launch_component(slug: String) -> Result<String, String> {
 
 #[tauri::command]
 fn uninstall_component(slug: String) -> Result<String, String> {
+    if load_config(&config_path()).gig_lock {
+        return Err("Gig Lock is enabled — uninstalls are frozen".to_string());
+    }
     let dir = install_dir_for(&slug);
     if dir.exists() {
         std::fs::remove_dir_all(&dir)
@@ -149,6 +172,9 @@ fn main() {
             get_suite_status,
             check_updates,
             check_manifest_url,
+            get_config,
+            save_config,
+            list_component_releases,
             download_update,
             launch_component,
             uninstall_component,
