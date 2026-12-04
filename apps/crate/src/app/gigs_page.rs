@@ -309,7 +309,7 @@ impl CrateApp {
         }
         let today = gigs::today();
         let real: Vec<&Gig> = self.gig_list.iter().filter(|g| g.shadow_of.is_none()).collect();
-        let n_up = real.iter().filter(|g| !g.is_past(&today)).count() as u64;
+        let n_up = real.iter().filter(|g| is_upcoming_gig(g, &today)).count() as u64;
         let n_past = real.iter().filter(|g| g.is_past(&today)).count() as u64;
         let n_draft = real.iter().filter(|g| g.date.is_none()).count() as u64;
         let n_tpl = self.gigs.as_ref().map(|s| s.all_templates().len()).unwrap_or_else(|| gigs::templates().len()) as u64;
@@ -326,7 +326,7 @@ impl CrateApp {
         let cur = if cur.is_empty() { "all".to_string() } else { cur };
         let mut set: Option<String> = None;
         let sample = gigs::sample_library();
-        let (n_all, n_up, n_past, n_draft, n_tpl) = if sample { (16, 2, 13, 1, 4) } else { (real.len() as u64, n_up, n_past, n_draft, n_tpl) };
+        let (n_all, n_up, n_past, n_draft, n_tpl) = if sample { (16, n_up, 13, 1, 4) } else { (real.len() as u64, n_up, n_past, n_draft, n_tpl) };
         if sample {
             groups = vec![("Weddings".to_string(), 6), ("Club nights".to_string(), 7), ("Private parties".to_string(), 3)];
         }
@@ -469,7 +469,7 @@ impl CrateApp {
         let keep = |g: &&Gig| -> bool {
             match filter.as_str() {
                 "" | "all" => true,
-                "upcoming" => !g.is_past(&today),
+                "upcoming" => is_upcoming_gig(g, &today),
                 "past" => g.is_past(&today),
                 "drafts" => g.date.is_none(),
                 "templates" => false,
@@ -477,8 +477,11 @@ impl CrateApp {
             }
         };
         let (past, mut upcoming): (Vec<&Gig>, Vec<&Gig>) = gigs_now.iter().filter(|g| g.shadow_of.is_none()).filter(keep).partition(|g| g.is_past(&today));
-        // the sample library keeps its one draft out of the upcoming row
-        if gigs::sample_library() && filter != "drafts" {
+        let mut drafts: Vec<&Gig> = Vec::new();
+        if filter != "drafts" {
+            if !gigs::sample_library() && (filter.is_empty() || filter == "all" || filter.starts_with("group:")) {
+                drafts = upcoming.iter().copied().filter(|g| g.date.is_none()).collect();
+            }
             upcoming.retain(|g| g.date.is_some());
         }
         let area = ui.available_rect_before_wrap().shrink2(egui::vec2(24.0, 0.0));
@@ -719,8 +722,12 @@ impl CrateApp {
                     }
                 } else {
                     // Upcoming: the gig cards, then the dashed "+ New gig" card (always there, as on the board)
-                    section(ui, "Upcoming");
-                    draw_gigs(ui, &upcoming, false, true);
+                    section(ui, if filter == "drafts" { "Drafts" } else { "Upcoming" });
+                    draw_gigs(ui, &upcoming, false, filter != "drafts");
+                    if !drafts.is_empty() {
+                        section(ui, "Drafts");
+                        draw_gigs(ui, &drafts, false, false);
+                    }
                     if !past.is_empty() {
                         section(ui, "Past, with every song that played");
                         draw_gigs(ui, &past, true, false);
@@ -2672,6 +2679,37 @@ mod tests_q61 {
 #[path = "editor_ops_tests.rs"]
 mod editor_ops_tests;
 
+fn is_upcoming_gig(g: &Gig, today: &str) -> bool {
+    g.date.is_some() && !g.is_past(today)
+}
+
 #[cfg(test)]
 #[path = "editor_window_tests.rs"]
 mod editor_window_tests;
+
+#[cfg(test)]
+mod upcoming_count_tests {
+    use super::is_upcoming_gig;
+    use crate::gigs::Gig;
+
+    #[test]
+    fn upcoming_count_excludes_drafts_and_past_gigs() {
+        let mk = |id, date: Option<&str>| Gig {
+            id,
+            name: format!("g{id}"),
+            date: date.map(str::to_string),
+            venue: String::new(),
+            template: None,
+            slots: vec![],
+            shadow_of: None,
+        };
+        let list = [
+            mk(1, Some("2099-12-06")),
+            mk(2, Some("2099-12-13")),
+            mk(3, Some("2020-11-22")),
+            mk(4, None),
+        ];
+        let today = "2026-12-04";
+        assert_eq!(list.iter().filter(|g| is_upcoming_gig(g, today)).count(), 2);
+    }
+}

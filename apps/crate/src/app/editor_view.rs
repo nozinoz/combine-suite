@@ -593,12 +593,19 @@ if self.shot.is_some() && std::env::var_os("CRATE_SHOT_EDITOR_AUDIO").is_some() 
             // the playhead: 2 px red at 40 % of the section
             let hx = x_at(self.ed.head_ms);
             p.vline(hx, zr.y_range(), egui::Stroke::new(2.0, RED));
-            if let Some(b) = beats {
+            let head_label = if let Some(b) = beats {
                 let (bar, bib) = b.bar_beat(self.ed.head_ms);
-                p.text(egui::pos2(hx + 5.0, zr.top() + 3.0), egui::Align2::LEFT_TOP, format!("{}   bar {bar}.{bib}", clock(self.ed.head_ms)), egui::FontId::proportional(10.0), theme::TEXT_2);
+                format!("{}   bar {bar}.{bib}", clock(self.ed.head_ms))
             } else {
-                p.text(egui::pos2(hx + 5.0, zr.top() + 3.0), egui::Align2::LEFT_TOP, clock(self.ed.head_ms), egui::FontId::proportional(10.0), theme::TEXT_2);
-            }
+                clock(self.ed.head_ms)
+            };
+            let lg = p.layout_no_wrap(head_label, egui::FontId::proportional(10.0), theme::TEXT_2);
+            let lx = if hx + 10.0 + lg.size().x <= zr.right() - 4.0 {
+                hx + 10.0
+            } else {
+                (hx - 8.0 - lg.size().x).max(zr.left() + 4.0)
+            };
+            p.galley(egui::pos2(lx, zr.top() + 3.0), lg, theme::TEXT_2);
             // a flag is dragged sideways (saved on release); anywhere else a click or a drag moves the playhead
             let mut over_flag = false;
             for (id, r) in &flag_hits {
@@ -1188,7 +1195,7 @@ if self.shot.is_some() && std::env::var_os("CRATE_SHOT_EDITOR_AUDIO").is_some() 
         ui.add_space(8.0);
         ui.horizontal(|ui| {
             ui.label(RichText::new("Gain").size(12.0).color(theme::GREY));
-            let te = ui.add(egui::TextEdit::singleline(&mut self.ed.gain_buf).desired_width(70.0));
+            let te = ui.add(egui::TextEdit::singleline(&mut self.ed.gain_buf).hint_text("0.0 dB").desired_width(70.0));
             if te.lost_focus() {
                 let v = self.ed.gain_buf.trim().trim_end_matches("dB").trim().parse::<f64>().ok().map(|g| (g * 10.0).round() / 10.0);
                 self.ed_store(uid, Set::Gain(v));

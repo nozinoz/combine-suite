@@ -719,11 +719,8 @@ impl App {
             if first_start && !auto_done {
                 crate::splash::step("Listing audio devices");
                 app.refresh_devices();
-                app.show_settings = true;
-                app.settings_page = 0;
-                app.prefs_full = true;
             }
-        } else {
+        } else if app.shot_path.is_none() {
             // HV-149: the guided set-up opens by itself for a new user only (no settings file and no first-run marker), also on the
             // DB2 shortcut (its sound and mixer steps are then already done); a walk closed half-way is only reminded of
             let progress = crate::firstrun::load();

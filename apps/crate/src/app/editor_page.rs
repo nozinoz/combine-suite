@@ -325,11 +325,17 @@ impl CrateApp {
                     ui.painter().rect(rect, 6.0, fill, stroke, egui::StrokeKind::Inside);
                     let mut tx = rect.center().x;
                     if icon {
-                        // a small waveform before the text
-                        let ix = rect.left() + 10.0;
-                        let pts: Vec<egui::Pos2> = [0.0f32, 2.0, 4.0, 6.0, 8.0, 10.0, 12.0].iter().zip([0.0f32, -3.0, 4.0, -5.0, 3.0, -2.0, 0.0]).map(|(dx, dy)| egui::pos2(ix + dx, cy + dy)).collect();
-                        ui.painter().add(egui::Shape::line(pts, egui::Stroke::new(1.4, col)));
-                        tx = rect.center().x + 8.0;
+                        if text == "Revert all" {
+                            // a revert/undo icon before the text
+                            ui.painter().text(egui::pos2(rect.left() + 13.0, cy), egui::Align2::CENTER_CENTER, "\u{21BA}", egui::FontId::proportional(14.0), col);
+                            tx = rect.center().x + 7.0;
+                        } else {
+                            // a small waveform before the text
+                            let ix = rect.left() + 10.0;
+                            let pts: Vec<egui::Pos2> = [0.0f32, 2.0, 4.0, 6.0, 8.0, 10.0, 12.0].iter().zip([0.0f32, -3.0, 4.0, -5.0, 3.0, -2.0, 0.0]).map(|(dx, dy)| egui::pos2(ix + dx, cy + dy)).collect();
+                            ui.painter().add(egui::Shape::line(pts, egui::Stroke::new(1.4, col)));
+                            tx = rect.center().x + 8.0;
+                        }
                     }
                     ui.painter().text(egui::pos2(tx, cy), egui::Align2::CENTER_CENTER, text, egui::FontId::proportional(12.0), col);
                     (rect.left() - 6.0, resp.clicked())

@@ -30,8 +30,8 @@ The easiest way to install, update, and launch **DECKS** and **Crate** is throug
 
 | App | What it does | Status |
 |---|---|---|
-| **DECKS** | 4-deck DJ performance app with real-time stem separation, Signalsmith keylock, external ASIO mixer routing, and native controller support. | `v1.3.2` |
-| **Crate** | Standalone library, prep, gig-planning, export, and Mashup manager. Organizes your collection without ever modifying your original audio files. | `v0.2.0` |
+| **DECKS** | 4-deck DJ performance app with real-time stem separation, Signalsmith keylock, external ASIO mixer routing, and native controller support. | `v1.3.3` |
+| **Crate** | Standalone library, prep, gig-planning, export, and Mashup manager. Organizes your collection without ever modifying your original audio files. | `v0.2.1` |
 | **Combine Package Manager** | Unified installer, updater, and launcher for every app in the Combine Suite. | `v0.2.3` |
 
 ### Upcoming Modules
@@ -44,13 +44,13 @@ The easiest way to install, update, and launch **DECKS** and **Crate** is throug
 
 ## Product Showcase
 
-### DECKS (`v1.3.2`) — 4-Deck Live Performance
+### DECKS (`v1.3.3`) — 4-Deck Live Performance
 - **Real-time stem separation:** Isolate vocals, drums, bass, and instruments on the fly with chunked stem decoding and thermal/CPU guards.
 - **Signalsmith keylock & 60+ fps waveforms:** Native GPU-rendered waveforms and low-CPU pitch/time-stretching built for lean laptops.
 - **External mixer & controller parity:** 8-channel ASIO routing (e.g., Allen & Heath Xone:DB2) and direct USB support for dual NI Kontrol X1 MK1s, plus generic MIDI and `.tsi` import.
 - **Loop Recorder & Preparation queue:** Capture live loops and prep tracks without interrupting playback.
 
-### Crate (`v0.0.1`) — Library, Prep & Mashup Manager
+### Crate (`v0.2.1`) — Library, Prep & Mashup Manager
 - **Strictly read-only:** Organizes your collection in a dedicated `CrateLibrary` without ever modifying, moving, or deleting your original audio files.
 - **Gig planning & export packs:** Build gig sets, verify missing files, and export self-contained packs.
 - **Floating track editor & Mashup timeline:** Edit beat grids, cue points, loops, and tags, or sketch multi-lane mashups.

@@ -802,12 +802,13 @@ impl App {
                             self.prefs_indexed_at = now;
                         }
                         ui.horizontal(|ui| {
-                            ui.add(egui::TextEdit::singleline(&mut self.prefs_query).hint_text("Search settings").desired_width(190.0 * scale()))
+                            ui.add(egui::TextEdit::singleline(&mut self.prefs_query).hint_text("Search settings").desired_width(150.0 * scale()))
                                 .on_hover_text("Type a word such as latency, headphones or key to find a setting on any page");
                             if !self.prefs_query.is_empty() && ui.button("Clear").clicked() {
                                 self.prefs_query.clear();
                             }
                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                ui.add_space(6.0 * scale());
                                 if ui.button("Collapse all").on_hover_text("Close every section on this page").clicked() {
                                     crate::prefs_tidy::expand_all(self.settings_page, false);
                                 }
@@ -1130,13 +1131,16 @@ impl App {
                 let cur = self.main_device.clone().unwrap_or_else(|| default.clone());
                 // a long name is cut at the box's edge, as in the original (picture 3)
                 let fid = egui::TextStyle::Button.resolve(ui.style());
-                let maxw = 250.0 * scale() - 34.0;
+                let maxw = 250.0 * scale() - 44.0;
                 let mut shown = cur.clone();
-                while shown.len() > 4 && ui.painter().layout_no_wrap(shown.clone(), fid.clone(), TEXT).size().x > maxw {
-                    shown.pop();
-                    while !shown.is_char_boundary(shown.len()) {
+                if ui.painter().layout_no_wrap(shown.clone(), fid.clone(), TEXT).size().x > maxw {
+                    while shown.len() > 4 && ui.painter().layout_no_wrap(format!("{shown}…"), fid.clone(), TEXT).size().x > maxw {
                         shown.pop();
+                        while !shown.is_char_boundary(shown.len()) {
+                            shown.pop();
+                        }
                     }
+                    shown.push('…');
                 }
                 egui::ComboBox::from_id_salt("main_dev")
                     .width(250.0 * scale())
@@ -1614,7 +1618,19 @@ impl App {
                 (None, n) if n > 0 => format!("{n} outputs ({open_dev})"),
                 _ => "-".into(),
             };
-            value_box(ui, &txt, 245.0);
+            let fid = egui::TextStyle::Body.resolve(ui.style());
+            let maxw = 245.0 * scale() - 16.0;
+            let mut shown = txt;
+            if ui.painter().layout_no_wrap(shown.clone(), fid.clone(), TEXT).size().x > maxw {
+                while shown.len() > 4 && ui.painter().layout_no_wrap(format!("{shown}…"), fid.clone(), TEXT).size().x > maxw {
+                    shown.pop();
+                    while !shown.is_char_boundary(shown.len()) {
+                        shown.pop();
+                    }
+                }
+                shown.push('…');
+            }
+            value_box(ui, &shown, 245.0);
         });
     }
 

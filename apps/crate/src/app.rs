@@ -1040,8 +1040,8 @@ impl CrateApp {
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.add_space(12.0);
-                    // Crate cannot open Harvesta yet: drawn dimmed, no action
-                    ui.add_enabled(false, egui::Button::new(RichText::new("Open Harvesta").size(12.0)).corner_radius(8.0));
+                    // Crate cannot open DECKS yet: drawn dimmed, no action
+                    ui.add_enabled(false, egui::Button::new(RichText::new("Open DECKS").size(12.0)).corner_radius(8.0));
                     ui.add_enabled(false, egui::Button::new(RichText::new(format!("This laptop \u{00B7} {lib_dir}")).size(11.0)).corner_radius(8.0));
                     if live {
                         egui::Frame::new().fill(theme::DANGER_FILL).stroke(egui::Stroke::new(1.0, theme::DANGER_LINE)).corner_radius(10.0).inner_margin(egui::Margin::symmetric(8, 2)).show(ui, |ui| {
@@ -1250,6 +1250,11 @@ impl CrateApp {
             }
         }
         if self.page == Page::Export {
+            let auto_id = egui::Id::new("export-panel-auto-opened");
+            if std::env::var_os("CRATE_SHOT_PANEL_CLOSED").is_none() && !ui.ctx().data(|d| d.get_temp::<bool>(auto_id).unwrap_or(false)) {
+                self.panel_open = true;
+                ui.ctx().data_mut(|d| d.insert_temp(auto_id, true));
+            }
             if self.panel_open {
                 egui::Panel::right("details").exact_size(340.0).show(ui, |ui| {
                     self.export_check_panel_ui(ui);

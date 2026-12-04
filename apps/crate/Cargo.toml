@@ -1,6 +1,6 @@
 [package]
 name = "crate"
-version = "0.2.0"
+version = "0.2.1"
 edition = "2021"
 description = "Crate: the library and audio-file tool of the Combine suite (first runnable window)"
 

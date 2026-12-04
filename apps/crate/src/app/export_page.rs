@@ -297,18 +297,26 @@ fn field_label(ui: &mut egui::Ui, text: &str) {
 /// Returns (mark clicked, row clicked elsewhere).
 /// A gig row has "−" or "+" at the left (16 px wide), before the mark.
 fn what_row(ui: &mut egui::Ui, indent: f32, toggle: Option<&str>, state: u8, num: Option<&str>, title: &str, note: &str, right: &str) -> (bool, bool) {
-    let tw = if toggle.is_some() { 16.0 } else { 0.0 };
-    // the board's row: [34 px pad when nested] [16 px toggle + 10] [16 px box + 10] [number, 18 px + 10] title ... figure; 34 px high (28 nested), 4 px between rows
     let tw = if toggle.is_some() { 26.0 } else { 0.0 };
     let xoff = indent + tw + 26.0 + if num.is_some() { 28.0 } else { 0.0 };
     let rg = (!right.is_empty()).then(|| ui.painter().layout_no_wrap(right.to_string(), egui::FontId::proportional(12.0), theme::GREY));
     let rw = rg.as_ref().map_or(0.0, |g| g.size().x + 10.0);
-    // a name too long for the room before the figure wraps to a second line, as the board's row does (no ellipsis)
-    let room = (ui.available_width() - xoff - rw).max(40.0);
-    let tg = note.is_empty().then(|| ui.painter().layout_no_wrap(title.to_string(), egui::FontId::proportional(13.0), theme::TEXT));
-    let h = match &tg {
-        Some(g) => if num.is_some() { 28.0_f32 } else { 34.0 }.max(if g.size().y > 20.0 { 34.0 } else { 0.0 }),
-        None => 44.0,
+    // Truncate long gig/playlist names cleanly with ellipsis before the right-aligned count/time figure
+    let room = (ui.available_width() - xoff - rw - 4.0).max(20.0);
+    let make_single = |txt: &str, size: f32, col: Color32| {
+        let mut job = egui::text::LayoutJob::simple_singleline(txt.to_string(), egui::FontId::proportional(size), col);
+        job.wrap.max_width = room;
+        job.wrap.max_rows = 1;
+        job.wrap.break_anywhere = true;
+        job.wrap.overflow_character = Some('\u{2026}');
+        ui.painter().layout_job(job)
+    };
+    let tg = note.is_empty().then(|| make_single(title, 13.0, theme::TEXT));
+    let pair = (!note.is_empty()).then(|| (make_single(title, 13.0, theme::TEXT), make_single(note, 11.0, theme::GREY)));
+    let h = if tg.is_some() {
+        if num.is_some() { 28.0_f32 } else { 34.0 }
+    } else {
+        44.0
     };
     let (r, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), h), egui::Sense::click());
     ui.add_space(4.0);
@@ -330,9 +338,9 @@ fn what_row(ui: &mut egui::Ui, indent: f32, toggle: Option<&str>, state: u8, num
     if let Some(g) = tg {
         let y = r.center().y - g.size().y / 2.0;
         clip.galley(egui::pos2(x, y), g, theme::TEXT);
-    } else {
-        clip.text(egui::pos2(x, r.top() + 15.0), egui::Align2::LEFT_CENTER, title, egui::FontId::proportional(13.0), theme::TEXT);
-        clip.text(egui::pos2(x, r.top() + 31.0), egui::Align2::LEFT_CENTER, note, egui::FontId::proportional(11.0), theme::GREY);
+    } else if let Some((g1, g2)) = pair {
+        clip.galley(egui::pos2(x, r.top() + 15.0 - g1.size().y / 2.0), g1, theme::TEXT);
+        clip.galley(egui::pos2(x, r.top() + 31.0 - g2.size().y / 2.0), g2, theme::GREY);
     }
     if let Some(g) = rg {
         p.galley(egui::pos2(r.right() - g.size().x, r.center().y - g.size().y / 2.0), g, theme::GREY);
@@ -358,27 +366,29 @@ fn check_row(ui: &mut egui::Ui, on: bool, text: &str) -> bool {
     resp.clicked()
 }
 
-/// The two small side-by-side buttons of the convert choice, indented 24 px: the picked one is highlighted. Returns Some(true) when the first is
-/// clicked, Some(false) when the second is.
+/// The two small pill buttons of the convert choice, indented 24 px and wrapping cleanly inside the card width.
+/// Returns Some(true) when the first is clicked, Some(false) when the second is.
 fn choice_buttons(ui: &mut egui::Ui, first_on: bool, a: &str, b: &str) -> Option<bool> {
     let mut out = None;
-    // EXP-041: side by side on one line, as the board has them (24 px in, 8 px apart, 10 px padding, 26 px high, no wrapping)
-    // the row is as wide as the card; the buttons are laid out in a child that may run past the card's edge, as the board's do (no wrapping, so the card keeps its width)
-    let (row, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 26.0), egui::Sense::hover());
-    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(egui::Rect::from_min_size(row.min, egui::vec2(420.0, 26.0))).layout(egui::Layout::left_to_right(egui::Align::Center)));
-    {
-        let ui = &mut child;
+    ui.horizontal(|ui| {
         ui.add_space(24.0);
-        ui.spacing_mut().item_spacing.x = 8.0;
-        ui.spacing_mut().button_padding = egui::vec2(10.0, 0.0);
-        for (i, (txt, on)) in [(a, first_on), (b, !first_on)].into_iter().enumerate() {
-            // picked: fill #24303F, border #36506F, white text; not picked: no fill, border #30343C, text #E8E9EB; 26 px high, 12 px text
-            let (fill, line, ink) = if on { (Color32::from_rgb(0x24, 0x30, 0x3F), theme::ACCENT_LINE, Color32::WHITE) } else { (Color32::TRANSPARENT, theme::LINE2, theme::TEXT) };
-            if ui.add(egui::Button::new(RichText::new(txt).size(12.0).color(ink)).fill(fill).stroke(egui::Stroke::new(1.0, line)).corner_radius(6.0).min_size(egui::vec2(0.0, 26.0))).clicked() {
-                out = Some(i == 0);
-            }
-        }
-    }
+        ui.vertical(|ui| {
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = egui::vec2(8.0, 6.0);
+                ui.spacing_mut().button_padding = egui::vec2(10.0, 4.0);
+                for (i, (txt, on)) in [(a, first_on), (b, !first_on)].into_iter().enumerate() {
+                    let (fill, line, ink) = if on {
+                        (Color32::from_rgb(0x24, 0x30, 0x3F), theme::ACCENT_LINE, Color32::WHITE)
+                    } else {
+                        (Color32::TRANSPARENT, theme::LINE2, theme::TEXT)
+                    };
+                    if ui.add(egui::Button::new(RichText::new(txt).size(12.0).color(ink)).fill(fill).stroke(egui::Stroke::new(1.0, line)).corner_radius(6.0).min_size(egui::vec2(0.0, 26.0))).clicked() {
+                        out = Some(i == 0);
+                    }
+                }
+            });
+        });
+    });
     out
 }
 
@@ -480,12 +490,27 @@ impl CrateApp {
         let title = ui.painter().layout_no_wrap("Export".to_string(), egui::FontId::proportional(20.0), theme::TEXT);
         let title_w = title.size().x;
         ui.painter().galley(egui::pos2(head.left() + 24.0, head.center().y - title.size().y / 2.0), title, theme::TEXT);
-        let sub = ui.painter().layout_no_wrap("Take your library, or part of it, to another app or a USB stick. Your library is never changed.".to_string(), egui::FontId::proportional(12.0), theme::GREY);
-        ui.painter().galley(egui::pos2(head.left() + 24.0 + title_w + 16.0, head.center().y - sub.size().y / 2.0), sub, theme::GREY);
-
         // "Save as a preset": the choices now, named from the format and what is picked
         let pres_r = egui::Rect::from_min_size(egui::pos2(head.right() - 24.0 - 150.0, head.top() + 16.0), egui::vec2(150.0, 32.0));
         let save_r = egui::Rect::from_min_size(egui::pos2(pres_r.left() - 8.0 - 140.0, head.top() + 16.0), egui::vec2(140.0, 32.0));
+        let mut left_limit = save_r.left() - 12.0;
+        if !self.panel_open {
+            let exp_r = egui::Rect::from_min_size(egui::pos2(save_r.left() - 8.0 - 96.0, head.top() + 16.0), egui::vec2(96.0, 32.0));
+            left_limit = exp_r.left() - 12.0;
+            let exp_click = ui.scope_builder(egui::UiBuilder::new().max_rect(exp_r), |ui| {
+                ui.add(egui::Button::new(RichText::new("Export\u{2026}").size(12.5).color(theme::ACCENT_TEXT)).fill(theme::ACCENT_FILL).stroke(egui::Stroke::new(1.0, theme::ACCENT_LINE)).corner_radius(8.0).min_size(exp_r.size())).clicked()
+            }).inner;
+            if exp_click {
+                self.panel_open = true;
+            }
+        }
+        let sub_max = (left_limit - (head.left() + 24.0 + title_w + 16.0)).max(40.0);
+        let mut sub_job = egui::text::LayoutJob::simple_singleline("Take your library, or part of it, to another app or a USB stick. Your library is never changed.".to_string(), egui::FontId::proportional(12.0), theme::GREY);
+        sub_job.wrap.max_width = sub_max;
+        sub_job.wrap.max_rows = 1;
+        sub_job.wrap.overflow_character = Some('\u{2026}');
+        let sub_g = ui.painter().layout_job(sub_job);
+        ui.painter().galley(egui::pos2(head.left() + 24.0 + title_w + 16.0, head.center().y - sub_g.size().y / 2.0), sub_g, theme::GREY);
         let can_save = !self.export.presets.full();
         let save_click = ui.scope_builder(egui::UiBuilder::new().max_rect(save_r), |ui| ui.add_enabled(can_save, egui::Button::new(RichText::new("Save as a preset").size(12.0).color(theme::TEXT)).fill(theme::BOARD_RAISE).stroke(egui::Stroke::new(1.0, theme::LINE2)).corner_radius(8.0).min_size(save_r.size())).clicked()).inner;
         if save_click {
@@ -550,13 +575,23 @@ impl CrateApp {
                         if matches!(self.export.loc, Where::Folder | Where::Both) {
                             field_label(ui, "Folder");
                             let shown = self.export.folder.as_ref().map(|p| p.display().to_string()).unwrap_or_default();
-                            let (r, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 30.0), egui::Sense::hover());
+                            let (r, fresp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 30.0), egui::Sense::hover());
                             ui.painter().rect_filled(r, 6.0, theme::BOARD_BAR);
                             ui.painter().rect_stroke(r, 6.0, egui::Stroke::new(1.0, theme::LINE2), egui::StrokeKind::Inside);
                             // "Choose…" sits inside the field at the right, in accent-light; the folder is only chosen here, nothing is written to it
                             let choose = ui.painter().layout_no_wrap("Choose\u{2026}".to_string(), egui::FontId::proportional(12.0), theme::ACCENT_TEXT);
                             let cr = egui::Rect::from_min_size(egui::pos2(r.right() - 12.0 - choose.size().x, r.center().y - 10.0), egui::vec2(choose.size().x, 20.0));
-                            ui.painter().with_clip_rect(egui::Rect::from_min_max(r.min, egui::pos2(cr.left() - 8.0, r.max.y))).text(egui::pos2(r.left() + 10.0, r.center().y), egui::Align2::LEFT_CENTER, shown, egui::FontId::proportional(12.5), theme::TEXT);
+                            let path_max = (cr.left() - 8.0 - (r.left() + 10.0)).max(20.0);
+                            let mut path_job = egui::text::LayoutJob::simple_singleline(shown.clone(), egui::FontId::proportional(12.5), theme::TEXT);
+                            path_job.wrap.max_width = path_max;
+                            path_job.wrap.max_rows = 1;
+                            path_job.wrap.break_anywhere = true;
+                            path_job.wrap.overflow_character = Some('\u{2026}');
+                            let path_g = ui.painter().layout_job(path_job);
+                            ui.painter().galley(egui::pos2(r.left() + 10.0, r.center().y - path_g.size().y / 2.0), path_g, theme::TEXT);
+                            if !shown.is_empty() {
+                                fresp.on_hover_text(&shown);
+                            }
                             ui.painter().galley(egui::pos2(cr.left(), r.center().y - choose.size().y / 2.0), choose, theme::ACCENT_TEXT);
                             let click = ui.interact(cr.expand2(egui::vec2(4.0, 6.0)), ui.id().with("choose-folder"), egui::Sense::click());
                             if click.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
@@ -639,8 +674,8 @@ impl CrateApp {
                         }
                         // EXP-037: Mashups, drawn as the board has them: the note says they are not exportable; Crate has no mashup projects to list yet
                         section_label(ui, "Mashups");
-                        ui.label(RichText::new("Mashup projects are not exportable. The rendered track is an ordinary track and is listed with them.").size(12.0).color(theme::GREY));
-                        ui.add_space(6.0);
+                        ui.add(egui::Label::new(RichText::new("Mashup projects are not exportable. The rendered track is an ordinary track and is listed with them.").size(12.0).color(theme::GREY)).wrap());
+                        ui.add_space(10.0);
                         // the rendered mashup tracks are ordinary tracks; a mashup project itself is not listed (nothing links a render to its project yet), so the board's
                         // sample row shows only in the fixture (CRATE_SHOT_FIXTURE=1)
                         if crate::gigs::stems_ready_known().is_some() || std::env::var_os("CRATE_SHOT_EXPORT_GIG").is_some() {
@@ -654,7 +689,7 @@ impl CrateApp {
                                     ui.label(RichText::new("track \u{00B7} 6:12").size(11.0).color(theme::GREY));
                                 });
                             });
-                            ui.add_space(6.0);
+                            ui.add_space(10.0);
                         }
                     });
                     column(ui, w, "4. How", "", |ui| {

@@ -882,7 +882,7 @@ impl CrateApp {
                     ui.horizontal(|ui| {
                         ui.add_space(24.0);
                         ui.label(
-                            RichText::new("Files land in Inbox, where you accept them. Pauses while Harvesta is playing.")
+                            RichText::new("Files land in Inbox, where you accept them. Pauses while DECKS is playing.")
                                 .size(11.5)
                                 .color(theme::GREY),
                         );
@@ -1064,12 +1064,14 @@ impl CrateApp {
                 .corner_radius(8.0)
                 .inner_margin(egui::Margin::symmetric(12, 10))
                 .show(ui, |ui| {
-                    ui.set_width((main_w - 72.0).max(200.0));
+                    let box_w = (main_w - 72.0).max(200.0);
+                    ui.set_width(box_w);
+                    ui.set_max_width(box_w);
                     let mut st = gm_state().lock().unwrap();
                     let is_connected = matches!(status, ConnectionState::Connected { .. });
                     let is_connecting = matches!(status, ConnectionState::Connecting);
 
-                    ui.horizontal(|ui| {
+                    ui.horizontal_wrapped(|ui| {
                         ui.label(RichText::new("Soulseek account").size(12.0).color(theme::TEXT));
                         ui.add_space(8.0);
                         ui.label(RichText::new("User").size(11.5).color(theme::GREY));
@@ -1119,31 +1121,40 @@ impl CrateApp {
                     ui.add_space(4.0);
                     match status {
                         ConnectionState::Connected { username, listen_port } => {
-                            ui.label(
-                                RichText::new(format!(
-                                    "Connected to {}:{} as {username} (listening on port {listen_port})",
-                                    soulseek::DEFAULT_HOST,
-                                    soulseek::DEFAULT_PORT
-                                ))
-                                .size(11.0)
-                                .color(theme::OK_TEXT),
+                            ui.add(
+                                egui::Label::new(
+                                    RichText::new(format!(
+                                        "Connected to {}:{} as {username} (listening on port {listen_port})",
+                                        soulseek::DEFAULT_HOST,
+                                        soulseek::DEFAULT_PORT
+                                    ))
+                                    .size(11.0)
+                                    .color(theme::OK_TEXT),
+                                )
+                                .wrap(),
                             );
                         }
                         ConnectionState::Error(msg) => {
-                            ui.label(RichText::new(msg).size(11.0).color(theme::DANGER));
+                            ui.add(egui::Label::new(RichText::new(msg).size(11.0).color(theme::DANGER)).wrap());
                         }
                         ConnectionState::Connecting => {
-                            ui.label(
-                                RichText::new("Connecting to server.slsknet.org:2242\u{2026}")
-                                    .size(11.0)
-                                    .color(theme::WARN_TEXT),
+                            ui.add(
+                                egui::Label::new(
+                                    RichText::new("Connecting to server.slsknet.org:2242\u{2026}")
+                                        .size(11.0)
+                                        .color(theme::WARN_TEXT),
+                                )
+                                .wrap(),
                             );
                         }
                         ConnectionState::Disconnected => {
-                            ui.label(
-                                RichText::new("Sign in with your Soulseek username & password (new usernames register automatically on Soulseek). Saved to %LOCALAPPDATA%\\Combine\\soulseek.json.")
-                                    .size(11.0)
-                                    .color(theme::GREY),
+                            ui.add(
+                                egui::Label::new(
+                                    RichText::new("Sign in with your Soulseek username & password (new usernames register automatically on Soulseek). Saved to %LOCALAPPDATA%\\Combine\\soulseek.json.")
+                                        .size(11.0)
+                                        .color(theme::GREY),
+                                )
+                                .wrap(),
                             );
                         }
                     }
@@ -1464,7 +1475,7 @@ impl CrateApp {
             ui.add_space(8.0);
             if snap.transfers.is_empty() {
                 ui.label(
-                    RichText::new("No active transfers. Pauses while Harvesta is playing.")
+                    RichText::new("No active transfers. Pauses while DECKS is playing.")
                         .size(11.5)
                         .color(theme::GREY),
                 );
@@ -1474,7 +1485,7 @@ impl CrateApp {
                     ui.add_space(4.0);
                 }
                 ui.label(
-                    RichText::new("Pauses while Harvesta is playing")
+                    RichText::new("Pauses while DECKS is playing")
                         .size(11.0)
                         .color(theme::GREY),
                 );
@@ -1937,7 +1948,7 @@ impl CrateApp {
                 ui.horizontal(|ui| {
                     ui.add_space(24.0);
                     ui.label(
-                        RichText::new("Files land in Inbox, where you accept them. Pauses while Harvesta is playing.")
+                        RichText::new("Files land in Inbox, where you accept them. Pauses while DECKS is playing.")
                             .size(11.5)
                             .color(theme::GREY),
                     );
@@ -2143,7 +2154,7 @@ impl CrateApp {
             super::get_music_fixture::side_cards(ui);
             ui.add_space(2.0);
             ui.label(
-                RichText::new("Pauses while Harvesta is playing")
+                RichText::new("Pauses while DECKS is playing")
                     .size(11.5)
                     .color(theme::GREY),
             );
