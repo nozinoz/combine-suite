@@ -193,6 +193,7 @@ impl CrateApp {
             self.panel_cues = None;
         }
         self.pre.set_click(self.ed.metronome, self.ed_beats().map(|b| (b.first_ms / 1000.0, b.beat_ms() / 1000.0)));
+        self.pre.set_loop(self.ed.loop_in, self.ed.loop_out);
         if self.pre.uid == Some(uid) && self.pre.playing() {
             if let Some(p) = self.pre.position() {
                 self.ed.head_ms = p * 1000.0;
@@ -207,6 +208,59 @@ impl CrateApp {
         } else if let (Some(s), true) = (self.ed.pending_seek, self.pre.uid == Some(uid) && self.pre.playing()) {
             self.pre.seek(s / 1000.0);
             self.ed.pending_seek = None;
+        }
+    }
+
+    /// Traktor/DECKS-style keyboard shortcuts in the Editor (`Space` play/pause, `1`-`8` jump/set hot cues, `I`/`O` loop in/out, `L` loop toggle).
+    pub(super) fn ed_shortcuts(&mut self, ctx: &egui::Context, uid: [u8; 16]) {
+        if ctx.egui_wants_keyboard_input() {
+            return;
+        }
+        let (space, key_i, key_o, key_l, num) = ctx.input(|i| {
+            let nums = [
+                (egui::Key::Num1, 1i64), (egui::Key::Num2, 2), (egui::Key::Num3, 3), (egui::Key::Num4, 4),
+                (egui::Key::Num5, 5), (egui::Key::Num6, 6), (egui::Key::Num7, 7), (egui::Key::Num8, 8),
+            ];
+            let num = nums.iter().find(|(k, _)| i.key_pressed(*k)).map(|(_, n)| *n);
+            (i.key_pressed(egui::Key::Space), i.key_pressed(egui::Key::I), i.key_pressed(egui::Key::O), i.key_pressed(egui::Key::L), num)
+        });
+        if space {
+            if self.pre.uid == Some(uid) && self.pre.playing() {
+                self.pre.stop();
+            } else {
+                self.pre.resume();
+            }
+        }
+        let head = self.ed.head_ms;
+        if key_i {
+            self.ed.loop_in = Some(head);
+            if self.ed.loop_out.is_some_and(|o| o <= head) {
+                self.ed.loop_out = None;
+            }
+        }
+        if key_o {
+            self.ed.loop_out = Some(head);
+        }
+        if key_l {
+            let active = self.ed.loop_in.zip(self.ed.loop_out).is_some_and(|(a, z)| z > a);
+            if active {
+                self.ed.loop_in = None;
+                self.ed.loop_out = None;
+            } else {
+                let beat_ms = self.ed_beats().map_or(500.0, |b| b.beat_ms());
+                let len = LOOPS[self.ed.loop_i] * beat_ms;
+                self.ed.loop_in = Some(head);
+                self.ed.loop_out = Some(head + len);
+            }
+        }
+        if let Some(slot) = num {
+            if let Some(c) = self.ed.cues.iter().find(|c| c.slot == Some(slot)).cloned() {
+                self.ed.head_ms = c.pos_ms;
+                self.ed.pending_seek = Some(c.pos_ms);
+            } else {
+                let f = self.ed_frames(head);
+                self.ed_write_cue(uid, Edit::Put { slot: Some(slot), kind: "cue".into(), name: format!("Cue {slot}"), pos_frames: f, end_frames: None, colour: Some(cue_edit::SWATCHES[((slot - 1) as usize) % cue_edit::SWATCHES.len()]) });
+            }
         }
     }
 
@@ -266,6 +320,7 @@ impl CrateApp {
     /// The waveform block: overview strip, bar ruler, zoomed waveform with grid, playhead, loop and cue flags, then the transport row.
     pub(super) fn ed_stage(&mut self, ui: &mut egui::Ui, uid: [u8; 16]) {
         self.ed_sync(uid);
+        self.ed_shortcuts(ui.ctx(), uid);
         // test renders only: CRATE_SHOT_EDITOR_SPECTRAL=1 opens with the Spectral view on
         if self.shot.is_some() && std::env::var_os("CRATE_SHOT_EDITOR_SPECTRAL").is_some() {
             self.ed.spectral = true;
@@ -669,6 +724,7 @@ if self.shot.is_some() && std::env::var_os("CRATE_SHOT_EDITOR_AUDIO").is_some() 
 
     pub(super) fn ed_grid_tab(&mut self, ui: &mut egui::Ui, uid: [u8; 16]) {
         self.ed_sync(uid);
+        self.ed_shortcuts(ui.ctx(), uid);
         let gv = self.editor_grid.as_ref().and_then(|(_, g)| g.clone());
         let cur0 = gv.as_ref().and_then(crate::grid_edit::editable);
         // with markers the tempo and move controls edit the part of the grid under the playhead (segment 0 is the library's own grid, the others are markers)
@@ -812,6 +868,7 @@ if self.shot.is_some() && std::env::var_os("CRATE_SHOT_EDITOR_AUDIO").is_some() 
 
     pub(super) fn ed_cues_tab(&mut self, ui: &mut egui::Ui, uid: [u8; 16]) {
         self.ed_sync(uid);
+        self.ed_shortcuts(ui.ctx(), uid);
         let cues = self.ed.cues.clone();
         // EMP-020: no file loaded and no cue points: the board's label and dashed box stand alone
         if self.editor_wave.is_none() && cues.is_empty() {
@@ -957,6 +1014,7 @@ if self.shot.is_some() && std::env::var_os("CRATE_SHOT_EDITOR_AUDIO").is_some() 
 
     pub(super) fn ed_loops_tab(&mut self, ui: &mut egui::Ui, uid: [u8; 16]) {
         self.ed_sync(uid);
+        self.ed_shortcuts(ui.ctx(), uid);
         let beats = self.ed_beats();
         let head = self.ed.head_ms;
         let beat_ms = beats.map_or(500.0, |b| b.beat_ms());

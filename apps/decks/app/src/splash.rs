@@ -179,7 +179,7 @@ mod win {
             T0 = Some(Instant::now());
             SCALE = GetDpiForSystem() as f32 / 96.0;
             let inst = GetModuleHandleW(std::ptr::null());
-            let class = wide("HarvestaSplash");
+            let class = wide("DECKSSplash");
             let wc = WNDCLASSW {
                 style: 0,
                 lpfnWndProc: Some(proc_),
@@ -198,7 +198,7 @@ mod win {
             // centred on the primary display, where the main window opens
             let x = (GetSystemMetrics(SM_CXSCREEN) - w) / 2;
             let y = (GetSystemMetrics(SM_CYSCREEN) - h) / 2;
-            let title = wide("Harvesta"); // HV-263: the name only, like the main window
+            let title = wide("DECKS"); // TA-01: the name only, like the main window
             let hwnd = CreateWindowExW(
                 WS_EX_LAYERED | WS_EX_TOOLWINDOW,
                 class.as_ptr(),

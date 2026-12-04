@@ -113,6 +113,11 @@ impl Pre {
             p.set_click(on, grid);
         }
     }
+    pub fn set_loop(&self, loop_in_ms: Option<f64>, loop_out_ms: Option<f64>) {
+        if let Some(p) = &self.player {
+            p.set_loop(loop_in_ms, loop_out_ms);
+        }
+    }
     pub fn resume(&self) {
         if let Some(p) = &self.player {
             p.play();

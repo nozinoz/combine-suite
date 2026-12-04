@@ -98,6 +98,9 @@ pub struct Shared {
     beat_len: AtomicU64,
     click_beat: std::sync::atomic::AtomicI64,
     click_n: AtomicU32,
+    /// active audio loop bounds in ms (loop_out_ms > loop_in_ms = active)
+    loop_in_ms: AtomicU64,
+    loop_out_ms: AtomicU64,
 }
 
 impl Shared {
@@ -113,6 +116,8 @@ impl Shared {
             beat_len: AtomicU64::new(0f64.to_bits()),
             click_beat: std::sync::atomic::AtomicI64::new(i64::MIN),
             click_n: AtomicU32::new(u32::MAX),
+            loop_in_ms: AtomicU64::new(0f64.to_bits()),
+            loop_out_ms: AtomicU64::new(0f64.to_bits()),
         }
     }
 }
@@ -133,6 +138,9 @@ pub fn fill(sh: &Shared, out: &mut [f32], ch: usize, dev_sr: u32) -> bool {
     let vol = f32::from_bits(sh.volume.load(Relaxed));
     let mut pos = f64::from_bits(sh.pos.load(Relaxed));
     let (bfirst, blen) = (f64::from_bits(sh.beat_first.load(Relaxed)), f64::from_bits(sh.beat_len.load(Relaxed)));
+    let (lin, lout) = (f64::from_bits(sh.loop_in_ms.load(Relaxed)), f64::from_bits(sh.loop_out_ms.load(Relaxed)));
+    let loop_active = lout > lin;
+    let (lin_f, lout_f) = if loop_active { (lin * song.sr as f64 / 1000.0, lout * song.sr as f64 / 1000.0) } else { (0.0, 0.0) };
     let click = sh.click_on.load(Relaxed) && blen > 0.0;
     let (mut cbeat, mut cn) = (sh.click_beat.load(Relaxed), sh.click_n.load(Relaxed));
     const CLICK_LEN: u32 = 1200;
@@ -165,6 +173,9 @@ pub fn fill(sh: &Shared, out: &mut [f32], ch: usize, dev_sr: u32) -> bool {
             o[1] = r * vol + add;
         }
         pos += step;
+        if loop_active && pos >= lout_f {
+            pos = lin_f + (pos - lout_f).rem_euclid((lout_f - lin_f).max(1.0));
+        }
     }
     sh.pos.store(pos.to_bits(), Relaxed);
     sh.click_beat.store(cbeat, Relaxed);
@@ -247,6 +258,14 @@ impl Player {
     }
     pub fn set_volume(&self, v: f32) {
         self.shared.volume.store(v.clamp(0.0, 1.0).to_bits(), Relaxed);
+    }
+    pub fn set_loop(&self, loop_in_ms: Option<f64>, loop_out_ms: Option<f64>) {
+        let (a, z) = match (loop_in_ms, loop_out_ms) {
+            (Some(a), Some(z)) if z > a => (a, z),
+            _ => (0.0, 0.0),
+        };
+        self.shared.loop_in_ms.store(a.to_bits(), Relaxed);
+        self.shared.loop_out_ms.store(z.to_bits(), Relaxed);
     }
     pub fn is_playing(&self) -> bool {
         self.shared.playing.load(Relaxed)

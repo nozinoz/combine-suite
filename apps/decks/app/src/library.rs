@@ -133,12 +133,12 @@ pub const LEGACY_DEMO_TITLES: [&str; 4] = ["Morning Croissant", "Sourdough Shuff
 /// 1.1.1: the demo songs' artist before the rename to Harvesta; a saved collection that still has
 /// it takes the new one when it is read (the collection row is Harvesta's own, never a music file).
 pub fn renamed_demo_artist(saved: &str) -> Option<&'static str> {
-    (saved == crate::old_names::DEMO_ARTIST).then_some("Harvesta demo")
+    (saved == crate::old_names::DEMO_ARTIST).then_some("DECKS demo")
 }
 
 /// 1.1.1: the same for a mix recorded before the rename (display only; the recording file is not touched).
 pub fn renamed_recording_artist(saved: &str) -> Option<&'static str> {
-    (saved == crate::old_names::RECORDING_ARTIST).then_some("Harvesta recording")
+    (saved == crate::old_names::RECORDING_ARTIST).then_some("DECKS recording")
 }
 
 pub enum ScanMsg {
@@ -154,7 +154,7 @@ pub fn demo_entries() -> Vec<Entry> {
         .map(|(i, d)| Entry {
             source: Source::Demo(i),
             title: d.title.to_string(),
-            artist: "Harvesta demo".to_string(),
+            artist: "DECKS demo".to_string(),
             genre: "Demo".to_string(),
             bpm: Some(d.bpm),
             seconds: Some(d.bars as f64 * 4.0 * 60.0 / d.bpm),

@@ -27,10 +27,16 @@ pub const TEXT_DIM: Color32 = Color32::from_rgb(120, 120, 120);
 /// Deck header text.
 pub const DECK_TEXT: Color32 = Color32::from_rgb(0xaf, 0xaf, 0xaf);
 /// Deck background.
-pub const DECK_BG: Color32 = Color32::from_rgb(0x18, 0x18, 0x18);
+pub const DECK_BG: Color32 = Color32::from_rgb(0x1A, 0x1A, 0x1E);
+/// Analog Console canvas (`#121214`, `design/tokens.json`)
+pub const ANALOG_CANVAS: Color32 = Color32::from_rgb(0x12, 0x12, 0x14);
+/// Analog Console surface (`#1A1A1E`, `design/tokens.json`)
+pub const ANALOG_SURFACE: Color32 = Color32::from_rgb(0x1A, 0x1A, 0x1E);
+/// Analog Console accent (`#F59E0B`, `design/tokens.json`)
+pub const ANALOG_ACCENT: Color32 = Color32::from_rgb(0xF5, 0x9E, 0x0B);
 /// Behind the scrolling waveform: darker than the deck, for depth (HV-024, the user's pick over
 /// review 1.V6's match of the original's #181818).
-pub const WAVE_BG: Color32 = Color32::from_rgb(0x12, 0x12, 0x12);
+pub const WAVE_BG: Color32 = Color32::from_rgb(0x12, 0x12, 0x14);
 /// The 1 px line under the deck's track information (HV-024).
 pub const DECK_DIVIDER: Color32 = Color32::from_rgb(0x3a, 0x3a, 0x3a);
 /// SYNC row background (behind the phase meter).
