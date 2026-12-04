@@ -1282,7 +1282,7 @@ impl App {
         match crate::rollback::go_back() {
             Ok(v) => {
                 crate::update::request_restart();
-                self.message = format!("Going to v{}: Harvesta restarts.", crate::update::short(&v));
+                self.message = format!("Going to v{}: DECKS restarts.", crate::update::short(&v));
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             }
             Err(e) => self.message = e,
@@ -1294,7 +1294,7 @@ impl App {
     fn install_update(&mut self, ctx: &egui::Context) {
         match crate::update::install() {
             Ok(v) => {
-                self.message = format!("Installing v{}: Harvesta restarts.", crate::update::short(&v));
+                self.message = format!("Installing v{}: DECKS restarts.", crate::update::short(&v));
                 note_close("Install and restart (an update was put in place)");
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             }
@@ -3165,6 +3165,7 @@ impl App {
         }
         if ctx.input(|i| i.viewport().close_requested()) && !self.closed_once {
             self.closed_once = true;
+            ctx.send_viewport_cmd_to(egui::ViewportId::from_hash_of("harvesta_preferences"), egui::ViewportCommand::Close);
             // a close request no Harvesta code asked for: the window's close button, Alt+F4, the taskbar or
             // another program (a WM_CLOSE); the log says so, with what was going on
             let playing = self.last_playing;

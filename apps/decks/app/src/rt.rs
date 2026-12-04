@@ -481,6 +481,7 @@ thread_local! {
 pub struct RtEngine {
     pub engine: Engine,
     rx: Consumer<Cmd>,
+    cmd_rx: combine_engine::cmd_ring::CommandRx,
     trash: Producer<Cmd>,
     status: triple_buffer::Input<Snap>,
     applied: u64,
@@ -517,6 +518,7 @@ impl RtEngine {
         let _probe = crate::audioprobe::enter();
         crate::cbmarks::begin();
         self.apply_commands();
+        self.engine.drain_cmd_ring(&mut self.cmd_rx);
         crate::cbmarks::mark(crate::cbmarks::Sec::Commands);
         let trace = crate::stabtrace::enabled();
         if trace {
@@ -954,6 +956,7 @@ enum Edit {
 /// The user interface's side of the link.
 pub struct Link {
     tx: Producer<Cmd>,
+    pub cmd_tx: combine_engine::cmd_ring::CommandTx,
     trash: Consumer<Cmd>,
     status: triple_buffer::Output<Snap>,
     /// What the audio engine holds, as far as the user interface knows (the newest status with
@@ -999,11 +1002,13 @@ pub fn pair(mut engine: Engine) -> (Link, RtEngine) {
     // HV-094: the Multi-Core Processing workers
     engine.pool_prepare();
     let (tx, rx) = RingBuffer::new(CMD_QUEUE);
+    let (cmd_tx, cmd_rx) = combine_engine::cmd_ring::channel(CMD_QUEUE);
     let (ttx, trx) = RingBuffer::new(TRASH_QUEUE);
     let snap = Snap::read(&engine, 0, 0);
     let (sin, sout) = triple_buffer::triple_buffer(&snap);
     let link = Link {
         tx,
+        cmd_tx,
         trash: trx,
         status: sout,
         base: snap,
@@ -1029,7 +1034,7 @@ pub fn pair(mut engine: Engine) -> (Link, RtEngine) {
         frames: 0,
         watch: crate::playdiag::Watch::new(),
     };
-    let rt = RtEngine { engine, rx, trash: ttx, status: sin, applied: 0, frames: 0, lim_min: 1.0, stats: Arc::new(Stats::default()) };
+    let rt = RtEngine { engine, rx, cmd_rx, trash: ttx, status: sin, applied: 0, frames: 0, lim_min: 1.0, stats: Arc::new(Stats::default()) };
     (link, rt)
 }
 

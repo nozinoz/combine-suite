@@ -1327,7 +1327,7 @@ fn rekordbox_xml_in(key_mode: u8, name: &str, list: &[&Entry], paths: Option<&[P
         .enumerate()
         .filter_map(|(k, e)| paths.and_then(|p| p.get(k).cloned()).or_else(|| e.path.clone()).map(|p| (p, *e)))
         .collect();
-    let mut o = String::from("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<DJ_PLAYLISTS Version=\"1.0.0\">\n<PRODUCT Name=\"Harvesta\" Version=\"1.0.0\" Company=\"\"/>\n");
+    let mut o = String::from("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<DJ_PLAYLISTS Version=\"1.0.0\">\n<PRODUCT Name=\"DECKS\" Version=\"1.0.0\" Company=\"\"/>\n");
     o.push_str(&format!("<COLLECTION Entries=\"{}\">\n", rows.len()));
     for (k, (p, e)) in rows.iter().enumerate() {
         let ext = p.extension().map(|x| x.to_string_lossy().to_lowercase()).unwrap_or_default();
@@ -1395,7 +1395,7 @@ fn rekordbox_xml_in(key_mode: u8, name: &str, list: &[&Entry], paths: Option<&[P
 
 /// A small NML playlist file (collection entries plus one playlist).
 pub fn nml_text(name: &str, list: &[&Entry], paths: Option<&[PathBuf]>) -> String {
-    let mut o = String::from("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"no\" ?>\n<NML VERSION=\"19\"><HEAD PROGRAM=\"Harvesta\"></HEAD>\n");
+    let mut o = String::from("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"no\" ?>\n<NML VERSION=\"19\"><HEAD PROGRAM=\"DECKS\"></HEAD>\n");
     let rows: Vec<(PathBuf, &Entry)> = list
         .iter()
         .enumerate()
@@ -1906,7 +1906,7 @@ pub fn html_text(title: &str, list: &[&Entry], cols: &[Col]) -> String {
         }
         o.push_str("</tr>\n");
     }
-    o.push_str(&format!("</table>\n<p>Made with Harvesta v{}</p></body></html>\n", crate::version()));
+    o.push_str(&format!("</table>\n<p>Made with DECKS v{}</p></body></html>\n", crate::version()));
     o
 }
 
