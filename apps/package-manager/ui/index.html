@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Combine Package Manager — Suite Hub</title>
+  <title>COMBINE — App Suite</title>
   <style>
     :root {
       --bg-canvas: #121214;
@@ -16,109 +16,271 @@
       --text-secondary: #A1A1AA;
       --text-muted: #71717A;
       --accent: #F59E0B;
+      --accent-soft: rgba(245, 158, 11, 0.14);
       --play: #22C55E;
-      --warn: #F59E0B;
+      --cue: #38BDF8;
     }
     * { box-sizing: border-box; margin: 0; padding: 0; }
     body {
       background: var(--bg-canvas);
       color: var(--text-primary);
       font-family: Inter, "Segoe UI", sans-serif;
-      font-size: 13px;
-      padding: 24px;
+      font-size: 12px;
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
     }
-    .header {
+    .topbar {
       display: flex;
       justify-content: space-between;
       align-items: center;
-      padding-bottom: 16px;
+      padding: 12px 20px;
       border-bottom: 1px solid var(--border-subtle);
-      margin-bottom: 20px;
+      background: var(--bg-canvas);
     }
-    .header h1 { font-size: 20px; font-weight: 600; }
-    .meta { color: var(--text-secondary); font-size: 12px; margin-top: 4px; }
-    .btn {
-      background: var(--accent);
-      color: #111113;
-      border: none;
-      border-radius: 6px;
-      padding: 8px 14px;
-      font-size: 12px;
-      font-weight: 600;
-      cursor: pointer;
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 14px;
     }
-    .btn.secondary {
-      background: var(--bg-elevated);
-      border: 1px solid var(--border-strong);
+    .brand-logo {
+      font-weight: 800;
+      letter-spacing: 0.12em;
+      font-size: 15px;
       color: var(--text-primary);
     }
-    .grid {
-      display: grid;
-      grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+    .brand-sub {
+      color: var(--text-muted);
+      font-size: 11px;
+      letter-spacing: 0.14em;
+      border-left: 1px solid var(--border-subtle);
+      padding-left: 14px;
+    }
+    .topbar-actions { display: flex; gap: 8px; }
+    .icon-btn {
+      width: 30px;
+      height: 30px;
+      border-radius: 6px;
+      border: 1px solid var(--border-subtle);
+      background: var(--bg-surface);
+      color: var(--text-secondary);
+      cursor: pointer;
+    }
+    .toolbar {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 12px 20px;
+      border-bottom: 1px solid var(--border-subtle);
+      background: var(--bg-surface);
       gap: 12px;
     }
-    .card {
-      background: var(--bg-surface);
-      border: 1px solid var(--border-subtle);
-      border-radius: 10px;
-      padding: 16px;
-      display: flex;
-      flex-direction: column;
-      gap: 10px;
-    }
-    .card:hover { border-color: var(--border-strong); background: var(--bg-elevated); }
-    .card-top { display: flex; justify-content: space-between; align-items: center; }
-    .card-title { font-size: 16px; font-weight: 600; }
-    .badge {
+    .tabs { display: flex; align-items: center; gap: 6px; }
+    .tab {
+      padding: 6px 12px;
+      border-radius: 4px;
       font-size: 11px;
-      padding: 2px 8px;
-      border-radius: 999px;
-      background: var(--bg-hover);
+      font-weight: 700;
+      letter-spacing: 0.06em;
+      border: 1px solid var(--border-subtle);
+      background: transparent;
       color: var(--text-secondary);
+      cursor: pointer;
     }
-    .badge.installed { color: var(--play); }
-    .badge.update { color: var(--warn); }
-    .desc { color: var(--text-secondary); line-height: 1.4; min-height: 36px; }
-    .actions { display: flex; gap: 8px; margin-top: auto; }
+    .tab.active {
+      background: var(--text-primary);
+      color: #111113;
+      border-color: var(--text-primary);
+    }
+    .search-wrap { display: flex; align-items: center; gap: 8px; }
+    .search {
+      width: 220px;
+      padding: 6px 10px;
+      border-radius: 4px;
+      border: 1px solid var(--border-subtle);
+      background: var(--bg-canvas);
+      color: var(--text-primary);
+      font-size: 12px;
+    }
+    .table-wrap { flex: 1; padding: 0 20px; }
+    table { width: 100%; border-collapse: collapse; }
+    th {
+      text-align: left;
+      font-size: 10px;
+      font-weight: 600;
+      letter-spacing: 0.1em;
+      color: var(--text-muted);
+      padding: 12px 10px;
+      border-bottom: 1px solid var(--border-subtle);
+    }
+    td {
+      padding: 12px 10px;
+      border-bottom: 1px solid var(--border-subtle);
+      vertical-align: middle;
+    }
+    tr:hover td { background: var(--bg-surface); }
+    .app-cell { display: flex; align-items: center; gap: 12px; }
+    .app-icon {
+      width: 34px;
+      height: 34px;
+      border-radius: 6px;
+      background: var(--bg-elevated);
+      border: 1px solid var(--border-strong);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-weight: 800;
+      font-size: 12px;
+      color: var(--accent);
+    }
+    .app-name { font-weight: 700; font-size: 13px; color: var(--text-primary); }
+    .app-desc { font-size: 11px; color: var(--text-muted); margin-top: 2px; }
+    .status-pill {
+      display: inline-block;
+      padding: 3px 8px;
+      border-radius: 4px;
+      font-size: 10px;
+      font-weight: 700;
+      letter-spacing: 0.06em;
+      border: 1px solid var(--border-strong);
+      color: var(--text-secondary);
+      background: var(--bg-elevated);
+    }
+    .status-pill.avail {
+      color: var(--accent);
+      border-color: rgba(245, 158, 11, 0.35);
+      background: var(--accent-soft);
+    }
+    .mono { font-family: "JetBrains Mono", Consolas, monospace; color: var(--text-secondary); }
+    .actions { display: flex; justify-content: flex-end; gap: 6px; }
+    .btn-open {
+      min-width: 110px;
+      padding: 7px 14px;
+      border-radius: 4px;
+      border: 1px solid var(--border-strong);
+      background: var(--bg-surface);
+      color: var(--text-primary);
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      cursor: pointer;
+    }
+    .btn-install {
+      min-width: 110px;
+      padding: 7px 14px;
+      border-radius: 4px;
+      border: 1px solid var(--accent);
+      background: var(--accent);
+      color: #111113;
+      font-size: 11px;
+      font-weight: 800;
+      letter-spacing: 0.08em;
+      cursor: pointer;
+    }
+    .btn-more {
+      width: 30px;
+      border-radius: 4px;
+      border: 1px solid var(--border-subtle);
+      background: var(--bg-surface);
+      color: var(--text-secondary);
+      cursor: pointer;
+    }
+    .statusbar {
+      padding: 10px 20px;
+      border-top: 1px solid var(--border-subtle);
+      color: var(--text-muted);
+      font-size: 10px;
+      letter-spacing: 0.1em;
+      display: flex;
+      justify-content: space-between;
+    }
   </style>
 </head>
 <body>
-  <div class="header">
-    <div>
-      <h1>Combine Suite — Package Manager</h1>
-      <div class="meta">Library: C:\CrateLibrary · Engine API v1 · Offline-safe</div>
+  <div class="topbar">
+    <div class="brand">
+      <div class="brand-logo">COMBINE</div>
+      <div class="brand-sub">COMBINE APP SUITE</div>
     </div>
-    <button class="btn" onclick="alert('Checking manifest.json for updates...')">Check All Updates</button>
+    <div class="topbar-actions">
+      <button class="icon-btn" title="Notifications">🔔</button>
+      <button class="icon-btn" title="Settings">⚙</button>
+    </div>
   </div>
-  <div class="grid" id="grid"></div>
+
+  <div class="toolbar">
+    <div class="tabs">
+      <button class="tab active">APPS</button>
+      <button class="tab">STEMS &amp; PACKS</button>
+      <button class="icon-btn" title="Refresh">↻</button>
+      <button class="tab">HIDDEN APPS 0</button>
+    </div>
+    <div class="search-wrap">
+      <input class="search" placeholder="Search apps" />
+      <button class="icon-btn" title="List view">☰</button>
+    </div>
+  </div>
+
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>APP</th>
+          <th>STATUS</th>
+          <th>VERSION</th>
+          <th>RELEASED</th>
+          <th>AUTHOR</th>
+          <th style="text-align:right"></th>
+        </tr>
+      </thead>
+      <tbody id="rows"></tbody>
+    </table>
+  </div>
+
+  <div class="statusbar">
+    <div>CHECKED JUST NOW · USING COMBINE MANIFEST &amp; GITHUB</div>
+    <div>LIBRARY: C:\CrateLibrary · ENGINE API v1</div>
+  </div>
+
   <script>
-    const components = [
-      { name: "DECKS", ver: "1.2.0", status: "installed", desc: "Live 4-deck DJ performance, stems, mixer & ASIO engine." },
-      { name: "Crate", ver: "0.0.1", status: "update", desc: "100k-track library, pre-listen, gigs & export tool." },
-      { name: "Combine Console", ver: "planned", status: "planned", desc: "Companion desk & live monitor." },
-      { name: "Trellis", ver: "planned", status: "planned", desc: "Controller cue & automation sequences." },
-      { name: "Combine Kit", ver: "planned", status: "planned", desc: "Block contract, dev host & test bench." },
-      { name: "Combine Assist", ver: "planned", status: "planned", desc: "Local MCP assistant for set prep." },
-      { name: "Combine Link", ver: "planned", status: "planned", desc: "Wired laptop-to-laptop sync." },
-      { name: "Package Manager", ver: "0.1.0", status: "installed", desc: "Unified suite installer & updater." }
+    const apps = [
+      { code: "DK", name: "DECKS", desc: "Live 4-deck DJ performance, stems, mixer & ASIO engine", status: "INSTALLED", ver: "1.2.0", date: "Dec 3, 2026", author: "Combine" },
+      { code: "CR", name: "Crate", desc: "100k-track library, pre-listen, gigs & export tool", status: "AVAILABLE TO INSTALL", ver: "0.0.1", date: "Dec 4, 2026", author: "Combine" },
+      { code: "CC", name: "Combine Console", desc: "Companion desk & live monitor", status: "PLANNED", ver: "0.0.0", date: "—", author: "Combine" },
+      { code: "TR", name: "Trellis", desc: "Controller cue & automation sequences", status: "PLANNED", ver: "0.0.0", date: "—", author: "Combine" },
+      { code: "CK", name: "Combine Kit", desc: "Block contract, dev host & test bench", status: "PLANNED", ver: "0.0.0", date: "—", author: "Combine" },
+      { code: "CA", name: "Combine Assist", desc: "Local MCP assistant for set prep", status: "PLANNED", ver: "0.0.0", date: "—", author: "Combine" },
+      { code: "CL", name: "Combine Link", desc: "Wired laptop-to-laptop sync", status: "PLANNED", ver: "0.0.0", date: "—", author: "Combine" },
+      { code: "PM", name: "Package Manager", desc: "Unified suite installer & updater", status: "INSTALLED", ver: "0.1.0", date: "Dec 4, 2026", author: "Combine" }
     ];
-    const grid = document.getElementById("grid");
-    components.forEach(c => {
-      const badgeClass = c.status === "installed" ? "installed" : c.status === "update" ? "update" : "";
-      const actionLabel = c.status === "installed" ? "Launch" : c.status === "update" ? "Update" : "Coming Soon";
-      const el = document.createElement("div");
-      el.className = "card";
-      el.innerHTML = `
-        <div class="card-top">
-          <div class="card-title">${c.name}</div>
-          <span class="badge ${badgeClass}">${c.ver}</span>
-        </div>
-        <div class="desc">${c.desc}</div>
-        <div class="actions">
-          <button class="btn ${c.status === 'planned' ? 'secondary' : ''}">${actionLabel}</button>
-        </div>
+    const tbody = document.getElementById("rows");
+    apps.forEach(a => {
+      const tr = document.createElement("tr");
+      const isAvail = a.status === "AVAILABLE TO INSTALL";
+      const btnClass = isAvail ? "btn-install" : "btn-open";
+      const btnText = isAvail ? "INSTALL" : a.status === "INSTALLED" ? "OPEN" : "SOON";
+      tr.innerHTML = `
+        <td>
+          <div class="app-cell">
+            <div class="app-icon">${a.code}</div>
+            <div>
+              <div class="app-name">${a.name}</div>
+              <div class="app-desc">${a.desc}</div>
+            </div>
+          </div>
+        </td>
+        <td><span class="status-pill ${isAvail ? 'avail' : ''}">${a.status}</span></td>
+        <td class="mono">${a.ver}</td>
+        <td>${a.date}</td>
+        <td>${a.author}</td>
+        <td>
+          <div class="actions">
+            <button class="${btnClass}">${btnText}</button>
+            <button class="btn-more">···</button>
+          </div>
+        </td>
       `;
-      grid.appendChild(el);
+      tbody.appendChild(tr);
     });
   </script>
 </body>
