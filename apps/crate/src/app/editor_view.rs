@@ -300,7 +300,7 @@ impl CrateApp {
 if self.shot.is_some() && std::env::var_os("CRATE_SHOT_EDITOR_AUDIO").is_some() && super::editor_audio::active() {            let span = beats.map_or(8000.0, |b| ZOOMS[self.ed.zoom] * b.beat_ms());            let win_l = self.ed.head_ms - span * 0.4;            super::editor_audio::set_sel_shot(win_l + span * 0.30, win_l + span * 0.55);        }
         let secs_ms: f64 = ready.as_ref().map_or(0.0, |r| r.0 * 1000.0);
         if self.pre.playing() {
-            ui.ctx().request_repaint_after(std::time::Duration::from_millis(40));
+            ui.ctx().request_repaint();
         }
         egui::Frame::new().fill(Color32::from_rgb(0x0B, 0x0C, 0x0F)).stroke(egui::Stroke::new(1.0, Color32::from_rgb(0x26, 0x29, 0x30))).corner_radius(8.0).show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
@@ -418,17 +418,26 @@ if self.shot.is_some() && std::env::var_os("CRATE_SHOT_EDITOR_AUDIO").is_some() 
             if super::editor_stems::mode() == super::editor_stems::Mode::On && !super::editor_audio::active() {
                 super::editor_stems::lanes(&p, zr);
             }
-            // the loop region: the in and out points, or the loop cue
-            let lp = match (self.ed.loop_in, self.ed.loop_out) {
-                (Some(a), Some(z)) if z > a => Some((a, z)),
-                _ => self.ed.cues.iter().find(|c| c.is_loop() && c.end_ms.is_some()).map(|c| (c.pos_ms, c.end_ms.unwrap())),
-            };
-            if let Some((a, z)) = lp {
-                let r = egui::Rect::from_min_max(egui::pos2(x_at(a).max(zr.left()), zr.top()), egui::pos2(x_at(z).min(zr.right()), zr.bottom()));
-                if r.width() > 0.0 {
-                    p.rect_filled(r, 0.0, LOOP_FILL.gamma_multiply(0.7));
-                    p.vline(x_at(a), zr.y_range(), egui::Stroke::new(1.5, Color32::from_rgb(0xB9, 0x8C, 0xF5)));
-                    p.vline(x_at(z), zr.y_range(), egui::Stroke::new(1.5, Color32::from_rgb(0xB9, 0x8C, 0xF5)));
+            // the loop region: all saved loop cues plus any active in/out loop
+            for c in self.ed.cues.iter().filter(|c| c.is_loop() && c.end_ms.is_some()) {
+                let (a, z) = (c.pos_ms, c.end_ms.unwrap());
+                if z > a {
+                    let r = egui::Rect::from_min_max(egui::pos2(x_at(a).max(zr.left()), zr.top()), egui::pos2(x_at(z).min(zr.right()), zr.bottom()));
+                    if r.width() > 0.0 {
+                        p.rect_filled(r, 0.0, LOOP_FILL.gamma_multiply(0.55));
+                        p.vline(x_at(a), zr.y_range(), egui::Stroke::new(1.5, colour_of_cue(c)));
+                        p.vline(x_at(z), zr.y_range(), egui::Stroke::new(1.5, colour_of_cue(c)));
+                    }
+                }
+            }
+            if let (Some(a), Some(z)) = (self.ed.loop_in, self.ed.loop_out) {
+                if z > a {
+                    let r = egui::Rect::from_min_max(egui::pos2(x_at(a).max(zr.left()), zr.top()), egui::pos2(x_at(z).min(zr.right()), zr.bottom()));
+                    if r.width() > 0.0 {
+                        p.rect_filled(r, 0.0, LOOP_FILL.gamma_multiply(0.7));
+                        p.vline(x_at(a), zr.y_range(), egui::Stroke::new(1.5, Color32::from_rgb(0xB9, 0x8C, 0xF5)));
+                        p.vline(x_at(z), zr.y_range(), egui::Stroke::new(1.5, Color32::from_rgb(0xB9, 0x8C, 0xF5)));
+                    }
                 }
             }
             // the beat grid over the view: a line per beat, a stronger one per bar (only bars at 64 beats)
@@ -465,9 +474,9 @@ if self.shot.is_some() && std::env::var_os("CRATE_SHOT_EDITOR_AUDIO").is_some() 
                     }
                 }
             }
-            // cue flags: a line and a tag at the bottom "n Label" (a loop has no flag)
+            // cue and loop flags: a line and a tag at the bottom "n Label"
             let mut flag_hits: Vec<(i64, egui::Rect)> = Vec::new();
-            for c in self.ed.cues.iter().filter(|c| !c.is_loop()) {
+            for c in self.ed.cues.iter() {
                 let ms = match self.ed.drag {
                     Some((id, d)) if id == c.id => d,
                     _ => c.pos_ms,
@@ -853,6 +862,10 @@ if self.shot.is_some() && std::env::var_os("CRATE_SHOT_EDITOR_AUDIO").is_some() 
                     if let Some(c) = cue {
                         let ms = c.pos_ms;
                         self.ed_seek(ms);
+                    } else {
+                        let colour = cue_edit::SWATCHES[(s as usize) % 6];
+                        let frames = self.ed_frames(self.ed.head_ms);
+                        self.ed_write_cue(uid, Edit::Put { slot: Some(s), kind: "cue".into(), name: String::new(), pos_frames: frames, end_frames: None, colour: Some(colour) });
                     }
                 }
             }
@@ -951,13 +964,19 @@ if self.shot.is_some() && std::env::var_os("CRATE_SHOT_EDITOR_AUDIO").is_some() 
             ui.label(RichText::new("Loop").size(12.0).color(theme::GREY));
             for (i, l) in LOOPS.iter().enumerate() {
                 let t = if *l < 1.0 { "1/2".to_string() } else { format!("{}", *l as u32) };
-                let on = self.ed.loop_i == i;
+                let active_loop = self.ed.loop_in.zip(self.ed.loop_out).is_some_and(|(a, z)| z > a);
+                let on = active_loop && self.ed.loop_i == i;
                 let b = egui::Button::new(RichText::new(t).size(12.0)).fill(if on { LOOP_FILL } else { theme::BOARD_RAISE }).stroke(egui::Stroke::new(1.0, if on { Color32::from_rgb(0xB9, 0x8C, 0xF5) } else { theme::LINE2 })).corner_radius(5.0).min_size(egui::vec2(30.0, 26.0));
                 if ui.add(b).clicked() {
-                    self.ed.loop_i = i;
-                    let a = self.ed.loop_in.unwrap_or(head);
-                    self.ed.loop_in = Some(a);
-                    self.ed.loop_out = Some(a + l * beat_ms);
+                    if on {
+                        self.ed.loop_in = None;
+                        self.ed.loop_out = None;
+                    } else {
+                        self.ed.loop_i = i;
+                        let a = self.ed.loop_in.unwrap_or(head);
+                        self.ed.loop_in = Some(a);
+                        self.ed.loop_out = Some(a + l * beat_ms);
+                    }
                 }
             }
             if tool_btn(ui, "In", false, true, 36.0).clicked() {
@@ -970,13 +989,20 @@ if self.shot.is_some() && std::env::var_os("CRATE_SHOT_EDITOR_AUDIO").is_some() 
                 self.ed.loop_out = Some(head);
             }
             let ready = self.ed.loop_in.zip(self.ed.loop_out).is_some_and(|(a, z)| z > a);
+            if tool_btn(ui, "Exit loop", false, ready, 74.0).clicked() {
+                self.ed.loop_in = None;
+                self.ed.loop_out = None;
+            }
             if tool_btn(ui, "Save as cue", false, ready, 100.0).clicked() {
                 if let (Some(a), Some(z)) = (self.ed.loop_in, self.ed.loop_out) {
-                    let slot = Some(self.ed.pad);
-                    let (fa, fz) = (self.ed_frames(a), self.ed_frames(z));
-                    let beats_n = ((z - a) / beat_ms * 2.0).round() / 2.0;
-                    let name = format!("Loop {}", if beats_n.fract() == 0.0 { format!("{}", beats_n as u32) } else { "1/2".into() });
-                    self.ed_write_cue(uid, Edit::Put { slot, kind: "loop".into(), name, pos_frames: fa, end_frames: Some(fz), colour: Some(cue_edit::SWATCHES[3]) });
+                    let cues_now = self.ed.cues.clone();
+                    if let Some(slot) = cue_edit::free_slot(&cues_now, Some(self.ed.pad).filter(|p| !cues_now.iter().any(|c| c.slot == Some(*p)))) {
+                        let (fa, fz) = (self.ed_frames(a), self.ed_frames(z));
+                        let beats_n = ((z - a) / beat_ms * 2.0).round() / 2.0;
+                        let name = format!("Loop {}", if beats_n.fract() == 0.0 { format!("{}", beats_n as u32) } else { "1/2".into() });
+                        self.ed.pad = slot;
+                        self.ed_write_cue(uid, Edit::Put { slot: Some(slot), kind: "loop".into(), name, pos_frames: fa, end_frames: Some(fz), colour: Some(cue_edit::SWATCHES[3]) });
+                    }
                 }
             }
         });
