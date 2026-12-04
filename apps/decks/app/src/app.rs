@@ -3200,6 +3200,7 @@ impl App {
                     crate::health::event("session_end", "saved and closed for Windows");
                 }
             }
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
     }
 }

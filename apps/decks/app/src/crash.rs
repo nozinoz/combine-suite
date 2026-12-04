@@ -42,7 +42,7 @@ fn stamp() -> String {
 
 fn header(kind: &str) -> String {
     format!(
-        "Harvesta crash report\nkind: {kind}\nversion: {}\ncommit: {}\ntime: {}\nprocess: {}\nwindows: {}\n",
+        "DECKS crash report\nkind: {kind}\nversion: {}\ncommit: {}\ntime: {}\nprocess: {}\nwindows: {}\n",
         crate::version(),
         option_env!("HARVESTA_COMMIT").unwrap_or("unknown"),
         stamp(),
@@ -170,7 +170,7 @@ fn set_exception_filter() {
         // SAFETY: the handle of this exe, which is its load address
         let base = unsafe { windows_sys::Win32::System::LibraryLoader::GetModuleHandleW(std::ptr::null()) } as usize;
         let body = format!(
-            "exception: 0x{code:08X} at 0x{addr:X} (harvesta.exe + 0x{:X})\nthread: {}",
+            "exception: 0x{code:08X} at 0x{addr:X} (decks.exe + 0x{:X})\nthread: {}",
             addr.wrapping_sub(base),
             std::thread::current().name().unwrap_or("(not named)")
         );

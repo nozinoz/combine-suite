@@ -1862,7 +1862,7 @@ impl App {
                             self.mx.about = true;
                             ui.close();
                         }
-                        if ui.button("About Harvesta").clicked() {
+                        if ui.button("About DECKS").clicked() {
                             self.mx.about = true;
                             ui.close();
                         }

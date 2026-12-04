@@ -329,7 +329,7 @@ pub fn start(stats: Arc<Stats>, device: Arc<Mutex<DeviceInfo>>) -> Option<PathBu
             run(file, stats, device, rx)
         })
         .ok()?;
-    event("start", &format!("Harvesta v{}, health log {}", crate::version(), p.to_string_lossy()));
+    event("start", &format!("DECKS v{}, health log {}", crate::version(), p.to_string_lossy()));
     // HV-032: the performance counter (the QPC in the lines below, and the kernel trace's clock)
     // against the system time, to line the two up
     let (qpc, ft) = (crate::sys::qpc(), crate::sys::precise_filetime());

@@ -24,7 +24,7 @@ pub const COUNTDOWN_SECS: u64 = 60;
 pub const IDLE_DEFAULT_MIN: u32 = 60;
 
 pub const NEEDS_ADMIN: &str = "needs administrator rights: skipped";
-pub const NOT_YET: &str = "not available yet in Harvesta: use Windows' own Quick Settings";
+pub const NOT_YET: &str = "not available yet in DECKS: use Windows' own Quick Settings";
 
 /// The power settings DJ power mode writes (GUID text, lower case).
 pub const SUB_BUTTONS: &str = "4f971e89-eebd-4455-a8de-9e59040e7347";
@@ -337,6 +337,7 @@ pub fn never_touch(exe_path: &str, windir: &str) -> bool {
         || name.starts_with("msmpeng")
         || name.starts_with("mpdefender")
         || name.contains("defender")
+        || name.starts_with("decks")
         || name.starts_with("harvesta")
         || lower.contains("\\windows defender\\")
         || lower.contains("\\microsoft\\windows defender")

@@ -10,8 +10,8 @@
 use std::path::{Path, PathBuf};
 
 /// The per-machine folder (HV-175: a non-default choice in Setup; asks Windows for permission).
-pub const DEFAULT_DIR: &str = r"C:\Program Files\Harvesta";
-pub const EXE: &str = "harvesta.exe";
+pub const DEFAULT_DIR: &str = r"C:\Program Files\DECKS";
+pub const EXE: &str = "decks.exe";
 /// The name 1.0.x and 1.1.x installs run from: an update swaps new content into that file, and the new start renames it (`migrate_exe_name`).
 use crate::old_names as old;
 fn old_exe() -> String {

@@ -444,8 +444,8 @@ impl App {
         }
         let logo = Rect::from_min_max(pos2(r.left() + 6.0, r.top()), pos2(ver.right() + 8.0, r.bottom()));
         let tip = match &ready {
-            Some(v) => format!("About Harvesta (version {} is ready to install)", crate::update::short(v)),
-            None => "About Harvesta".to_string(),
+            Some(v) => format!("About DECKS (version {} is ready to install)", crate::update::short(v)),
+            None => "About DECKS".to_string(),
         };
         if ui.interact(logo, ui.scope_id().with("logo"), Sense::click()).on_hover_text(tip).clicked() {
             self.mx.about = true;
@@ -1414,7 +1414,7 @@ With External mixing the loop's GAIN starts at +2.5 dB to match a mixer with fad
             return;
         }
         let mut open = true;
-        egui::Window::new("About Harvesta").collapsible(false).resizable(false).open(&mut open).show(ctx, |ui| {
+        egui::Window::new("About DECKS").collapsible(false).resizable(false).open(&mut open).show(ctx, |ui| {
             ui.add(egui::Image::new(&logo_texture(ctx)).fit_to_exact_size(vec2(64.0, 64.0)));
             ui.label(egui::RichText::new(crate::logo::LOGO_TEXT).font(crate::logo::logo_font(26.0)).color(Color32::WHITE));
             ui.label(egui::RichText::new(format!("Version {}", crate::version())).color(grey(190)));

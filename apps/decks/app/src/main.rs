@@ -454,7 +454,7 @@ fn main() -> eframe::Result<()> {
     let mut viewport = egui::ViewportBuilder::default()
         .with_inner_size(plan.size)
         .with_min_inner_size([1100.0, 700.0])
-        .with_title("Harvesta") // HV-263: only the name (no version); single.rs finds this window by title AND program
+        .with_title("DECKS") // TA-01: DECKS rename (no version); single.rs finds this window by title AND program
         .with_icon(brand::initial_icon());
     if let Some(p) = plan.pos {
         viewport = viewport.with_position(p);
@@ -492,7 +492,7 @@ fn main() -> eframe::Result<()> {
     }
     let result = eframe::run_native(
         // the app name eframe is given (no eframe persistence is built, so nothing is saved under it); it was "Harvesta v0.1" up to 1.1.1
-        "Harvesta",
+        "DECKS",
         options,
         Box::new(move |cc| Ok(Box::new({
             splash::step("Reading your settings");
