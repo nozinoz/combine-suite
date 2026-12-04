@@ -1,5 +1,9 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 64 64" fill="none">
-  <rect width="64" height="64" rx="14" fill="#1A1A1E" stroke="#2D2D35" stroke-width="2"/>
-  <path d="M38 16H24C17.373 16 12 21.373 12 28V36C12 42.627 17.373 48 24 48H38" stroke="#F4F4F5" stroke-width="5" stroke-linecap="round"/>
-  <rect x="28" y="27" width="24" height="10" rx="5" fill="#F59E0B"/>
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="256" height="256" viewBox="0 0 256 256">
+  <title>combine-mark.svg</title>
+  <g id="Layer_1" data-name="Layer 1">
+    <path d="M56 0 L200 0 C230.928 0 256 25.072 256 56 L256 200 C256 230.928 230.928 256 200 256 L56 256 C25.072 256 0 230.928 0 200 L0 56 C0 25.072 25.072 0 56 0 Z" fill="#1a1a1e" stroke="#2d2d35" stroke-width="8"/>
+    <path d="M167.455 64 L103.133 64 C72.686 64 48 85.492 48 112 L48 144 C48 170.508 72.686 192 103.133 192 L167.455 192" fill="none" stroke="#f4f4f5" stroke-width="40" stroke-linecap="round"/>
+    <path d="M132 108 L188 108 C199.046 108 208 116.954 208 128 L208 128 C208 139.046 199.046 148 188 148 L132 148 C120.954 148 112 139.046 112 128 L112 128 C112 116.954 120.954 108 132 108 Z" fill="#f59e0b"/>
+  </g>
 </svg>
