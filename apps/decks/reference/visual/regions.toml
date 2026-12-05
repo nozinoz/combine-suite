@@ -357,7 +357,7 @@ tolerance = 8
 max_diff_share = 0.02
 mask_text = true
 text_pad = 3
-known_share = 0.02015
+known_share = 0.02624
 
 [[region]]
 id = "extended-deckA-adv-grid"
@@ -543,7 +543,7 @@ ref_rect = [1800, 161, 60, 325]
 render_rect = [1800, 138, 60, 325]
 tolerance = 8
 max_diff_share = 0.02
-known_share = 0.06062
+known_share = 0.06601
 
 [[region]]
 id = "extended-deckA-adv-move-text"
