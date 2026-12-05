@@ -1,17 +1,27 @@
-//! Non-RT FOH Mix Recording & Broadcast Offload worker (`Scope::Observe`).
-//! Reads conditioned stereo PCM frames from a lock-free `TapRing` (or optional tap pipe)
-//! on a dedicated background worker thread without ever touching DECKS audio threads.
+//! Non-RT FOH Mix Recording (24-bit WAV + `.cue`) & Broadcast Offload worker (`Scope::Observe`).
+//! Consumes live conditioned stereo `f32` PCM frames from `\\.\pipe\combine-pcm-tap`
+//! (`COMBINE_PCM_TAP_PIPE`) or a lock-free `TapRing` on a dedicated background thread
+//! without ever touching DECKS audio threads.
 
 use std::fs::{self, File};
-use std::io::{BufWriter, Seek, SeekFrom, Write};
+use std::io::{BufWriter, Read, Seek, SeekFrom, Write};
 use std::net::{SocketAddr, TcpStream};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+pub const DEFAULT_PCM_TAP_PIPE: &str = r"\\.\pipe\combine-pcm-tap";
+pub const ENV_PCM_TAP_PIPE: &str = "COMBINE_PCM_TAP_PIPE";
 const DEFAULT_RING_FRAMES: usize = 65_536;
+
+pub fn pcm_tap_pipe_name() -> String {
+    std::env::var(ENV_PCM_TAP_PIPE)
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| DEFAULT_PCM_TAP_PIPE.to_string())
+}
 
 /// Lock-free, zero-`unsafe` SPSC stereo PCM ring buffer packing `(l: f32, r: f32)` into `AtomicU64`.
 pub struct TapRing {
@@ -38,7 +48,6 @@ impl TapRing {
         })
     }
 
-    #[allow(dead_code)]
     pub fn push_frame(&self, left: f32, right: f32) -> bool {
         let head = self.head.load(Ordering::Relaxed);
         let tail = self.tail.load(Ordering::Acquire);
@@ -87,11 +96,56 @@ impl TapRing {
     }
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub struct CueMarker {
+    pub performer: String,
+    pub title: String,
+    pub offset_secs: f64,
+}
+
+/// Formats a standard `.cue` sheet with `MM:SS:FF` (75 frames/sec) track timestamps.
+pub fn format_cue_sheet(wav_file_name: &str, markers: &[CueMarker]) -> String {
+    let mut out = String::new();
+    out.push_str("PERFORMER \"Combine FOH\"\n");
+    out.push_str("TITLE \"FOH Mix Recording\"\n");
+    out.push_str(&format!("FILE \"{}\" WAVE\n", wav_file_name.replace('"', "'")));
+    let list: Vec<CueMarker> = if markers.is_empty() {
+        vec![CueMarker {
+            performer: "Combine FOH".to_string(),
+            title: "Live Mix".to_string(),
+            offset_secs: 0.0,
+        }]
+    } else {
+        markers.to_vec()
+    };
+    for (idx, m) in list.iter().enumerate() {
+        let total_frames = (m.offset_secs.max(0.0) * 75.0).round() as u64;
+        let ff = total_frames % 75;
+        let total_secs = total_frames / 75;
+        let ss = total_secs % 60;
+        let mm = total_secs / 60;
+        out.push_str(&format!("  TRACK {:02} AUDIO\n", idx + 1));
+        out.push_str(&format!(
+            "    TITLE \"{}\"\n",
+            m.title.replace('"', "'")
+        ));
+        if !m.performer.trim().is_empty() {
+            out.push_str(&format!(
+                "    PERFORMER \"{}\"\n",
+                m.performer.replace('"', "'")
+            ));
+        }
+        out.push_str(&format!("    INDEX 01 {mm:02}:{ss:02}:{ff:02}\n"));
+    }
+    out
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct FohStatus {
     pub active: bool,
     pub recording: bool,
     pub broadcasting: bool,
+    pub pipe_connected: bool,
     pub sample_rate: u32,
     pub frames_captured: u64,
     pub bytes_written: u64,
@@ -99,7 +153,9 @@ pub struct FohStatus {
     pub peak_l: f32,
     pub peak_r: f32,
     pub output_path: Option<PathBuf>,
+    pub cue_path: Option<PathBuf>,
     pub broadcast_target: Option<String>,
+    pub pipe_name: Option<String>,
     pub last_error: Option<String>,
 }
 
@@ -123,15 +179,20 @@ pub fn generate_wav_path() -> PathBuf {
 #[derive(Clone, Debug)]
 pub struct FohJobConfig {
     pub wav_path: Option<PathBuf>,
+    pub cue_path: Option<PathBuf>,
     pub broadcast_addr: Option<SocketAddr>,
+    pub pipe_name: Option<String>,
     pub sample_rate: u32,
 }
 
 pub struct FohWorker {
     ring: Arc<TapRing>,
     status: Arc<Mutex<FohStatus>>,
+    cues: Arc<Mutex<Vec<CueMarker>>>,
+    started_at: Option<Instant>,
     stop_flag: Option<Arc<AtomicBool>>,
-    handle: Option<JoinHandle<()>>,
+    writer_handle: Option<JoinHandle<()>>,
+    pipe_handle: Option<JoinHandle<()>>,
 }
 
 impl Default for FohWorker {
@@ -145,8 +206,11 @@ impl FohWorker {
         Self {
             ring: TapRing::new(DEFAULT_RING_FRAMES),
             status: Arc::new(Mutex::new(FohStatus::default())),
+            cues: Arc::new(Mutex::new(Vec::new())),
+            started_at: None,
             stop_flag: None,
-            handle: None,
+            writer_handle: None,
+            pipe_handle: None,
         }
     }
 
@@ -161,17 +225,50 @@ impl FohWorker {
         st
     }
 
+    /// Records a track marker in the companion `.cue` sheet (deduplicating identical consecutive titles).
+    pub fn record_cue_marker(&self, performer: &str, title: &str) {
+        let t = title.trim();
+        if t.is_empty() {
+            return;
+        }
+        let elapsed = self
+            .started_at
+            .map_or(0.0, |st| st.elapsed().as_secs_f64());
+        if let Ok(mut g) = self.cues.lock() {
+            if g.last().is_some_and(|last| last.title == t) {
+                return;
+            }
+            let offset_secs = if g.is_empty() { 0.0 } else { elapsed };
+            g.push(CueMarker {
+                performer: performer.trim().to_string(),
+                title: t.to_string(),
+                offset_secs,
+            });
+        }
+    }
+
     pub fn start(&mut self, cfg: FohJobConfig) -> Result<(), String> {
         self.stop();
 
         if cfg.wav_path.is_none() && cfg.broadcast_addr.is_none() {
-            return Err("Select WAV recording or broadcast target before starting FOH I/O".into());
+            return Err("Select 24-bit WAV recording or broadcast target before starting FOH I/O".into());
         }
 
+        let cue_path = cfg.cue_path.clone().or_else(|| {
+            cfg.wav_path
+                .as_ref()
+                .map(|p| p.with_extension("cue"))
+        });
+
         let stop_flag = Arc::new(AtomicBool::new(false));
-        let stop_clone = Arc::clone(&stop_flag);
+        let stop_writer = Arc::clone(&stop_flag);
         let ring = Arc::clone(&self.ring);
         let status = Arc::clone(&self.status);
+        let cues = Arc::clone(&self.cues);
+        if let Ok(mut c) = cues.lock() {
+            c.clear();
+        }
+        self.started_at = Some(Instant::now());
 
         {
             let mut g = status.lock().unwrap();
@@ -179,20 +276,37 @@ impl FohWorker {
                 active: true,
                 recording: cfg.wav_path.is_some(),
                 broadcasting: cfg.broadcast_addr.is_some(),
+                pipe_connected: false,
                 sample_rate: cfg.sample_rate.max(8_000),
                 output_path: cfg.wav_path.clone(),
+                cue_path: cue_path.clone(),
                 broadcast_target: cfg.broadcast_addr.map(|a| a.to_string()),
+                pipe_name: cfg.pipe_name.clone(),
                 ..Default::default()
             };
         }
 
-        let handle = std::thread::Builder::new()
+        if let Some(ref pipe_name) = cfg.pipe_name {
+            let p_name = pipe_name.clone();
+            let p_ring = Arc::clone(&self.ring);
+            let p_status = Arc::clone(&self.status);
+            let p_stop = Arc::clone(&stop_flag);
+            let p_handle = std::thread::Builder::new()
+                .name("console-pcm-tap-rx".into())
+                .spawn(move || run_pcm_pipe_reader(&p_name, p_ring, p_status, p_stop))
+                .map_err(|e| format!("Could not spawn PCM tap reader: {e}"))?;
+            self.pipe_handle = Some(p_handle);
+        }
+
+        let mut cfg_with_cue = cfg;
+        cfg_with_cue.cue_path = cue_path;
+        let writer_handle = std::thread::Builder::new()
             .name("console-foh-io".into())
-            .spawn(move || run_foh_worker(ring, status, stop_clone, cfg))
+            .spawn(move || run_foh_worker(ring, status, cues, stop_writer, cfg_with_cue))
             .map_err(|e| format!("Could not spawn FOH worker: {e}"))?;
 
         self.stop_flag = Some(stop_flag);
-        self.handle = Some(handle);
+        self.writer_handle = Some(writer_handle);
         Ok(())
     }
 
@@ -200,13 +314,17 @@ impl FohWorker {
         if let Some(flag) = self.stop_flag.take() {
             flag.store(true, Ordering::SeqCst);
         }
-        if let Some(handle) = self.handle.take() {
+        if let Some(handle) = self.pipe_handle.take() {
+            let _ = handle.join();
+        }
+        if let Some(handle) = self.writer_handle.take() {
             let _ = handle.join();
         }
         if let Ok(mut g) = self.status.lock() {
             g.active = false;
             g.recording = false;
             g.broadcasting = false;
+            g.pipe_connected = false;
         }
     }
 }
@@ -217,15 +335,61 @@ impl Drop for FohWorker {
     }
 }
 
+fn run_pcm_pipe_reader(
+    pipe_name: &str,
+    ring: Arc<TapRing>,
+    status: Arc<Mutex<FohStatus>>,
+    stop: Arc<AtomicBool>,
+) {
+    let mut carry = Vec::<u8>::with_capacity(8);
+    let mut buf = [0u8; 4096];
+
+    while !stop.load(Ordering::Acquire) {
+        match fs::File::open(pipe_name) {
+            Ok(mut file) => {
+                if let Ok(mut g) = status.lock() {
+                    g.pipe_connected = true;
+                }
+                carry.clear();
+                while !stop.load(Ordering::Acquire) {
+                    match file.read(&mut buf) {
+                        Ok(0) => break,
+                        Ok(n) => {
+                            carry.extend_from_slice(&buf[..n]);
+                            let aligned = (carry.len() / 8) * 8;
+                            for chunk in carry[..aligned].chunks_exact(8) {
+                                let l = f32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]);
+                                let r = f32::from_le_bytes([chunk[4], chunk[5], chunk[6], chunk[7]]);
+                                ring.push_frame(l, r);
+                            }
+                            if aligned > 0 {
+                                carry.drain(..aligned);
+                            }
+                        }
+                        Err(_) => break,
+                    }
+                }
+                if let Ok(mut g) = status.lock() {
+                    g.pipe_connected = false;
+                }
+            }
+            Err(_) => {
+                std::thread::sleep(Duration::from_millis(50));
+            }
+        }
+    }
+}
+
 fn run_foh_worker(
     ring: Arc<TapRing>,
     status: Arc<Mutex<FohStatus>>,
+    cues: Arc<Mutex<Vec<CueMarker>>>,
     stop: Arc<AtomicBool>,
     cfg: FohJobConfig,
 ) {
     let sr = cfg.sample_rate.max(8_000);
     let mut wav_writer = match cfg.wav_path.as_ref() {
-        Some(path) => match open_wav_writer(path, sr) {
+        Some(path) => match open_wav_writer_24(path, sr) {
             Ok(w) => Some(w),
             Err(e) => {
                 if let Ok(mut g) = status.lock() {
@@ -256,7 +420,7 @@ fn run_foh_worker(
     };
 
     let mut batch = Vec::with_capacity(2048);
-    let mut pcm_bytes = Vec::with_capacity(2048 * 4);
+    let mut pcm_bytes = Vec::with_capacity(2048 * 6);
     let mut data_bytes: u64 = 0;
 
     loop {
@@ -269,10 +433,11 @@ fn run_foh_worker(
             for &(l, r) in &batch {
                 pk_l = pk_l.max(l.abs());
                 pk_r = pk_r.max(r.abs());
-                let il = (l.clamp(-1.0, 1.0) * 32767.0).round() as i16;
-                let ir = (r.clamp(-1.0, 1.0) * 32767.0).round() as i16;
-                pcm_bytes.extend_from_slice(&il.to_le_bytes());
-                pcm_bytes.extend_from_slice(&ir.to_le_bytes());
+                // 24-bit signed little-endian PCM
+                let sl = (l.clamp(-1.0, 1.0) * 8_388_607.0).round() as i32;
+                let sr_v = (r.clamp(-1.0, 1.0) * 8_388_607.0).round() as i32;
+                pcm_bytes.extend_from_slice(&sl.to_le_bytes()[..3]);
+                pcm_bytes.extend_from_slice(&sr_v.to_le_bytes()[..3]);
             }
 
             if let Some(w) = wav_writer.as_mut() {
@@ -314,6 +479,14 @@ fn run_foh_worker(
             if let Ok(mut g) = status.lock() {
                 g.last_error = Some(e);
             }
+        } else if let (Some(wav_p), Some(cue_p)) = (cfg.wav_path.as_ref(), cfg.cue_path.as_ref()) {
+            let wav_name = wav_p
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("foh.wav");
+            let marker_list = cues.lock().map(|g| g.clone()).unwrap_or_default();
+            let cue_text = format_cue_sheet(wav_name, &marker_list);
+            let _ = fs::write(cue_p, cue_text);
         }
     }
     if let Some(mut sock) = tcp_sink {
@@ -326,13 +499,13 @@ fn run_foh_worker(
     }
 }
 
-fn open_wav_writer(path: &Path, sample_rate: u32) -> Result<BufWriter<File>, String> {
+fn open_wav_writer_24(path: &Path, sample_rate: u32) -> Result<BufWriter<File>, String> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).map_err(|e| format!("Could not create FOH dir: {e}"))?;
     }
     let file = File::create(path).map_err(|e| format!("Could not create {}: {e}", path.display()))?;
     let mut w = BufWriter::new(file);
-    let header = build_wav_header(sample_rate, 0);
+    let header = build_wav_header_24(sample_rate, 0);
     w.write_all(&header)
         .map_err(|e| format!("WAV header write failed: {e}"))?;
     Ok(w)
@@ -355,11 +528,11 @@ fn finalize_wav_writer(mut w: BufWriter<File>, data_bytes: u64) -> Result<(), St
     Ok(())
 }
 
-/// Builds a standard 44-byte stereo 16-bit PCM RIFF/WAVE header.
-pub fn build_wav_header(sample_rate: u32, data_bytes: u32) -> [u8; 44] {
+/// Builds a standard 44-byte stereo 24-bit PCM RIFF/WAVE header.
+pub fn build_wav_header_24(sample_rate: u32, data_bytes: u32) -> [u8; 44] {
     let channels: u16 = 2;
-    let bits_per_sample: u16 = 16;
-    let block_align: u16 = channels * (bits_per_sample / 8);
+    let bits_per_sample: u16 = 24;
+    let block_align: u16 = channels * (bits_per_sample / 8); // 6 bytes
     let byte_rate: u32 = sample_rate * block_align as u32;
     let riff_size: u32 = 36 + data_bytes;
 
@@ -368,8 +541,8 @@ pub fn build_wav_header(sample_rate: u32, data_bytes: u32) -> [u8; 44] {
     h[4..8].copy_from_slice(&riff_size.to_le_bytes());
     h[8..12].copy_from_slice(b"WAVE");
     h[12..16].copy_from_slice(b"fmt ");
-    h[16..20].copy_from_slice(&16u32.to_le_bytes()); // PCM fmt chunk size
-    h[20..22].copy_from_slice(&1u16.to_le_bytes()); // PCM format
+    h[16..20].copy_from_slice(&16u32.to_le_bytes());
+    h[20..22].copy_from_slice(&1u16.to_le_bytes());
     h[22..24].copy_from_slice(&channels.to_le_bytes());
     h[24..28].copy_from_slice(&sample_rate.to_le_bytes());
     h[28..32].copy_from_slice(&byte_rate.to_le_bytes());
@@ -383,7 +556,6 @@ pub fn build_wav_header(sample_rate: u32, data_bytes: u32) -> [u8; 44] {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io::Read;
     use std::net::TcpListener;
 
     #[test]
@@ -398,13 +570,37 @@ mod tests {
     }
 
     #[test]
-    fn foh_worker_records_valid_wav_and_streams_broadcast_offload() {
+    fn cue_sheet_formats_mm_ss_ff_timestamps() {
+        let cue = format_cue_sheet(
+            "foh-set.wav",
+            &[
+                CueMarker {
+                    performer: "Artist A".into(),
+                    title: "Opener".into(),
+                    offset_secs: 0.0,
+                },
+                CueMarker {
+                    performer: "Artist B".into(),
+                    title: "Peak".into(),
+                    offset_secs: 65.5,
+                },
+            ],
+        );
+        assert!(cue.contains("FILE \"foh-set.wav\" WAVE"));
+        assert!(cue.contains("TRACK 01 AUDIO"));
+        assert!(cue.contains("INDEX 01 00:00:00"));
+        assert!(cue.contains("TRACK 02 AUDIO"));
+        assert!(cue.contains("INDEX 01 01:05:38"));
+    }
+
+    #[test]
+    fn foh_worker_records_24bit_wav_cue_and_streams_broadcast_offload() {
         let dir = std::env::temp_dir().join(format!("console-foh-test-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         let wav_path = dir.join("test-mix.wav");
+        let cue_path = dir.join("test-mix.cue");
 
-        // Local TCP listener simulating broadcast offload receiver
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = listener.local_addr().unwrap();
         let rx_handle = std::thread::spawn(move || {
@@ -425,10 +621,13 @@ mod tests {
         worker
             .start(FohJobConfig {
                 wav_path: Some(wav_path.clone()),
+                cue_path: Some(cue_path.clone()),
                 broadcast_addr: Some(addr),
+                pipe_name: None,
                 sample_rate: 48_000,
             })
             .unwrap();
+        worker.record_cue_marker("DJ Test", "Intro Track");
 
         let frames: Vec<(f32, f32)> = (0..480)
             .map(|i| {
@@ -438,7 +637,6 @@ mod tests {
             .collect();
         assert_eq!(ring.push_slice(&frames), 480);
 
-        // Give worker thread a moment to drain ring before stop
         for _ in 0..50 {
             if worker.status().frames_captured >= 480 {
                 break;
@@ -449,24 +647,135 @@ mod tests {
 
         let st = worker.status();
         assert_eq!(st.frames_captured, 480);
-        assert_eq!(st.bytes_written, 480 * 4);
+        assert_eq!(st.bytes_written, 480 * 6);
         assert!(st.last_error.is_none(), "unexpected error: {:?}", st.last_error);
 
         let wav_bytes = fs::read(&wav_path).unwrap();
-        assert_eq!(wav_bytes.len(), 44 + 480 * 4);
+        assert_eq!(wav_bytes.len(), 44 + 480 * 6);
         assert_eq!(&wav_bytes[0..4], b"RIFF");
         assert_eq!(&wav_bytes[8..12], b"WAVE");
+        assert_eq!(u16::from_le_bytes(wav_bytes[34..36].try_into().unwrap()), 24);
         assert_eq!(
             u32::from_le_bytes(wav_bytes[4..8].try_into().unwrap()),
-            36 + 480 * 4
+            36 + 480 * 6
         );
         assert_eq!(
             u32::from_le_bytes(wav_bytes[40..44].try_into().unwrap()),
-            480 * 4
+            480 * 6
         );
 
+        let cue_text = fs::read_to_string(&cue_path).unwrap();
+        assert!(cue_text.contains("FILE \"test-mix.wav\" WAVE"));
+        assert!(cue_text.contains("TITLE \"Intro Track\""));
+
         let streamed = rx_handle.join().unwrap();
-        assert_eq!(streamed, 480 * 4);
+        assert_eq!(streamed, 480 * 6);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn foh_worker_consumes_live_pcm_from_windows_named_pipe_loopback() {
+        use std::ffi::c_void;
+        use std::os::windows::ffi::OsStrExt;
+        use std::os::windows::io::FromRawHandle;
+
+        type Handle = *mut c_void;
+        const INVALID_HANDLE: Handle = (-1isize) as Handle;
+        const PIPE_ACCESS_OUTBOUND: u32 = 0x0000_0002;
+        const PIPE_TYPE_BYTE: u32 = 0x0000_0000;
+        const PIPE_WAIT: u32 = 0x0000_0000;
+
+        unsafe extern "system" {
+            fn CreateNamedPipeW(
+                name: *const u16,
+                open_mode: u32,
+                pipe_mode: u32,
+                max_instances: u32,
+                out_buf: u32,
+                in_buf: u32,
+                default_timeout: u32,
+                sec_attrs: *mut c_void,
+            ) -> Handle;
+            fn ConnectNamedPipe(pipe: Handle, overlapped: *mut c_void) -> i32;
+            fn CloseHandle(h: Handle) -> i32;
+        }
+
+        let pipe_name = format!(r"\\.\pipe\combine-pcm-tap-test-{}", std::process::id());
+        let wname: Vec<u16> = std::ffi::OsStr::new(&pipe_name)
+            .encode_wide()
+            .chain(Some(0))
+            .collect();
+
+        let hpipe = unsafe {
+            CreateNamedPipeW(
+                wname.as_ptr(),
+                PIPE_ACCESS_OUTBOUND,
+                PIPE_TYPE_BYTE | PIPE_WAIT,
+                1,
+                16384,
+                16384,
+                0,
+                std::ptr::null_mut(),
+            )
+        };
+        assert_ne!(hpipe, INVALID_HANDLE);
+        let h_usize = hpipe as usize;
+
+        let dir = std::env::temp_dir().join(format!("console-pcm-pipe-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let wav_path = dir.join("pipe-capture.wav");
+
+        let server_thread = std::thread::spawn(move || {
+            let h = h_usize as Handle;
+            let connected = unsafe { ConnectNamedPipe(h, std::ptr::null_mut()) };
+            if connected == 0 {
+                // ERROR_PIPE_CONNECTED (535) is also valid if client connected before ConnectNamedPipe
+                let err = std::io::Error::last_os_error().raw_os_error().unwrap_or(0);
+                if err != 535 {
+                    unsafe { CloseHandle(h) };
+                    return;
+                }
+            }
+            let mut pipe_file = unsafe { File::from_raw_handle(h) };
+            let mut payload = Vec::with_capacity(240 * 8);
+            for i in 0..240 {
+                let s = (i as f32 * 0.04).sin() * 0.4;
+                payload.extend_from_slice(&s.to_le_bytes());
+                payload.extend_from_slice(&(-s).to_le_bytes());
+            }
+            let _ = pipe_file.write_all(&payload);
+            let _ = pipe_file.flush();
+            // Dropping pipe_file closes handle and sends EOF
+        });
+
+        let mut worker = FohWorker::new();
+        worker
+            .start(FohJobConfig {
+                wav_path: Some(wav_path.clone()),
+                cue_path: None,
+                broadcast_addr: None,
+                pipe_name: Some(pipe_name),
+                sample_rate: 48_000,
+            })
+            .unwrap();
+
+        for _ in 0..80 {
+            if worker.status().frames_captured >= 240 {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(15));
+        }
+        worker.stop();
+        server_thread.join().unwrap();
+
+        assert_eq!(worker.status().frames_captured, 240);
+        let wav = fs::read(&wav_path).unwrap();
+        assert_eq!(wav.len(), 44 + 240 * 6);
+        assert_eq!(u16::from_le_bytes(wav[34..36].try_into().unwrap()), 24);
+        assert!(dir.join("pipe-capture.cue").is_file());
 
         let _ = fs::remove_dir_all(&dir);
     }

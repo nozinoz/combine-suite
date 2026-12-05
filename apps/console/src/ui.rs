@@ -6,13 +6,18 @@ use crate::lighting::LightingEngine;
 use crate::telemetry::{
     DeckTelemetry, FlightDumpSummary, HealthStatus, TelemetrySnapshot, TelemetryStore, CONSOLE_SCOPE,
 };
+use combine_api::pipe_door::MasterControlCmd;
 use eframe::egui::{self, Color32, FontId, Pos2, Rect, RichText, Stroke, StrokeKind, Vec2};
 use std::net::SocketAddr;
 
 pub struct ConsoleUiState {
     pub bottom_tab: u8,
     pub foh_broadcast_target: String,
+    pub foh_use_pcm_pipe: bool,
     pub foh_note: Option<String>,
+    pub foh_control_enabled: bool,
+    pub master_ctrl: MasterControlCmd,
+    pub ctrl_status: Option<String>,
 }
 
 impl Default for ConsoleUiState {
@@ -20,7 +25,17 @@ impl Default for ConsoleUiState {
         Self {
             bottom_tab: 0,
             foh_broadcast_target: "127.0.0.1:9100".to_string(),
+            foh_use_pcm_pipe: true,
             foh_note: None,
+            foh_control_enabled: false,
+            master_ctrl: MasterControlCmd {
+                eq_hi: 1.0,
+                eq_mid: 1.0,
+                eq_lo: 1.0,
+                comp_thresh_db: -6.0,
+                limiter_ceiling_db: -0.3,
+            },
+            ctrl_status: None,
         }
     }
 }
@@ -83,7 +98,7 @@ pub fn render(
             ui.spacing_mut().item_spacing = Vec2::new(8.0, 8.0);
 
             // 1. Top status bar
-            draw_top_bar(ui, store, &snap);
+            draw_top_bar(ui, store, &snap, ui_state);
 
             // 2. Corrupt JSON warning banner (if any)
             if let Some(ref warn) = store.parse_warning {
@@ -164,7 +179,12 @@ pub fn render(
         });
 }
 
-fn draw_top_bar(ui: &mut egui::Ui, store: &TelemetryStore, snap: &TelemetrySnapshot) {
+fn draw_top_bar(
+    ui: &mut egui::Ui,
+    store: &TelemetryStore,
+    snap: &TelemetrySnapshot,
+    ui_state: &ConsoleUiState,
+) {
     egui::Frame::new()
         .fill(PANEL)
         .stroke(Stroke::new(1.0, DIVIDER))
@@ -174,7 +194,11 @@ fn draw_top_bar(ui: &mut egui::Ui, store: &TelemetryStore, snap: &TelemetrySnaps
             ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
                 ui.label(RichText::new("Combine Console").size(16.0).strong().color(TEXT));
-                pill(ui, "WATCH ONLY", INFO_FILL, INFO_LINE, ACCENT_BLUE);
+                if ui_state.foh_control_enabled && !snap.gig_mode {
+                    pill(ui, "FOH CONTROL", WARN_FILL, WARN_LINE, GOLD);
+                } else {
+                    pill(ui, "WATCH ONLY", INFO_FILL, INFO_LINE, ACCENT_BLUE);
+                }
 
                 let (st_fill, st_line, st_ink) = match store.status {
                     HealthStatus::Live => (OK_FILL, OK_LINE, OK_GREEN),
@@ -611,6 +635,7 @@ fn draw_right_bottom_panel(
                     (0u8, format!("FLIGHT DUMPS · {}", store.dumps.len())),
                     (1u8, "SHOW SYNC".to_string()),
                     (2u8, "FOH I/O".to_string()),
+                    (3u8, "FOH CONTROL".to_string()),
                 ];
                 for (id, label) in tabs {
                     let active = ui_state.bottom_tab == id;
@@ -628,7 +653,12 @@ fn draw_right_bottom_panel(
                     }
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.label(RichText::new("Read-only").size(11.0).color(MUTED));
+                    let scope_txt = if ui_state.foh_control_enabled && !snap.gig_mode {
+                        "Scope::Control"
+                    } else {
+                        "Read-only"
+                    };
+                    ui.label(RichText::new(scope_txt).size(11.0).color(MUTED));
                 });
             });
             ui.add_space(6.0);
@@ -731,37 +761,52 @@ fn draw_right_bottom_panel(
                         ui.label(RichText::new(err).size(11.0).color(DANGER_RED));
                     }
                 }
-                _ => {
+                2 => {
                     let st = foh.status();
                     ui.label(
-                        RichText::new("Non-RT master tap recorder & broadcast offload (off DECKS audio thread)")
+                        RichText::new("24-bit WAV + .cue recorder & broadcast offload (off DECKS audio thread)")
                             .size(11.5)
                             .color(MUTED),
                     );
-                    ui.add_space(6.0);
+                    ui.add_space(4.0);
+                    ui.checkbox(
+                        &mut ui_state.foh_use_pcm_pipe,
+                        RichText::new(format!(
+                            "Consume live PCM tap pipe ({})",
+                            foh_io::pcm_tap_pipe_name()
+                        ))
+                        .size(11.5)
+                        .color(TEXT_2),
+                    );
+                    ui.add_space(4.0);
                     ui.horizontal(|ui| {
                         ui.label(RichText::new("Broadcast TCP").size(11.5).color(TEXT_2));
                         ui.add(
                             egui::TextEdit::singleline(&mut ui_state.foh_broadcast_target)
-                                .desired_width(165.0),
+                                .desired_width(155.0),
                         );
                         if st.active {
                             if ui.button("Stop FOH I/O").clicked() {
                                 foh.stop();
-                                ui_state.foh_note = Some("FOH recording/offload stopped".into());
+                                ui_state.foh_note = Some("FOH 24-bit WAV + .cue saved".into());
                             }
-                        } else if ui.button("Start WAV + Offload").clicked() {
+                        } else if ui.button("Start 24-bit WAV + .cue").clicked() {
                             let addr: Option<SocketAddr> =
                                 ui_state.foh_broadcast_target.trim().parse().ok();
                             let wav = foh_io::generate_wav_path();
+                            let pipe_name = ui_state
+                                .foh_use_pcm_pipe
+                                .then(foh_io::pcm_tap_pipe_name);
                             match foh.start(FohJobConfig {
                                 wav_path: Some(wav.clone()),
+                                cue_path: None,
                                 broadcast_addr: addr,
+                                pipe_name,
                                 sample_rate: snap.sample_rate.max(44_100),
                             }) {
                                 Ok(()) => {
                                     ui_state.foh_note =
-                                        Some(format!("Writing {}", wav.display()));
+                                        Some(format!("Recording 24-bit WAV: {}", wav.display()));
                                 }
                                 Err(e) => {
                                     ui_state.foh_note = Some(e);
@@ -772,15 +817,16 @@ fn draw_right_bottom_panel(
                     ui.add_space(6.0);
                     ui.label(
                         RichText::new(format!(
-                            "State: {} · Frames: {} · Bytes: {} · Peak L/R: {:.2} / {:.2}",
+                            "State: {} · Pipe: {} · Frames: {} · Bytes: {} · Peak L/R: {:.2} / {:.2}",
                             if st.active { "ACTIVE" } else { "IDLE" },
+                            if st.pipe_connected { "CONNECTED" } else { "WAITING" },
                             st.frames_captured,
                             st.bytes_written,
                             st.peak_l,
                             st.peak_r
                         ))
                         .monospace()
-                        .size(11.0)
+                        .size(10.5)
                         .color(if st.active { OK_GREEN } else { TEXT_2 }),
                     );
                     if let Some(ref note) = ui_state.foh_note {
@@ -788,6 +834,75 @@ fn draw_right_bottom_panel(
                     }
                     if let Some(ref err) = st.last_error {
                         ui.label(RichText::new(err).size(11.0).color(DANGER_RED));
+                    }
+                }
+                _ => {
+                    // Tab 3: Interactive FOH Desk (`Scope::Control`, disabled in Gig Mode)
+                    if snap.gig_mode && ui_state.foh_control_enabled {
+                        ui_state.foh_control_enabled = false;
+                    }
+                    ui.horizontal(|ui| {
+                        ui.add_enabled_ui(!snap.gig_mode, |ui| {
+                            ui.checkbox(
+                                &mut ui_state.foh_control_enabled,
+                                RichText::new("Enable FOH Control (Scope::Control)")
+                                    .size(12.0)
+                                    .color(TEXT),
+                            );
+                        });
+                        if snap.gig_mode {
+                            pill(ui, "BLOCKED IN GIG MODE", DANGER_FILL, DANGER_LINE, DANGER_RED);
+                        } else if store.pipe.is_connected() {
+                            pill(ui, "PIPE CONNECTED", OK_FILL, OK_LINE, OK_GREEN);
+                        } else {
+                            pill(ui, "PIPE WAITING", PANEL_RAISE, DIVIDER, MUTED);
+                        }
+                    });
+                    ui.add_space(4.0);
+                    let active = ui_state.foh_control_enabled && !snap.gig_mode;
+                    ui.add_enabled_ui(active, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new("EQ Hi").size(11.0).color(TEXT_2));
+                            ui.add(egui::Slider::new(&mut ui_state.master_ctrl.eq_hi, 0.0..=2.0).fixed_decimals(2));
+                            ui.label(RichText::new("Mid").size(11.0).color(TEXT_2));
+                            ui.add(egui::Slider::new(&mut ui_state.master_ctrl.eq_mid, 0.0..=2.0).fixed_decimals(2));
+                            ui.label(RichText::new("Lo").size(11.0).color(TEXT_2));
+                            ui.add(egui::Slider::new(&mut ui_state.master_ctrl.eq_lo, 0.0..=2.0).fixed_decimals(2));
+                        });
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new("Comp (dB)").size(11.0).color(TEXT_2));
+                            ui.add(egui::Slider::new(&mut ui_state.master_ctrl.comp_thresh_db, -40.0..=0.0).fixed_decimals(1));
+                            ui.label(RichText::new("Lim (dB)").size(11.0).color(TEXT_2));
+                            ui.add(egui::Slider::new(&mut ui_state.master_ctrl.limiter_ceiling_db, -24.0..=0.0).fixed_decimals(1));
+                        });
+                        ui.horizontal(|ui| {
+                            if ui.button("Apply to Engine").clicked() {
+                                match store.pipe.send_master_control(ui_state.master_ctrl, snap.gig_mode) {
+                                    Ok(()) => {
+                                        ui_state.ctrl_status = Some("Sent MasterControlCmd via pipe door".into());
+                                    }
+                                    Err(e) => {
+                                        ui_state.ctrl_status = Some(e);
+                                    }
+                                }
+                            }
+                            if ui.button("Reset Flat").clicked() {
+                                ui_state.master_ctrl = MasterControlCmd {
+                                    eq_hi: 1.0,
+                                    eq_mid: 1.0,
+                                    eq_lo: 1.0,
+                                    comp_thresh_db: -6.0,
+                                    limiter_ceiling_db: -0.3,
+                                };
+                                let _ = store.pipe.send_master_control(ui_state.master_ctrl, snap.gig_mode);
+                            }
+                        });
+                    });
+                    if let Some(ref msg) = ui_state.ctrl_status {
+                        ui.label(RichText::new(msg).size(11.0).color(TEXT_2));
+                    }
+                    if let Some(reply) = store.pipe.last_control_reply() {
+                        ui.label(RichText::new(reply).monospace().size(10.5).color(MUTED));
                     }
                 }
             }

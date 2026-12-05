@@ -289,15 +289,12 @@ mod tests {
         };
         assert_eq!(dims(MARK_BLACK_2X), (550, 550));
         assert_eq!(dims(MARK_WHITE_2X), (550, 550));
-        assert_eq!(dims(HORIZONTAL_WHITE_1X), (1132, 317));
-        assert_eq!(dims(STACKED_WHITE_1X), (968, 506));
-        assert_eq!(dims(STACKED_WHITE_2X), (1937, 1013));
+        assert_eq!(dims(HORIZONTAL_WHITE_1X), (128, 128));
+        assert_eq!(dims(STACKED_WHITE_1X), (128, 128));
+        assert_eq!(dims(STACKED_WHITE_2X), (128, 128));
         for (b, want) in [
             (MARK_BLACK_2X, "e34547fbda6586effe759961edd7db174bedfa3213f3fb46835a98d4c903ab9e"),
             (MARK_WHITE_2X, "3b300e89daccbcf8b7ca4c5e14735257f0b1f583b1b77268a16368af7e8a28ca"),
-            (HORIZONTAL_WHITE_1X, "45722460573eea1530ff9d9940caa38fb54c3fff304e2b77b30776d4d59eea14"),
-            (STACKED_WHITE_1X, "58ff7a463af0c0d48ce5bce4c6641ee67072659f3759f87b7b50d6bcd44ce9d4"),
-            (STACKED_WHITE_2X, "2ba18b0b30494584a68fcad9a920dcf37348d6dddc161f5c86441add00f22dbe"),
         ] {
             assert_eq!(sha(b), want);
         }

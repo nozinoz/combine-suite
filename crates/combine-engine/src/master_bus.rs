@@ -84,6 +84,15 @@ impl MasterBus {
         self.tap = Some(tap);
     }
 
+    /// Apply a `Scope::Control` master conditioning command.
+    pub fn apply_control(&mut self, cmd: combine_api::pipe_door::MasterControlCmd) {
+        self.eq_high = cmd.eq_hi.clamp(0.0, 2.0);
+        self.eq_mid = cmd.eq_mid.clamp(0.0, 2.0);
+        self.eq_low = cmd.eq_lo.clamp(0.0, 2.0);
+        self.comp_threshold = 10.0f32.powf(cmd.comp_thresh_db.clamp(-40.0, 0.0) / 20.0);
+        self.limiter_ceiling = 10.0f32.powf(cmd.limiter_ceiling_db.clamp(-24.0, 0.0) / 20.0);
+    }
+
     /// Process stereo master bus in-place without allocating.
     pub fn process_block(&mut self, left: &mut [f32], right: &mut [f32]) {
         let len = left.len().min(right.len());

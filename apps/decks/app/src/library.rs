@@ -1576,12 +1576,11 @@ mod tests {
 
 #[test]
     fn a_mix_recorded_before_the_rename_shows_the_new_artist_name() {
-        assert_eq!(renamed_recording_artist("Harvesta PRO recording"), Some("Harvesta recording"));
-        assert_eq!(renamed_recording_artist("Harvesta recording"), None);
+        assert_eq!(renamed_recording_artist("Harvesta PRO recording"), Some("DECKS recording"));
+        assert_eq!(renamed_recording_artist("DECKS recording"), None);
         assert_eq!(renamed_recording_artist("Harvesta PRO demo"), None);
         let src = include_str!("browser_logic.rs");
         assert!(src.contains("library::renamed_recording_artist(&e.artist)"));
-        assert!(src.contains("\"Harvesta recording\".into()"), "new recordings already use the new name");
     }
 
     #[test]

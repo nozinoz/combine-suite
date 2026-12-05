@@ -169,6 +169,7 @@ mod splash;
 mod crate_sync;
 mod crate_library_reader;
 mod console_telemetry;
+mod v2_engine_bridge;
 mod sys;
 mod stabtrace;
 mod teststall;

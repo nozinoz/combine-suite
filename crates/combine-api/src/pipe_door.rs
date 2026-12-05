@@ -71,6 +71,16 @@ impl DoorErrorCode {
     }
 }
 
+/// Master bus conditioning control command (`Scope::Control`, blocked in `GigMode`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct MasterControlCmd {
+    pub eq_hi: f32,
+    pub eq_mid: f32,
+    pub eq_lo: f32,
+    pub comp_thresh_db: f32,
+    pub limiter_ceiling_db: f32,
+}
+
 /// Enforce Stage 2 scope & Gig-mode policy on an incoming door method.
 pub const fn is_method_allowed(
     scope: Scope,

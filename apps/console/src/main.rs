@@ -18,7 +18,7 @@ use std::time::{Duration, Instant};
 use telemetry::{now_epoch_ms, TelemetryStore};
 use ui::ConsoleUiState;
 
-const BUILD_INFO: &str = "app=combine-console version=0.2.0 scope=observe transport=pipe+file";
+const BUILD_INFO: &str = "app=combine-console version=0.3.0 scope=observe+control transport=pipe+file";
 
 struct ShotState {
     path: PathBuf,
@@ -97,6 +97,11 @@ impl eframe::App for ConsoleApp {
             self.store.poll();
             if let Some(ref snap) = self.store.snapshot {
                 self.lighting.process_snapshot(snap, now_epoch_ms());
+                if self.foh.status().recording {
+                    if let Some(deck) = snap.decks.iter().find(|d| d.playing && !d.title.trim().is_empty()) {
+                        self.foh.record_cue_marker(&format!("Deck {}", deck.id), &deck.title);
+                    }
+                }
             }
             self.last_poll = Instant::now();
         }
@@ -201,7 +206,7 @@ mod tests {
     fn build_info_reports_observe_scope_and_version() {
         assert_eq!(
             BUILD_INFO,
-            "app=combine-console version=0.2.0 scope=observe transport=pipe+file"
+            "app=combine-console version=0.3.0 scope=observe+control transport=pipe+file"
         );
     }
 }

@@ -30,9 +30,9 @@ The easiest way to install, update, and launch **DECKS**, **Crate**, and **Combi
 
 | App | What it does | Status |
 |---|---|---|
-| **DECKS** | 4-deck DJ performance app with real-time stem separation, Signalsmith keylock, external ASIO mixer routing, native Crate SQLite loading, and live telemetry. | `v1.5.1` |
+| **DECKS** | 4-deck DJ performance app with real-time stem separation, Signalsmith keylock, external ASIO mixer routing, native Crate SQLite loading, and live telemetry. | `v2.0.0` |
 | **Crate** | Standalone library, prep, gig-planning, export, and Mashup manager. Organizes your collection without ever modifying your original audio files. | `v0.4.1` |
-| **Combine Console** | Watch-only (`Scope::Observe`) live telemetry, audio-callback overload history, and flight-dump monitor companion for DECKS. | `v0.2.0` |
+| **Combine Console** | Watch-only (`Scope::Observe`) live telemetry, audio-callback overload history, and flight-dump monitor companion for DECKS. | `v0.3.0` |
 | **Combine Package Manager** | Unified installer, Ed25519 manifest signing CLI, updater, and launcher for every app in the Combine Suite. | `v0.3.1` |
 
 ### Upcoming Modules
@@ -44,7 +44,7 @@ The easiest way to install, update, and launch **DECKS**, **Crate**, and **Combi
 
 ## Product Showcase
 
-### DECKS (`v1.5.1`) — 4-Deck Live Performance
+### DECKS (`v2.0.0`) — 4-Deck Live Performance
 - **Real-time stem separation:** Isolate vocals, drums, bass, and instruments on the fly with chunked stem decoding and thermal/CPU guards.
 - **Signalsmith keylock & 60+ fps waveforms:** Native GPU-rendered waveforms and low-CPU pitch/time-stretching built for lean laptops.
 - **External mixer & controller parity:** 8-channel ASIO routing (e.g., Allen & Heath Xone:DB2) and direct USB support for dual NI Kontrol X1 MK1s, plus generic MIDI and `.tsi` import.
@@ -57,7 +57,7 @@ The easiest way to install, update, and launch **DECKS**, **Crate**, and **Combi
 - **Floating track editor & Mashup timeline:** Edit beat grids, cue points, loops, and tags, or sketch multi-lane mashups.
 - **Performance-aware:** Heavy background jobs automatically pause when **DECKS** is running live.
 
-### Combine Console (`v0.2.0`) — Watch-Only Telemetry Monitor
+### Combine Console (`v0.3.0`) — Watch-Only Telemetry Monitor
 - **Strictly read-only (`Scope::Observe`):** Live 4-deck meters, master peak/limiter GR, 60s callback busy-ratio history, and overload flight-dump inspector without touching DECKS audio paths.
 
 ### System Requirements & Supported Hardware

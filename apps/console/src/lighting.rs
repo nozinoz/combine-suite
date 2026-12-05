@@ -323,4 +323,44 @@ mod tests {
         let b2 = advance_midi_clock(120.0, false, &mut was_playing, &mut acc, 50);
         assert_eq!(b2, vec![MIDI_CLOCK_STOP]);
     }
+
+    #[test]
+    fn udp_loopback_sends_real_osc_and_artnet_packets() {
+        use std::time::Duration;
+
+        let osc_rx = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let art_rx = UdpSocket::bind("127.0.0.1:0").unwrap();
+        osc_rx
+            .set_read_timeout(Some(Duration::from_secs(1)))
+            .unwrap();
+        art_rx
+            .set_read_timeout(Some(Duration::from_secs(1)))
+            .unwrap();
+
+        let mut engine = LightingEngine::new();
+        engine.config = LightingConfig {
+            enabled: true,
+            osc_enabled: true,
+            osc_target: osc_rx.local_addr().unwrap().to_string(),
+            midi_clock_enabled: true,
+            artnet_enabled: true,
+            artnet_target: art_rx.local_addr().unwrap().to_string(),
+            artnet_universe: 1,
+        };
+
+        let snap = demo_snapshot(10_000);
+        engine.process_snapshot(&snap, 10_000);
+        assert!(engine.stats.last_error.is_none());
+        assert_eq!(engine.stats.osc_packets_sent, 3);
+        assert_eq!(engine.stats.artnet_packets_sent, 1);
+
+        let mut buf = [0u8; 1024];
+        let (n_osc, _) = osc_rx.recv_from(&mut buf).unwrap();
+        assert!(buf[..n_osc].starts_with(b"/combine/clock/bpm\0"));
+
+        let (n_art, _) = art_rx.recv_from(&mut buf).unwrap();
+        assert_eq!(n_art, 530);
+        assert_eq!(&buf[..8], b"Art-Net\0");
+        assert_eq!(u16::from_le_bytes([buf[14], buf[15]]), 1);
+    }
 }

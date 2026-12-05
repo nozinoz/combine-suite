@@ -80,7 +80,7 @@ mod tests {
     /// The logo text is "HARVESTA" in capitals, and its face is the user's Helvetica Light file, unchanged.
     #[test]
     fn the_title_bar_word_is_lowercase_harvesta() {
-        assert_eq!(LOGO_WORD, "Harvesta");
+        assert_eq!(LOGO_WORD, "DECKS");
     }
 
     /// The H's height, the ascent and the unit size in the user's font file, read from the file itself (cmap, loca, glyf).

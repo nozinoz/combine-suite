@@ -112,7 +112,7 @@ pub fn may_touch(sandbox: Option<&Path>, p: &Path, known: &[PathBuf]) -> bool {
         return ours(p);
     }
     let name = p.file_name().map(|n| n.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
-    if !(name.starts_with("harvesta") && name.ends_with(".exe")) {
+    if !((name.starts_with("harvesta") || name.starts_with("decks")) && name.ends_with(".exe")) {
         return false;
     }
     p.parent().is_some_and(|d| known.iter().any(|k| same_path(k, d))) || old_copies::is_harvesta_exe(p)
@@ -1299,7 +1299,7 @@ pub mod old_copies {
     /// A Windows program (an exe) with Harvesta's name inside it.
     pub fn is_harvesta_exe(p: &Path) -> bool {
         let name = p.file_name().map(|n| n.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
-        if !name.ends_with(".exe") || !name.contains("harvesta") {
+        if !name.ends_with(".exe") || (!name.contains("harvesta") && !name.contains("decks")) {
             return false;
         }
         // one more proof: the exe's own VERSIONINFO names the product (Setup and the app are one exe, so both carry it)
