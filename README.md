@@ -1,7 +1,7 @@
 <div align="center">
   <img src="brand/combine-mark.svg" alt="Combine Suite" width="96" height="96" />
   <h1>Combine Suite</h1>
-  <p><strong>A lean, low-latency DJ performance and music library suite — built for live reliability.</strong></p>
+  <p><strong>A lean, low-latency DJ performance, library, and FOH soundbooth suite in native Rust.</strong></p>
 
   <p>
     <a href="https://github.com/nozinoz/combine-suite-releases/releases/tag/package-manager-v0.3.1"><strong>Download Combine Package Manager</strong></a>
@@ -10,17 +10,30 @@
     &nbsp;·&nbsp;
     <a href="#quick-start">Quick Start</a>
     &nbsp;·&nbsp;
+    <a href="CHANGELOG.md">Changelog</a>
+    &nbsp;·&nbsp;
     <a href="#safety--philosophy">Philosophy</a>
   </p>
 </div>
 
 ---
 
-## Quick Start
+## How the Suite Fits Together
 
-The easiest way to install, update, and launch **DECKS**, **Crate**, and **Combine Console** is through **Combine Package Manager**:
+```mermaid
+flowchart LR
+    PM["Combine Package Manager (v0.3.1)\nInstall · Update · Launch · Verify"] --> CR["Crate (v0.4.1)\nRead-Only Library · Prep · Gigs · Mashup"]
+    PM --> DK["DECKS (v2.0.0)\n4-Deck Stage Performance · ASIO · Stems"]
+    PM --> CC["Combine Console (v0.3.0)\nFOH Soundbooth · Telemetry · Recording · Lighting"]
+    CR -- "Read-only SQLite" --> DK
+    DK -- "Named Pipe + PCM Tap" --> CC
+```
 
-1. **Download** the latest **Combine Package Manager** from [GitHub Releases](https://github.com/nozinoz/combine-suite-releases/releases/tag/package-manager-v0.3.1).
+---
+
+## Quick Start (Windows 10 / 11 64-bit)
+
+1. **Download** **Combine Package Manager** from [GitHub Releases](https://github.com/nozinoz/combine-suite-releases/releases/tag/package-manager-v0.3.1).
 2. **Install** **DECKS**, **Crate**, and/or **Combine Console** from the Package Manager dashboard (all downloads are verified with SHA-256).
 3. **Launch** any app directly from Package Manager — updates are handled in-app.
 
@@ -28,42 +41,38 @@ The easiest way to install, update, and launch **DECKS**, **Crate**, and **Combi
 
 ## What's in the Suite
 
-| App | What it does | Status |
+| App | What it does | Latest |
 |---|---|---|
-| **DECKS** | 4-deck DJ performance app with real-time stem separation, Signalsmith keylock, external ASIO mixer routing, native Crate SQLite loading, and live telemetry. | `v2.0.0` |
+| **DECKS** | 4-deck DJ performance app with `combine-engine`, real-time stem separation, Signalsmith keylock, external ASIO mixer routing, native Crate SQLite loading, and live telemetry/PCM tap. | `v2.0.0` |
 | **Crate** | Standalone library, prep, gig-planning, export, and Mashup manager. Organizes your collection without ever modifying your original audio files. | `v0.4.1` |
-| **Combine Console** | Watch-only (`Scope::Observe`) live telemetry, audio-callback overload history, and flight-dump monitor companion for DECKS. | `v0.3.0` |
+| **Combine Console** | FOH soundbooth & telemetry companion: live 4–8 deck meters, `LUFS` loudness, 60s overload history, flight dumps, 24-bit WAV + `.cue` recording, TCP broadcast offload, and OSC/Art-Net lighting. | `v0.3.0` |
 | **Combine Package Manager** | Unified installer, Ed25519 manifest signing CLI, updater, and launcher for every app in the Combine Suite. | `v0.3.1` |
-
-### Upcoming Modules
-- **Trellis** — Controller cues and performance automation.
-- **Combine AudioLink** — Multi-DJ, multi-laptop session sync.
-- **Combine DevKit & Assist** — Plugin hosting (CLAP/VST3), scripting, and workflow tools.
 
 ---
 
 ## Product Showcase
 
 ### DECKS (`v2.0.0`) — 4-Deck Live Performance
+![DECKS 4-Deck Mixer](docs/assets/decks-mixer-4deck.png)
 - **Real-time stem separation:** Isolate vocals, drums, bass, and instruments on the fly with chunked stem decoding and thermal/CPU guards.
 - **Signalsmith keylock & 60+ fps waveforms:** Native GPU-rendered waveforms and low-CPU pitch/time-stretching built for lean laptops.
 - **External mixer & controller parity:** 8-channel ASIO routing (e.g., Allen & Heath Xone:DB2) and direct USB support for dual NI Kontrol X1 MK1s, plus generic MIDI and `.tsi` import.
-- **Native Crate sync & live telemetry:** Read-only `combine_library` SQLite library reader and atomic live telemetry / glitch flight-dump emitter for Combine Console.
-- **Loop Recorder & Preparation queue:** Capture live loops and prep tracks without interrupting playback.
+- **Native Crate sync & live telemetry:** Read-only `combine_library` SQLite library reader and named-pipe JSON-RPC 2.0 + PCM tap emitter for Combine Console.
+
+### Combine Console (`v0.3.0`) — FOH Soundbooth & Telemetry
+![Combine Console](docs/assets/console-main.png)
+- **Stage 2 Watch-Only + FOH Control:** Live 4–8 deck strips, master peak/limiter GR, `LUFS` loudness, Ableton Link status, 60s callback busy-ratio history, and overload flight-dump inspector.
+- **FOH Recording & Broadcast:** Consumes live PCM frames from `\\.\pipe\combine-pcm-tap` for 24-bit WAV + `.cue` recording and out-of-process TCP broadcast offload.
+- **Lighting & Show Sync:** Non-RT **OSC** and **Art-Net DMX** output synced to master BPM and beat/bar events.
 
 ### Crate (`v0.4.1`) — Library, Prep & Mashup Manager
+![Combine Crate Mashup](docs/assets/crate-mashup.png)
 - **Strictly read-only:** Organizes your collection in a dedicated `CrateLibrary` without ever modifying, moving, or deleting your original audio files.
 - **Gig planning & export packs:** Build gig sets, verify missing files, and export self-contained packs.
 - **Floating track editor & Mashup timeline:** Edit beat grids, cue points, loops, and tags, or sketch multi-lane mashups.
-- **Performance-aware:** Heavy background jobs automatically pause when **DECKS** is running live.
 
-### Combine Console (`v0.3.0`) — Watch-Only Telemetry Monitor
-- **Strictly read-only (`Scope::Observe`):** Live 4-deck meters, master peak/limiter GR, 60s callback busy-ratio history, and overload flight-dump inspector without touching DECKS audio paths.
-
-### System Requirements & Supported Hardware
-- **OS:** Windows 10 / 11 (64-bit)
-- **Audio:** ASIO-compatible interface (tested on Allen & Heath Xone:DB2, 48 kHz / 512 frames) or WASAPI
-- **Controllers:** Native NI Kontrol X1 MK1 (direct USB), generic MIDI controllers, and `.tsi` mappings
+### Combine Package Manager (`v0.3.1`)
+![Combine Package Manager](docs/assets/pkg-mgr.png)
 
 ---
 
@@ -71,7 +80,7 @@ The easiest way to install, update, and launch **DECKS**, **Crate**, and **Combi
 
 - **Your music files are strictly read-only:** Neither **DECKS** nor **Crate** ever moves, renames, retags, or deletes your original audio files.
 - **Lean & native:** Written in Rust with native GPU rendering and lock-free real-time audio — no Electron bloat, no cloud lock-in.
-- **One suite, independent apps:** Use **DECKS** or **Crate** standalone, or together through a shared library.
+- **One suite, independent apps:** Use **DECKS**, **Crate**, or **Combine Console** standalone or together.
 
 ---
 
@@ -83,6 +92,10 @@ The easiest way to install, update, and launch **DECKS**, **Crate**, and **Combi
 - `docs/` — Architecture, roadmaps, and specs
 - `brand/` — Read-only logo, icon, and splash assets
 
-All `cargo` commands on the build machine must run through `C:\HvCapture\tools\with-build-slot.ps1`. See [AGENTS.md](AGENTS.md) for workspace rules.
+Build workspace crates with standard Cargo:
+```powershell
+cargo test -p combine-api -p combine-engine -p combine-console -p combine-package-manager
+```
+See [AGENTS.md](AGENTS.md) for Mini-PC build-slot and workspace safety rules.
 
 </details>
