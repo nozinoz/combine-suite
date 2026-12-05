@@ -3383,6 +3383,9 @@ impl eframe::App for App {
                 busy_history: vec![],
                 xruns: 0,
                 late_callbacks: 0,
+                link_enabled: false,
+                link_peers: 0,
+                lufs: -14.0,
                 decks: (0..4)
                     .map(|i| crate::console_telemetry::DeckTelemetry {
                         id: match i { 0 => "A", 1 => "B", 2 => "C", _ => "D" }.into(),

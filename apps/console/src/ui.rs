@@ -1,10 +1,29 @@
 //! Watch-only Combine Console UI (`Scope::Observe`).
 //! Every meter, fader, EQ, filter, and badge is strictly read-only (`Sense::hover()`).
 
+use crate::foh_io::{self, FohJobConfig, FohWorker};
+use crate::lighting::LightingEngine;
 use crate::telemetry::{
     DeckTelemetry, FlightDumpSummary, HealthStatus, TelemetrySnapshot, TelemetryStore, CONSOLE_SCOPE,
 };
 use eframe::egui::{self, Color32, FontId, Pos2, Rect, RichText, Stroke, StrokeKind, Vec2};
+use std::net::SocketAddr;
+
+pub struct ConsoleUiState {
+    pub bottom_tab: u8,
+    pub foh_broadcast_target: String,
+    pub foh_note: Option<String>,
+}
+
+impl Default for ConsoleUiState {
+    fn default() -> Self {
+        Self {
+            bottom_tab: 0,
+            foh_broadcast_target: "127.0.0.1:9100".to_string(),
+            foh_note: None,
+        }
+    }
+}
 
 const BG: Color32 = Color32::from_rgb(0x0F, 0x10, 0x13);
 const PANEL: Color32 = Color32::from_rgb(0x15, 0x17, 0x1B);
@@ -15,6 +34,7 @@ const TEXT_2: Color32 = Color32::from_rgb(0xB9, 0xBD, 0xC4);
 const MUTED: Color32 = Color32::from_rgb(0x8A, 0x8F, 0x98);
 
 const ACCENT_BLUE: Color32 = Color32::from_rgb(0x4C, 0x9A, 0xFF);
+const AUDIOLINK_CYAN: Color32 = Color32::from_rgb(0x38, 0xBD, 0xF8);
 const STEM_PURPLE: Color32 = Color32::from_rgb(0x9B, 0x7B, 0xFF);
 const GOLD: Color32 = Color32::from_rgb(0xF5, 0x9E, 0x0B);
 
@@ -44,9 +64,16 @@ pub fn install_theme(ctx: &egui::Context) {
     ctx.set_visuals(visuals);
 }
 
-pub fn render(ui: &mut egui::Ui, store: &mut TelemetryStore) {
+pub fn render(
+    ui: &mut egui::Ui,
+    store: &mut TelemetryStore,
+    lighting: &mut LightingEngine,
+    foh: &mut FohWorker,
+    ui_state: &mut ConsoleUiState,
+) {
     let snap = store.snapshot.clone().unwrap_or_default();
     let api_snap = snap.to_api_snapshot();
+    let strips = snap.all_strips();
     let dim_offline = store.status == HealthStatus::Offline && store.snapshot.is_none();
 
     egui::Frame::new()
@@ -83,25 +110,36 @@ pub fn render(ui: &mut egui::Ui, store: &mut TelemetryStore) {
                 Vec2::new(main_w, top_h),
             );
 
-            // 3. Decks (A-D) + Main Channel strip
+            // 3. Dynamic Decks (4-8+ A..H & AudioLink) + Main Channel strip
             ui.scope_builder(egui::UiBuilder::new().max_rect(decks_rect), |ui| {
-                ui.columns(4, |cols| {
-                    for idx in 0..4 {
-                        let default_deck = DeckTelemetry {
-                            id: ["A", "B", "C", "D"][idx].to_string(),
-                            ..Default::default()
-                        };
-                        let deck = snap.decks.get(idx).unwrap_or(&default_deck);
-                        draw_deck_strip(&mut cols[idx], deck, top_h, dim_offline);
-                    }
-                });
+                if strips.len() <= 4 {
+                    ui.columns(4, |cols| {
+                        for idx in 0..4 {
+                            draw_deck_strip(&mut cols[idx], &strips[idx], top_h, dim_offline);
+                        }
+                    });
+                } else {
+                    egui::ScrollArea::vertical()
+                        .id_salt("console-strips-scroll")
+                        .show(ui, |ui| {
+                            let row_h = 265.0;
+                            for chunk in strips.chunks(4) {
+                                ui.columns(4, |cols| {
+                                    for (i, deck) in chunk.iter().enumerate() {
+                                        draw_deck_strip(&mut cols[i], deck, row_h, dim_offline);
+                                    }
+                                });
+                                ui.add_space(6.0);
+                            }
+                        });
+                }
             });
 
             ui.scope_builder(egui::UiBuilder::new().max_rect(main_rect), |ui| {
                 draw_main_strip(ui, &snap, &api_snap, top_h, dim_offline);
             });
 
-            // 4. Health & Overload + Flight Dumps panel
+            // 4. Health & Overload + Flight Dumps / Show Sync / FOH I/O panel
             let bottom_top = decks_rect.bottom() + gap;
             let bottom_h = (full.bottom() - bottom_top).max(180.0);
             let health_w = ((full.width() - gap) * 0.52).max(320.0);
@@ -119,7 +157,7 @@ pub fn render(ui: &mut egui::Ui, store: &mut TelemetryStore) {
             });
 
             ui.scope_builder(egui::UiBuilder::new().max_rect(dumps_rect), |ui| {
-                draw_flight_dumps_panel(ui, store, bottom_h);
+                draw_right_bottom_panel(ui, store, lighting, foh, ui_state, &snap, bottom_h);
             });
 
             ui.allocate_rect(full, egui::Sense::hover());
@@ -197,6 +235,17 @@ fn draw_top_bar(ui: &mut egui::Ui, store: &TelemetryStore, snap: &TelemetrySnaps
                     } else {
                         pill(ui, "GIG OFF", PANEL_RAISE, DIVIDER, MUTED);
                     }
+                    if snap.link_enabled {
+                        pill(
+                            ui,
+                            &format!("LINK · {}", snap.link_peers),
+                            INFO_FILL,
+                            INFO_LINE,
+                            AUDIOLINK_CYAN,
+                        );
+                    } else {
+                        pill(ui, "LINK OFF", PANEL_RAISE, DIVIDER, MUTED);
+                    }
                 });
             });
         });
@@ -205,6 +254,7 @@ fn draw_top_bar(ui: &mut egui::Ui, store: &TelemetryStore, snap: &TelemetrySnaps
 fn draw_deck_strip(ui: &mut egui::Ui, deck: &DeckTelemetry, height: f32, dim: bool) {
     let header_col = match deck.deck_type.to_ascii_lowercase().as_str() {
         "stems" => STEM_PURPLE,
+        "audiolink" => AUDIOLINK_CYAN,
         "remix" | "live" => GOLD,
         _ => ACCENT_BLUE,
     };
@@ -382,7 +432,24 @@ fn draw_main_strip(
                     );
                     let gr_frac = ((-snap.limiter_gr_db).clamp(0.0, 12.0)) / 12.0;
                     draw_level_bar(ui, "GR", gr_frac, WARN_AMBER);
-                    ui.add_space(14.0);
+                    ui.add_space(10.0);
+                    ui.label(RichText::new("LOUDNESS").size(10.5).color(MUTED));
+                    let lufs_txt = match snap.lufs {
+                        Some(v) => format!("{v:.1} LUFS"),
+                        None => "— LUFS".to_string(),
+                    };
+                    let lufs_col = if snap.lufs.is_some_and(|v| v > -6.0) {
+                        WARN_AMBER
+                    } else {
+                        TEXT
+                    };
+                    ui.label(
+                        RichText::new(lufs_txt)
+                            .monospace()
+                            .size(14.0)
+                            .color(lufs_col),
+                    );
+                    ui.add_space(10.0);
                     ui.label(RichText::new("SCOPE").size(10.5).color(MUTED));
                     ui.label(
                         RichText::new(format!("Scope::{CONSOLE_SCOPE:?} (read-only)"))
@@ -521,7 +588,15 @@ fn draw_health_panel(
         });
 }
 
-fn draw_flight_dumps_panel(ui: &mut egui::Ui, store: &mut TelemetryStore, height: f32) {
+fn draw_right_bottom_panel(
+    ui: &mut egui::Ui,
+    store: &mut TelemetryStore,
+    lighting: &mut LightingEngine,
+    foh: &mut FohWorker,
+    ui_state: &mut ConsoleUiState,
+    snap: &TelemetrySnapshot,
+    height: f32,
+) {
     egui::Frame::new()
         .fill(PANEL)
         .stroke(Stroke::new(1.0, DIVIDER))
@@ -532,60 +607,189 @@ fn draw_flight_dumps_panel(ui: &mut egui::Ui, store: &mut TelemetryStore, height
             ui.set_min_height((height - 22.0).max(160.0));
 
             ui.horizontal(|ui| {
-                ui.label(
-                    RichText::new(format!("FLIGHT DUMPS · {}", store.dumps.len()))
-                        .size(12.0)
-                        .strong()
-                        .color(TEXT),
-                );
+                let tabs = [
+                    (0u8, format!("FLIGHT DUMPS · {}", store.dumps.len())),
+                    (1u8, "SHOW SYNC".to_string()),
+                    (2u8, "FOH I/O".to_string()),
+                ];
+                for (id, label) in tabs {
+                    let active = ui_state.bottom_tab == id;
+                    let b = egui::Button::new(
+                        RichText::new(label)
+                            .size(11.0)
+                            .strong()
+                            .color(if active { TEXT } else { MUTED }),
+                    )
+                    .fill(if active { PANEL_RAISE } else { Color32::TRANSPARENT })
+                    .stroke(Stroke::new(1.0, if active { ACCENT_BLUE } else { DIVIDER }))
+                    .corner_radius(3.0);
+                    if ui.add(b).clicked() {
+                        ui_state.bottom_tab = id;
+                    }
+                }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.label(RichText::new("Read-only").size(11.0).color(MUTED));
                 });
             });
-            ui.add_space(4.0);
-
-            if store.dumps.is_empty() {
-                ui.label(
-                    RichText::new("No overload flight dumps in flight-dumps/")
-                        .size(12.0)
-                        .color(MUTED),
-                );
-                return;
-            }
-
-            let list_h = (ui.available_height() * 0.40).clamp(58.0, 115.0);
-            egui::ScrollArea::vertical()
-                .id_salt("flight-dumps-list")
-                .max_height(list_h)
-                .show(ui, |ui| {
-                    for (idx, d) in store.dumps.iter().enumerate() {
-                        let selected = store.selected_dump == Some(idx);
-                        let row_txt = format!(
-                            "{} · {} · {:.0}% busy · {} xruns · {} B",
-                            d.file_name,
-                            d.trigger,
-                            d.busy_ratio * 100.0,
-                            d.xruns,
-                            d.size_bytes
-                        );
-                        if ui
-                            .selectable_label(
-                                selected,
-                                RichText::new(row_txt)
-                                    .monospace()
-                                    .size(11.0)
-                                    .color(if selected { TEXT } else { TEXT_2 }),
-                            )
-                            .clicked()
-                        {
-                            store.selected_dump = Some(idx);
-                        }
-                    }
-                });
-
             ui.add_space(6.0);
-            if let Some(d) = store.selected_dump.and_then(|i| store.dumps.get(i)) {
-                draw_dump_inspector(ui, d);
+
+            match ui_state.bottom_tab {
+                0 => {
+                    if store.dumps.is_empty() {
+                        ui.label(
+                            RichText::new("No overload flight dumps in flight-dumps/")
+                                .size(12.0)
+                                .color(MUTED),
+                        );
+                        return;
+                    }
+
+                    let list_h = (ui.available_height() * 0.40).clamp(58.0, 115.0);
+                    egui::ScrollArea::vertical()
+                        .id_salt("flight-dumps-list")
+                        .max_height(list_h)
+                        .show(ui, |ui| {
+                            for (idx, d) in store.dumps.iter().enumerate() {
+                                let selected = store.selected_dump == Some(idx);
+                                let row_txt = format!(
+                                    "{} · {} · {:.0}% busy · {} xruns · {} B",
+                                    d.file_name,
+                                    d.trigger,
+                                    d.busy_ratio * 100.0,
+                                    d.xruns,
+                                    d.size_bytes
+                                );
+                                if ui
+                                    .selectable_label(
+                                        selected,
+                                        RichText::new(row_txt)
+                                            .monospace()
+                                            .size(11.0)
+                                            .color(if selected { TEXT } else { TEXT_2 }),
+                                    )
+                                    .clicked()
+                                {
+                                    store.selected_dump = Some(idx);
+                                }
+                            }
+                        });
+
+                    ui.add_space(6.0);
+                    if let Some(d) = store.selected_dump.and_then(|i| store.dumps.get(i)) {
+                        draw_dump_inspector(ui, d);
+                    }
+                }
+                1 => {
+                    ui.label(
+                        RichText::new("Non-RT event fan-out (off by default; zero sockets when disabled)")
+                            .size(11.5)
+                            .color(MUTED),
+                    );
+                    ui.add_space(6.0);
+                    ui.checkbox(
+                        &mut lighting.config.enabled,
+                        RichText::new("Enable Show Sync fan-out").size(12.0).color(TEXT),
+                    );
+                    ui.add_enabled_ui(lighting.config.enabled, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.checkbox(&mut lighting.config.osc_enabled, "OSC");
+                            ui.add(
+                                egui::TextEdit::singleline(&mut lighting.config.osc_target)
+                                    .desired_width(150.0),
+                            );
+                            ui.checkbox(&mut lighting.config.midi_clock_enabled, "MIDI Clock (24 PPQN)");
+                        });
+                        ui.horizontal(|ui| {
+                            ui.checkbox(&mut lighting.config.artnet_enabled, "Art-Net DMX");
+                            ui.add(
+                                egui::TextEdit::singleline(&mut lighting.config.artnet_target)
+                                    .desired_width(150.0),
+                            );
+                            ui.label(RichText::new("Univ").size(11.0).color(MUTED));
+                            let mut univ = lighting.config.artnet_universe as i32;
+                            if ui
+                                .add(egui::DragValue::new(&mut univ).range(0..=15))
+                                .changed()
+                            {
+                                lighting.config.artnet_universe = univ.max(0) as u16;
+                            }
+                        });
+                    });
+                    ui.add_space(6.0);
+                    ui.label(
+                        RichText::new(format!(
+                            "OSC pkts: {} · Art-Net pkts: {} · MIDI ticks: {}",
+                            lighting.stats.osc_packets_sent,
+                            lighting.stats.artnet_packets_sent,
+                            lighting.stats.midi_ticks_emitted
+                        ))
+                        .monospace()
+                        .size(11.0)
+                        .color(TEXT_2),
+                    );
+                    if let Some(ref err) = lighting.stats.last_error {
+                        ui.label(RichText::new(err).size(11.0).color(DANGER_RED));
+                    }
+                }
+                _ => {
+                    let st = foh.status();
+                    ui.label(
+                        RichText::new("Non-RT master tap recorder & broadcast offload (off DECKS audio thread)")
+                            .size(11.5)
+                            .color(MUTED),
+                    );
+                    ui.add_space(6.0);
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new("Broadcast TCP").size(11.5).color(TEXT_2));
+                        ui.add(
+                            egui::TextEdit::singleline(&mut ui_state.foh_broadcast_target)
+                                .desired_width(165.0),
+                        );
+                        if st.active {
+                            if ui.button("Stop FOH I/O").clicked() {
+                                foh.stop();
+                                ui_state.foh_note = Some("FOH recording/offload stopped".into());
+                            }
+                        } else if ui.button("Start WAV + Offload").clicked() {
+                            let addr: Option<SocketAddr> =
+                                ui_state.foh_broadcast_target.trim().parse().ok();
+                            let wav = foh_io::generate_wav_path();
+                            match foh.start(FohJobConfig {
+                                wav_path: Some(wav.clone()),
+                                broadcast_addr: addr,
+                                sample_rate: snap.sample_rate.max(44_100),
+                            }) {
+                                Ok(()) => {
+                                    ui_state.foh_note =
+                                        Some(format!("Writing {}", wav.display()));
+                                }
+                                Err(e) => {
+                                    ui_state.foh_note = Some(e);
+                                }
+                            }
+                        }
+                    });
+                    ui.add_space(6.0);
+                    ui.label(
+                        RichText::new(format!(
+                            "State: {} · Frames: {} · Bytes: {} · Peak L/R: {:.2} / {:.2}",
+                            if st.active { "ACTIVE" } else { "IDLE" },
+                            st.frames_captured,
+                            st.bytes_written,
+                            st.peak_l,
+                            st.peak_r
+                        ))
+                        .monospace()
+                        .size(11.0)
+                        .color(if st.active { OK_GREEN } else { TEXT_2 }),
+                    );
+                    if let Some(ref note) = ui_state.foh_note {
+                        ui.label(RichText::new(note).size(11.0).color(MUTED));
+                    }
+                    if let Some(ref err) = st.last_error {
+                        ui.label(RichText::new(err).size(11.0).color(DANGER_RED));
+                    }
+                }
             }
         });
 }

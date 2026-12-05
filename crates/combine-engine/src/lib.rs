@@ -11,6 +11,8 @@ pub mod dsp_pick;
 pub mod flight_recorder;
 pub mod graph;
 pub mod isolator;
+pub mod link_clock;
+pub mod master_bus;
 pub mod mixer;
 pub mod orig_dsp;
 pub mod pattern_deck;

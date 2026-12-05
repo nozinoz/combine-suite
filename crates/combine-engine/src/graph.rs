@@ -3,7 +3,7 @@
 
 use crate::deck_dsp::DeckDsp;
 use crate::flight_recorder::FlightRecorder;
-use combine_api::console::{ConsoleDeckState, ConsoleSnapshot};
+use combine_api::console::{ConsoleDeckState, ConsoleSnapshot, ExtendedConsoleSnapshot};
 
 /// 4-deck audio graph with cue bus, master bus, and flight recorder.
 pub struct EngineGraph {
@@ -92,6 +92,28 @@ impl EngineGraph {
             gig_mode: self.gig_mode,
             overload: self.recorder.overload(),
             decks,
+        }
+    }
+
+    /// Build an extended 4–8 deck (`A`–`H`) + `AudioLink` snapshot without breaking `snapshot()`.
+    pub fn extended_snapshot(
+        &self,
+        active_decks: u8,
+        link_enabled: bool,
+        link_peers: u32,
+        lufs_momentary: f32,
+        lufs_integrated: f32,
+        audiolink_channels: u8,
+    ) -> ExtendedConsoleSnapshot {
+        ExtendedConsoleSnapshot {
+            base: self.snapshot(),
+            active_decks: active_decks.clamp(4, 8),
+            extra_decks: [ConsoleDeckState::default(); 4],
+            link_enabled,
+            link_peers,
+            lufs_momentary,
+            lufs_integrated,
+            audiolink_channels,
         }
     }
 }

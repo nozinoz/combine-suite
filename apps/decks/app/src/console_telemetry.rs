@@ -97,6 +97,9 @@ pub struct TelemetrySnapshot {
     pub busy_history: Vec<f32>,
     pub xruns: u64,
     pub late_callbacks: u64,
+    pub link_enabled: bool,
+    pub link_peers: u32,
+    pub lufs: f32,
     pub decks: Vec<DeckTelemetry>,
 }
 
@@ -133,8 +136,8 @@ impl TelemetrySnapshot {
         }
         let _ = write!(
             s,
-            "],\"xruns\":{},\"late_callbacks\":{},\"decks\":[",
-            self.xruns, self.late_callbacks
+            "],\"xruns\":{},\"late_callbacks\":{},\"link_enabled\":{},\"link_peers\":{},\"lufs\":{:.2},\"decks\":[",
+            self.xruns, self.late_callbacks, self.link_enabled, self.link_peers, self.lufs
         );
         for (i, d) in self.decks.iter().enumerate() {
             if i > 0 {
@@ -167,6 +170,8 @@ impl TelemetrySnapshot {
 }
 
 pub fn write_atomic_json(path: &Path, json: &str) -> std::io::Result<()> {
+    crate::pipe_door_server::start_once();
+    crate::pipe_door_server::publish_snapshot(json);
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
     }
@@ -215,6 +220,9 @@ mod tests {
             busy_history: vec![0.4, 0.95],
             xruns: 1,
             late_callbacks: 0,
+            link_enabled: false,
+            link_peers: 0,
+            lufs: -14.0,
             decks: vec![DeckTelemetry {
                 id: "A".into(),
                 deck_type: "Track".into(),

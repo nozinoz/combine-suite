@@ -117,7 +117,11 @@ pub struct TelemetrySnapshot {
     pub busy_history: Vec<f32>,
     pub xruns: u64,
     pub late_callbacks: u64,
+    pub link_enabled: bool,
+    pub link_peers: u32,
+    pub lufs: Option<f32>,
     pub decks: Vec<DeckTelemetry>,
+    pub audiolink_channels: Vec<DeckTelemetry>,
 }
 
 impl Default for TelemetrySnapshot {
@@ -141,6 +145,9 @@ impl Default for TelemetrySnapshot {
             busy_history: Vec::new(),
             xruns: 0,
             late_callbacks: 0,
+            link_enabled: false,
+            link_peers: 0,
+            lufs: None,
             decks: ["A", "B", "C", "D"]
                 .into_iter()
                 .map(|id| DeckTelemetry {
@@ -148,11 +155,46 @@ impl Default for TelemetrySnapshot {
                     ..Default::default()
                 })
                 .collect(),
+            audiolink_channels: Vec::new(),
         }
     }
 }
 
 impl TelemetrySnapshot {
+    /// Returns all active deck strips (`A`–`H`, padded to at least 4) followed by any `AudioLink` channels.
+    pub fn all_strips(&self) -> Vec<DeckTelemetry> {
+        let mut out = Vec::new();
+        if self.decks.is_empty() {
+            for id in ["A", "B", "C", "D"] {
+                out.push(DeckTelemetry {
+                    id: id.to_string(),
+                    ..Default::default()
+                });
+            }
+        } else {
+            out.extend(self.decks.iter().take(8).cloned());
+            if out.len() < 4 {
+                for idx in out.len()..4 {
+                    out.push(DeckTelemetry {
+                        id: ["A", "B", "C", "D"][idx].to_string(),
+                        ..Default::default()
+                    });
+                }
+            }
+        }
+        for (idx, ch) in self.audiolink_channels.iter().take(8).enumerate() {
+            let mut item = ch.clone();
+            if item.deck_type.trim().is_empty() || item.deck_type == "Track" {
+                item.deck_type = "AudioLink".to_string();
+            }
+            if item.id.trim().is_empty() {
+                item.id = format!("AL{}", idx + 1);
+            }
+            out.push(item);
+        }
+        out
+    }
+
     /// Converts into the shared `combine_api::console::ConsoleSnapshot` contract.
     pub fn to_api_snapshot(&self) -> ConsoleSnapshot {
         let mut decks = [ConsoleDeckState::default(); 4];
@@ -376,6 +418,7 @@ pub struct TelemetryStore {
     pub parse_warning: Option<String>,
     pub dumps: Vec<FlightDumpSummary>,
     pub selected_dump: Option<usize>,
+    pub pipe: crate::pipe_client::PipeClient,
 }
 
 impl TelemetryStore {
@@ -399,6 +442,7 @@ impl TelemetryStore {
             parse_warning: None,
             dumps: Vec::new(),
             selected_dump: None,
+            pipe: crate::pipe_client::PipeClient::start(demo),
         };
         store.poll_at(now_epoch_ms());
         store
@@ -420,6 +464,20 @@ impl TelemetryStore {
             self.age_ms = 0;
             self.parse_warning = None;
             return;
+        }
+
+        if let Some(pipe_json) = self.pipe.take_latest_json() {
+            if let Ok(parsed) = serde_json::from_str::<TelemetrySnapshot>(&pipe_json) {
+                self.snapshot = Some(parsed);
+                self.status = HealthStatus::Live;
+                self.age_ms = 0;
+                self.parse_warning = None;
+                self.dumps = load_flight_dumps(&self.dumps_dir);
+                if self.selected_dump.is_none() && !self.dumps.is_empty() {
+                    self.selected_dump = Some(0);
+                }
+                return;
+            }
         }
 
         let mtime = file_mtime_ms(&self.telemetry_file);
@@ -500,6 +558,10 @@ pub fn demo_snapshot(now_ms: u64) -> TelemetrySnapshot {
         busy_history,
         xruns: 0,
         late_callbacks: 1,
+        link_enabled: true,
+        link_peers: 2,
+        lufs: Some(-9.8),
+        audiolink_channels: Vec::new(),
         decks: vec![
             DeckTelemetry {
                 id: "A".to_string(),
@@ -779,5 +841,37 @@ mod tests {
         assert_eq!(dumps[1].xruns, 3);
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn parses_8_decks_link_lufs_and_audiolink_channels() {
+        let json = r#"{
+            "api_version": 1,
+            "timestamp_ms": 1765000000000,
+            "master_bpm": 128.0,
+            "link_enabled": true,
+            "link_peers": 3,
+            "lufs": -8.4,
+            "decks": [
+                {"id":"A"},{"id":"B"},{"id":"C"},{"id":"D"},
+                {"id":"E","deck_type":"Track","playing":true,"bpm":128.0},
+                {"id":"F","deck_type":"Stems","stems_on":true},
+                {"id":"G","deck_type":"Remix"},
+                {"id":"H","deck_type":"AudioLink","title":"Remote Booth"}
+            ],
+            "audiolink_channels": [
+                {"id":"AL1","deck_type":"AudioLink","title":"FOH Return","playing":true,"level_peak":0.44}
+            ]
+        }"#;
+        let snap: TelemetrySnapshot = serde_json::from_str(json).unwrap();
+        assert!(snap.link_enabled);
+        assert_eq!(snap.link_peers, 3);
+        assert_eq!(snap.lufs, Some(-8.4));
+        let strips = snap.all_strips();
+        assert_eq!(strips.len(), 9);
+        assert_eq!(strips[4].id, "E");
+        assert_eq!(strips[7].id, "H");
+        assert_eq!(strips[8].id, "AL1");
+        assert_eq!(strips[8].deck_type, "AudioLink");
     }
 }

@@ -49,3 +49,18 @@ impl ConsoleSnapshot {
         &self.decks[id.index()]
     }
 }
+
+/// Extended watch-only snapshot supporting 4–8 decks (`A`–`H`), Ableton Link, LUFS, and AudioLink.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct ExtendedConsoleSnapshot {
+    pub base: ConsoleSnapshot,
+    /// Active deck count (4..=8).
+    pub active_decks: u8,
+    /// Extra decks `E`–`H` (indices 4..8).
+    pub extra_decks: [ConsoleDeckState; 4],
+    pub link_enabled: bool,
+    pub link_peers: u32,
+    pub lufs_momentary: f32,
+    pub lufs_integrated: f32,
+    pub audiolink_channels: u8,
+}

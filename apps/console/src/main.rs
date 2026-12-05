@@ -2,17 +2,23 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod foh_io;
+mod lighting;
+mod pipe_client;
 mod telemetry;
 mod ui;
 
 use eframe::egui;
+use foh_io::FohWorker;
+use lighting::LightingEngine;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use telemetry::TelemetryStore;
+use telemetry::{now_epoch_ms, TelemetryStore};
+use ui::ConsoleUiState;
 
-const BUILD_INFO: &str = "app=combine-console version=0.1.0 scope=observe";
+const BUILD_INFO: &str = "app=combine-console version=0.2.0 scope=observe transport=pipe+file";
 
 struct ShotState {
     path: PathBuf,
@@ -23,6 +29,9 @@ struct ShotState {
 
 struct ConsoleApp {
     store: TelemetryStore,
+    lighting: LightingEngine,
+    foh: FohWorker,
+    ui_state: ConsoleUiState,
     last_poll: Instant,
     shot: Option<ShotState>,
 }
@@ -39,6 +48,9 @@ impl ConsoleApp {
         });
         Self {
             store,
+            lighting: LightingEngine::new(),
+            foh: FohWorker::new(),
+            ui_state: ConsoleUiState::default(),
             last_poll: Instant::now(),
             shot,
         }
@@ -83,6 +95,9 @@ impl eframe::App for ConsoleApp {
 
         if self.last_poll.elapsed() >= Duration::from_millis(200) {
             self.store.poll();
+            if let Some(ref snap) = self.store.snapshot {
+                self.lighting.process_snapshot(snap, now_epoch_ms());
+            }
             self.last_poll = Instant::now();
         }
         if self.shot.is_none() {
@@ -92,7 +107,13 @@ impl eframe::App for ConsoleApp {
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE)
             .show(ui, |ui| {
-                ui::render(ui, &mut self.store);
+                ui::render(
+                    ui,
+                    &mut self.store,
+                    &mut self.lighting,
+                    &mut self.foh,
+                    &mut self.ui_state,
+                );
             });
 
         self.step_screenshot(&ctx);
@@ -180,7 +201,7 @@ mod tests {
     fn build_info_reports_observe_scope_and_version() {
         assert_eq!(
             BUILD_INFO,
-            "app=combine-console version=0.1.0 scope=observe"
+            "app=combine-console version=0.2.0 scope=observe transport=pipe+file"
         );
     }
 }

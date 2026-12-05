@@ -28,6 +28,7 @@ mod djmode;
 mod dropin;
 mod engine;
 mod fx;
+mod pipe_door_server;
 #[cfg(test)]
 mod fx_fit;
 mod grid;
