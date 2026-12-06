@@ -263,6 +263,9 @@ pub fn load_installed_versions(path: &Path) -> HashMap<ComponentId, SemVer> {
             map.insert(id, ver);
         }
     }
+    if let Some(self_ver) = SemVer::parse(env!("CARGO_PKG_VERSION")) {
+        map.insert(ComponentId::PackageManager, self_ver);
+    }
     map
 }
 
