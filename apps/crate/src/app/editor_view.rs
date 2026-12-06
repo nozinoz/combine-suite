@@ -182,7 +182,12 @@ impl CrateApp {
     /// Bring the Editor's own state up to date with the song it is open on (cues, extras) and follow the player.
     pub(super) fn ed_sync(&mut self, uid: [u8; 16]) {
         if self.ed.uid != Some(uid) {
-            self.ed = EdState { uid: Some(uid), ..Default::default() };
+            let head_ms = if self.pre.uid == Some(uid) {
+                self.pre.position().map_or(0.0, |p| p * 1000.0)
+            } else {
+                0.0
+            };
+            self.ed = EdState { uid: Some(uid), head_ms, ..Default::default() };
         }
         if self.ed.dirty {
             self.ed.dirty = false;
@@ -266,10 +271,11 @@ impl CrateApp {
                 self.ed.loop_in = None;
                 self.ed.loop_out = None;
             } else {
-                let beat_ms = self.ed_beats().map_or(500.0, |b| b.beat_ms());
+                let beat_ms = self.ed_beats().map_or(500.0, |b| 60_000.0 / b.bpm);
                 let len = LOOPS[self.ed.loop_i] * beat_ms;
-                self.ed.loop_in = Some(head);
-                self.ed.loop_out = Some(head + len);
+                let snapped = self.ed_snap_beat(head);
+                self.ed.loop_in = Some(snapped);
+                self.ed.loop_out = Some(snapped + len);
             }
         }
         if let Some(slot) = num {
@@ -370,6 +376,16 @@ impl CrateApp {
 
     fn ed_frames(&self, ms: f64) -> i64 {
         (ms * self.ed_sr() as f64 / 1000.0).round() as i64
+    }
+
+    fn ed_snap_beat(&self, ms: f64) -> f64 {
+        let Some(b) = self.ed_beats() else { return ms };
+        let beat_ms = 60_000.0 / b.bpm;
+        if !beat_ms.is_finite() || beat_ms <= 0.0 {
+            return ms;
+        }
+        let n = ((ms - b.first_ms) / beat_ms).round();
+        (b.first_ms + n * beat_ms).max(0.0)
     }
 
     fn ed_seek(&mut self, ms: f64) {
@@ -564,9 +580,10 @@ if self.shot.is_some() && std::env::var_os("CRATE_SHOT_EDITOR_AUDIO").is_some() 
                 let col_ms = 256.0 * 1000.0 / *sr as f64;
                 let mid = zr.center().y;
                 let half = zr.height() / 2.0 - 4.0;
+                p.hline(zr.x_range(), mid, egui::Stroke::new(1.0, Color32::from_white_alpha(20)));
                 let mut px = 0.0;
                 while px < zr.width() {
-                    let (a, bm) = (ms_at(zr.left() + px), ms_at(zr.left() + px + 2.0));
+                    let (a, bm) = (ms_at(zr.left() + px), ms_at(zr.left() + px + 1.0));
                     let (i0, i1) = (((a / col_ms).floor().max(0.0)) as usize, ((bm / col_ms).ceil().max(0.0)) as usize);
                     if bm > 0.0 && i0 < wave.len() {
                         let (mut hi, mut lo, mut low_b, mut high_b) = (0.0f32, 0.0f32, 0.0f32, 0.0f32);
@@ -576,12 +593,13 @@ if self.shot.is_some() && std::env::var_os("CRATE_SHOT_EDITOR_AUDIO").is_some() 
                             low_b = low_b.max(c[0]);
                             high_b = high_b.max(c[2]);
                         }
-                        // kick blue, hats light, the rest grey (EDT-023)
+                        // kick blue, hats light, the rest slate-blue (EDT-023)
                         let col = if high_b > low_b * 0.7 && high_b > 0.05 { Color32::from_rgb(0x9C, 0xC1, 0xF5) } else if low_b > 0.12 { Color32::from_rgb(0x3B, 0x82, 0xF6) } else { Color32::from_rgb(0x5B, 0x6B, 0x86) };
-                        let x = zr.left() + px + 1.0;
-                        p.line_segment([egui::pos2(x, mid - hi.clamp(0.0, 1.0) * half), egui::pos2(x, (mid - lo.clamp(-1.0, 0.0) * half).max(mid - hi * half + 1.0))], egui::Stroke::new(2.0, col));
+                        let y_top = mid - hi.clamp(0.0, 1.0) * half;
+                        let y_bot = (mid - lo.clamp(-1.0, 0.0) * half).max(y_top + 1.0);
+                        p.rect_filled(egui::Rect::from_min_max(egui::pos2(zr.left() + px, y_top), egui::pos2(zr.left() + px + 1.0, y_bot)), 0.0, col);
                     }
-                    px += 2.0;
+                    px += 1.0;
                 }
             }
             // EDT-029: with stems on, the zoomed section shows the four stem lanes
@@ -623,7 +641,7 @@ if self.shot.is_some() && std::env::var_os("CRATE_SHOT_EDITOR_AUDIO").is_some() 
                     let is_bar = (n - b.downbeat).rem_euclid(4) == 0;
                     if ms >= win_l && (is_bar || ZOOMS[self.ed.zoom] < 64.0) {
                         let x = x_at(ms);
-                        p.vline(x, zr.y_range(), if is_bar { egui::Stroke::new(2.0, Color32::from_white_alpha(128)) } else { egui::Stroke::new(1.0, Color32::from_white_alpha(41)) });
+                        p.vline(x, zr.y_range(), if is_bar { egui::Stroke::new(1.0, Color32::from_white_alpha(110)) } else { egui::Stroke::new(1.0, Color32::from_white_alpha(28)) });
                         // a ruler label: "bar 33", then every 4 beats (16 beats from 32 beats of zoom): "bar 33 + b/4"
                         let every = if ZOOMS[self.ed.zoom] >= 32.0 { 16 } else { 4 };
                         if (n - b.downbeat).rem_euclid(every) == 0 {
@@ -656,11 +674,16 @@ if self.shot.is_some() && std::env::var_os("CRATE_SHOT_EDITOR_AUDIO").is_some() 
                 }
                 let x = x_at(ms);
                 let col = colour_of_cue(c);
-                p.vline(x, zr.y_range(), egui::Stroke::new(1.5, col));
+                p.vline(x, zr.y_range(), egui::Stroke::new(1.0, col));
+                p.add(egui::Shape::convex_polygon(
+                    vec![egui::pos2(x - 4.0, zr.top()), egui::pos2(x + 4.0, zr.top()), egui::pos2(x, zr.top() + 5.0)],
+                    col,
+                    egui::Stroke::NONE,
+                ));
                 let label = format!("{} {}", c.slot.map(|s| (s + 1).to_string()).unwrap_or_default(), c.name);
                 let g = p.layout_no_wrap(label.trim().to_string(), egui::FontId::proportional(10.0), Color32::from_rgb(0x10, 0x12, 0x16));
                 let tag = egui::Rect::from_min_size(egui::pos2(x, zr.bottom() - g.size().y - 6.0), g.size() + egui::vec2(8.0, 4.0));
-                p.rect_filled(tag, 3.0, col);
+                p.rect_filled(tag, 2.0, col);
                 p.galley(tag.min + egui::vec2(4.0, 2.0), g, Color32::BLACK);
                 flag_hits.push((c.id, tag.union(egui::Rect::from_min_max(egui::pos2(x - 3.0, zr.top()), egui::pos2(x + 3.0, zr.bottom())))));
             }
@@ -1219,7 +1242,8 @@ if self.shot.is_some() && std::env::var_os("CRATE_SHOT_EDITOR_AUDIO").is_some() 
                         self.ed.loop_out = None;
                     } else {
                         self.ed.loop_i = i;
-                        let a = self.ed.loop_in.unwrap_or(head);
+                        let beat_ms = self.ed_beats().map_or(beat_ms, |b| 60_000.0 / b.bpm);
+                        let a = self.ed.loop_in.unwrap_or_else(|| self.ed_snap_beat(head));
                         self.ed.loop_in = Some(a);
                         self.ed.loop_out = Some(a + l * beat_ms);
                     }

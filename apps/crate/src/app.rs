@@ -1415,7 +1415,9 @@ impl CrateApp {
         self.editor_after_shot(); // spec/HOOKS.md: CRATE_SHOT_EDITOR_AFTER (src/app/editor_after.rs)
         self.editor_window(ui.ctx());
         if let (Some((uid, path, title)), Ok(l)) = (self.play.take(), &self.library) {
-            self.pre.play(&l.handle, uid, path, title);
+            if !(self.editor == Some(uid) && self.pre.uid == Some(uid) && self.pre.playing()) {
+                self.pre.play(&l.handle, uid, path, title);
+            }
         }
         self.shot_step(ui.ctx());
         let _ = &self.dir;
