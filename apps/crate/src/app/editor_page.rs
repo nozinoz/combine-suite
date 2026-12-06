@@ -1398,7 +1398,20 @@ fn spawn_musicbrainz_lookup(
                 Ok(body) => parse_musicbrainz_response(&body),
                 Err(e) => Err(format!("Could not read MusicBrainz response: {e}")),
             },
-            Err(ureq::Error::Status(code, _)) => Err(format!("MusicBrainz returned HTTP {code}")),
+            Err(ureq::Error::Status(code, _)) => {
+                // Fallback to iTunes Search API when MusicBrainz rate-limits (503)
+                let itunes_url = format!(
+                    "https://itunes.apple.com/search?term={}&entity=song&limit=5",
+                    mb_url_encode(&query)
+                );
+                match agent.get(&itunes_url).call() {
+                    Ok(resp) => match resp.into_string() {
+                        Ok(body) => parse_itunes_response(&body),
+                        Err(_) => Err(format!("MusicBrainz returned HTTP {code}")),
+                    },
+                    Err(_) => Err(format!("MusicBrainz returned HTTP {code}")),
+                }
+            }
             Err(e) => Err(format!("Online lookup failed: {e}")),
         };
         let mut g = st.lock().unwrap_or_else(|e| e.into_inner());
@@ -1418,6 +1431,33 @@ fn spawn_musicbrainz_lookup(
         }
         ctx2.request_repaint();
     });
+}
+
+fn parse_itunes_response(body: &str) -> Result<Vec<MbCandidate>, String> {
+    let root = MbJson::parse(body).map_err(|e| format!("Invalid JSON from iTunes: {e}"))?;
+    let recs = root
+        .as_obj()
+        .and_then(|o| o.get("results"))
+        .and_then(|v| v.as_arr())
+        .ok_or_else(|| "Unexpected iTunes response format.".to_string())?;
+    let mut out = Vec::new();
+    for rec in recs.iter().take(3) {
+        let Some(obj) = rec.as_obj() else { continue };
+        let mut fields = std::collections::BTreeMap::new();
+        if let Some(t) = obj.get("trackName").and_then(|v| v.as_str()).filter(|s| !s.is_empty()) {
+            fields.insert("Title".to_string(), t.to_string());
+        }
+        if let Some(a) = obj.get("artistName").and_then(|v| v.as_str()).filter(|s| !s.is_empty()) {
+            fields.insert("Artist".to_string(), a.to_string());
+        }
+        if let Some(al) = obj.get("collectionName").and_then(|v| v.as_str()).filter(|s| !s.is_empty()) {
+            fields.insert("Album".to_string(), al.to_string());
+        }
+        if !fields.is_empty() {
+            out.push(MbCandidate { score: 85, fields });
+        }
+    }
+    Ok(out)
 }
 
 fn parse_musicbrainz_response(body: &str) -> Result<Vec<MbCandidate>, String> {
