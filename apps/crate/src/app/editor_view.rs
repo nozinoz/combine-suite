@@ -597,7 +597,12 @@ if self.shot.is_some() && std::env::var_os("CRATE_SHOT_EDITOR_AUDIO").is_some() 
                         let col = if high_b > low_b * 0.7 && high_b > 0.05 { Color32::from_rgb(0x9C, 0xC1, 0xF5) } else if low_b > 0.12 { Color32::from_rgb(0x3B, 0x82, 0xF6) } else { Color32::from_rgb(0x5B, 0x6B, 0x86) };
                         let y_top = mid - hi.clamp(0.0, 1.0) * half;
                         let y_bot = (mid - lo.clamp(-1.0, 0.0) * half).max(y_top + 1.0);
-                        p.rect_filled(egui::Rect::from_min_max(egui::pos2(zr.left() + px, y_top), egui::pos2(zr.left() + px + 2.0, y_bot)), 0.0, col);
+                        if span <= 8.0 {
+                            let y_mid = (y_top + y_bot) * 0.5;
+                            p.line_segment([egui::pos2(zr.left() + px, y_mid), egui::pos2(zr.left() + px + 2.0, mid - hi.clamp(-1.0, 1.0) * half)], egui::Stroke::new(1.5, col));
+                        } else {
+                            p.rect_filled(egui::Rect::from_min_max(egui::pos2(zr.left() + px, y_top), egui::pos2(zr.left() + px + 2.0, y_bot)), 0.0, col);
+                        }
                     }
                     px += 2.0;
                 }
