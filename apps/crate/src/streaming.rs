@@ -17,11 +17,10 @@ pub enum Provider {
 }
 
 impl Provider {
-    pub const ALL: [Provider; 4] = [
+    pub const ALL: [Provider; 3] = [
         Provider::Bandcamp,
         Provider::Beatport,
         Provider::SoundCloud,
-        Provider::Tidal,
     ];
 
     pub fn id(self) -> &'static str {
@@ -261,12 +260,11 @@ pub enum SearchSource {
 }
 
 impl SearchSource {
-    pub const ALL: [SearchSource; 5] = [
+    pub const ALL: [SearchSource; 4] = [
         SearchSource::Bandcamp,
         SearchSource::MusicBrainz,
         SearchSource::Beatport,
         SearchSource::SoundCloud,
-        SearchSource::Tidal,
     ];
 
     pub fn label(self) -> &'static str {
