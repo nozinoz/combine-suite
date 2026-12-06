@@ -403,6 +403,18 @@ impl CrateApp {
         let plus = egui::Rect::from_min_size(egui::pos2(x, tabs.top() + 6.0), egui::vec2(28.0, 28.0));
         let r = ui.put(plus, egui::Button::new(RichText::new("+").size(14.0)).corner_radius(6.0));
         r.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, "New gig"));
+        if let Some(active_gid) = self.gig_view {
+            let del_r = egui::Rect::from_min_size(egui::pos2(tabs.right() - 88.0, tabs.top() + 6.0), egui::vec2(78.0, 28.0));
+            if ui.put(del_r, egui::Button::new(RichText::new("Delete gig").size(11.5).color(Color32::from_rgb(0xF2, 0x8B, 0x82))).corner_radius(6.0)).on_hover_text("Delete this gig (songs stay in your library)").clicked() {
+                if let Some(s) = &mut self.gigs {
+                    if s.delete_gig(active_gid).is_ok() {
+                        self.open_gigs.retain(|&g| g != active_gid);
+                        self.gig_view = self.open_gigs.last().copied();
+                        self.gig_list = s.list().unwrap_or_default();
+                    }
+                }
+            }
+        }
         if r.clicked() {
             open_new = true;
         }
