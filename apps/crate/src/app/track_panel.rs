@@ -73,15 +73,15 @@ impl CrateApp {
         let ctx = ui.ctx().clone();
         // Sleeve + sliding vinyl visual (33⅓ RPM when playing), metadata shifted below
         let playing = self.play.is_some();
-        let stage_h = 120.0;
+        let stage_h = 116.0;
         let (stage_rect, stage_resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), stage_h), egui::Sense::click());
-        let sleeve_sz = 112.0;
-        let total_w = 184.0_f32.min(stage_rect.width());
+        let sleeve_sz: f32 = 104.0;
+        let disc_r: f32 = 50.0;
+        let gap: f32 = 14.0;
+        let total_w = (sleeve_sz + gap + disc_r * 2.0).min(stage_rect.width());
         let left_x = stage_rect.center().x - total_w / 2.0;
         let sleeve_rect = egui::Rect::from_min_size(egui::pos2(left_x, stage_rect.top() + (stage_h - sleeve_sz) / 2.0), egui::vec2(sleeve_sz, sleeve_sz));
-        let disc_r = 53.0;
-        let slide_out = if playing { 68.0 } else { 52.0 };
-        let disc_center = egui::pos2(sleeve_rect.center().x + slide_out, sleeve_rect.center().y);
+        let disc_center = egui::pos2(sleeve_rect.right() + gap + disc_r, sleeve_rect.center().y);
 
         let p = ui.painter();
         // Vinyl disc (behind sleeve on the left, sliding out to the right)
