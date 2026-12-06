@@ -26,7 +26,8 @@ const SEARCH_COLS: [(&str, f32); 8] = [
     ("Speed", 100.0),
     ("Check", 120.0),
 ];
-const LIVE_SEARCH_COLS: [(&str, f32); 8] = [
+const LIVE_SEARCH_COLS: [(&str, f32); 9] = [
+    ("Folder", 220.0),
     ("File", 0.0),
     ("Format", 68.0),
     ("Quality", 105.0),
@@ -2748,7 +2749,7 @@ fn draw_search_row(
     done_names: &HashSet<String>,
 ) -> Option<SearchResult> {
     let mut download_clicked = None;
-    let fixed: f32 = LIVE_SEARCH_COLS.iter().skip(1).map(|c| c.1).sum();
+    let fixed: f32 = LIVE_SEARCH_COLS.iter().filter(|c| c.1 > 0.0).map(|c| c.1).sum();
     let (r, resp) = ui.allocate_exact_size(
         egui::vec2(ui.available_width(), 37.0),
         egui::Sense::click(),
@@ -2792,13 +2793,30 @@ fn draw_search_row(
         .find(|t| t.username == row.username && t.remote_path == row.filename);
     let already_in_inbox = done_names.contains(&row.display_name.to_ascii_lowercase());
 
+    let folder = row
+        .filename
+        .rsplit_once(['\\', '/'])
+        .map(|(dir, _)| dir.replace('\\', "/"))
+        .unwrap_or_default();
+
     for (i, (_, cw)) in LIVE_SEARCH_COLS.iter().enumerate() {
-        let w = if i == 0 {
+        let w = if *cw == 0.0 {
             (r.width() - fixed).max(60.0)
         } else {
             *cw
         };
-        if i == 7 {
+        if i == 0 {
+            let cell_r = egui::Rect::from_min_size(egui::pos2(x + 8.0, r.top()), egui::vec2((w - 12.0).max(40.0), r.height()));
+            let mut job = egui::text::LayoutJob::simple_singleline(folder.clone(), egui::FontId::proportional(11.5), theme::TEXT_2);
+            job.wrap.max_width = cell_r.width();
+            job.wrap.max_rows = 1;
+            job.wrap.overflow_character = Some('\u{2026}');
+            let galley = ui.painter().layout_job(job);
+            ui.painter().galley(egui::pos2(cell_r.left(), mid - galley.size().y * 0.5), galley, theme::TEXT_2);
+            x += w;
+            continue;
+        }
+        if i == 8 {
             let btn_rect = egui::Rect::from_min_size(
                 egui::pos2(x + 4.0, mid - 12.0),
                 egui::vec2((w - 10.0).max(80.0), 24.0),
