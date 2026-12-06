@@ -17,7 +17,21 @@ use std::process::Command;
 use std::time::Duration;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::Manager;
+use tauri::{Emitter, Manager};
+
+#[cfg(windows)]
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+fn spawn_cmd_hidden(args: &[&str]) -> std::io::Result<std::process::Child> {
+    let mut cmd = Command::new("cmd");
+    cmd.args(args);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    cmd.spawn()
+}
 
 #[tauri::command]
 fn get_suite_status() -> Vec<ComponentView> {
@@ -115,9 +129,7 @@ async fn download_update(
                 );
                 std::fs::write(&script_path, script)
                     .map_err(|e| format!("Failed to write self-update script: {e}"))?;
-                Command::new("cmd")
-                    .args(["/C", &script_path.to_string_lossy()])
-                    .spawn()
+                spawn_cmd_hidden(&["/C", &script_path.to_string_lossy()])
                     .map_err(|e| format!("Failed to launch self-updater: {e}"))?;
                 std::process::exit(0);
             }
@@ -332,7 +344,7 @@ fn try_handle_cli() -> Option<i32> {
 
 /// Runs a background version scan and, if `auto_update` is enabled (and `gig_lock` is off),
 /// silently downloads, installs, records, and verifies any available app updates.
-fn run_background_scan_and_auto_update() -> Result<Vec<String>, String> {
+fn run_background_scan_and_auto_update(app: Option<&tauri::AppHandle>) -> Result<Vec<String>, String> {
     let releases = fetch_github_releases(DEFAULT_GITHUB_REPO)?;
     let mut manifest = SuiteManifest {
         schema_version: 1,
@@ -395,6 +407,9 @@ fn run_background_scan_and_auto_update() -> Result<Vec<String>, String> {
             updated.push(format!("{slug} v{avail_ver}"));
         }
     }
+    if let Some(handle) = app {
+        let _ = handle.emit("suite-updated", &updated);
+    }
     Ok(updated)
 }
 
@@ -432,14 +447,13 @@ fn main() {
                         }
                     }
                     "scan" => {
-                        std::thread::spawn(|| {
-                            let _ = run_background_scan_and_auto_update();
+                        let handle = app.clone();
+                        std::thread::spawn(move || {
+                            let _ = run_background_scan_and_auto_update(Some(&handle));
                         });
                     }
                     "github" => {
-                        let _ = Command::new("cmd")
-                            .args(["/c", "start", "https://github.com/nozinoz/combine-suite"])
-                            .spawn();
+                        let _ = spawn_cmd_hidden(&["/c", "start", "https://github.com/nozinoz/combine-suite"]);
                     }
                     "quit" => {
                         app.exit(0);
@@ -466,10 +480,11 @@ fn main() {
             tray_builder.build(app)?;
 
             // Periodic 24-hour background version scan & silent auto-update
-            std::thread::spawn(|| {
+            let bg_handle = app.handle().clone();
+            std::thread::spawn(move || {
                 std::thread::sleep(Duration::from_secs(10));
                 loop {
-                    let _ = run_background_scan_and_auto_update();
+                    let _ = run_background_scan_and_auto_update(Some(&bg_handle));
                     std::thread::sleep(Duration::from_secs(24 * 60 * 60));
                 }
             });
