@@ -216,6 +216,94 @@ pub fn save_config_to(path: &Path, cfg: &StreamingConfig) -> Result<(), String> 
     fs::write(path, out).map_err(|e| format!("Could not write {}: {e}", path.display()))
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CatalogPlaylist {
+    pub id: String,
+    pub title: String,
+    pub artist: String,
+    pub track_count: usize,
+    pub source_label: String,
+}
+
+/// Search public releases/compilations/playlists on MusicBrainz without login or API key.
+pub fn search_public_playlists(query: &str) -> Result<Vec<CatalogPlaylist>, String> {
+    let q = url_encode(query.trim());
+    let url = format!("https://musicbrainz.org/ws/2/release/?query={q}&limit=20&fmt=json");
+    let resp = ureq::get(&url)
+        .set("User-Agent", "CombineCrate/0.4 (https://github.com/nozinoz/combine-suite)")
+        .call()
+        .map_err(|e| format_ureq_error("MusicBrainz", e))?;
+    let body = resp.into_string().map_err(|e| format!("MusicBrainz read failed: {e}"))?;
+    let val = JsonVal::parse(&body).map_err(|e| format!("MusicBrainz JSON error: {e}"))?;
+    let releases = val.as_obj().and_then(|o| o.get("releases")).and_then(|v| v.as_arr()).ok_or("Missing releases")?;
+    let mut out = Vec::new();
+    for rel in releases {
+        let Some(ro) = rel.as_obj() else { continue };
+        let id = ro.get("id").and_then(|v| v.as_str()).unwrap_or("").to_string();
+        let title = ro.get("title").and_then(|v| v.as_str()).unwrap_or("").to_string();
+        if id.is_empty() || title.is_empty() { continue; }
+        let artist = ro.get("artist-credit")
+            .and_then(|v| v.as_arr())
+            .and_then(|a| a.first())
+            .and_then(|x| x.as_obj())
+            .and_then(|x| x.get("name"))
+            .and_then(|v| v.as_str())
+            .unwrap_or("Various Artists")
+            .to_string();
+        let track_count = ro.get("track-count").and_then(|v| v.as_f64()).map(|n| n as usize).unwrap_or(0);
+        out.push(CatalogPlaylist {
+            id,
+            title,
+            artist,
+            track_count,
+            source_label: "MusicBrainz".to_string(),
+        });
+    }
+    Ok(out)
+}
+
+/// Fetch all tracks for a selected public playlist/release by MusicBrainz ID (no login required).
+pub fn fetch_playlist_tracks(mbid: &str) -> Result<Vec<CatalogTrack>, String> {
+    let url = format!("https://musicbrainz.org/ws/2/release/{}?inc=recordings+artists&fmt=json", mbid.trim());
+    let resp = ureq::get(&url)
+        .set("User-Agent", "CombineCrate/0.4 (https://github.com/nozinoz/combine-suite)")
+        .call()
+        .map_err(|e| format_ureq_error("MusicBrainz", e))?;
+    let body = resp.into_string().map_err(|e| format!("MusicBrainz read failed: {e}"))?;
+    let val = JsonVal::parse(&body).map_err(|e| format!("MusicBrainz JSON error: {e}"))?;
+    let media = val.as_obj().and_then(|o| o.get("media")).and_then(|v| v.as_arr()).ok_or("Missing media")?;
+    let mut out = Vec::new();
+    for m in media {
+        let Some(tracks) = m.as_obj().and_then(|o| o.get("tracks")).and_then(|v| v.as_arr()) else { continue };
+        for t in tracks {
+            let Some(to) = t.as_obj() else { continue };
+            let title = to.get("title").and_then(|v| v.as_str()).unwrap_or("").to_string();
+            if title.is_empty() { continue; }
+            let artist = to.get("artist-credit")
+                .and_then(|v| v.as_arr())
+                .and_then(|a| a.first())
+                .and_then(|x| x.as_obj())
+                .and_then(|x| x.get("name"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string();
+            let length_s = to.get("length").and_then(|v| v.as_f64()).map(|ms| (ms / 1000.0) as u32);
+            out.push(CatalogTrack {
+                source_label: "MusicBrainz".to_string(),
+                provider: None,
+                title,
+                artist,
+                release: String::new(),
+                bpm: None,
+                key: None,
+                duration_secs: length_s,
+                url: format!("https://musicbrainz.org/release/{}", mbid.trim()),
+            });
+        }
+    }
+    Ok(out)
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct CatalogTrack {
     pub source_label: String,
