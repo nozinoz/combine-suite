@@ -109,6 +109,7 @@ impl CrateApp {
         p.rect_filled(sleeve_rect.translate(egui::vec2(0.0, 2.0)), 6.0, Color32::from_black_alpha(95));
         p.rect_filled(sleeve_rect, 6.0, theme::BOARD_RAISE);
         p.text(sleeve_rect.center(), egui::Align2::CENTER_CENTER, "art", egui::FontId::proportional(11.0), theme::GREY);
+        let has_cover = matches!(self.covers.get(&ctx, r.uid, r.path.as_deref()), Some(Some(_)));
         if let Some(Some(tex)) = self.covers.get(&ctx, r.uid, r.path.as_deref()) {
             let ts = tex.size_vec2();
             let s = (sleeve_sz / ts.x).max(sleeve_sz / ts.y);
@@ -124,6 +125,38 @@ impl CrateApp {
         }
 
         ui.add_space(8.0);
+        if !has_cover {
+            if let Some(track_path) = r.path.as_deref() {
+                if ui.small_button("Scan folder art").on_hover_text("Read-only scan of this track's folder for cover/label art into Crate's art-cache").clicked() {
+                    let tp = std::path::PathBuf::from(track_path);
+                    std::thread::spawn(move || {
+                        let Some(dir) = tp.parent() else { return };
+                        let Some(local) = std::env::var_os("LOCALAPPDATA").map(std::path::PathBuf::from) else { return };
+                        let cache_dir = local.join("Combine").join("Crate").join("art-cache");
+                        let _ = std::fs::create_dir_all(&cache_dir);
+                        let mut hasher = sha2::Sha256::new();
+                        use sha2::Digest;
+                        hasher.update(dir.to_string_lossy().as_bytes());
+                        let key = format!("{:x}", hasher.finalize());
+                        for (kind, names) in [
+                            ("sleeve", ["cover", "folder", "front", "sleeve", "album"]),
+                            ("label", ["label", "centre", "center", "disc", "vinyl"]),
+                        ] {
+                            'found: for n in names {
+                                for ext in ["jpg", "jpeg", "png", "webp"] {
+                                    let cand = dir.join(format!("{n}.{ext}"));
+                                    if cand.is_file() {
+                                        let _ = std::fs::copy(&cand, cache_dir.join(format!("{key}_{kind}.{ext}")));
+                                        break 'found;
+                                    }
+                                }
+                            }
+                        }
+                    });
+                }
+                ui.add_space(4.0);
+            }
+        }
         let tw = ui.available_width();
         let line = |text: &str, size: f32, color: Color32| {
             let mut j = egui::text::LayoutJob::simple_singleline(text.to_string(), egui::FontId::proportional(size), color);
