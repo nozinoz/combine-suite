@@ -181,7 +181,41 @@ impl CrateApp {
                                 ui.label(RichText::new(format!("{} tracks match", super::thousands(n))).size(11.5).color(theme::OK_TEXT));
                             });
                         }
-                    }, |ui| self.smart_card(ui, &text));
+                    }, |ui| {
+                        self.smart_card(ui, &text);
+                        if !text.trim().is_empty() {
+                            if let Ok(l) = &self.library {
+                                let q = combine_library::api::ListQuery {
+                                    sort: combine_library::api::SortKey::Title,
+                                    dir: combine_library::api::Dir::Asc,
+                                    after: None,
+                                    limit: Some(25),
+                                    filter: combine_library::api::Filter { canonical: Some(text.clone()), ..Default::default() },
+                                    columns: combine_library::api::ColumnSet(vec![combine_library::api::Column::Title, combine_library::api::Column::Artist]),
+                                };
+                                if let Ok(page) = l.handle.list_page(q) {
+                                    if !page.rows.is_empty() {
+                                        ui.add_space(8.0);
+                                        ui.horizontal(|ui| {
+                                            ui.label(RichText::new("Matching tracks").size(11.5).color(theme::GREY));
+                                            if ui.small_button("Open in Library").clicked() {
+                                                self.table.search = text.clone();
+                                                self.table.reload(&l.handle);
+                                                self.page = Page::Library;
+                                            }
+                                        });
+                                        egui::ScrollArea::vertical().id_salt("smart-preview").max_height(140.0).show(ui, |ui| {
+                                            for r in &page.rows {
+                                                ui.horizontal(|ui| {
+                                                    ui.label(RichText::new(format!("{} — {}", r.title.as_deref().unwrap_or(""), r.artist.as_deref().unwrap_or(""))).size(11.5).color(theme::TEXT_2));
+                                                });
+                                            }
+                                        });
+                                    }
+                                }
+                            }
+                        }
+                    });
                     ui.add_space(16.0);
                     titled_card(ui, w, "MyTag", |ui| {
                         ui.label(RichText::new(format!("{picked} tracks selected \u{00B7} tap to tag, Alt-click to filter")).size(11.0).color(theme::GREY));

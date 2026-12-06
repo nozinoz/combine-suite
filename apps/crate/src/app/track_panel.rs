@@ -186,10 +186,10 @@ impl CrateApp {
         p.galley(egui::pos2(meta_rect.left(), meta_rect.top() + 38.0), g, Color32::WHITE);
         ui.add_space(6.0);
         // opens the Editor over the Library (Q-55)
-        let (eb, eresp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 32.0), egui::Sense::click());
-        ui.painter().rect_filled(eb, 8.0, theme::BOARD_RAISE);
-        ui.painter().rect_stroke(eb, 8.0, egui::Stroke::new(1.0, theme::ACCENT_LINE), egui::StrokeKind::Inside);
-        ui.painter().text(eb.center(), egui::Align2::CENTER_CENTER, "Edit grid and cues", egui::FontId::proportional(13.0), theme::TEXT);
+        let (eb, eresp) = ui.allocate_exact_size(egui::vec2(150.0_f32.min(ui.available_width()), 24.0), egui::Sense::click());
+        ui.painter().rect_filled(eb, 6.0, theme::BOARD_RAISE);
+        ui.painter().rect_stroke(eb, 6.0, egui::Stroke::new(1.0, theme::ACCENT_LINE), egui::StrokeKind::Inside);
+        ui.painter().text(eb.center(), egui::Align2::CENTER_CENTER, "Edit grid and cues", egui::FontId::proportional(11.5), theme::TEXT);
         if eresp.clicked() {
             self.editor = Some(r.uid);
         }

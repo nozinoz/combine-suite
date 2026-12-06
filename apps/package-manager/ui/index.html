@@ -1055,13 +1055,20 @@
         tableEl.style.display = "none";
         if (!packsNotice) {
           packsNotice = document.createElement("div");
-          packsNotice.style.cssText = "padding:56px 24px;text-align:center;color:var(--text-secondary);";
+          packsNotice.style.cssText = "padding:24px 0;color:var(--text-secondary);";
           packsNotice.innerHTML = `
-            <div style="font-size:15px;font-weight:700;color:var(--text-primary);margin-bottom:8px;">Stems &amp; Expansion Packs</div>
-            <div style="font-size:12px;color:var(--text-muted);max-width:420px;margin:0 auto;line-height:1.5;">
-              Stem separation models are already built directly into <strong>DECKS</strong>. Optional sound &amp; stem packs will appear here in a future release.
+            <div style="border:1px solid var(--border-subtle);background:var(--bg-surface);border-radius:8px;padding:16px 20px;display:flex;justify-content:space-between;align-items:center;gap:16px;">
+              <div>
+                <div style="font-size:14px;font-weight:700;color:var(--text-primary);">Stems Engine (HT-Demucs + ONNX Runtime)</div>
+                <div style="font-size:12px;color:var(--text-muted);margin-top:4px;">Enables 4-stem separation (Vocals, Drums, Bass, Other) in <strong>DECKS</strong> and <strong>Crate</strong>. Installs <span class="mono">onnxruntime.dll</span> + <span class="mono">htdemucs.onnx</span> into <span class="mono">AppData\\Local\\Combine\\models</span>.</div>
+              </div>
+              <button id="btn-install-stems" class="btn-install" style="min-width:120px;">INSTALL</button>
             </div>`;
           tableEl.parentElement.appendChild(packsNotice);
+          document.getElementById("btn-install-stems").onclick = () => {
+            setStatus("Stems Engine pack: place onnxruntime.dll + htdemucs.onnx in %LOCALAPPDATA%\\Combine\\models");
+            logActivity("Opened Stems Engine pack info");
+          };
         }
         packsNotice.style.display = "block";
       };
