@@ -421,8 +421,8 @@
         const canInstall = !isInstalled && !isUpdate && Boolean(a.download_url);
         const statusLabel = isUpdate ? "UPDATE AVAILABLE" : isInstalled ? "INSTALLED" : canInstall ? "NOT INSTALLED" : "PLANNED";
         const isCurrentPm = a.slug === "package-manager";
-        const btnClass = (isUpdate || canInstall) ? "btn-install" : isInstalled && !isCurrentPm ? "btn-install" : "btn-open";
-        const btnText = isCurrentPm ? "CURRENT" : isUpdate ? "UPDATE" : isInstalled ? "OPEN" : canInstall ? "INSTALL" : "SOON";
+        const btnClass = (isCurrentPm && !isUpdate) ? "btn-open" : (isUpdate || canInstall || (isInstalled && !isCurrentPm)) ? "btn-install" : "btn-open";
+        const btnText = isUpdate ? "UPDATE" : isCurrentPm ? "CURRENT" : isInstalled ? "OPEN" : canInstall ? "INSTALL" : "SOON";
         const verText = a.installed_version
           ? (isUpdate ? `${a.installed_version} -> ${a.available_version}` : a.installed_version)
           : a.available_version;
