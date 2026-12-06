@@ -41,7 +41,7 @@ pub(super) enum Pick {
     Export,
 }
 
-enum MenuRow {
+pub(super) enum MenuRow {
     Item { label: &'static str, enabled: bool, pick: Pick, single_only: bool },
     ColorSubmenu,
     Sep,
@@ -58,6 +58,39 @@ const COLOR_CHOICES: [(&str, Color32); 7] = [
 ];
 
 impl CrateApp {
+    /// The Library right-click menu's rows (LIB-RC-005: never carries Gigs-page list actions).
+    pub(super) fn track_menu_rows(one: bool, has_row: bool, has_path: bool, has_gig: bool, has_rows: bool, has_stems: bool, has_targets: bool) -> [MenuRow; 27] {
+        [
+            MenuRow::Item { label: "Edit grid and cues", enabled: one && has_row, pick: Pick::Edit, single_only: true },
+            MenuRow::Item { label: "Preview", enabled: one && has_path, pick: Pick::PreListen, single_only: true },
+            MenuRow::ColorSubmenu,
+            MenuRow::Sep,
+            MenuRow::Item { label: "Add to gig\u{2026}", enabled: has_gig, pick: Pick::AddToGig, single_only: false },
+            MenuRow::Item { label: "Append to Preparation List", enabled: has_gig, pick: Pick::AppendToPrep, single_only: false },
+            MenuRow::Item { label: "Add as Next to Preparation List", enabled: has_gig, pick: Pick::AddAsNextToPrep, single_only: false },
+            MenuRow::Item { label: "Export\u{2026}", enabled: has_gig, pick: Pick::Export, single_only: false },
+            MenuRow::Sep,
+            MenuRow::Item { label: "Analyze", enabled: one && has_path, pick: Pick::Analyze, single_only: true },
+            MenuRow::Item { label: "Enable/Disable Analysis Lock", enabled: has_targets, pick: Pick::AnalysisLock, single_only: false },
+            MenuRow::Item { label: "BPM Lock", enabled: has_targets, pick: Pick::BpmLock, single_only: false },
+            MenuRow::Item { label: "Restore AutoGain", enabled: has_targets, pick: Pick::RestoreAutoGain, single_only: false },
+            MenuRow::Item { label: "Reset Played-State", enabled: has_targets, pick: Pick::ResetPlayed, single_only: false },
+            MenuRow::Sep,
+            MenuRow::Item { label: "Generate Stems", enabled: one && has_path && !has_stems, pick: Pick::GenerateStems, single_only: true },
+            MenuRow::Item { label: "Remove Stems", enabled: one && has_stems, pick: Pick::RemoveStems, single_only: true },
+            MenuRow::Item { label: "Import Cover\u{2026}", enabled: one && has_row, pick: Pick::ImportCover, single_only: true },
+            MenuRow::Item { label: "Delete Cover", enabled: has_targets, pick: Pick::DeleteCover, single_only: false },
+            MenuRow::Sep,
+            MenuRow::Item { label: "Show Track In Explorer", enabled: has_path, pick: Pick::Explorer, single_only: false },
+            MenuRow::Item { label: "Search in Playlists", enabled: one && has_row, pick: Pick::SearchInPlaylists, single_only: true },
+            MenuRow::Item { label: "Check Consistency", enabled: has_targets, pick: Pick::CheckConsistency, single_only: false },
+            MenuRow::Item { label: "Relocate\u{2026}", enabled: one && has_row, pick: Pick::Relocate, single_only: true },
+            MenuRow::Sep,
+            MenuRow::Item { label: "Select All", enabled: has_rows, pick: Pick::SelectAll, single_only: false },
+            MenuRow::Item { label: "Delete from Collection", enabled: has_gig && has_targets, pick: Pick::DeleteFromCollection, single_only: false },
+        ]
+    }
+
     fn set_menu_status(&mut self, msg: impl Into<String>) {
         self.footer = Some((std::time::Instant::now(), msg.into(), String::new()));
     }
@@ -94,35 +127,7 @@ impl CrateApp {
         let has_rows = !self.table.rows.is_empty();
         let has_stems = path.as_deref().is_some_and(|p| crate::mashup::stems_entry(&crate::mashup::stems_store(), std::path::Path::new(p)).is_some());
 
-        let rows = [
-            MenuRow::Item { label: "Edit grid and cues", enabled: one && row.is_some(), pick: Pick::Edit, single_only: true },
-            MenuRow::Item { label: "Preview", enabled: one && path.is_some(), pick: Pick::PreListen, single_only: true },
-            MenuRow::ColorSubmenu,
-            MenuRow::Sep,
-            MenuRow::Item { label: "Add to gig\u{2026}", enabled: has_gig, pick: Pick::AddToGig, single_only: false },
-            MenuRow::Item { label: "Append to Preparation List", enabled: has_gig, pick: Pick::AppendToPrep, single_only: false },
-            MenuRow::Item { label: "Add as Next to Preparation List", enabled: has_gig, pick: Pick::AddAsNextToPrep, single_only: false },
-            MenuRow::Item { label: "Export\u{2026}", enabled: has_gig, pick: Pick::Export, single_only: false },
-            MenuRow::Sep,
-            MenuRow::Item { label: "Analyze", enabled: one && path.is_some(), pick: Pick::Analyze, single_only: true },
-            MenuRow::Item { label: "Enable/Disable Analysis Lock", enabled: !targets.is_empty(), pick: Pick::AnalysisLock, single_only: false },
-            MenuRow::Item { label: "BPM Lock", enabled: !targets.is_empty(), pick: Pick::BpmLock, single_only: false },
-            MenuRow::Item { label: "Restore AutoGain", enabled: !targets.is_empty(), pick: Pick::RestoreAutoGain, single_only: false },
-            MenuRow::Item { label: "Reset Played-State", enabled: !targets.is_empty(), pick: Pick::ResetPlayed, single_only: false },
-            MenuRow::Sep,
-            MenuRow::Item { label: "Generate Stems", enabled: one && path.is_some() && !has_stems, pick: Pick::GenerateStems, single_only: true },
-            MenuRow::Item { label: "Remove Stems", enabled: one && has_stems, pick: Pick::RemoveStems, single_only: true },
-            MenuRow::Item { label: "Import Cover\u{2026}", enabled: one && row.is_some(), pick: Pick::ImportCover, single_only: true },
-            MenuRow::Item { label: "Delete Cover", enabled: !targets.is_empty(), pick: Pick::DeleteCover, single_only: false },
-            MenuRow::Sep,
-            MenuRow::Item { label: "Show Track In Explorer", enabled: path.is_some(), pick: Pick::Explorer, single_only: false },
-            MenuRow::Item { label: "Search in Playlists", enabled: one && row.is_some(), pick: Pick::SearchInPlaylists, single_only: true },
-            MenuRow::Item { label: "Check Consistency", enabled: !targets.is_empty(), pick: Pick::CheckConsistency, single_only: false },
-            MenuRow::Item { label: "Relocate\u{2026}", enabled: one && row.is_some(), pick: Pick::Relocate, single_only: true },
-            MenuRow::Sep,
-            MenuRow::Item { label: "Select All", enabled: has_rows, pick: Pick::SelectAll, single_only: false },
-            MenuRow::Item { label: "Delete from Collection", enabled: has_gig && !targets.is_empty(), pick: Pick::DeleteFromCollection, single_only: false },
-        ];
+        let rows = Self::track_menu_rows(one, row.is_some(), path.is_some(), has_gig, has_rows, has_stems, !targets.is_empty());
 
         let mut chosen: Option<Pick> = None;
         let mut color_rect: Option<egui::Rect> = None;

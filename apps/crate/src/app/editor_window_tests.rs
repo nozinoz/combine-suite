@@ -86,9 +86,18 @@ fn edf_010_the_window_opens_at_the_same_place_every_time() {
 
 #[test]
 fn lib_rc_005_the_library_menu_has_no_gig_list_items_and_the_gigs_page_menu_has_them() {
-    let items = CrateApp::track_menu_items(true, true, true, true);
-    let labels: Vec<&str> = items.iter().map(|i| i.0).collect();
-    assert_eq!(labels, ["Edit grid and cues", "Add to gig\u{2026}", "Pre-listen", "Show in Explorer", "Export\u{2026}"]);
+    let rows = CrateApp::track_menu_rows(true, true, true, true, true, false, true);
+    let labels: Vec<&str> = rows
+        .iter()
+        .filter_map(|r| match r {
+            super::super::track_menu::MenuRow::Item { label, .. } => Some(*label),
+            super::super::track_menu::MenuRow::ColorSubmenu => Some("Color"),
+            super::super::track_menu::MenuRow::Sep => None,
+        })
+        .collect();
+    for expected in ["Edit grid and cues", "Preview", "Add to gig\u{2026}", "Show Track In Explorer", "Export\u{2026}"] {
+        assert!(labels.contains(&expected), "missing library menu item {expected:?}");
+    }
     assert!(!labels.iter().any(|l| l.contains("Remove from list") || l.contains("Move to another list")));
     let gigs = include_str!("gigs_page.rs");
     assert!(gigs.contains("\"Remove from list\"") && gigs.contains("Move to another list"), "the gig view's menu carries them");

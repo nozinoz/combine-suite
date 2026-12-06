@@ -13,6 +13,8 @@ pub struct WaveLoad {
     uid: combine_library::api::Uid,
     path: Option<String>,
     pub(super) result: std::sync::Arc<std::sync::Mutex<Option<(f64, Vec<[f32; 6]>, u32)>>>,
+    /// Decoded interleaved stereo PCM `(sr, samples)` kept for zoomed sample-level waveform rendering and spectrogram computation.
+    pub(super) pcm: std::sync::Arc<std::sync::Mutex<Option<(u32, std::sync::Arc<Vec<f32>>)>>>,
     /// EDT-028: frequency over time, one column per `audio_edit::SPEC_HOP` frames, 16 bands from 100 Hz up (for the Spectral view)
     pub(super) spec: std::sync::Arc<std::sync::Mutex<Option<Vec<[u8; 16]>>>>,
     spec_started: std::sync::Arc<std::sync::atomic::AtomicBool>,
@@ -22,12 +24,15 @@ impl WaveLoad {
     fn start(uid: combine_library::api::Uid, path: String) -> WaveLoad {
         let result = std::sync::Arc::new(std::sync::Mutex::new(None));
         let out = result.clone();
+        let pcm = std::sync::Arc::new(std::sync::Mutex::new(None));
+        let pcm_out = pcm.clone();
         let spec = std::sync::Arc::new(std::sync::Mutex::new(None));
         let p_clone = path.clone();
         std::thread::spawn(move || {
             if let Ok(d) = combine_wave::decode_file(std::path::Path::new(&p_clone), combine_wave::Timeline::Traktor) {
                 let secs = (d.data.len() / 2) as f64 / d.sr as f64;
                 let w = combine_wave::overview(d.sr, &d.data);
+                *pcm_out.lock().unwrap() = Some((d.sr, std::sync::Arc::new(d.data)));
                 *out.lock().unwrap() = Some((secs, w, d.sr));
             }
         });
@@ -35,6 +40,7 @@ impl WaveLoad {
             uid,
             path: Some(path),
             result,
+            pcm,
             spec,
             spec_started: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
         }
@@ -48,19 +54,28 @@ impl WaveLoad {
         if self.spec_started.swap(true, std::sync::atomic::Ordering::AcqRel) {
             return;
         }
-        let Some(path) = self.path.clone() else { return };
+        let cached_pcm = self.pcm.lock().unwrap().clone();
+        let path = self.path.clone();
+        if cached_pcm.is_none() && path.is_none() {
+            return;
+        }
         let spec_out = self.spec.clone();
         let ctx2 = ctx.clone();
         std::thread::spawn(move || {
-            if let Ok(d) = combine_wave::decode_file(std::path::Path::new(&path), combine_wave::Timeline::Traktor) {
-                *spec_out.lock().unwrap() = Some(crate::audio_edit::spectrogram16(d.sr, &d.data));
+            if let Some((sr, pcm)) = cached_pcm {
+                *spec_out.lock().unwrap() = Some(crate::audio_edit::spectrogram16(sr, &pcm));
                 ctx2.request_repaint();
+            } else if let Some(path) = path {
+                if let Ok(d) = combine_wave::decode_file(std::path::Path::new(&path), combine_wave::Timeline::Traktor) {
+                    *spec_out.lock().unwrap() = Some(crate::audio_edit::spectrogram16(d.sr, &d.data));
+                    ctx2.request_repaint();
+                }
             }
         });
     }
 
     /// Compute the spectrogram on a background thread from in-memory edited PCM samples.
-    pub(super) fn request_spec_pcm(&self, ctx: &egui::Context, sr: u32, pcm: Vec<f32>) {
+    pub(super) fn request_spec_pcm(&self, ctx: &egui::Context, sr: u32, pcm: std::sync::Arc<Vec<f32>>) {
         if self.spec.lock().unwrap().is_some() {
             return;
         }
@@ -118,6 +133,7 @@ impl WaveLoad {
             uid,
             path: None,
             result,
+            pcm: std::sync::Arc::new(std::sync::Mutex::new(None)),
             spec,
             spec_started: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true)),
         }
@@ -1298,6 +1314,30 @@ mod tests {
         assert!(super::editor_is_floating(&ctx));
         super::set_editor_floating(&ctx, false);
         assert!(!super::editor_is_floating(&ctx));
+    }
+
+    #[test]
+    fn wave_load_retains_shared_pcm_arc() {
+        let dir = std::env::temp_dir().join(format!("crate-waveload-pcm-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let wav = dir.join("tone.wav");
+        let tone: Vec<f32> = (0..4410).flat_map(|i| [((i as f32) * 0.05).sin() * 0.4; 2]).collect();
+        std::fs::write(&wav, crate::audio_edit::wav_bytes(&tone, 44_100, 16)).unwrap();
+
+        let wl = super::WaveLoad::start([7u8; 16], wav.display().to_string());
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while wl.result.lock().unwrap().is_none() && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let (sr1, arc1) = wl.pcm.lock().unwrap().clone().expect("WaveLoad retained decoded PCM");
+        let (sr2, arc2) = wl.pcm.lock().unwrap().clone().expect("second read");
+        assert_eq!(sr1, 44_100);
+        assert_eq!(sr1, sr2);
+        assert_eq!(arc1.len(), 4410 * 2);
+        assert!(std::sync::Arc::ptr_eq(&arc1, &arc2), "PCM Arc should be shared without cloning the Vec");
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
 

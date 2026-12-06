@@ -581,9 +581,11 @@ if self.shot.is_some() && std::env::var_os("CRATE_SHOT_EDITOR_AUDIO").is_some() 
                 let mid = zr.center().y;
                 let half = zr.height() / 2.0 - 4.0;
                 p.hline(zr.x_range(), mid, egui::Stroke::new(1.0, Color32::from_white_alpha(20)));
+                let pcm_opt = super::editor_audio::session_pcm()
+                    .or_else(|| self.editor_wave.as_ref().and_then(|l| l.pcm.lock().unwrap().clone()));
                 let mut px = 0.0;
                 while px < zr.width() {
-                    let (a, bm) = (ms_at(zr.left() + px), ms_at(zr.left() + px + 1.0));
+                    let (a, bm) = (ms_at(zr.left() + px), ms_at(zr.left() + px + 2.0));
                     let (i0, i1) = (((a / col_ms).floor().max(0.0)) as usize, ((bm / col_ms).ceil().max(0.0)) as usize);
                     if bm > 0.0 && i0 < wave.len() {
                         let (mut hi, mut lo, mut low_b, mut high_b) = (0.0f32, 0.0f32, 0.0f32, 0.0f32);
@@ -593,16 +595,21 @@ if self.shot.is_some() && std::env::var_os("CRATE_SHOT_EDITOR_AUDIO").is_some() 
                             low_b = low_b.max(c[0]);
                             high_b = high_b.max(c[2]);
                         }
+                        if bm - a < col_ms {
+                            if let Some((pcm_sr, ref pcm)) = pcm_opt {
+                                if pcm_sr == *sr {
+                                    if let Some((mn, mx)) = pcm_peaks(pcm, pcm_sr, a, bm) {
+                                        hi = mx;
+                                        lo = mn;
+                                    }
+                                }
+                            }
+                        }
                         // kick blue, hats light, the rest slate-blue (EDT-023)
                         let col = if high_b > low_b * 0.7 && high_b > 0.05 { Color32::from_rgb(0x9C, 0xC1, 0xF5) } else if low_b > 0.12 { Color32::from_rgb(0x3B, 0x82, 0xF6) } else { Color32::from_rgb(0x5B, 0x6B, 0x86) };
-                        let y_top = mid - hi.clamp(0.0, 1.0) * half;
-                        let y_bot = (mid - lo.clamp(-1.0, 0.0) * half).max(y_top + 1.0);
-                        if span <= 8.0 {
-                            let y_mid = (y_top + y_bot) * 0.5;
-                            p.line_segment([egui::pos2(zr.left() + px, y_mid), egui::pos2(zr.left() + px + 2.0, mid - hi.clamp(-1.0, 1.0) * half)], egui::Stroke::new(1.5, col));
-                        } else {
-                            p.rect_filled(egui::Rect::from_min_max(egui::pos2(zr.left() + px, y_top), egui::pos2(zr.left() + px + 2.0, y_bot)), 0.0, col);
-                        }
+                        let y_top = mid - hi.clamp(-1.0, 1.0) * half;
+                        let y_bot = (mid - lo.clamp(-1.0, 1.0) * half).max(y_top + 1.0);
+                        p.rect_filled(egui::Rect::from_min_max(egui::pos2(zr.left() + px, y_top), egui::pos2(zr.left() + px + 2.0, y_bot)), 0.0, col);
                     }
                     px += 2.0;
                 }
@@ -1989,6 +1996,52 @@ mod tests {
 
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    #[test]
+    fn pcm_peaks_samples_min_and_max_mono_sum_for_zoomed_bars() {
+        // 10 frames at 1000 Hz (1 frame = 1 ms), interleaved stereo
+        let mut pcm = Vec::with_capacity(20);
+        for i in 0..10 {
+            let v = match i {
+                0..=3 => 0.2 + 0.1 * i as f32,  // positive-only half-cycle: [0.2 .. 0.5]
+                4..=6 => -0.3 - 0.1 * (i - 4) as f32, // negative-only half-cycle: [-0.5 .. -0.3]
+                _ => if i % 2 == 0 { 0.8 } else { -0.6 },
+            };
+            pcm.push(v);
+            pcm.push(v);
+        }
+        let (mn, mx) = pcm_peaks(&pcm, 1000, 0.0, 4.0).unwrap();
+        assert!((mn - 0.2).abs() < 1e-6 && (mx - 0.5).abs() < 1e-6, "got ({mn}, {mx})");
+        let (mn2, mx2) = pcm_peaks(&pcm, 1000, 4.0, 7.0).unwrap();
+        assert!((mn2 - (-0.5)).abs() < 1e-6 && (mx2 - (-0.3)).abs() < 1e-6, "got ({mn2}, {mx2})");
+        let (mn3, mx3) = pcm_peaks(&pcm, 1000, 7.0, 10.0).unwrap();
+        assert!((mn3 - (-0.6)).abs() < 1e-6 && (mx3 - 0.8).abs() < 1e-6, "got ({mn3}, {mx3})");
+        assert!(pcm_peaks(&pcm, 1000, 10.0, 12.0).is_none());
+        assert!(pcm_peaks(&[], 1000, 0.0, 2.0).is_none());
+    }
+}
+
+/// Min and max mono-summed PCM peaks across `[a_ms .. bm_ms]` in interleaved stereo `pcm`.
+fn pcm_peaks(pcm: &[f32], pcm_sr: u32, a_ms: f64, bm_ms: f64) -> Option<(f32, f32)> {
+    let frames = pcm.len() / 2;
+    if frames == 0 || pcm_sr == 0 || bm_ms <= 0.0 {
+        return None;
+    }
+    let f0 = (a_ms * pcm_sr as f64 / 1000.0).floor().max(0.0) as usize;
+    if f0 >= frames {
+        return None;
+    }
+    let f1 = ((bm_ms * pcm_sr as f64 / 1000.0).ceil().max(0.0) as usize).min(frames).max(f0 + 1);
+    if f1 <= f0 || f1 * 2 > pcm.len() {
+        return None;
+    }
+    let (mut mx, mut mn) = (f32::MIN, f32::MAX);
+    for f in f0..f1 {
+        let sample = 0.5 * (pcm[f * 2] + pcm[f * 2 + 1]);
+        mx = mx.max(sample);
+        mn = mn.min(sample);
+    }
+    Some((mn, mx))
 }
 
 /// A rounded rectangle drawn as a dashed line (an empty slot, as the boards draw them).

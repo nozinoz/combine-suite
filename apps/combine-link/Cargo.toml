@@ -1,0 +1,13 @@
+[package]
+name = "combine-link"
+version = "0.1.0"
+edition = "2021"
+description = "Combine Link: lightweight Windows system-tray daemon for LAN library/gig sync and live suite connectivity"
+
+[dependencies]
+combine-sync = { path = "../../crates/combine-sync" }
+eframe = "0.37.0"
+rfd = "0.17.2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tray-icon = "0.27.0"

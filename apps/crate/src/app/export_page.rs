@@ -3,9 +3,18 @@
 //! Check panel are later items (Q-31 to Q-33).
 use super::{CrateApp, Page};
 use crate::drives::{self, Stick};
+use crate::gigcopy::size_text;
 use crate::theme;
+use combine_sync::{
+    build_manifest_from_library, default_device_id, default_device_name, default_transfer_port,
+    derive_pairing_code, format_bytes, send_manifest_and_files, DiscoveryConfig, DiscoveryHandle,
+    PeerDevice, PeerRegistry, SyncError, SyncGigEntry, SyncScope, TransferPhase,
+    DEFAULT_TRANSFER_PORT,
+};
 use eframe::egui::{self, Color32, RichText};
+use std::net::{IpAddr, SocketAddr};
 use std::path::PathBuf;
+use std::sync::mpsc::{channel, Receiver};
 
 /// The six targets of the board: title, then its note.
 pub const FORMATS: [(&str, &str); 6] = [
@@ -27,6 +36,7 @@ pub enum Where {
     Folder,
     Stick,
     Both,
+    LanDevice,
 }
 
 /// Where a format writes unless the user chooses: rekordbox to the stick and a folder, the others to the stick; with no stick, a folder.
@@ -38,7 +48,7 @@ pub fn default_where(format: usize, has_stick: bool) -> Where {
     }
 }
 
-/// What is picked in the What list: All music, playlists (library and smart lists by id), and the playlists (track lists) of gigs.
+/// What is picked in the What list: Whole Library (all music), playlists (library and smart lists by id), and the playlists (track lists) of gigs.
 #[derive(Default)]
 pub struct What {
     pub all: bool,
@@ -46,6 +56,554 @@ pub struct What {
     pub gig_lists: std::collections::BTreeSet<i64>,
     /// the gigs opened with "+"
     pub open: std::collections::BTreeSet<i64>,
+}
+
+impl What {
+    pub fn whole_library(&self) -> bool {
+        self.all
+    }
+
+    pub fn set_whole_library(&mut self, on: bool) {
+        self.all = on;
+    }
+
+    pub fn toggle_whole_library(&mut self) {
+        self.all = !self.all;
+    }
+
+    pub fn has_selection(&self) -> bool {
+        self.all || !self.playlists.is_empty() || !self.gig_lists.is_empty()
+    }
+}
+
+/// Conservative per-track average size (36 MB) used when disk byte scan is still running.
+pub const AVG_TRACK_BYTES: u64 = 36_000_000;
+
+/// Estimated size in bytes for `tracks` when exact disk sizes are not yet measured.
+pub fn estimate_library_bytes(tracks: u64) -> u64 {
+    tracks.saturating_mul(AVG_TRACK_BYTES)
+}
+
+/// Formats total track count and measured or estimated size for the Whole Library row.
+pub fn whole_library_summary(tracks: u64, measured_bytes: Option<u64>) -> String {
+    let count = if tracks == 1 {
+        "1 track".to_string()
+    } else {
+        format!("{} tracks", group(tracks))
+    };
+    if tracks == 0 {
+        return format!("{count} · 0 KB");
+    }
+    match measured_bytes {
+        Some(b) => format!("{count} · {}", size_text(b)),
+        None => format!("{count} · ~{}", size_text(estimate_library_bytes(tracks))),
+    }
+}
+
+#[derive(Default)]
+struct LibrarySizeProbe {
+    asked_for: Option<u64>,
+    bytes: Option<u64>,
+    rx: Option<Receiver<u64>>,
+}
+
+impl LibrarySizeProbe {
+    fn update(
+        &mut self,
+        total_tracks: u64,
+        ctx: &egui::Context,
+        handle: Option<combine_library::LibraryHandle>,
+    ) -> Option<u64> {
+        if let Some(rx) = &self.rx {
+            if let Ok(b) = rx.try_recv() {
+                self.bytes = Some(b);
+                self.rx = None;
+            } else {
+                ctx.request_repaint_after(std::time::Duration::from_millis(200));
+            }
+        }
+        if total_tracks == 0 {
+            self.asked_for = Some(0);
+            self.bytes = Some(0);
+            self.rx = None;
+            return Some(0);
+        }
+        if std::env::var_os("CRATE_SHOT_EXPORT_GIG").is_some() {
+            return None;
+        }
+        if self.asked_for != Some(total_tracks) && self.rx.is_none() {
+            if let Some(h) = handle {
+                self.asked_for = Some(total_tracks);
+                self.bytes = None;
+                let (tx, rx) = channel();
+                std::thread::spawn(move || {
+                    let pick = super::export_check::Pick { all: true, ..Default::default() };
+                    let bytes = super::export_check::tally(&super::export_check::collect(&h, &pick)).1;
+                    let _ = tx.send(bytes);
+                });
+                self.rx = Some(rx);
+                ctx.request_repaint_after(std::time::Duration::from_millis(200));
+            }
+        }
+        self.bytes
+    }
+}
+
+/// Current status of a LAN device transfer via `combine-sync`.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub enum LanTransferStatus {
+    #[default]
+    Idle,
+    WaitingForAccept {
+        device_name: String,
+    },
+    Negotiating {
+        device_name: String,
+    },
+    Sending {
+        device_name: String,
+        completed_files: usize,
+        total_files: usize,
+        sent_bytes: u64,
+        total_bytes: u64,
+        current_file: String,
+    },
+    Importing {
+        device_name: String,
+    },
+    Complete {
+        device_name: String,
+        created: usize,
+        existing: usize,
+        playlists_created: usize,
+    },
+    Declined {
+        device_name: String,
+        reason: String,
+    },
+    Error(String),
+}
+
+impl LanTransferStatus {
+    pub fn is_active(&self) -> bool {
+        matches!(
+            self,
+            Self::WaitingForAccept { .. }
+                | Self::Negotiating { .. }
+                | Self::Sending { .. }
+                | Self::Importing { .. }
+        )
+    }
+
+    pub fn summary_line(&self) -> Option<String> {
+        match self {
+            Self::Idle => None,
+            Self::WaitingForAccept { device_name } => {
+                Some(format!("Waiting for {device_name} to accept\u{2026}"))
+            }
+            Self::Negotiating { device_name } => {
+                Some(format!("Comparing library with {device_name}\u{2026}"))
+            }
+            Self::Sending {
+                completed_files,
+                total_files,
+                sent_bytes,
+                total_bytes,
+                ..
+            } => Some(format!(
+                "Sending {completed_files} / {total_files} tracks ({} / {})",
+                format_bytes(*sent_bytes),
+                format_bytes(*total_bytes)
+            )),
+            Self::Importing { device_name } => {
+                Some(format!("Importing into {device_name} library\u{2026}"))
+            }
+            Self::Complete {
+                device_name,
+                created,
+                existing,
+                playlists_created,
+            } => {
+                let total = created + existing;
+                if *playlists_created > 0 {
+                    Some(format!(
+                        "Transfer complete \u{2014} {total} tracks ({created} new), {playlists_created} playlists imported on {device_name}"
+                    ))
+                } else {
+                    Some(format!(
+                        "Transfer complete \u{2014} {total} tracks sent to {device_name}"
+                    ))
+                }
+            }
+            Self::Declined {
+                device_name,
+                reason,
+            } => Some(if reason.is_empty() {
+                format!("Transfer declined by {device_name}")
+            } else {
+                format!("Transfer declined by {device_name}: {reason}")
+            }),
+            Self::Error(msg) => Some(format!("Transfer failed: {msg}")),
+        }
+    }
+}
+
+fn now_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0)
+}
+
+/// Parses either `"ip:port"` or `"ip"` (defaulting to `DEFAULT_TRANSFER_PORT`).
+pub fn parse_manual_peer_addr(input: &str) -> Option<SocketAddr> {
+    let trimmed = input.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if let Ok(sa) = trimmed.parse::<SocketAddr>() {
+        return Some(sa);
+    }
+    if let Ok(ip) = trimmed.parse::<IpAddr>() {
+        return Some(SocketAddr::new(ip, DEFAULT_TRANSFER_PORT));
+    }
+    None
+}
+
+fn uid_hex(uid: &[u8; 16]) -> String {
+    let mut out = String::with_capacity(32);
+    for b in uid {
+        use std::fmt::Write;
+        let _ = write!(&mut out, "{b:02x}");
+    }
+    out
+}
+
+/// State for LAN peer discovery and device-to-device sync on the Export page.
+pub struct LanSyncState {
+    pub registry: PeerRegistry,
+    discovery: Option<DiscoveryHandle>,
+    discovery_started: bool,
+    pub discovery_note: Option<String>,
+    pub peers: Vec<PeerDevice>,
+    pub selected_id: Option<String>,
+    pub manual_addr: String,
+    pub status: LanTransferStatus,
+    rx: Option<Receiver<LanTransferStatus>>,
+    peers_at: Option<std::time::Instant>,
+    shot_applied: bool,
+}
+
+impl Default for LanSyncState {
+    fn default() -> Self {
+        Self {
+            registry: PeerRegistry::new(),
+            discovery: None,
+            discovery_started: false,
+            discovery_note: None,
+            peers: Vec::new(),
+            selected_id: None,
+            manual_addr: String::new(),
+            status: LanTransferStatus::Idle,
+            rx: None,
+            peers_at: None,
+            shot_applied: false,
+        }
+    }
+}
+
+impl LanSyncState {
+    pub fn ensure_started(&mut self) {
+        if self.discovery_started {
+            return;
+        }
+        self.discovery_started = true;
+        if std::env::var_os("CRATE_SHOT_EXPORT_LAN").is_some() {
+            let now = now_ms();
+            self.registry.upsert_manual(PeerDevice {
+                device_id: "yoga-decks".into(),
+                name: "YOGA".into(),
+                apps: vec!["DECKS".into()],
+                addr: "192.168.1.42".into(),
+                sync_port: DEFAULT_TRANSFER_PORT,
+                protocol_version: combine_sync::PROTOCOL_VERSION,
+                track_count: 1420,
+                last_seen_ms: now,
+                online: true,
+                trusted: true,
+                pairing_code: Some("424242".into()),
+            });
+            self.registry.upsert_manual(PeerDevice {
+                device_id: "studio-pc-crate".into(),
+                name: "Studio-PC".into(),
+                apps: vec!["Crate".into()],
+                addr: "192.168.1.18".into(),
+                sync_port: DEFAULT_TRANSFER_PORT,
+                protocol_version: combine_sync::PROTOCOL_VERSION,
+                track_count: 3311,
+                last_seen_ms: now,
+                online: true,
+                trusted: false,
+                pairing_code: Some("181818".into()),
+            });
+            self.refresh_peers_now();
+            return;
+        }
+        let name = default_device_name();
+        let id = default_device_id(&name);
+        let cfg = DiscoveryConfig::lan_default(id, name, vec!["Crate".into()], default_transfer_port());
+        match DiscoveryHandle::start(cfg, self.registry.clone()) {
+            Ok(h) => {
+                self.discovery = Some(h);
+                self.discovery_note = None;
+            }
+            Err(e) => {
+                self.discovery_note = Some(format!(
+                    "LAN beacon listener unavailable ({e}); enter a device IP below or run Combine Link."
+                ));
+            }
+        }
+        self.refresh_peers_now();
+    }
+
+    pub fn refresh_peers_now(&mut self) {
+        self.peers_at = Some(std::time::Instant::now());
+        self.peers = self.registry.online_peers(12_000, now_ms());
+        let valid = self
+            .selected_id
+            .as_ref()
+            .is_some_and(|id| self.peers.iter().any(|p| &p.device_id == id));
+        if !valid {
+            self.selected_id = self.peers.first().map(|p| p.device_id.clone());
+        }
+    }
+
+    pub fn refresh_if_due(&mut self) {
+        if self
+            .peers_at
+            .map_or(true, |t| t.elapsed() >= std::time::Duration::from_secs(1))
+        {
+            self.refresh_peers_now();
+        }
+    }
+
+    pub fn restart_discovery(&mut self) {
+        self.discovery.take();
+        self.discovery_started = false;
+        self.ensure_started();
+    }
+
+    pub fn add_manual_peer(&mut self, addr_text: &str) -> Result<String, String> {
+        let addr = parse_manual_peer_addr(addr_text)
+            .ok_or_else(|| "Enter an IP or IP:port (e.g. 192.168.1.42)".to_string())?;
+        let id = format!("manual-{}-{}", addr.ip(), addr.port());
+        let peer = PeerDevice {
+            device_id: id.clone(),
+            name: addr.ip().to_string(),
+            apps: vec!["Combine Link".into()],
+            addr: addr.ip().to_string(),
+            sync_port: addr.port(),
+            protocol_version: combine_sync::PROTOCOL_VERSION,
+            track_count: 0,
+            last_seen_ms: now_ms(),
+            online: true,
+            trusted: false,
+            pairing_code: None,
+        };
+        self.registry.upsert_manual(peer);
+        self.selected_id = Some(id.clone());
+        self.refresh_peers_now();
+        Ok(id)
+    }
+
+    pub fn selected_peer(&self) -> Option<&PeerDevice> {
+        let id = self.selected_id.as_ref()?;
+        self.peers.iter().find(|p| &p.device_id == id)
+    }
+
+    pub fn send_button_label(&self) -> String {
+        match self.selected_peer() {
+            Some(p) => format!("Send to {}", p.name),
+            None => "Send to device".to_string(),
+        }
+    }
+
+    pub fn can_send(&self, has_what: bool) -> bool {
+        self.selected_peer().is_some() && has_what && !self.status.is_active()
+    }
+
+    pub fn poll(&mut self, ctx: &egui::Context) {
+        if let Some(rx) = &self.rx {
+            let mut done = false;
+            while let Ok(next) = rx.try_recv() {
+                done = !next.is_active();
+                self.status = next;
+            }
+            if done {
+                self.rx = None;
+            } else {
+                ctx.request_repaint_after(std::time::Duration::from_millis(100));
+            }
+        }
+    }
+
+    pub fn start_transfer(
+        &mut self,
+        db_path: PathBuf,
+        peer: PeerDevice,
+        what: &What,
+        gigs: &[GigRow],
+    ) {
+        if self.status.is_active() {
+            return;
+        }
+        let Ok(peer_addr) = peer.endpoint().parse::<SocketAddr>() else {
+            self.status = LanTransferStatus::Error(format!("invalid peer address {}", peer.endpoint()));
+            return;
+        };
+
+        let scope = if what.all {
+            SyncScope::WholeLibrary
+        } else if !what.gig_lists.is_empty() {
+            SyncScope::Gig
+        } else if !what.playlists.is_empty() {
+            SyncScope::Playlists
+        } else {
+            SyncScope::Tracks
+        };
+
+        let playlist_ids: Vec<i64> = what.playlists.iter().copied().collect();
+        let gig_entries: Vec<SyncGigEntry> = gigs
+            .iter()
+            .filter_map(|g| {
+                let track_uids: Vec<String> = g
+                    .lists
+                    .iter()
+                    .filter(|l| what.gig_lists.contains(&l.id))
+                    .flat_map(|l| l.uids.iter().map(uid_hex))
+                    .collect();
+                (!track_uids.is_empty()).then(|| SyncGigEntry {
+                    name: g.name.clone(),
+                    date: None,
+                    venue: String::new(),
+                    notes: String::new(),
+                    track_uids,
+                })
+            })
+            .collect();
+
+        let device_name = peer.name.clone();
+        self.status = LanTransferStatus::WaitingForAccept {
+            device_name: device_name.clone(),
+        };
+
+        let (tx, rx) = channel();
+        self.rx = Some(rx);
+
+        std::thread::spawn(move || {
+            let local_name = default_device_name();
+            let local_id = default_device_id(&local_name);
+            let pairing = peer
+                .pairing_code
+                .clone()
+                .unwrap_or_else(|| derive_pairing_code(&local_id, &peer.device_id));
+
+            let built = build_manifest_from_library(
+                &db_path,
+                &local_id,
+                &local_name,
+                "Crate",
+                scope,
+                &playlist_ids,
+                &gig_entries,
+                None,
+            );
+            let (manifest, source_files) = match built {
+                Ok(v) => v,
+                Err(e) => {
+                    let _ = tx.send(LanTransferStatus::Error(e.to_string()));
+                    return;
+                }
+            };
+            if manifest.tracks.is_empty() {
+                let _ = tx.send(LanTransferStatus::Error(
+                    "No audio files on disk matched the selected scope".to_string(),
+                ));
+                return;
+            }
+
+            let name_for_cb = device_name.clone();
+            let res = send_manifest_and_files(
+                peer_addr,
+                &manifest,
+                &source_files,
+                Some(&pairing),
+                &mut |phase| {
+                    let mapped = match phase {
+                        TransferPhase::WaitingForAcceptance => LanTransferStatus::WaitingForAccept {
+                            device_name: name_for_cb.clone(),
+                        },
+                        TransferPhase::Negotiating => LanTransferStatus::Negotiating {
+                            device_name: name_for_cb.clone(),
+                        },
+                        TransferPhase::Transferring {
+                            completed_files,
+                            total_files,
+                            sent_bytes,
+                            total_bytes,
+                            current_file,
+                        } => LanTransferStatus::Sending {
+                            device_name: name_for_cb.clone(),
+                            completed_files,
+                            total_files,
+                            sent_bytes,
+                            total_bytes,
+                            current_file,
+                        },
+                        TransferPhase::ImportingDatabase => LanTransferStatus::Importing {
+                            device_name: name_for_cb.clone(),
+                        },
+                        TransferPhase::Completed {
+                            imported_created,
+                            imported_existing,
+                            playlists_created,
+                        } => LanTransferStatus::Complete {
+                            device_name: name_for_cb.clone(),
+                            created: imported_created,
+                            existing: imported_existing,
+                            playlists_created,
+                        },
+                        TransferPhase::Declined { reason } => LanTransferStatus::Declined {
+                            device_name: name_for_cb.clone(),
+                            reason,
+                        },
+                        TransferPhase::Failed { error } => LanTransferStatus::Error(error),
+                    };
+                    let _ = tx.send(mapped);
+                },
+            );
+
+            match res {
+                Ok(done) => {
+                    let _ = tx.send(LanTransferStatus::Complete {
+                        device_name,
+                        created: done.imported_created,
+                        existing: done.imported_existing,
+                        playlists_created: done.playlists_created,
+                    });
+                }
+                Err(SyncError::Declined(reason)) => {
+                    let _ = tx.send(LanTransferStatus::Declined {
+                        device_name,
+                        reason,
+                    });
+                }
+                Err(e) => {
+                    let _ = tx.send(LanTransferStatus::Error(e.to_string()));
+                }
+            }
+        });
+    }
 }
 
 /// The How choices; the board has them all ticked except the stems box.
@@ -89,6 +647,10 @@ pub struct ExportState {
     sticks_at: Option<std::time::Instant>,
     /// the folder the user picked
     pub folder: Option<PathBuf>,
+    /// background probe for Whole Library total file size
+    lib_size: LibrarySizeProbe,
+    /// LAN peer discovery & transfer state for Send to Device (LAN)
+    pub lan: LanSyncState,
     /// where the last format and folder are kept (the library folder); None: not kept
     keep: Option<PathBuf>,
 }
@@ -99,7 +661,26 @@ const FIRST: usize = 1;
 
 impl Default for ExportState {
     fn default() -> Self {
-        ExportState { what: What::default(), how: How::default(), stats: Default::default(), presets: Default::default(), presets_open: false, job: None, gigs: Vec::new(), chosen: None, gigs_at: None, format: 1, loc: Where::Folder, stick: 0, sticks: Vec::new(), sticks_at: None, folder: None, keep: None }
+        ExportState {
+            what: What::default(),
+            how: How::default(),
+            stats: Default::default(),
+            presets: Default::default(),
+            presets_open: false,
+            job: None,
+            gigs: Vec::new(),
+            chosen: None,
+            gigs_at: None,
+            format: 1,
+            loc: Where::Folder,
+            stick: 0,
+            sticks: Vec::new(),
+            sticks_at: None,
+            folder: None,
+            lib_size: LibrarySizeProbe::default(),
+            lan: LanSyncState::default(),
+            keep: None,
+        }
     }
 }
 
@@ -123,7 +704,7 @@ impl ExportState {
         }
     }
 
-    /// The folders the export writes into: the picked folder, the stick, or both.
+    /// The folders the export writes into: the picked folder, the stick, or both (empty for LAN device sync).
     pub fn dests(&self) -> Vec<PathBuf> {
         let stick = self.sticks.get(self.stick).map(|s| PathBuf::from(&s.root));
         let folder = self.folder.clone();
@@ -131,6 +712,7 @@ impl ExportState {
             Where::Folder => folder.into_iter().collect(),
             Where::Stick => stick.into_iter().collect(),
             Where::Both => stick.into_iter().chain(folder).collect(),
+            Where::LanDevice => Vec::new(),
         }
     }
 
@@ -144,6 +726,7 @@ impl ExportState {
                 Where::Folder => 0,
                 Where::Stick => 1,
                 Where::Both => 2,
+                Where::LanDevice => 3,
             },
             all: self.what.all,
             playlists: self.what.playlists.iter().copied().collect(),
@@ -158,6 +741,7 @@ impl ExportState {
         self.loc = match p.loc {
             1 if !self.sticks.is_empty() => Where::Stick,
             2 if !self.sticks.is_empty() && self.format == REKORDBOX => Where::Both,
+            3 => Where::LanDevice,
             _ => Where::Folder,
         };
         self.what.all = p.all;
@@ -176,6 +760,9 @@ impl ExportState {
         self.loc = default_where(FIRST, !self.sticks.is_empty());
         self.stick = 0;
         self.folder = None;
+        if !self.lan.status.is_active() {
+            self.lan.status = LanTransferStatus::Idle;
+        }
         self.save();
     }
 
@@ -196,13 +783,13 @@ impl ExportState {
         if std::env::var_os("CRATE_SHOT_EXPORT_STICK").is_some() || std::env::var_os("CRATE_SHOT_EXPORT_FORMAT").is_some() {
             self.sticks = vec![drives::Stick { root: "E:\\".into(), label: "Gig stick".into(), fs: "exFAT".into(), free: 18 * 1024 * 1024 * 1024 }];
         }
-        if first {
+        if first && self.loc != Where::LanDevice {
             self.loc = default_where(self.format, !self.sticks.is_empty());
         }
         if self.stick >= self.sticks.len() {
             self.stick = 0;
         }
-        if self.sticks.is_empty() && self.loc != Where::Folder {
+        if self.sticks.is_empty() && matches!(self.loc, Where::Stick | Where::Both) {
             self.loc = Where::Folder;
         }
     }
@@ -477,6 +1064,12 @@ impl CrateApp {
             self.load_tree();
         }
         let total = self.library.as_ref().ok().and_then(|l| l.handle.status().ok()).map(|s| s.records.max(0) as u64);
+        let lib_handle = self.library.as_ref().ok().map(|l| l.handle.clone());
+        let lib_db_path = self.library.as_ref().ok().map(|l| l.dir.join(crate::library::DB_NAME));
+        let measured_lib_bytes = total.and_then(|t| self.export.lib_size.update(t, ui.ctx(), lib_handle));
+        self.export.lan.ensure_started();
+        self.export.lan.refresh_if_due();
+        self.export.lan.poll(ui.ctx());
         let mut lists: Vec<(i64, String, u64)> = self.tree.iter().filter(|n| n.kind == combine_library::api::PlaylistKind::List).map(|n| (n.id, n.name.clone(), n.items)).collect();
         let mut smart: Vec<(i64, String, u64)> = self.tree.iter().filter(|n| n.kind == combine_library::api::PlaylistKind::Smart).map(|n| (n.id, n.name.clone(), n.items)).collect();
         // test renders only (CRATE_SHOT_EXPORT_GIG=1): the board's sample Playlists (Warm-up 42, Prep 17) and Smart playlists ("Smart: 124-128, 4+ stars" 211)
@@ -485,6 +1078,15 @@ impl CrateApp {
             if smart.is_empty() { smart = vec![(-3, "Smart: 124-128, 4+ stars".into(), 211)]; }
         }
         self.export.refresh();
+        if self.shot.is_some()
+            && !self.export.lan.shot_applied
+            && std::env::var_os("CRATE_SHOT_EXPORT_LAN").is_some()
+        {
+            self.export.lan.shot_applied = true;
+            self.export.loc = Where::LanDevice;
+            self.export.what.set_whole_library(true);
+            self.export.lan.refresh_peers_now();
+        }
         let (head, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 64.0), egui::Sense::hover());
         ui.painter().rect_filled(head, 0.0, theme::BOARD_BAR);
         ui.painter().hline(head.x_range(), head.bottom() - 0.5, egui::Stroke::new(1.0, theme::BOARD_LINE));
@@ -564,6 +1166,15 @@ impl CrateApp {
                         if option(ui, "A USB stick and a folder", "rekordbox / CDJ only: the stick for the booth, the folder as your copy", self.export.loc == Where::Both, both_ok) {
                             self.export.loc = Where::Both;
                         }
+                        let lan_note = match self.export.lan.peers.len() {
+                            0 => "Scanning LAN for Combine Link devices".to_string(),
+                            1 => "1 device online".to_string(),
+                            n => format!("{n} devices online"),
+                        };
+                        if option(ui, "Send to Device (LAN)", &lan_note, self.export.loc == Where::LanDevice, true) {
+                            self.export.loc = Where::LanDevice;
+                            self.export.lan.refresh_peers_now();
+                        }
                         if matches!(self.export.loc, Where::Stick | Where::Both) && has_stick {
                             field_label(ui, "USB stick");
                             let lines: Vec<String> = self.export.sticks.iter().map(|s| s.line()).collect();
@@ -601,15 +1212,19 @@ impl CrateApp {
                                 }
                             }
                         }
+                        if self.export.loc == Where::LanDevice {
+                            self.lan_device_panel_ui(ui, lib_db_path.as_deref());
+                        }
                     });
-                    column(ui, w, "3. What", "Whole gigs and playlists only. Open a gig with + to pick single playlists.", |ui| {
+                    column(ui, w, "3. What", "Whole Library, gigs, playlists, or selected tracks.", |ui| {
                         ui.spacing_mut().item_spacing.y = 0.0;
                         let wh = &mut self.export.what;
-                        // All music
-                        if let Some(t) = total {
-                            if what_row(ui, 0.0, None, wh.all as u8, None, "All music", "", &format!("{} tracks", group(t))).0 {
-                                wh.all = !wh.all;
-                            }
+                        // Whole Library scope (shows total track count & measured/estimated size)
+                        let lib_tracks = total.unwrap_or(0);
+                        let lib_summary = whole_library_summary(lib_tracks, measured_lib_bytes);
+                        let (m, r) = what_row(ui, 0.0, None, wh.all as u8, None, "Whole Library", &lib_summary, "");
+                        if m || r {
+                            wh.toggle_whole_library();
                         }
                         // the gigs, each with its playlists in order
                         // a gig with no playlists has nothing to export: it is not listed
@@ -762,6 +1377,196 @@ impl CrateApp {
             });
         });
         let _ = Page::Export;
+    }
+
+    fn lan_device_panel_ui(&mut self, ui: &mut egui::Ui, lib_db_path: Option<&std::path::Path>) {
+        ui.add_space(4.0);
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("Discovered LAN devices").size(11.0).color(theme::GREY));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui
+                    .add(
+                        egui::Button::new(RichText::new("Refresh").size(11.0).color(theme::ACCENT_TEXT))
+                            .fill(theme::BOARD_RAISE)
+                            .stroke(egui::Stroke::new(1.0, theme::LINE2))
+                            .corner_radius(6.0),
+                    )
+                    .clicked()
+                {
+                    if self.export.lan.discovery.is_none() {
+                        self.export.lan.restart_discovery();
+                    } else {
+                        self.export.lan.refresh_peers_now();
+                    }
+                }
+            });
+        });
+
+        if self.export.lan.peers.is_empty() {
+            egui::Frame::new()
+                .fill(theme::BOARD_BAR)
+                .stroke(egui::Stroke::new(1.0, theme::BOARD_LINE))
+                .corner_radius(8.0)
+                .inner_margin(10.0)
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.label(
+                        RichText::new("No Combine Link devices found on LAN yet.")
+                            .size(12.0)
+                            .color(theme::TEXT_2),
+                    );
+                    ui.label(
+                        RichText::new("Open Combine Link on the receiving laptop or add its IP below.")
+                            .size(11.0)
+                            .color(theme::GREY),
+                    );
+                });
+        } else {
+            let peers = self.export.lan.peers.clone();
+            for peer in &peers {
+                let selected = self.export.lan.selected_id.as_deref() == Some(peer.device_id.as_str());
+                let line = if peer.track_count > 0 {
+                    format!(
+                        "{} \u{2014} {} ({} tracks)",
+                        peer.addr,
+                        peer.sync_port,
+                        group(peer.track_count)
+                    )
+                } else {
+                    format!("{} : {}", peer.addr, peer.sync_port)
+                };
+                let title = format!("\u{25CF} {}", peer.display_label());
+                if option(ui, &title, &line, selected, true) {
+                    self.export.lan.selected_id = Some(peer.device_id.clone());
+                }
+            }
+        }
+
+        if let Some(note) = &self.export.lan.discovery_note {
+            ui.label(RichText::new(note).size(11.0).color(theme::WARN_TEXT));
+        }
+
+        // Manual IP:port fallback when UDP multicast/broadcast is blocked
+        ui.horizontal(|ui| {
+            let w = (ui.available_width() - 56.0).max(60.0);
+            ui.add_sized(
+                egui::vec2(w, 26.0),
+                egui::TextEdit::singleline(&mut self.export.lan.manual_addr)
+                    .hint_text("192.168.1.42"),
+            );
+            if ui
+                .add(
+                    egui::Button::new(RichText::new("Add").size(11.5).color(theme::TEXT))
+                        .fill(theme::BOARD_RAISE)
+                        .stroke(egui::Stroke::new(1.0, theme::LINE2))
+                        .corner_radius(6.0)
+                        .min_size(egui::vec2(48.0, 26.0)),
+                )
+                .clicked()
+            {
+                let addr = self.export.lan.manual_addr.clone();
+                if let Err(err) = self.export.lan.add_manual_peer(&addr) {
+                    self.export.lan.status = LanTransferStatus::Error(err);
+                } else {
+                    self.export.lan.manual_addr.clear();
+                }
+            }
+        });
+
+        let has_what = self.export.what.has_selection();
+        let can_send = self.export.lan.can_send(has_what) && lib_db_path.is_some();
+        let btn_label = if self.export.lan.status.is_active() {
+            "Sending\u{2026}".to_string()
+        } else {
+            self.export.lan.send_button_label()
+        };
+        let btn = if can_send {
+            egui::Button::new(RichText::new(&btn_label).size(12.5).color(theme::ACCENT_TEXT))
+                .fill(theme::ACCENT_FILL)
+                .stroke(egui::Stroke::new(1.0, theme::ACCENT_LINE))
+        } else {
+            egui::Button::new(RichText::new(&btn_label).size(12.5).color(theme::GREY))
+                .fill(theme::BOARD_RAISE)
+                .stroke(egui::Stroke::new(1.0, theme::LINE2))
+        }
+        .corner_radius(8.0)
+        .min_size(egui::vec2(ui.available_width(), 34.0));
+
+        let resp = ui.add_enabled(can_send, btn);
+        if !can_send {
+            let why = if self.export.lan.status.is_active() {
+                "Transfer in progress"
+            } else if self.export.lan.selected_peer().is_none() {
+                "Select a LAN device first"
+            } else if !has_what {
+                "Pick Whole Library, a gig, or a playlist in 3. What"
+            } else {
+                "Open a library first"
+            };
+            resp.on_hover_text(why);
+        } else if resp.clicked() {
+            if let (Some(peer), Some(db)) = (self.export.lan.selected_peer().cloned(), lib_db_path) {
+                self.export
+                    .lan
+                    .start_transfer(db.to_path_buf(), peer, &self.export.what, &self.export.gigs);
+            }
+        }
+
+        if let Some(status_line) = self.export.lan.status.summary_line() {
+            let (fill, edge, ink) = match &self.export.lan.status {
+                LanTransferStatus::Complete { .. } => (theme::OK_FILL, theme::OK_LINE, theme::OK_TEXT),
+                LanTransferStatus::Declined { .. } => {
+                    (theme::WARN_FILL, theme::WARN_LINE, theme::WARN_TEXT)
+                }
+                LanTransferStatus::Error(_) => (
+                    theme::DANGER_FILL,
+                    theme::DANGER_LINE,
+                    Color32::from_rgb(0xF2, 0x8B, 0x82),
+                ),
+                _ => (theme::BOARD_BAR, theme::ACCENT_LINE, theme::TEXT),
+            };
+            egui::Frame::new()
+                .fill(fill)
+                .stroke(egui::Stroke::new(1.0, edge))
+                .corner_radius(8.0)
+                .inner_margin(10.0)
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.add(egui::Label::new(RichText::new(status_line).size(12.0).color(ink)).wrap());
+                    if let LanTransferStatus::Sending {
+                        sent_bytes,
+                        total_bytes,
+                        current_file,
+                        ..
+                    } = &self.export.lan.status
+                    {
+                        if !current_file.is_empty() {
+                            ui.label(
+                                RichText::new(current_file)
+                                    .size(11.0)
+                                    .color(theme::GREY),
+                            );
+                        }
+                        if *total_bytes > 0 {
+                            ui.add_space(4.0);
+                            let (bar, _) = ui.allocate_exact_size(
+                                egui::vec2(ui.available_width(), 6.0),
+                                egui::Sense::hover(),
+                            );
+                            ui.painter().rect_filled(bar, 3.0, Color32::from_rgb(0x26, 0x29, 0x30));
+                            let share = (*sent_bytes as f32 / *total_bytes as f32).clamp(0.0, 1.0);
+                            ui.painter().rect_filled(
+                                egui::Rect::from_min_size(
+                                    bar.min,
+                                    egui::vec2(bar.width() * share, 6.0),
+                                ),
+                                3.0,
+                                Color32::from_rgb(0x4C, 0x9A, 0xFF),
+                            );
+                        }
+                    }
+                });
+        }
     }
 }
 
@@ -981,5 +1786,144 @@ mod tests {
         let mut s3 = ExportState::default();
         s3.apply(&p2);
         assert!(s3.how.stems);
+    }
+
+    #[test]
+    fn whole_library_scope_toggles_and_formats_track_count_and_estimated_size() {
+        let mut what = What::default();
+        assert!(!what.whole_library());
+        assert!(!what.has_selection());
+
+        what.toggle_whole_library();
+        assert!(what.whole_library());
+        assert!(what.has_selection());
+        assert!(what.all);
+
+        what.set_whole_library(false);
+        assert!(!what.whole_library());
+        assert!(!what.has_selection());
+
+        // Estimated size before disk scan finishes (~36 MB per track) and exact measured size after.
+        assert_eq!(whole_library_summary(0, None), "0 tracks · 0 KB");
+        assert_eq!(whole_library_summary(1, Some(10_485_760)), "1 track · 10 MB");
+        assert_eq!(
+            whole_library_summary(100, None),
+            format!("100 tracks · ~{}", size_text(estimate_library_bytes(100)))
+        );
+        assert_eq!(
+            whole_library_summary(3311, Some(2_576_980_378)),
+            "3,311 tracks · 2.4 GB"
+        );
+    }
+
+    #[test]
+    fn lan_device_target_state_tracks_discovered_peers_selection_and_send_readiness() {
+        let mut lan = LanSyncState::default();
+        assert_eq!(lan.send_button_label(), "Send to device");
+        assert!(!lan.can_send(true));
+
+        lan.registry.upsert_manual(PeerDevice {
+            device_id: "yoga-1".into(),
+            name: "YOGA".into(),
+            apps: vec!["DECKS".into()],
+            addr: "192.168.1.42".into(),
+            sync_port: DEFAULT_TRANSFER_PORT,
+            protocol_version: combine_sync::PROTOCOL_VERSION,
+            track_count: 500,
+            last_seen_ms: now_ms(),
+            online: true,
+            trusted: true,
+            pairing_code: Some("123456".into()),
+        });
+        lan.refresh_peers_now();
+
+        assert_eq!(lan.peers.len(), 1);
+        assert_eq!(lan.peers[0].display_label(), "YOGA (DECKS)");
+        assert_eq!(lan.send_button_label(), "Send to YOGA");
+        assert!(!lan.can_send(false), "cannot send when nothing is picked in What");
+        assert!(lan.can_send(true));
+
+        // Manual IP entry parses bare IP (with default port) and IP:port, rejecting garbage.
+        assert_eq!(
+            parse_manual_peer_addr("192.168.1.55"),
+            Some("192.168.1.55:47422".parse().unwrap())
+        );
+        assert_eq!(
+            parse_manual_peer_addr("10.0.0.8:50000"),
+            Some("10.0.0.8:50000".parse().unwrap())
+        );
+        assert_eq!(parse_manual_peer_addr("not-an-ip"), None);
+        assert!(lan.add_manual_peer("192.168.1.99").is_ok());
+        assert_eq!(lan.peers.len(), 2);
+        assert_eq!(lan.selected_peer().map(|p| p.addr.as_str()), Some("192.168.1.99"));
+    }
+
+    #[test]
+    fn lan_transfer_status_text_reflects_progress_and_completion_states() {
+        assert_eq!(LanTransferStatus::Idle.summary_line(), None);
+        let wait = LanTransferStatus::WaitingForAccept {
+            device_name: "YOGA".into(),
+        };
+        assert!(wait.is_active());
+        assert_eq!(
+            wait.summary_line().as_deref(),
+            Some("Waiting for YOGA to accept\u{2026}")
+        );
+
+        let sending = LanTransferStatus::Sending {
+            device_name: "YOGA".into(),
+            completed_files: 42,
+            total_files: 142,
+            sent_bytes: 1_073_741_824,
+            total_bytes: 2_147_483_648,
+            current_file: "track42.flac".into(),
+        };
+        assert!(sending.is_active());
+        assert_eq!(
+            sending.summary_line().as_deref(),
+            Some("Sending 42 / 142 tracks (1.0 GB / 2.0 GB)")
+        );
+
+        let done = LanTransferStatus::Complete {
+            device_name: "YOGA".into(),
+            created: 38,
+            existing: 104,
+            playlists_created: 4,
+        };
+        assert!(!done.is_active());
+        assert!(done
+            .summary_line()
+            .unwrap()
+            .contains("142 tracks (38 new), 4 playlists imported on YOGA"));
+
+        let declined = LanTransferStatus::Declined {
+            device_name: "YOGA".into(),
+            reason: "Low disk space".into(),
+        };
+        assert!(!declined.is_active());
+        assert_eq!(
+            declined.summary_line().as_deref(),
+            Some("Transfer declined by YOGA: Low disk space")
+        );
+    }
+
+    #[test]
+    fn lan_device_location_survives_stick_refresh_and_presets_roundtrip() {
+        let mut s = ExportState::default();
+        s.loc = Where::LanDevice;
+        s.what.set_whole_library(true);
+        // No sticks plugged in must not reset LanDevice back to Folder.
+        s.refresh();
+        assert_eq!(s.loc, Where::LanDevice);
+        assert!(s.dests().is_empty());
+
+        let preset = s.snapshot("LAN Backup".into());
+        assert_eq!(preset.loc, 3);
+        assert!(preset.all);
+
+        let mut s2 = ExportState::default();
+        s2.apply(&preset);
+        assert_eq!(s2.loc, Where::LanDevice);
+        assert!(s2.what.whole_library());
     }
 }

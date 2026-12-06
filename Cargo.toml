@@ -6,6 +6,7 @@
 [workspace]
 resolver = "2"
 members = [
+    "apps/combine-link",
     "apps/console",
     "apps/crate",
     "apps/package-manager",
@@ -15,6 +16,7 @@ members = [
     "crates/combine-library",
     "crates/combine-query",
     "crates/combine-adapters",
+    "crates/combine-sync",
     "crates/combine-wave",
 ]
 exclude = [

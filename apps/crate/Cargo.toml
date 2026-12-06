@@ -8,6 +8,7 @@ description = "Crate: the library and audio-file tool of the Combine suite (firs
 eframe = "0.37.0"
 combine_library = { path = "../../crates/combine-library" }
 combine-api = { path = "../../crates/combine-api" }
+combine-sync = { path = "../../crates/combine-sync" }
 quick-xml = "0.37"
 lofty = "0.22"
 mp3lame-encoder = "0.2"

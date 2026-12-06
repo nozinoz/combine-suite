@@ -4,7 +4,7 @@
   <p><strong>A lean, low-latency DJ performance, library, and FOH soundbooth suite in native Rust.</strong></p>
 
   <p>
-    <a href="https://github.com/nozinoz/combine-suite-releases/releases/tag/package-manager-v0.3.4"><strong>Download Combine Package Manager</strong></a>
+    <a href="https://github.com/nozinoz/combine-suite-releases/releases/tag/package-manager-v0.3.1"><strong>Download Combine Package Manager</strong></a>
     &nbsp;·&nbsp;
     <a href="#whats-in-the-suite">Apps</a>
     &nbsp;·&nbsp;
@@ -15,19 +15,6 @@
     <a href="#safety--philosophy">Philosophy</a>
   </p>
 </div>
-
----
-
-## How the Suite Fits Together
-
-```mermaid
-flowchart LR
-    PM["Combine Package Manager (v0.3.4)\nInstall · Update · Launch · Verify"] --> CR["Crate (v0.4.1)\nRead-Only Library · Prep · Gigs · Mashup"]
-    PM --> DK["DECKS (v2.0.0)\n4-Deck Stage Performance · ASIO · Stems"]
-    PM --> CC["Combine Console (v0.3.0)\nFOH Soundbooth · Telemetry · Recording · Lighting"]
-    CR -- "Read-only SQLite" --> DK
-    DK -- "Named Pipe + PCM Tap" --> CC
-```
 
 ---
 
@@ -46,7 +33,8 @@ flowchart LR
 | **DECKS** | 4-deck DJ performance app with `combine-engine`, real-time stem separation, Signalsmith keylock, external ASIO mixer routing, native Crate SQLite loading, and live telemetry/PCM tap. | `v2.0.0` |
 | **Crate** | Standalone library, prep, gig-planning, export, and Mashup manager. Organizes your collection without ever modifying your original audio files. | `v0.4.1` |
 | **Combine Console** | FOH soundbooth & telemetry companion: live 4–8 deck meters, `LUFS` loudness, 60s overload history, flight dumps, 24-bit WAV + `.cue` recording, TCP broadcast offload, and OSC/Art-Net lighting. | `v0.3.0` |
-| **Combine Package Manager** | Unified installer, Ed25519 manifest signing CLI, updater, and launcher for every app in the Combine Suite. | `v0.3.4` |
+| **Combine Package Manager** | Unified installer, Ed25519 manifest signing CLI, updater, and launcher for every app in the Combine Suite. | `v0.3.1` |
+| **Combine Link** | System-tray connectivity app covering audio streams, MIDI, telemetry/clock, LAN library/gig sync, and **Combine Assist**. *(planned)* | — |
 
 ---
 
@@ -65,22 +53,33 @@ flowchart LR
 - **FOH Recording & Broadcast:** Consumes live PCM frames from `\\.\pipe\combine-pcm-tap` for 24-bit WAV + `.cue` recording and out-of-process TCP broadcast offload.
 - **Lighting & Show Sync:** Non-RT **OSC** and **Art-Net DMX** output synced to master BPM and beat/bar events.
 
-### Crate (`v0.4.1`) — Library, Prep & Mashup Manager
+### Crate — Library, Prep & Mashup Manager
 ![Combine Crate Mashup](docs/assets/crate-mashup.png)
-- **Strictly read-only:** Organizes your collection in a dedicated `CrateLibrary` without ever modifying, moving, or deleting your original audio files.
+- **Organise:** Organizes your collection in a dedicated `CrateLibrary`. This is where you go to find, curate, fix, and 'sort' your music.
 - **Gig planning & export packs:** Build gig sets, verify missing files, and export self-contained packs.
 - **Floating track editor & Mashup timeline:** Edit beat grids, cue points, loops, and tags, or sketch multi-lane mashups.
+- **Import and Export** youre content or your library anyway you want it. 
+   - you can import anything, edit the file, convert it and make it ready for export.
+   - you can export to anywhere either locally to 'Decks', pioneers record box or USB, serato, traktor. You can dump it to to a folder on this PC, on a USB or directly to another 'synced' computer running the Combine suit ( this needs the 'Combine Link' app ) 
+  
 
-### Combine Package Manager (`v0.3.4`)
+### Combine Package Manager (`v0.3.1`)
 ![Combine Package Manager](docs/assets/pkg-mgr.png)
+
+### Combine Link *(planned)* — System-Tray Connectivity App
+- **System-tray connectivity:** Lightweight system-tray app that keeps devices discoverable and connected even when **DECKS** or **Crate** is closed.
+- **Audio, MIDI & telemetry/clock:** Carries live audio streams, MIDI, and telemetry/clock across connected devices.
+- **LAN library & gig sync:** Discovers paired Combine devices on the local network to push whole libraries, playlists, DJ crates, and gigs with interactive receiver confirmation.
+- **Combine Assist:** Built into **Combine Link** as an integrated element alongside LAN library/gig sync, audio streams, MIDI, and telemetry/clock.
 
 ---
 
-## Safety & Philosophy
+## Philosophy
 
-- **Your music files are strictly read-only:** Neither **DECKS** nor **Crate** ever moves, renames, retags, or deletes your original audio files.
+- **Freedom:** Your music files are yours: do with them what you will, this suite unlocks features from everywhere under one suite
 - **Lean & native:** Written in Rust with native GPU rendering and lock-free real-time audio — no Electron bloat, no cloud lock-in.
 - **One suite, independent apps:** Use **DECKS**, **Crate**, or **Combine Console** standalone or together.
+- **simplicity:** install, uninstall, update and access the suite of apps from one location
 
 ---
 
@@ -96,6 +95,6 @@ Build workspace crates with standard Cargo:
 ```powershell
 cargo test -p combine-api -p combine-engine -p combine-console -p combine-package-manager
 ```
-See [AGENTS.md](AGENTS.md) for Mini-PC build-slot and workspace safety rules.
+See [AGENTS.md](AGENTS.md) for build-slot and workspace safety rules.
 
 </details>

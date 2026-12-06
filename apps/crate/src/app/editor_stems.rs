@@ -1190,7 +1190,7 @@ mod tests {
         let summary = st.summary();
         assert!(!summary.is_empty());
         if !st.ready() {
-            assert!(summary.contains("Missing"), "{summary}");
+            assert!(summary.contains("Stems not installed") && summary.contains("Combine Package Manager"), "{summary}");
         }
     }
 

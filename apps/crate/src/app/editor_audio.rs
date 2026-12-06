@@ -85,6 +85,8 @@ struct Aud {
     looping: bool,
     wave_job: Option<Arc<Mutex<Option<(Vec<[f32; 6]>, Option<Vec<[u8; 16]>>)>>>>,
     save_job: Option<SaveJob>,
+    /// cached Arc of `ses.data` for `rev` so per-frame zoomed waveform reads do not clone the PCM Vec
+    pcm_cache: Option<(u64, Arc<Vec<f32>>)>,
     text: (String, String, u64),
     title: String,
 }
@@ -107,9 +109,24 @@ pub fn has_session() -> bool {
     AUD.with(|a| a.borrow().as_ref().is_some_and(|a| a.on && a.ses.is_some()))
 }
 
-/// Copy of the current edited audio session PCM `(sr, interleaved_stereo)`.
-pub fn session_pcm() -> Option<(u32, Vec<f32>)> {
-    with(|a| a.ses.as_ref().map(|s| (s.sr, s.data.clone()))).flatten()
+/// Shared read-only reference to the current edited audio session PCM `(sr, interleaved_stereo)` when audio mode is active.
+pub fn session_pcm() -> Option<(u32, Arc<Vec<f32>>)> {
+    with(|a| {
+        if !a.on {
+            return None;
+        }
+        let s = a.ses.as_ref()?;
+        let arc = match &a.pcm_cache {
+            Some((rev, arc)) if *rev == a.rev => Arc::clone(arc),
+            _ => {
+                let arc = Arc::new(s.data.clone());
+                a.pcm_cache = Some((a.rev, Arc::clone(&arc)));
+                arc
+            }
+        };
+        Some((s.sr, arc))
+    })
+    .flatten()
 }
 
 /// The edits made and not saved as a new file.
@@ -175,7 +192,7 @@ impl CrateApp {
             return;
         }
         let decode: Decode = Arc::new(Mutex::new(None));
-        let mut a = Aud { uid, on: true, ses: None, decode: None, sel: None, tool: SelTool::Range, snap: true, follow: true, effect: "Fade out", p: Params::default(), menu: None, note: None, orig_wave: None, rev: 0, played_rev: u64::MAX, play_end: None, looping: false, wave_job: None, save_job: None, text: (String::new(), String::new(), u64::MAX), title };
+        let mut a = Aud { uid, on: true, ses: None, decode: None, sel: None, tool: SelTool::Range, snap: true, follow: true, effect: "Fade out", p: Params::default(), menu: None, note: None, orig_wave: None, rev: 0, played_rev: u64::MAX, play_end: None, looping: false, wave_job: None, save_job: None, pcm_cache: None, text: (String::new(), String::new(), u64::MAX), title };
         if self.shot.is_some() && std::env::var_os("CRATE_SHOT_EDITOR_AUDIO").is_some() {
             // test render only: a song of 365 s kept at 100 frames a second, with the board's four steps done
             let data: Vec<f32> = (0..36_500).flat_map(|i| [((i as f32) * 0.05).sin() * 0.3, ((i as f32) * 0.05).sin() * 0.3]).collect();
@@ -249,6 +266,7 @@ impl CrateApp {
                     a.played_rev = u64::MAX;
                     a.sel = None;
                     a.rev += 1;
+                    a.pcm_cache = None;
                     a.orig_wave.clone()
                 })
                 .flatten();
@@ -399,6 +417,7 @@ impl CrateApp {
                 with(|a| {
                     a.ses = Some(Session::new(sr, data));
                     a.decode = None;
+                    a.pcm_cache = None;
                     a.orig_wave = wave;
                 });
             }

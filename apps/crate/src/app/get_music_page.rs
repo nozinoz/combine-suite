@@ -28,16 +28,13 @@ const SEARCH_COLS: [(&str, f32); 8] = [
 ];
 static HIDE_RIGHT_PANEL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-const LIVE_SEARCH_COLS: [(&str, f32); 9] = [
-    ("File", 0.0),
-    ("Folder", 200.0),
-    ("Format", 68.0),
-    ("Quality", 105.0),
-    ("Size", 80.0),
+const LIVE_SEARCH_COLS: [(&str, f32); 6] = [
+    ("Track & Source", 0.0),
+    ("Quality", 120.0),
     ("Length", 65.0),
-    ("From", 115.0),
-    ("Speed", 85.0),
-    ("Action", 48.0),
+    ("Size", 75.0),
+    ("Speed", 125.0),
+    ("Action", 96.0),
 ];
 const DOWNLOAD_COLS: [(&str, f32); 6] = [
     ("File", 0.0),
@@ -54,6 +51,32 @@ const DEVICE_COLS: [(&str, f32); 5] = [
     ("Folder", 190.0),
     ("Action", 125.0),
 ];
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum SearchViewMode {
+    Flat,
+    ByFolder,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum SearchSortCol {
+    Quality,
+    Length,
+    Size,
+    Speed,
+}
+
+impl SearchSortCol {
+    fn from_col_index(idx: usize) -> Option<Self> {
+        match idx {
+            1 => Some(Self::Quality),
+            2 => Some(Self::Length),
+            3 => Some(Self::Size),
+            4 => Some(Self::Speed),
+            _ => None,
+        }
+    }
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum FormatFilter {
@@ -114,6 +137,9 @@ struct GmUiState {
     filter_format: FormatFilter,
     filter_free_slot: bool,
     filter_checked_only: bool,
+    view_mode: SearchViewMode,
+    sort_col: Option<SearchSortCol>,
+    sort_asc: bool,
     selected_result: Option<u64>,
     result_menu: Option<(egui::Pos2, u64)>,
     want_input: String,
@@ -154,6 +180,9 @@ impl GmUiState {
             filter_format: FormatFilter::All,
             filter_free_slot: false,
             filter_checked_only: false,
+            view_mode: SearchViewMode::Flat,
+            sort_col: None,
+            sort_asc: false,
             selected_result: None,
             result_menu: None,
             want_input: String::new(),
@@ -212,6 +241,68 @@ fn header(ui: &mut egui::Ui, cols: &[(&str, f32)]) {
     );
 }
 
+/// Clickable column header for the live Soulseek search results table.
+fn live_search_header(
+    ui: &mut egui::Ui,
+    sort_col: Option<SearchSortCol>,
+    sort_asc: bool,
+) -> Option<SearchSortCol> {
+    let mut clicked = None;
+    let (r, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 33.0), egui::Sense::hover());
+    ui.painter().rect_filled(r, 0.0, theme::BOARD_BAR);
+    let fixed: f32 = LIVE_SEARCH_COLS.iter().map(|c| c.1).sum();
+    let mut x = r.left();
+    for (i, (name, w)) in LIVE_SEARCH_COLS.iter().enumerate() {
+        let w = if i == 0 { (r.width() - fixed).max(60.0) } else { *w };
+        let col_kind = SearchSortCol::from_col_index(i);
+        let active = col_kind.is_some() && col_kind == sort_col;
+        let cell_rect = egui::Rect::from_min_size(egui::pos2(x, r.top()), egui::vec2(w, r.height()));
+        let hovered = if let Some(col) = col_kind {
+            let resp = ui
+                .interact(
+                    cell_rect,
+                    egui::Id::new(("live-col-hdr", i)),
+                    egui::Sense::click(),
+                )
+                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                .on_hover_text(format!("Sort by {name}"));
+            if resp.clicked() {
+                clicked = Some(col);
+            }
+            resp.hovered()
+        } else {
+            false
+        };
+        let label = if active {
+            let arrow = if sort_asc { "\u{25B4}" } else { "\u{25BE}" };
+            format!("{name} {arrow}")
+        } else {
+            (*name).to_string()
+        };
+        let ink = if active {
+            theme::ACCENT_TEXT
+        } else if hovered {
+            theme::TEXT
+        } else {
+            theme::GREY
+        };
+        ui.painter().text(
+            egui::pos2(x + 4.0, r.center().y),
+            egui::Align2::LEFT_CENTER,
+            label,
+            egui::FontId::proportional(11.0),
+            ink,
+        );
+        x += w;
+    }
+    ui.painter().hline(
+        r.x_range(),
+        r.bottom() - 0.5,
+        egui::Stroke::new(1.0, theme::BOARD_LINE),
+    );
+    clicked
+}
+
 fn small_btn(ui: &mut egui::Ui, label: &str, primary: bool, enabled: bool) -> bool {
     let (fill, stroke, ink) = if !enabled {
         (theme::BOARD_RAISE, theme::BOARD_LINE, theme::GREY)
@@ -267,6 +358,262 @@ fn status_pill_colors(status: &ConnectionState) -> (&'static str, Color32, Color
             theme::GREY,
         ),
     }
+}
+
+fn result_folder(row: &SearchResult) -> String {
+    row.filename
+        .rsplit_once(['\\', '/'])
+        .map(|(dir, _)| dir.replace('\\', "/"))
+        .unwrap_or_default()
+}
+
+fn smart_cmp_results(a: &SearchResult, b: &SearchResult) -> std::cmp::Ordering {
+    b.slot_free
+        .cmp(&a.slot_free)
+        .then_with(|| b.is_lossless().cmp(&a.is_lossless()))
+        .then_with(|| b.bitrate.unwrap_or(0).cmp(&a.bitrate.unwrap_or(0)))
+        .then_with(|| b.avg_speed.cmp(&a.avg_speed))
+        .then_with(|| a.id.cmp(&b.id))
+}
+
+fn sort_results(
+    results: &mut [&SearchResult],
+    sort_col: Option<SearchSortCol>,
+    sort_asc: bool,
+) {
+    let Some(col) = sort_col else {
+        results.sort_by(|a, b| smart_cmp_results(a, b));
+        return;
+    };
+    results.sort_by(|a, b| {
+        let primary = match col {
+            SearchSortCol::Quality => {
+                let qa = (
+                    a.is_lossless(),
+                    a.bitrate.unwrap_or(0),
+                    a.sample_rate.unwrap_or(0),
+                    a.bit_depth.unwrap_or(0),
+                );
+                let qb = (
+                    b.is_lossless(),
+                    b.bitrate.unwrap_or(0),
+                    b.sample_rate.unwrap_or(0),
+                    b.bit_depth.unwrap_or(0),
+                );
+                if sort_asc { qa.cmp(&qb) } else { qb.cmp(&qa) }
+            }
+            SearchSortCol::Length => match (a.duration_secs, b.duration_secs) {
+                (Some(la), Some(lb)) => {
+                    if sort_asc { la.cmp(&lb) } else { lb.cmp(&la) }
+                }
+                (Some(_), None) => std::cmp::Ordering::Less,
+                (None, Some(_)) => std::cmp::Ordering::Greater,
+                (None, None) => std::cmp::Ordering::Equal,
+            },
+            SearchSortCol::Size => {
+                if sort_asc {
+                    a.size.cmp(&b.size)
+                } else {
+                    b.size.cmp(&a.size)
+                }
+            }
+            SearchSortCol::Speed => {
+                if sort_asc {
+                    a.avg_speed.cmp(&b.avg_speed)
+                } else {
+                    b.avg_speed.cmp(&a.avg_speed)
+                }
+            }
+        };
+        primary.then_with(|| smart_cmp_results(a, b))
+    });
+}
+
+struct FolderGroup<'a> {
+    username: String,
+    folder: String,
+    tracks: Vec<&'a SearchResult>,
+}
+
+fn group_results_by_folder<'a>(results: &[&'a SearchResult]) -> Vec<FolderGroup<'a>> {
+    let mut groups: Vec<FolderGroup<'a>> = Vec::new();
+    let mut index: HashMap<(String, String), usize> = HashMap::new();
+    for &row in results {
+        let folder = result_folder(row);
+        let key = (row.username.clone(), folder.clone());
+        if let Some(&idx) = index.get(&key) {
+            groups[idx].tracks.push(row);
+        } else {
+            let idx = groups.len();
+            index.insert(key, idx);
+            groups.push(FolderGroup {
+                username: row.username.clone(),
+                folder,
+                tracks: vec![row],
+            });
+        }
+    }
+    groups
+}
+
+fn is_transfer_active_or_done(
+    row: &SearchResult,
+    transfers: &[TransferItem],
+) -> bool {
+    transfers.iter().any(|t| {
+        t.username == row.username
+            && t.remote_path == row.filename
+            && matches!(
+                t.status,
+                TransferStatus::Done(_)
+                    | TransferStatus::Downloading
+                    | TransferStatus::Queued(_)
+                    | TransferStatus::Requested
+            )
+    })
+}
+
+fn draw_folder_group_header(
+    ui: &mut egui::Ui,
+    group_idx: usize,
+    group: &FolderGroup<'_>,
+    transfers: &[TransferItem],
+) -> Vec<SearchResult> {
+    let mut to_queue = Vec::new();
+    let (r, _) = ui.allocate_exact_size(
+        egui::vec2(ui.available_width(), 34.0),
+        egui::Sense::hover(),
+    );
+    ui.painter().rect_filled(r, 0.0, theme::BOARD_BAR);
+    ui.painter().hline(
+        r.x_range(),
+        r.top() + 0.5,
+        egui::Stroke::new(1.0, theme::BOARD_LINE),
+    );
+    ui.painter().hline(
+        r.x_range(),
+        r.bottom() - 0.5,
+        egui::Stroke::new(1.0, theme::BOARD_LINE),
+    );
+
+    let pending_tracks: Vec<&SearchResult> = group
+        .tracks
+        .iter()
+        .copied()
+        .filter(|row| !is_transfer_active_or_done(row, transfers))
+        .collect();
+    let all_done = group.tracks.iter().all(|row| {
+        transfers.iter().any(|t| {
+            t.username == row.username
+                && t.remote_path == row.filename
+                && matches!(t.status, TransferStatus::Done(_))
+        })
+    });
+
+    let btn_w = 118.0;
+    let btn_rect = egui::Rect::from_min_size(
+        egui::pos2(r.right() - 8.0 - btn_w, r.center().y - 12.0),
+        egui::vec2(btn_w, 24.0),
+    );
+    let (btn_txt, primary, enabled) = if pending_tracks.is_empty() {
+        if all_done {
+            ("Folder in Inbox", false, false)
+        } else {
+            ("Folder queued", false, false)
+        }
+    } else {
+        ("Download Folder", true, true)
+    };
+
+    let folder_label = if group.folder.is_empty() {
+        "(root)"
+    } else {
+        group.folder.as_str()
+    };
+    let prefix = format!("{} \u{00B7} {}", group.username, folder_label);
+    let count_suffix = if group.tracks.len() == 1 {
+        " (1 track)".to_string()
+    } else {
+        format!(" ({} tracks)", group.tracks.len())
+    };
+    let prefix_font = egui::FontId::proportional(12.0);
+    let suffix_font = egui::FontId::proportional(11.5);
+    let suffix_galley = ui
+        .painter()
+        .layout_no_wrap(count_suffix.clone(), suffix_font.clone(), theme::GREY);
+    let suffix_w = suffix_galley.size().x;
+    let text_left = r.left() + 8.0;
+    let avail_prefix_w = (btn_rect.left() - 12.0 - text_left - suffix_w).max(40.0);
+    let (shown_prefix, cut) =
+        super::setup_page::ellipsize(ui.painter(), &prefix, &prefix_font, avail_prefix_w);
+    let prefix_galley = ui
+        .painter()
+        .layout_no_wrap(shown_prefix, prefix_font, theme::TEXT);
+    let prefix_w = prefix_galley.size().x;
+    ui.painter().galley(
+        egui::pos2(text_left, r.center().y - prefix_galley.size().y / 2.0),
+        prefix_galley,
+        theme::TEXT,
+    );
+    ui.painter().galley(
+        egui::pos2(
+            text_left + prefix_w,
+            r.center().y - suffix_galley.size().y / 2.0,
+        ),
+        suffix_galley,
+        theme::GREY,
+    );
+    if cut {
+        let tip_rect = egui::Rect::from_min_max(
+            egui::pos2(text_left, r.top()),
+            egui::pos2(btn_rect.left() - 8.0, r.bottom()),
+        );
+        ui.interact(
+            tip_rect,
+            egui::Id::new(("gm-folder-tip", group_idx)),
+            egui::Sense::hover(),
+        )
+        .on_hover_text(format!("{prefix}{count_suffix}"));
+    }
+
+    ui.push_id(("gm-folder-dl", group_idx), |ui| {
+        let b = egui::Button::new(RichText::new(btn_txt).size(11.5).color(if !enabled {
+            theme::OK_TEXT
+        } else if primary {
+            theme::ACCENT_TEXT
+        } else {
+            theme::TEXT
+        }))
+        .fill(if !enabled {
+            theme::OK_FILL
+        } else if primary {
+            theme::ACCENT_FILL
+        } else {
+            theme::BOARD_RAISE
+        })
+        .stroke(egui::Stroke::new(
+            1.0,
+            if !enabled {
+                theme::OK_LINE
+            } else if primary {
+                theme::ACCENT_LINE
+            } else {
+                theme::LINE2
+            },
+        ))
+        .corner_radius(6.0)
+        .min_size(btn_rect.size());
+        let clicked = ui
+            .scope_builder(egui::UiBuilder::new().max_rect(btn_rect), |ui| {
+                ui.add_enabled(enabled, b).clicked()
+            })
+            .inner;
+        if clicked {
+            to_queue = pending_tracks.into_iter().cloned().collect();
+        }
+    });
+
+    to_queue
 }
 
 fn filter_results<'a>(
@@ -626,7 +973,7 @@ impl CrateApp {
         }
 
         let mut want_to_search: Option<(Option<u64>, String)> = None;
-        let mut download_target: Option<SearchResult> = None;
+        let mut download_targets: Vec<SearchResult> = Vec::new();
 
         // Deduplicate Inbox arrivals against finished Soulseek transfers shown in this session
         let done_names: HashSet<String> = snap
@@ -727,19 +1074,16 @@ impl CrateApp {
             }
 
             // Tab bar
-            let (filtered_count, dev_count, dev_tracks_total) = {
+            let filtered_count = {
                 let st = gm_state().lock().unwrap();
-                let fc = filter_results(
+                filter_results(
                     &snap.results,
                     &st.filter_text,
                     st.filter_format,
                     st.filter_free_slot,
                     st.filter_checked_only,
                 )
-                .len();
-                let dc = st.devices.len();
-                let dt: usize = st.devices.iter().map(|d| d.tracks.len()).sum();
-                (fc, dc, dt)
+                .len()
             };
             let dl_count = snap.transfers.len() + extra_arrivals.len();
 
@@ -810,7 +1154,17 @@ impl CrateApp {
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 0.0;
                         ui.add_space(24.0);
-                        let bw = (main.width() - 24.0 - 24.0 - 12.0 - 129.0 - 12.0 - 57.0 - (12.0 + 150.0))
+                        let vt_w = 122.0;
+                        let bw = (main.width()
+                            - 24.0
+                            - 24.0
+                            - 12.0
+                            - 129.0
+                            - 12.0
+                            - 57.0
+                            - 12.0
+                            - vt_w
+                            - (12.0 + 150.0))
                             .max(160.0);
                         let (bx, _) =
                             ui.allocate_exact_size(egui::vec2(bw, 36.0), egui::Sense::hover());
@@ -854,13 +1208,59 @@ impl CrateApp {
                             trigger_search = true;
                         }
                         let fb = at(sb.right() + 12.0, 57.0, 32.0);
-                        let filter_active = gm_state().lock().unwrap().filter_open;
+                        let (filter_active, view_mode) = {
+                            let st = gm_state().lock().unwrap();
+                            (st.filter_open, st.view_mode)
+                        };
                         if header_btn(ui, fb, "Filter", filter_active) {
                             let mut st = gm_state().lock().unwrap();
                             st.filter_open = !st.filter_open;
                         }
 
-                        let pill = at(fb.right() + 12.0, 150.0, 24.0);
+                        let vt = at(fb.right() + 12.0, vt_w, 32.0);
+                        ui.painter().rect(
+                            vt,
+                            8.0,
+                            theme::BOARD_BAR,
+                            egui::Stroke::new(1.0, theme::LINE2),
+                            egui::StrokeKind::Inside,
+                        );
+                        let vt_inner = vt.shrink(3.0);
+                        let flat_r = egui::Rect::from_min_size(
+                            vt_inner.min,
+                            egui::vec2(44.0, vt_inner.height()),
+                        );
+                        let folder_r = egui::Rect::from_min_max(
+                            egui::pos2(flat_r.right() + 2.0, vt_inner.top()),
+                            vt_inner.max,
+                        );
+                        for (mode, label, seg_r) in [
+                            (SearchViewMode::Flat, "Flat", flat_r),
+                            (SearchViewMode::ByFolder, "By Folder", folder_r),
+                        ] {
+                            let on = view_mode == mode;
+                            let b = egui::Button::new(RichText::new(label).size(11.5).color(
+                                if on { theme::TEXT } else { theme::GREY },
+                            ))
+                            .fill(if on {
+                                theme::BOARD_RAISE
+                            } else {
+                                Color32::TRANSPARENT
+                            })
+                            .stroke(egui::Stroke::NONE)
+                            .corner_radius(5.0)
+                            .min_size(seg_r.size());
+                            let clicked = ui
+                                .scope_builder(egui::UiBuilder::new().max_rect(seg_r), |ui| {
+                                    ui.add(b).clicked()
+                                })
+                                .inner;
+                            if clicked {
+                                gm_state().lock().unwrap().view_mode = mode;
+                            }
+                        }
+
+                        let pill = at(vt.right() + 12.0, 150.0, 24.0);
                         let (pill_label, fill, line, ink) = status_pill_colors(&snap.status);
                         let pill_resp = ui.interact(
                             pill,
@@ -922,9 +1322,7 @@ impl CrateApp {
                         ui.vertical(|ui| {
                             ui.set_width(main.width() - 48.0);
                             ui.spacing_mut().item_spacing.y = 0.0;
-                            header(ui, &LIVE_SEARCH_COLS);
-
-                            let (ftext, ffmt, ffree, fchk, sel_id) = {
+                            let (ftext, ffmt, ffree, fchk, sel_id, view_mode, sort_col, sort_asc) = {
                                 let st = gm_state().lock().unwrap();
                                 (
                                     st.filter_text.clone(),
@@ -932,10 +1330,26 @@ impl CrateApp {
                                     st.filter_free_slot,
                                     st.filter_checked_only,
                                     st.selected_result,
+                                    st.view_mode,
+                                    st.sort_col,
+                                    st.sort_asc,
                                 )
                             };
-                            let filtered =
+                            if let Some(clicked_col) = live_search_header(ui, sort_col, sort_asc) {
+                                let mut st = gm_state().lock().unwrap();
+                                if st.sort_col != Some(clicked_col) {
+                                    st.sort_col = Some(clicked_col);
+                                    st.sort_asc = false;
+                                } else if !st.sort_asc {
+                                    st.sort_asc = true;
+                                } else {
+                                    st.sort_col = None;
+                                    st.sort_asc = false;
+                                }
+                            }
+                            let mut filtered =
                                 filter_results(&snap.results, &ftext, ffmt, ffree, fchk);
+                            sort_results(&mut filtered, sort_col, sort_asc);
 
                             if filtered.is_empty() {
                                 let empty_msg = if !matches!(snap.status, ConnectionState::Connected { .. }) {
@@ -949,27 +1363,67 @@ impl CrateApp {
                                 };
                                 super::empty_state::empty_box(ui, empty_msg);
                             } else {
+                                let table_w = (main.width() - 48.0).max(200.0);
                                 let area = egui::Rect::from_min_max(
                                     ui.cursor().min,
                                     egui::pos2(
-                                        ui.cursor().min.x + main.width() - 48.0,
+                                        ui.cursor().min.x + table_w,
                                         main.bottom() - 8.0,
                                     ),
                                 );
                                 ui.scope_builder(egui::UiBuilder::new().max_rect(area), |ui| {
+                                    ui.set_clip_rect(area);
                                     egui::ScrollArea::vertical()
                                         .auto_shrink([false, false])
                                         .id_salt("slsk-search-rows")
                                         .show(ui, |ui| {
-                                            for row in filtered.into_iter().take(400) {
-                                                if let Some(dl) = draw_search_row(
-                                                    ui,
-                                                    row,
-                                                    sel_id == Some(row.id),
-                                                    &snap.transfers,
-                                                    &done_names,
-                                                ) {
-                                                    download_target = Some(dl);
+                                            ui.set_width(table_w);
+                                            match view_mode {
+                                                SearchViewMode::Flat => {
+                                                    for row in filtered.into_iter().take(400) {
+                                                        if let Some(dl) = draw_search_row(
+                                                            ui,
+                                                            row,
+                                                            sel_id == Some(row.id),
+                                                            &snap.transfers,
+                                                            &done_names,
+                                                        ) {
+                                                            download_targets.push(dl);
+                                                        }
+                                                    }
+                                                }
+                                                SearchViewMode::ByFolder => {
+                                                    let groups = group_results_by_folder(&filtered);
+                                                    let mut drawn_rows = 0usize;
+                                                    for (g_idx, group) in groups.iter().enumerate() {
+                                                        if drawn_rows >= 400 {
+                                                            break;
+                                                        }
+                                                        if g_idx > 0 {
+                                                            ui.add_space(6.0);
+                                                        }
+                                                        let queued = draw_folder_group_header(
+                                                            ui,
+                                                            g_idx,
+                                                            group,
+                                                            &snap.transfers,
+                                                        );
+                                                        if !queued.is_empty() {
+                                                            download_targets.extend(queued);
+                                                        }
+                                                        for &row in &group.tracks {
+                                                            if let Some(dl) = draw_search_row(
+                                                                ui,
+                                                                row,
+                                                                sel_id == Some(row.id),
+                                                                &snap.transfers,
+                                                                &done_names,
+                                                            ) {
+                                                                download_targets.push(dl);
+                                                            }
+                                                            drawn_rows += 1;
+                                                        }
+                                                    }
                                                 }
                                             }
                                         });
@@ -1070,7 +1524,7 @@ impl CrateApp {
                                 .corner_radius(6.0)
                                 .min_size(egui::vec2(ui.available_width(), 28.0));
                                 if ui.add(dl_btn).clicked() {
-                                    download_target = Some(res.clone());
+                                    download_targets.push(res.clone());
                                     close = true;
                                 }
                                 let wl_btn = egui::Button::new(
@@ -1140,17 +1594,30 @@ impl CrateApp {
             }
         }
 
-        if let Some(res) = download_target {
-            match client.download(&res, inbox_dir) {
-                Ok(_) => {
-                    let mut st = gm_state().lock().unwrap();
-                    st.status_note = Some((format!("Queued: {}", res.display_name), false));
+        if !download_targets.is_empty() {
+            let mut queued_count = 0usize;
+            let mut last_name = String::new();
+            let mut first_err: Option<String> = None;
+            for res in download_targets {
+                match client.download(&res, inbox_dir.clone()) {
+                    Ok(_) => {
+                        queued_count += 1;
+                        last_name = res.display_name;
+                    }
+                    Err(e) => {
+                        first_err = Some(e);
+                        break;
+                    }
                 }
-                Err(e) => {
-                    let mut st = gm_state().lock().unwrap();
-                    st.login_open = true;
-                    st.status_note = Some((e, true));
-                }
+            }
+            let mut st = gm_state().lock().unwrap();
+            if let Some(e) = first_err {
+                st.login_open = true;
+                st.status_note = Some((e, true));
+            } else if queued_count == 1 {
+                st.status_note = Some((format!("Queued: {last_name}"), false));
+            } else if queued_count > 1 {
+                st.status_note = Some((format!("Queued {queued_count} tracks from folder"), false));
             }
         }
 
@@ -2778,7 +3245,7 @@ fn draw_search_row(
     let mut download_clicked = None;
     let fixed: f32 = LIVE_SEARCH_COLS.iter().filter(|c| c.1 > 0.0).map(|c| c.1).sum();
     let (r, resp) = ui.allocate_exact_size(
-        egui::vec2(ui.available_width(), 37.0),
+        egui::vec2(ui.available_width(), 44.0),
         egui::Sense::click(),
     );
     if selected {
@@ -2807,46 +3274,75 @@ fn draw_search_row(
     let size = row.size_text();
     let len = row.length_text();
     let speed = row.speed_text();
-    let from = if row.slot_free {
-        row.username.clone()
-    } else if row.queue_len > 0 {
-        format!("{} (q:{})", row.username, row.queue_len)
-    } else {
-        format!("{} (q)", row.username)
-    };
 
     let existing_tx = transfers
         .iter()
         .find(|t| t.username == row.username && t.remote_path == row.filename);
     let already_in_inbox = done_names.contains(&row.display_name.to_ascii_lowercase());
 
-    let folder = row
-        .filename
-        .rsplit_once(['\\', '/'])
-        .map(|(dir, _)| dir.replace('\\', "/"))
-        .unwrap_or_default();
+    let folder = result_folder(row);
+
+    let qual_label = if qual.is_empty() {
+        row.format.clone()
+    } else {
+        format!("{} \u{00B7} {}", row.format, qual)
+    };
+    let avail_speed = if row.slot_free {
+        format!("Free \u{00B7} {}", speed)
+    } else if row.queue_len > 0 {
+        format!("Q:{} \u{00B7} {}", row.queue_len, speed)
+    } else {
+        format!("Q \u{00B7} {}", speed)
+    };
 
     for (i, (_, cw)) in LIVE_SEARCH_COLS.iter().enumerate() {
         let w = if *cw == 0.0 {
-            (r.width() - fixed).max(60.0)
+            (r.width() - fixed).max(120.0)
         } else {
             *cw
         };
-        if i == 1 {
-            let cell_r = egui::Rect::from_min_size(egui::pos2(x + 8.0, r.top()), egui::vec2((w - 12.0).max(40.0), r.height()));
-            let mut job = egui::text::LayoutJob::simple_singleline(folder.clone(), egui::FontId::proportional(11.5), theme::TEXT_2);
-            job.wrap.max_width = cell_r.width();
-            job.wrap.max_rows = 1;
-            job.wrap.overflow_character = Some('\u{2026}');
-            let galley = ui.painter().layout_job(job);
-            ui.painter().galley(egui::pos2(cell_r.left(), mid - galley.size().y * 0.5), galley, theme::TEXT_2);
+        if i == 0 {
+            let clip = egui::Rect::from_min_size(
+                egui::pos2(x, r.top()),
+                egui::vec2((w - 8.0).max(40.0), r.height()),
+            );
+            let title_font = egui::FontId::proportional(12.5);
+            let sub_font = egui::FontId::proportional(10.5);
+            let (title_shown, title_cut) =
+                super::setup_page::ellipsize(ui.painter(), &row.display_name, &title_font, clip.width() - 8.0);
+            let sub_raw = if folder.is_empty() {
+                row.username.clone()
+            } else {
+                format!("{} \u{00B7} {}", row.username, folder)
+            };
+            let (sub_shown, sub_cut) =
+                super::setup_page::ellipsize(ui.painter(), &sub_raw, &sub_font, clip.width() - 8.0);
+            let painter = ui.painter().with_clip_rect(clip);
+            painter.text(
+                egui::pos2(x + 4.0, mid - 8.0),
+                egui::Align2::LEFT_CENTER,
+                title_shown,
+                title_font,
+                theme::TEXT,
+            );
+            painter.text(
+                egui::pos2(x + 4.0, mid + 9.0),
+                egui::Align2::LEFT_CENTER,
+                sub_shown,
+                sub_font,
+                theme::GREY,
+            );
+            if title_cut || sub_cut {
+                ui.interact(clip, egui::Id::new(("sr-tip", row.id, 0)), egui::Sense::hover())
+                    .on_hover_text(format!("{}\n{}", row.display_name, row.filename));
+            }
             x += w;
             continue;
         }
-        if i == 8 {
+        if i == 5 {
             let btn_rect = egui::Rect::from_min_size(
                 egui::pos2(x + 4.0, mid - 12.0),
-                egui::vec2((w - 10.0).max(80.0), 24.0),
+                egui::vec2((w - 8.0).max(40.0), 24.0),
             );
             let (btn_txt, primary, enabled) = match existing_tx.map(|t| &t.status) {
                 Some(TransferStatus::Done(_)) => ("In Inbox", false, false),
@@ -2856,7 +3352,7 @@ fn draw_search_row(
                 Some(TransferStatus::Paused) => ("Paused", false, true),
                 Some(TransferStatus::Failed(_)) => ("Retry", true, true),
                 None if already_in_inbox => ("In Inbox", false, true),
-                None => ("\u{2B07}", true, true),
+                None => ("Download", true, true),
             };
             ui.push_id(("sr-dl", row.id), |ui| {
                 let b = egui::Button::new(RichText::new(btn_txt).size(11.5).color(if !enabled {
@@ -2907,10 +3403,8 @@ fn draw_search_row(
             });
         } else {
             let (text, col) = match i {
-                0 => (row.display_name.as_str(), theme::TEXT),
-                1 => (row.format.as_str(), theme::TEXT_2),
-                2 => (
-                    qual.as_str(),
+                1 => (
+                    qual_label.as_str(),
                     if row.is_lossless() {
                         theme::OK
                     } else if row.is_checked() {
@@ -2919,10 +3413,12 @@ fn draw_search_row(
                         theme::WARN
                     },
                 ),
+                2 => (len.as_str(), theme::TEXT_2),
                 3 => (size.as_str(), theme::TEXT_2),
-                4 => (len.as_str(), theme::TEXT_2),
-                5 => (from.as_str(), theme::TEXT_2),
-                _ => (speed.as_str(), theme::GREY),
+                _ => (
+                    avail_speed.as_str(),
+                    if row.slot_free { theme::OK } else { theme::WARN },
+                ),
             };
             let font = egui::FontId::proportional(12.5);
             let (shown, cut) =
@@ -3294,5 +3790,104 @@ mod tests {
         );
         assert_eq!(added, 2);
         assert_eq!(st.want_items.len(), 2);
+    }
+
+    fn mk_result(
+        id: u64,
+        user: &str,
+        path: &str,
+        fmt: &str,
+        br: Option<u32>,
+        dur: Option<u32>,
+        size: u64,
+        free: bool,
+        speed: u32,
+    ) -> SearchResult {
+        let display_name = path
+            .rsplit_once(['\\', '/'])
+            .map(|(_, f)| f.to_string())
+            .unwrap_or_else(|| path.to_string());
+        SearchResult {
+            id,
+            token: 1,
+            username: user.into(),
+            filename: path.into(),
+            display_name,
+            format: fmt.into(),
+            bitrate: br,
+            sample_rate: None,
+            bit_depth: None,
+            duration_secs: dur,
+            vbr: false,
+            size,
+            slot_free: free,
+            avg_speed: speed,
+            queue_len: if free { 0 } else { 2 },
+        }
+    }
+
+    #[test]
+    fn sort_results_preserves_smart_sort_and_sorts_all_columns() {
+        let rows = vec![
+            mk_result(1, "u1", "a\\t1.mp3", "MP3", Some(320), Some(180), 8_000_000, false, 900_000),
+            mk_result(2, "u2", "b\\t2.flac", "FLAC", Some(1411), Some(300), 30_000_000, true, 400_000),
+            mk_result(3, "u3", "c\\t3.mp3", "MP3", Some(192), None, 4_000_000, true, 1_200_000),
+        ];
+
+        // Default smart sort: Free slot -> Lossless/Bitrate -> Speed
+        let mut refs: Vec<&SearchResult> = rows.iter().collect();
+        sort_results(&mut refs, None, false);
+        let ids: Vec<u64> = refs.iter().map(|r| r.id).collect();
+        assert_eq!(ids, vec![2, 3, 1]);
+
+        // Quality ascending: 192 MP3 -> 320 MP3 -> 1411 FLAC
+        sort_results(&mut refs, Some(SearchSortCol::Quality), true);
+        assert_eq!(refs.iter().map(|r| r.id).collect::<Vec<_>>(), vec![3, 1, 2]);
+
+        // Quality descending: 1411 FLAC -> 320 MP3 -> 192 MP3
+        sort_results(&mut refs, Some(SearchSortCol::Quality), false);
+        assert_eq!(refs.iter().map(|r| r.id).collect::<Vec<_>>(), vec![2, 1, 3]);
+
+        // Length ascending (None last): 180 -> 300 -> None
+        sort_results(&mut refs, Some(SearchSortCol::Length), true);
+        assert_eq!(refs.iter().map(|r| r.id).collect::<Vec<_>>(), vec![1, 2, 3]);
+
+        // Length descending (None last): 300 -> 180 -> None
+        sort_results(&mut refs, Some(SearchSortCol::Length), false);
+        assert_eq!(refs.iter().map(|r| r.id).collect::<Vec<_>>(), vec![2, 1, 3]);
+
+        // Size ascending & descending
+        sort_results(&mut refs, Some(SearchSortCol::Size), true);
+        assert_eq!(refs.iter().map(|r| r.id).collect::<Vec<_>>(), vec![3, 1, 2]);
+        sort_results(&mut refs, Some(SearchSortCol::Size), false);
+        assert_eq!(refs.iter().map(|r| r.id).collect::<Vec<_>>(), vec![2, 1, 3]);
+
+        // Speed ascending & descending
+        sort_results(&mut refs, Some(SearchSortCol::Speed), true);
+        assert_eq!(refs.iter().map(|r| r.id).collect::<Vec<_>>(), vec![2, 1, 3]);
+        sort_results(&mut refs, Some(SearchSortCol::Speed), false);
+        assert_eq!(refs.iter().map(|r| r.id).collect::<Vec<_>>(), vec![3, 1, 2]);
+    }
+
+    #[test]
+    fn group_results_by_folder_groups_by_user_and_normalized_folder() {
+        let rows = vec![
+            mk_result(1, "alice", "Music\\House\\01.flac", "FLAC", Some(1411), Some(200), 20_000_000, true, 500_000),
+            mk_result(2, "bob", "Music/House/01.mp3", "MP3", Some(320), Some(200), 8_000_000, true, 500_000),
+            mk_result(3, "alice", "Music/House/02.flac", "FLAC", Some(1411), Some(210), 21_000_000, true, 500_000),
+            mk_result(4, "alice", "root_track.mp3", "MP3", Some(320), Some(180), 7_000_000, true, 500_000),
+        ];
+        let refs: Vec<&SearchResult> = rows.iter().collect();
+        let groups = group_results_by_folder(&refs);
+        assert_eq!(groups.len(), 3);
+        assert_eq!(groups[0].username, "alice");
+        assert_eq!(groups[0].folder, "Music/House");
+        assert_eq!(groups[0].tracks.iter().map(|r| r.id).collect::<Vec<_>>(), vec![1, 3]);
+        assert_eq!(groups[1].username, "bob");
+        assert_eq!(groups[1].folder, "Music/House");
+        assert_eq!(groups[1].tracks.len(), 1);
+        assert_eq!(groups[2].username, "alice");
+        assert_eq!(groups[2].folder, "");
+        assert_eq!(groups[2].tracks.len(), 1);
     }
 }

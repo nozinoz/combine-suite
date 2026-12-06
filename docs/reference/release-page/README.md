@@ -21,8 +21,7 @@
 | **Combine Console** | Companion desk & live monitor *(planned)* | — |
 | **Trellis** | Controller cue & automation sequences *(planned)* | — |
 | **Combine Kit** | Block contract, dev host & test bench *(planned)* | — |
-| **Combine Assist** | Local MCP assistant for set prep *(planned)* | — |
-| **Combine Link** | Wired laptop-to-laptop sync *(planned)* | — |
+| **Combine Link** | System-tray connectivity app covering audio streams, MIDI, telemetry/clock, LAN library/gig sync, and **Combine Assist** *(planned)* | — |
 
 ---
 

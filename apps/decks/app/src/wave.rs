@@ -2,7 +2,7 @@
 //! coloured like the original's "Spectrum" colour mode, with the beatgrid, cue points, loops,
 //! the Flux playhead and the Track End Warning (manual 2442-2487, 6918-6970).
 
-use eframe::egui::{self, Align2, Color32, CornerRadius, Rect, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
+use eframe::egui::{self, Align2, Color32, CornerRadius, Rect, Sense, Stroke, Ui, pos2, vec2};
 
 use crate::engine::Deck;
 use crate::grid::CueType;
@@ -289,11 +289,25 @@ thread_local! {
 
 /// One chunk of CHUNK columns starting at column `first`, x measured from the chunk's first column.
 #[allow(clippy::too_many_arguments)]
-fn build_chunk(first: i64, fpp_px: f64, frames: usize, wave: &[[f32; 6]], cy: f32, hh: f32, ppp: f32, step: i64) -> egui::Mesh {
+fn build_chunk(first: i64, fpp_px: f64, frames: usize, wave: &[[f32; 6]], pcm: Option<&[f32]>, cy: f32, hh: f32, ppp: f32, step: i64) -> egui::Mesh {
     let mut m = egui::Mesh::default();
+    let use_pcm = fpp_px < WAVE_HOP as f64 && pcm.is_some_and(|d| d.len() >= frames * 2);
     for k in (first..first + CHUNK).step_by(step as usize) {
         let Some((b0, b1)) = column_bins(k, fpp_px, frames, wave.len()) else { continue };
-        let s = column(wave, b0, b1);
+        let mut s = column(wave, b0, b1);
+        if use_pcm {
+            if let Some(data) = pcm {
+                let f0 = ((k as f64 * fpp_px).floor().max(0.0) as usize).min(frames.saturating_sub(1));
+                let f1 = (((k as f64 + step as f64) * fpp_px).ceil().max(0.0) as usize).min(frames).max(f0 + 1);
+                let (mut mx, mut mn) = (f32::MIN, f32::MAX);
+                for &sample in &data[f0 * 2..f1 * 2] {
+                    mx = mx.max(sample);
+                    mn = mn.min(sample);
+                }
+                s.max = mx;
+                s.min = mn;
+            }
+        }
         draw_column(&mut m, (k - first) as f32 / ppp, cy, hh, &s, ppp);
     }
     m
@@ -486,7 +500,7 @@ pub fn draw_waveform_with(ui: &mut Ui, r: Rect, d: usize, deck: &mut Deck, o: &W
             e.keep(c0 - 4, c1 + 4);
             for ck in c0..=c1 {
                 let first = ck * CHUNK;
-                let m = e.chunks.entry(ck).or_insert_with(|| build_chunk(first, fpp_px, t.frames, &t.wave, cy, hh, ppp, step));
+                let m = e.chunks.entry(ck).or_insert_with(|| build_chunk(first, fpp_px, t.frames, &t.wave, Some(&t.data), cy, hh, ppp, step));
                 let xo = snap(fx(first as f64 * fpp_px), ppp);
                 let v0 = mesh.vertices.len();
                 mesh.append_ref(m);
@@ -961,7 +975,7 @@ mod tests {
         let (ppp, cy, hh) = (1.25f32, 45.0f32, 40.0f32);
         let fpp_px = 700.0f64;
         for first in [0i64, 256, 512] {
-            let m = build_chunk(first, fpp_px, frames, &wave, cy, hh, ppp, 1);
+            let m = build_chunk(first, fpp_px, frames, &wave, None, cy, hh, ppp, 1);
             assert!(!m.vertices.is_empty());
             let xo = snap(37.3 + first as f32 / ppp, ppp);
             let mut direct = egui::Mesh::default();
@@ -976,6 +990,51 @@ mod tests {
                 assert_eq!((a.pos.y, a.color), (b.pos.y, b.color));
             }
         }
+    }
+
+    #[test]
+    fn build_chunk_uses_pcm_peaks_inside_single_bin_when_zoomed_in() {
+        let frames = WAVE_HOP * 2;
+        let wave = vec![[0.2, 0.2, 0.2, 1.0, -1.0, 0.2]; 2];
+        let mut pcm = vec![0.0f32; frames * 2];
+        // Inside bin 0 (0..WAVE_HOP): quiet frames 0..32 (k=0), loud frames 192..224 (k=6).
+        for f in 0..32 {
+            pcm[f * 2] = 0.1;
+            pcm[f * 2 + 1] = -0.1;
+        }
+        for f in 192..224 {
+            pcm[f * 2] = 0.9;
+            pcm[f * 2 + 1] = -0.9;
+        }
+
+        let (fpp_px, cy, hh, ppp) = (32.0f64, 50.0f32, 40.0f32, 1.0f32);
+        assert!(fpp_px < WAVE_HOP as f64);
+        assert_eq!(column_bins(0, fpp_px, frames, wave.len()), Some((0, 0)));
+        assert_eq!(column_bins(6, fpp_px, frames, wave.len()), Some((0, 0)));
+
+        let col_height = |mesh: &egui::Mesh, k: i64| -> f32 {
+            let x0 = k as f32 / ppp;
+            let mut min_y = f32::MAX;
+            let mut max_y = f32::MIN;
+            for v in &mesh.vertices {
+                if (v.pos.x - x0).abs() < 1e-4 {
+                    min_y = min_y.min(v.pos.y);
+                    max_y = max_y.max(v.pos.y);
+                }
+            }
+            assert!(max_y > min_y, "missing vertices for column {k}");
+            max_y - min_y
+        };
+
+        let bin_only = build_chunk(0, fpp_px, frames, &wave, None, cy, hh, ppp, 1);
+        assert_eq!(col_height(&bin_only, 0), col_height(&bin_only, 6));
+
+        let with_pcm = build_chunk(0, fpp_px, frames, &wave, Some(&pcm), cy, hh, ppp, 1);
+        let h_quiet = col_height(&with_pcm, 0);
+        let h_loud = col_height(&with_pcm, 6);
+        assert!(h_loud > h_quiet * 4.0, "expected loud sub-bin peak > 4x quiet, got quiet={h_quiet} loud={h_loud}");
+        assert!((h_quiet - 2.0 * 0.1 * hh * WAVE_GAIN).abs() <= 2.0, "quiet height {h_quiet}");
+        assert!((h_loud - 2.0 * 0.9 * hh * WAVE_GAIN).abs() <= 2.0, "loud height {h_loud}");
     }
 
     #[test]
