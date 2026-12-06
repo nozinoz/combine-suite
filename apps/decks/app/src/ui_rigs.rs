@@ -324,7 +324,12 @@ impl crate::app::App {
                 });
             });
         }
-        egui::ComboBox::from_id_salt("rig_menu").width(157.0).truncate().selected_text(RichText::new(format!("Rig: {cur}")).size(12.0).color(Color32::WHITE)).show_ui(ui, |ui| {
+        ui.scope(|ui| {
+            let w = &mut ui.style_mut().visuals.widgets;
+            w.inactive.weak_bg_fill = Color32::from_rgb(0x28, 0x2A, 0x2E);
+            w.hovered.weak_bg_fill = Color32::from_rgb(0x32, 0x35, 0x3A);
+            w.active.weak_bg_fill = Color32::from_rgb(0x3A, 0x3D, 0x43);
+            egui::ComboBox::from_id_salt("rig_menu").width(120.0).truncate().selected_text(RichText::new(format!("Rig: {cur}")).size(12.0).color(Color32::from_gray(225))).show_ui(ui, |ui| {
             for r in &rs.list {
                 let tag = if r.name == cur { "  (in use)" } else if r.original.is_none() { "  (original)" } else { "" };
                 if ui.selectable_label(r.name == cur, format!("{}{tag}", r.name)).clicked() && r.name != cur {
