@@ -225,16 +225,19 @@
   </style>
 </head>
 <body>
-  <div class="topbar">
-    <div class="brand">
-      <div class="brand-logo">COMBINE</div>
-      <div class="brand-sub">COMBINE APP SUITE</div>
+  <div class="topbar" data-tauri-drag-region>
+    <div class="brand" data-tauri-drag-region>
+      <div class="brand-logo" data-tauri-drag-region>COMBINE</div>
+      <div class="brand-sub" data-tauri-drag-region>COMBINE APP SUITE</div>
     </div>
     <div class="topbar-actions">
       <button id="gig-lock-btn" class="btn-open" style="margin-right:8px;padding:5px 10px;" title="Toggle Gig Lock">GIG LOCK: OFF</button>
       <button id="update-all-btn" class="btn-install" style="display:none;margin-right:8px;">UPDATE ALL</button>
       <button class="icon-btn" title="Notifications">🔔</button>
       <button class="icon-btn" title="Settings">⚙</button>
+      <button id="win-min" class="icon-btn" title="Minimize to tray" style="margin-left:10px;">—</button>
+      <button id="win-max" class="icon-btn" title="Maximize / Restore">□</button>
+      <button id="win-close" class="icon-btn" title="Close to tray">✕</button>
     </div>
   </div>
 
@@ -399,7 +402,17 @@
         hiddenBtn.onclick = () => { showHidden = !showHidden; renderRows(apps); };
       }
 
-      document.addEventListener("click", (e) => {
+      const tauriWin = window.__TAURI__?.window?.getCurrentWindow?.();
+    if (tauriWin) {
+      const minBtn = document.getElementById("win-min");
+      const maxBtn = document.getElementById("win-max");
+      const closeBtn = document.getElementById("win-close");
+      if (minBtn) minBtn.onclick = () => tauriWin.minimize();
+      if (maxBtn) maxBtn.onclick = () => tauriWin.toggleMaximize();
+      if (closeBtn) closeBtn.onclick = () => tauriWin.hide();
+    }
+
+    document.addEventListener("click", (e) => {
         if (!e.target.closest(".actions")) {
           document.querySelectorAll(".row-menu").forEach(m => m.remove());
         }
@@ -599,6 +612,16 @@
         }
       }
       renderRows(fallbackApps);
+    }
+
+    const tauriWin = window.__TAURI__?.window?.getCurrentWindow?.();
+    if (tauriWin) {
+      const minBtn = document.getElementById("win-min");
+      const maxBtn = document.getElementById("win-max");
+      const closeBtn = document.getElementById("win-close");
+      if (minBtn) minBtn.onclick = () => tauriWin.minimize();
+      if (maxBtn) maxBtn.onclick = () => tauriWin.toggleMaximize();
+      if (closeBtn) closeBtn.onclick = () => tauriWin.hide();
     }
 
     document.addEventListener("click", (e) => {
