@@ -346,6 +346,7 @@ impl crate::app::App {
                 ui.label(RichText::new("The original stays as it was; switching back does not delete the copy.").small().color(Color32::from_gray(120)));
             }
         });
+        });
     }
 }
 
