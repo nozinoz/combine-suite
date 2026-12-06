@@ -71,22 +71,60 @@ impl CrateApp {
         }
         ui.add_space(8.0);
         let ctx = ui.ctx().clone();
-        // the art (72 px) and the song's lines beside it
-        let (art, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 72.0), egui::Sense::hover());
-        let art_box = egui::Rect::from_min_size(art.min, egui::vec2(72.0, 72.0));
-        ui.painter().rect_filled(art_box, 8.0, theme::BOARD_RAISE);
-        // LIB-066: with no cover the placeholder says "art"
-        ui.painter().text(art_box.center(), egui::Align2::CENTER_CENTER, "art", egui::FontId::proportional(11.0), theme::GREY);
+        // Sleeve + sliding vinyl visual (33⅓ RPM when playing), metadata shifted below
+        let playing = self.play.is_some();
+        let stage_h = 120.0;
+        let (stage_rect, stage_resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), stage_h), egui::Sense::click());
+        let sleeve_sz = 112.0;
+        let total_w = 184.0_f32.min(stage_rect.width());
+        let left_x = stage_rect.center().x - total_w / 2.0;
+        let sleeve_rect = egui::Rect::from_min_size(egui::pos2(left_x, stage_rect.top() + (stage_h - sleeve_sz) / 2.0), egui::vec2(sleeve_sz, sleeve_sz));
+        let disc_r = 53.0;
+        let slide_out = if playing { 68.0 } else { 52.0 };
+        let disc_center = egui::pos2(sleeve_rect.center().x + slide_out, sleeve_rect.center().y);
+
+        let p = ui.painter();
+        // Vinyl disc (behind sleeve on the left, sliding out to the right)
+        p.circle_filled(disc_center + egui::vec2(0.0, 2.0), disc_r, Color32::from_black_alpha(90));
+        p.circle_filled(disc_center, disc_r, Color32::from_rgb(16, 16, 18));
+        for gr in [49.0, 44.0, 39.0, 34.0, 29.0, 24.0] {
+            p.circle_stroke(disc_center, gr, egui::Stroke::new(0.8, Color32::from_rgb(34, 34, 38)));
+        }
+        let angle = if playing {
+            ctx.request_repaint();
+            (ui.input(|i| i.time) * (100.0 / 3.0 / 60.0) * std::f64::consts::TAU) as f32
+        } else {
+            0.0
+        };
+        // Subtle rotating sheen & center label (33⅓ RPM)
+        let sheen_dir = egui::vec2(angle.cos(), angle.sin());
+        p.line_segment([disc_center + sheen_dir * 21.0, disc_center + sheen_dir * (disc_r - 3.0)], egui::Stroke::new(1.5, Color32::from_white_alpha(26)));
+        p.line_segment([disc_center - sheen_dir * 21.0, disc_center - sheen_dir * (disc_r - 3.0)], egui::Stroke::new(1.5, Color32::from_white_alpha(26)));
+        p.circle_filled(disc_center, 18.0, Color32::from_rgb(235, 227, 210));
+        p.circle_stroke(disc_center, 17.5, egui::Stroke::new(1.0, Color32::from_black_alpha(40)));
+        p.circle_filled(disc_center + sheen_dir * 11.0, 1.8, Color32::from_rgb(180, 140, 45));
+        p.circle_filled(disc_center, 3.2, Color32::from_rgb(29, 28, 26));
+
+        // Record sleeve (on top of the left half of the disc)
+        p.rect_filled(sleeve_rect.translate(egui::vec2(0.0, 2.0)), 6.0, Color32::from_black_alpha(95));
+        p.rect_filled(sleeve_rect, 6.0, theme::BOARD_RAISE);
+        p.text(sleeve_rect.center(), egui::Align2::CENTER_CENTER, "art", egui::FontId::proportional(11.0), theme::GREY);
         if let Some(Some(tex)) = self.covers.get(&ctx, r.uid, r.path.as_deref()) {
             let ts = tex.size_vec2();
-            let s = (72.0 / ts.x).max(72.0 / ts.y);
-            let (vw, vh) = (72.0 / s / ts.x, 72.0 / s / ts.y);
+            let s = (sleeve_sz / ts.x).max(sleeve_sz / ts.y);
+            let (vw, vh) = (sleeve_sz / s / ts.x, sleeve_sz / s / ts.y);
             let uv = egui::Rect::from_min_max(egui::pos2((1.0 - vw) / 2.0, (1.0 - vh) / 2.0), egui::pos2((1.0 + vw) / 2.0, (1.0 + vh) / 2.0));
-            ui.painter().image(tex.id(), art_box, uv, Color32::WHITE);
+            p.image(tex.id(), sleeve_rect, uv, Color32::WHITE);
         }
-        ui.painter().rect_stroke(art_box, 8.0, egui::Stroke::new(1.0, theme::BOARD_LINE), egui::StrokeKind::Inside);
-        let tx = art.left() + 72.0 + 12.0;
-        let tw = art.right() - tx;
+        p.rect_stroke(sleeve_rect, 6.0, egui::Stroke::new(1.0, theme::BOARD_LINE), egui::StrokeKind::Inside);
+        if stage_resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+            if self.play.is_some() {
+                self.play = None;
+            }
+        }
+
+        ui.add_space(8.0);
+        let tw = ui.available_width();
         let line = |text: &str, size: f32, color: Color32| {
             let mut j = egui::text::LayoutJob::simple_singleline(text.to_string(), egui::FontId::proportional(size), color);
             j.wrap.max_width = tw;
@@ -95,11 +133,12 @@ impl CrateApp {
             j.wrap.overflow_character = Some('\u{2026}');
             j
         };
+        let (meta_rect, _) = ui.allocate_exact_size(egui::vec2(tw, 58.0), egui::Sense::hover());
         let p = ui.painter();
         let g = p.layout_job(line(r.title.as_deref().unwrap_or(""), 14.0, theme::TEXT));
-        p.galley(egui::pos2(tx, art.top() + 6.0), g, Color32::WHITE);
+        p.galley(egui::pos2(meta_rect.left(), meta_rect.top()), g, Color32::WHITE);
         let g = p.layout_job(line(r.artist.as_deref().unwrap_or(""), 12.0, theme::TEXT_2));
-        p.galley(egui::pos2(tx, art.top() + 28.0), g, Color32::WHITE);
+        p.galley(egui::pos2(meta_rect.left(), meta_rect.top() + 20.0), g, Color32::WHITE);
         let mut facts: Vec<String> = Vec::new();
         if let Some(b) = r.bpm.filter(|b| *b > 0.0) {
             facts.push(format!("{b:.0} BPM"));
@@ -111,8 +150,8 @@ impl CrateApp {
             facts.push(clock(l));
         }
         let g = p.layout_job(line(&facts.join(" \u{00B7} "), 11.0, theme::GREY));
-        p.galley(egui::pos2(tx, art.top() + 48.0), g, Color32::WHITE);
-        ui.add_space(10.0);
+        p.galley(egui::pos2(meta_rect.left(), meta_rect.top() + 38.0), g, Color32::WHITE);
+        ui.add_space(6.0);
         // opens the Editor over the Library (Q-55)
         let (eb, eresp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 32.0), egui::Sense::click());
         ui.painter().rect_filled(eb, 8.0, theme::BOARD_RAISE);
