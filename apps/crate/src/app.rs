@@ -1737,6 +1737,7 @@ impl CrateApp {
                 s.join(" \u{00B7} ")
             });
             ui.add_space(4.0);
+            egui::Frame::NONE.inner_margin(egui::Margin::symmetric(12, 0)).show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.label(RichText::new(scope).size(15.0).color(theme::TEXT));
                 if filtered {
@@ -1750,6 +1751,7 @@ impl CrateApp {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.label(RichText::new("Click a header to sort \u{00B7} double-click a cell to edit \u{00B7} \u{25B6} to pre-listen").size(11.0).color(theme::GREY));
                 });
+            });
             });
         }
         ui.add_space(4.0);
