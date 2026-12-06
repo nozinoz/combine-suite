@@ -743,11 +743,6 @@ impl CrateApp {
                         let tabs = [
                             format!("Search results \u{00B7} {filtered_count}"),
                             format!("Downloads \u{00B7} {dl_count}"),
-                            if dev_tracks_total > 0 {
-                                format!("Devices \u{00B7} {dev_count} ({dev_tracks_total})")
-                            } else {
-                                format!("Devices \u{00B7} {dev_count}")
-                            },
                         ];
                         for (i, t) in tabs.iter().enumerate() {
                             let on = self.gm_tab == i as u8;
@@ -1728,7 +1723,7 @@ impl CrateApp {
                 );
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if small_btn(ui, "Browse", false, true) {
-                        self.gm_tab = 2;
+                        self.page = super::Page::Import;
                     }
                     if small_btn(
                         ui,
@@ -1755,7 +1750,7 @@ impl CrateApp {
                         .clicked()
                     {
                         gm_state().lock().unwrap().selected_device = idx;
-                        self.gm_tab = 2;
+                        self.page = super::Page::Import;
                     }
                 }
             }
