@@ -243,6 +243,7 @@
       <button class="tab active">APPS</button>
       <button class="tab">STEMS &amp; PACKS</button>
       <button class="icon-btn" title="Refresh">↻</button>
+      <button id="btn-update-all" title="Update all apps with available updates" style="padding:5px 10px;font-size:11px;border-radius:5px;border:1px solid #3f3f46;background:#1e1e26;color:#f4f4f5;cursor:pointer;">Update All</button>
       <button class="tab">HIDDEN APPS 0</button>
     </div>
     <div class="search-wrap">
@@ -319,6 +320,61 @@
       loadInitial();
     }
 
+    function openAppProfile(a) {
+      const old = document.getElementById("app-profile-modal");
+      if (old) old.remove();
+      const isUpdate = a.status === "update_available";
+      const isInstalled = a.status === "up_to_date";
+      const canInstall = !isInstalled && !isUpdate && Boolean(a.download_url);
+      const isCurrentPm = a.slug === "package-manager";
+      const code = codeMap[a.slug] || a.slug.slice(0, 2).toUpperCase();
+      const statusLabel = isUpdate ? "UPDATE AVAILABLE" : isInstalled ? "INSTALLED" : canInstall ? "NOT INSTALLED" : "PLANNED";
+      const ctaLabel = isCurrentPm ? "CURRENT" : isUpdate ? "Update" : isInstalled ? "Open" : canInstall ? "Install" : "Coming Soon";
+      const modal = document.createElement("div");
+      modal.id = "app-profile-modal";
+      modal.style.cssText = "position:fixed;inset:0;background:rgba(0,0,0,0.72);z-index:120;display:flex;align-items:center;justify-content:center;";
+      modal.innerHTML = `
+        <div style="width:540px;max-width:92vw;background:#141418;border:1px solid #2e2e36;border-radius:10px;padding:24px;color:#f4f4f5;box-shadow:0 24px 64px rgba(0,0,0,0.75);">
+          <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:16px;margin-bottom:16px;">
+            <div style="display:flex;gap:14px;align-items:center;">
+              <div class="app-icon" style="width:48px;height:48px;font-size:16px;">${code}</div>
+              <div>
+                <div style="font-size:18px;font-weight:700;">${a.name}</div>
+                <div style="font-size:12px;color:#a1a1aa;margin-top:2px;">Combine Suite • <span class="mono">${a.slug}</span></div>
+              </div>
+            </div>
+            <button id="profile-close" style="background:none;border:0;color:#a1a1aa;font-size:16px;cursor:pointer;">✕</button>
+          </div>
+          <div style="display:flex;gap:10px;align-items:center;margin-bottom:16px;">
+            <span class="status-pill ${isUpdate || canInstall ? 'avail' : ''}">${statusLabel}</span>
+            <span class="mono" style="font-size:12px;color:#a1a1aa;">Installed: ${a.installed_version || "—"} • Available: ${a.available_version || "—"}</span>
+          </div>
+          <div style="font-size:13px;line-height:1.55;color:#e4e4e7;margin-bottom:18px;">${a.description}</div>
+          <div style="background:#1a1a20;border:1px solid #27272f;border-radius:8px;padding:12px 14px;font-size:12px;color:#a1a1aa;margin-bottom:18px;">
+            <div><strong>Publisher:</strong> Combine</div>
+            <div style="margin-top:4px;"><strong>Verification:</strong> SHA-256 + Ed25519 signed release manifest</div>
+          </div>
+          <div style="display:flex;justify-content:flex-end;gap:10px;">
+            <button id="profile-cta" class="${(isUpdate || canInstall || (isInstalled && !isCurrentPm)) ? 'btn-install' : 'btn-open'}" ${isCurrentPm || (!isInstalled && !isUpdate && !canInstall) ? 'disabled' : ''}>${ctaLabel}</button>
+          </div>
+        </div>
+      `;
+      modal.onclick = (e) => { if (e.target === modal) modal.remove(); };
+      document.body.appendChild(modal);
+      document.getElementById("profile-close").onclick = () => modal.remove();
+      const cta = document.getElementById("profile-cta");
+      if (cta && !cta.disabled) {
+        cta.onclick = () => {
+          modal.remove();
+          if (isUpdate || canInstall) {
+            handleUpdate(a.slug, a.download_url, a.sha256 || null, a.available_version);
+          } else if (isInstalled && !isCurrentPm) {
+            invokeTauri("launch_component", { slug: a.slug });
+          }
+        };
+      }
+    }
+
     function renderRows(apps) {
       const tbody = document.getElementById("rows");
       tbody.innerHTML = "";
@@ -365,7 +421,7 @@
         const isHidden = hidden.includes(a.slug);
         tr.innerHTML = `
           <td>
-            <div class="app-cell">
+            <div class="app-cell" style="cursor:pointer;" title="View app profile">
               <div class="app-icon">${code}</div>
               <div>
                 <div class="app-name">${a.name}</div>
@@ -465,6 +521,8 @@
           }
           actionsEl.appendChild(menu);
         };
+        const cell = tr.querySelector(".app-cell");
+        if (cell) cell.onclick = () => openAppProfile(a);
         tbody.appendChild(tr);
       });
     }
@@ -543,10 +601,42 @@
       renderRows(fallbackApps);
     }
 
+    document.addEventListener("click", (e) => {
+      if (!e.target.closest(".row-menu") && !e.target.closest(".dots")) {
+        document.querySelectorAll(".row-menu").forEach(m => m.remove());
+      }
+    });
+
     loadInitial().then(() => refreshFromGitHub());
 
     const refreshBtn = document.querySelector('button[title="Refresh"]');
     if (refreshBtn) refreshBtn.onclick = () => refreshFromGitHub();
+
+    const updateAllBtn = document.getElementById("btn-update-all");
+    if (updateAllBtn) {
+      updateAllBtn.onclick = async () => {
+        const list = (typeof currentApps !== "undefined" ? currentApps : []).filter(a => a.status === "UpdateAvailable");
+        if (!list.length) {
+          document.getElementById("status-line").textContent = "ALL APPS UP TO DATE";
+          return;
+        }
+        updateAllBtn.disabled = true;
+        updateAllBtn.textContent = `Updating (${list.length})…`;
+        for (const a of list) {
+          document.getElementById("status-line").textContent = `UPDATING ${a.name.toUpperCase()}…`;
+          const p = invokeTauri("download_update", {
+            slug: a.slug,
+            downloadUrl: a.download_url,
+            sha256: a.sha256 || null,
+            version: a.available_version || null
+          });
+          if (p) await p.catch(() => {});
+        }
+        updateAllBtn.disabled = false;
+        updateAllBtn.textContent = "Update All";
+        await refreshFromGitHub();
+      };
+    }
 
     const settingsBtn = document.querySelector('button[title="Settings"]');
     if (settingsBtn) {

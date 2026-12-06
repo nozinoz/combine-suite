@@ -184,7 +184,11 @@ impl Table {
         self.exhausted = false;
         self.error = None;
         self.total = src.count(&self.filter()).ok();
-        self.load_more(src);
+        if self.total == Some(0) {
+            self.exhausted = true;
+        } else {
+            self.load_more(src);
+        }
     }
 
     /// Reload after an edit: the same rows as before (as many pages as were shown), so the table does not jump back to the top.

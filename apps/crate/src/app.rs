@@ -368,7 +368,6 @@ impl CrateApp {
         if std::env::var_os("CRATE_SHOT_GIGS").is_some() {
             // the ids of the made-up gigs (a library that already holds gigs gives them other numbers than 1, 2, 3)
             let (mut wed, mut past) = (1i64, 2i64);
-            let mut club = 0i64;
             if let Ok(mut st) = crate::gigs::Store::open(&app.dir) {
                 let blank = crate::gigs::templates().remove(0);
                 // the board's night: Warm-up 12:00-15:00, Afternoon 15:00-19:00, Evening 19:00-23:00, Peak time 23:00-03:00 (15 h, four slots)
@@ -413,9 +412,6 @@ impl CrateApp {
                         // the board draws the same four-colour night strip on every past card
                         if name.starts_with("Birthday, ") || name == "Garden party" {
                             let _ = st.replace_slots(id, &three);
-                        }
-                        if name == "Club night" {
-                            club = id;
                         }
                         if name.starts_with("Sample wedding") {
                             wed = id;
@@ -1450,7 +1446,7 @@ impl CrateApp {
             }
         }
         let mut next: Option<Stage> = None;
-        let mut confirm = false;
+        let confirm = false;
         // on the Import page the same steps show in its right-hand panel instead of in windows
         let windows = self.page == Page::Library;
         match &mut self.stage {

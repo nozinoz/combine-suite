@@ -18,11 +18,11 @@ if (-not $testExe) { throw "Could not find compiled crate test binary under targ
 $mingw = "C:\Program Files\Git\mingw64\bin"
 $dlls = @("libstdc++-6.dll", "libgcc_s_seh-1.dll", "libwinpthread-1.dll")
 
-ssh $YogaHost "powershell -NoProfile -Command `"New-Item -ItemType Directory -Force -Path '$RemoteDir' | Out-Null`""
+ssh $YogaHost "if not exist `"$RemoteDir`" mkdir `"$RemoteDir`""
 scp $testExe.FullName "${YogaHost}:$RemoteDir\crate-tests.exe"
 foreach ($d in $dlls) {
     scp (Join-Path $mingw $d) "${YogaHost}:$RemoteDir\$d"
 }
 
 Write-Host "Running CRATE_MEASURE_100K=1 on $YogaHost..."
-ssh $YogaHost "powershell -NoProfile -Command `"`$env:PATH='$RemoteDir;' + `$env:PATH; `$env:CRATE_MEASURE_100K='1'; & '$RemoteDir\crate-tests.exe' measure_the_100k_import --nocapture`""
+ssh $YogaHost "set CRATE_MEASURE_100K=1&& set PATH=$RemoteDir;%PATH%&& `"$RemoteDir\crate-tests.exe`" measure_the_100k_import --nocapture"

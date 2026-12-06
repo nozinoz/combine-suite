@@ -134,7 +134,22 @@ impl C<'_, '_> {
             Expr::Any(v) if v.is_empty() => "0".into(),
             Expr::All(v) => format!("({})", v.iter().map(|x| self.expr(x)).collect::<Result<Vec<_>, _>>()?.join(" AND ")),
             Expr::Any(v) => format!("({})", v.iter().map(|x| self.expr(x)).collect::<Result<Vec<_>, _>>()?.join(" OR ")),
-            Expr::Not(x) => format!("NOT {}", self.expr(x)?),
+            Expr::Not(x) => {
+                if let Expr::Rule(r) = x.as_ref() {
+                    if let Op::Contains(v) = &r.op {
+                        if let Some(c) = text_col(r.field) {
+                            let inner = self.contains_any(&[c], v);
+                            return Ok(format!("NOT coalesce(({inner}), 0)"));
+                        }
+                    }
+                    let sql = self.rule(r)?;
+                    if let Some(rest) = sql.strip_prefix("r.id IN (") {
+                        return Ok(format!("r.id NOT IN ({rest}"));
+                    }
+                    return Ok(format!("NOT coalesce(({sql}), 0)"));
+                }
+                format!("NOT {}", self.expr(x)?)
+            }
             Expr::Rule(r) => format!("coalesce(({}), 0)", self.rule(r)?),
         })
     }

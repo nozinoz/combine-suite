@@ -391,7 +391,7 @@ impl CrateApp {
             let room = (ui.available_height() - 62.0 - 40.0).max(60.0);
             egui::ScrollArea::vertical().id_salt("rail-scroll").max_height(room).auto_shrink([true, true]).show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 4.0;
-                for (ix, (page, icon, label)) in items.iter().enumerate().take(last) {
+                for (_ix, (page, icon, label)) in items.iter().enumerate().take(last) {
                     item(ui, *page, Some(*icon), label, page.is_some() && (*page == Some(self.page) || (*page == Some(Page::Library) && self.page == Page::Recordings && !rail_on.iter().any(|n| n == "Recordings"))), false, &mut go);
                 }
             });
@@ -583,7 +583,6 @@ impl CrateApp {
             Src::Other => "the file".into(),
             Src::Usb => "rekordbox / Pioneer CDJ USB".into(),
             Src::Rekordbox => "rekordbox".into(),
-            Src::Traktor => "Traktor".into(),
             Src::VirtualDj => "VirtualDJ".into(),
         };
         let mut picked: Option<Src> = None;

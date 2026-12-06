@@ -1876,7 +1876,7 @@ impl CrateApp {
                     p.rect_filled(egui::Rect::from_min_size(rect.min, egui::vec2(rect.width(), 3.0)), egui::CornerRadius { nw: 10, ne: 10, sw: 0, se: 0 }, Color32::from_rgb(r, gg, b));
                     p.rect_stroke(rect, 10.0, egui::Stroke::new(1.0, theme::BOARD_LINE), egui::StrokeKind::Inside);
                     // the grip: dragging it moves the slot to where it is dropped
-                    let grip = egui::Rect::from_min_size(rect.min + egui::vec2(8.0, (27.0 - 12.0)), egui::vec2(20.0, 24.0));
+                    let grip = egui::Rect::from_min_size(rect.min + egui::vec2(8.0, 27.0 - 12.0), egui::vec2(20.0, 24.0));
                     let gr = ui.interact(grip, ui.id().with(("slot-grip", i)), egui::Sense::drag()).on_hover_text("Drag to reorder");
                     ui.painter().text(grip.center(), egui::Align2::CENTER_CENTER, "\u{22EE}\u{22EE}", egui::FontId::proportional(13.0), theme::GREY);
                     if gr.hovered() || gr.dragged() {
@@ -1951,13 +1951,13 @@ impl CrateApp {
                     if let (Some(a), Some(b)) = (sl.start, sl.end) {
                         let gl = ui.painter().layout_no_wrap(format!("{} \u{2013} {}", gigs::clock_text(a), gigs::clock_text(b)), egui::FontId::proportional(12.0), theme::GREY);
                         let (tw, ty) = (gl.size().x, rect.top() + 46.0);
-                        ui.painter().galley(egui::pos2((rect.left() + 13.0), ty), gl, theme::GREY);
-                        let mut x = (rect.left() + 13.0);
+                        ui.painter().galley(egui::pos2(rect.left() + 13.0, ty), gl, theme::GREY);
+                        let mut x = rect.left() + 13.0;
                         while x < (rect.left() + 13.0) + tw {
                             ui.painter().hline(x..=(x + 3.0).min((rect.left() + 13.0) + tw), ty + 15.0, egui::Stroke::new(1.0, Color32::from_rgb(0x4A, 0x4D, 0x57)));
                             x += 6.0;
                         }
-                        if ui.interact(egui::Rect::from_min_size(egui::pos2((rect.left() + 13.0), ty), egui::vec2(tw, 16.0)), ui.id().with(("slot-times", i)), egui::Sense::click()).clicked() {
+                        if ui.interact(egui::Rect::from_min_size(egui::pos2(rect.left() + 13.0, ty), egui::vec2(tw, 16.0)), ui.id().with(("slot-times", i)), egui::Sense::click()).clicked() {
                             act = Some(SlotAct::ChangeTimes(i));
                         }
                     } else if !renaming && gigs::fixture_variant().is_none() {

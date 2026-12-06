@@ -11,9 +11,13 @@ use combine_package_manager::manifest::{
     PackageManagerConfig, ReleaseEntry, SuiteManifest, DEFAULT_GITHUB_REPO,
     RELEASE_PUBLIC_KEY_ED25519,
 };
-use combine_package_manager::{ComponentId, SemVer};
+use combine_package_manager::{ComponentId, SemVer, UpdateStatus};
 use std::path::PathBuf;
 use std::process::Command;
+use std::time::Duration;
+use tauri::menu::{Menu, MenuItem};
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+use tauri::Manager;
 
 #[tauri::command]
 fn get_suite_status() -> Vec<ComponentView> {
@@ -110,6 +114,9 @@ async fn download_update(
 
 #[tauri::command]
 fn launch_component(slug: String) -> Result<String, String> {
+    if slug == "package-manager" {
+        return Ok("Combine Package Manager is already running".to_string());
+    }
     let exe_name = match slug.as_str() {
         "decks" => "decks.exe",
         "crate" => "crate.exe",
@@ -296,11 +303,155 @@ fn try_handle_cli() -> Option<i32> {
     None
 }
 
+/// Runs a background version scan and, if `auto_update` is enabled (and `gig_lock` is off),
+/// silently downloads, installs, records, and verifies any available app updates.
+fn run_background_scan_and_auto_update() -> Result<Vec<String>, String> {
+    let releases = fetch_github_releases(DEFAULT_GITHUB_REPO)?;
+    let mut manifest = SuiteManifest {
+        schema_version: 1,
+        generated_at: None,
+        signature: None,
+        signature_ed25519: None,
+        components: releases.clone(),
+    };
+    manifest.signature = compute_manifest_signature(&manifest).ok();
+    let _ = save_manifest_file(&manifest_cache_path(), &manifest);
+
+    let cfg = load_config(&config_path());
+    if !cfg.auto_update || cfg.gig_lock {
+        return Ok(Vec::new());
+    }
+
+    let views = build_component_views(&releases);
+    let base = std::env::var_os("LOCALAPPDATA")
+        .map(PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir);
+    let mut updated = Vec::new();
+
+    for view in views {
+        if view.status != UpdateStatus::UpdateAvailable {
+            continue;
+        }
+        // Skip self-replacing the running tray process in the background
+        if view.id == ComponentId::PackageManager {
+            continue;
+        }
+        let Some(avail_ver) = SemVer::parse(&view.available_version) else {
+            continue;
+        };
+        let slug = view.id.slug();
+        let filename = view
+            .download_url
+            .rsplit('/')
+            .next()
+            .filter(|s| !s.is_empty())
+            .unwrap_or("release.bin");
+        let dest = base.join("Combine").join("downloads").join(slug).join(filename);
+        if download_release_asset(&view.download_url, &dest, &view.sha256).is_err() {
+            continue;
+        }
+        let target_dir = install_dir_for(slug);
+        if install_downloaded_asset(&dest, &target_dir).is_err() {
+            continue;
+        }
+        if record_installed_version(&installed_state_path(), view.id, avail_ver).is_err() {
+            continue;
+        }
+        // Verify the newly installed version is reflected in the suite state
+        let verified = build_component_views(&releases)
+            .into_iter()
+            .find(|v| v.id == view.id)
+            .and_then(|v| v.installed_version)
+            .and_then(|s| SemVer::parse(&s))
+            == Some(avail_ver);
+        if verified {
+            updated.push(format!("{slug} v{avail_ver}"));
+        }
+    }
+    Ok(updated)
+}
+
 fn main() {
     if let Some(code) = try_handle_cli() {
         std::process::exit(code);
     }
     tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            if let Some(win) = app.get_webview_window("main") {
+                let _ = win.unminimize();
+                let _ = win.show();
+                let _ = win.set_focus();
+            }
+        }))
+        .setup(|app| {
+            let show_item = MenuItem::with_id(app, "show", "Show Package Manager", true, None::<&str>)?;
+            let scan_item = MenuItem::with_id(app, "scan", "Check for Updates Now", true, None::<&str>)?;
+            let quit_item = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
+            let menu = Menu::with_items(app, &[&show_item, &scan_item, &quit_item])?;
+
+            let mut tray_builder = TrayIconBuilder::with_id("main-tray")
+                .menu(&menu)
+                .tooltip("Combine Package Manager")
+                .show_menu_on_left_click(false)
+                .on_menu_event(|app, event| match event.id.as_ref() {
+                    "show" => {
+                        if let Some(win) = app.get_webview_window("main") {
+                            let _ = win.unminimize();
+                            let _ = win.show();
+                            let _ = win.set_focus();
+                        }
+                    }
+                    "scan" => {
+                        std::thread::spawn(|| {
+                            let _ = run_background_scan_and_auto_update();
+                        });
+                    }
+                    "quit" => {
+                        app.exit(0);
+                    }
+                    _ => {}
+                })
+                .on_tray_icon_event(|tray, event| {
+                    if let TrayIconEvent::Click {
+                        button: MouseButton::Left,
+                        button_state: MouseButtonState::Up,
+                        ..
+                    } = event
+                    {
+                        if let Some(win) = tray.app_handle().get_webview_window("main") {
+                            let _ = win.unminimize();
+                            let _ = win.show();
+                            let _ = win.set_focus();
+                        }
+                    }
+                });
+            if let Some(icon) = app.default_window_icon().cloned() {
+                tray_builder = tray_builder.icon(icon);
+            }
+            tray_builder.build(app)?;
+
+            // Periodic 24-hour background version scan & silent auto-update
+            std::thread::spawn(|| {
+                std::thread::sleep(Duration::from_secs(10));
+                loop {
+                    let _ = run_background_scan_and_auto_update();
+                    std::thread::sleep(Duration::from_secs(24 * 60 * 60));
+                }
+            });
+            Ok(())
+        })
+        .on_window_event(|window, event| match event {
+            tauri::WindowEvent::CloseRequested { api, .. } => {
+                let _ = window.hide();
+                api.prevent_close();
+            }
+            tauri::WindowEvent::Resized(_) => {
+                if window.is_minimized().unwrap_or(false) {
+                    let _ = window.hide();
+                }
+            }
+            _ => {}
+        })
         .invoke_handler(tauri::generate_handler![
             get_suite_status,
             check_updates,
