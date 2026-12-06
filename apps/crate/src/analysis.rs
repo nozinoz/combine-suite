@@ -271,10 +271,10 @@ impl Job {
                     return;
                 }
                 let found = analyse_file(&path);
-                let (bpm, key, text) = match found {
-                    Some((b, k, t)) => (Some(b), k, t),
+                let (bpm, first_ms, key, gain_db, text) = match found {
+                    Some((b, f, k, g, t)) => (Some(b), Some(f), k, g, t),
                     // unreadable: an empty overview marks it done so it is not tried at every start
-                    None => (None, None, bars_text(&[0u8; BARS])),
+                    None => (None, None, None, None, bars_text(&[0u8; BARS])),
                 };
                 let (mut text, mut left) = (Some(text), true);
                 let _ = handle.run_write(Role::Background, move |b| {
@@ -287,9 +287,15 @@ impl Job {
                     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0);
                     let ktext = key.map(camelot);
                     let _ = tx.execute(
-                        "UPDATE record SET bpm = COALESCE(bpm, ?2), key_index = COALESCE(key_index, ?3), key_text = CASE WHEN key_text IS NULL OR key_text = '' THEN ?4 ELSE key_text END, analyzed = 1, rev = ?5 WHERE id = ?1",
-                        params![id, bpm, key.map(|k| k as i64), ktext, rev],
+                        "UPDATE record SET bpm = COALESCE(bpm, ?2), key_index = COALESCE(key_index, ?3), key_text = CASE WHEN key_text IS NULL OR key_text = '' THEN ?4 ELSE key_text END, gain_db = COALESCE(gain_db, ?5), analyzed = 1, rev = ?6 WHERE id = ?1",
+                        params![id, bpm, key.map(|k| k as i64), ktext, gain_db, rev],
                     );
+                    if let (Some(b), Some(f)) = (bpm, first_ms) {
+                        let _ = tx.execute(
+                            "INSERT INTO grid (record, kind, bpm, first_ms, pending, locked, rev) SELECT ?1, 'constant', ?2, ?3, 0, 0, ?4 WHERE NOT EXISTS (SELECT 1 FROM grid WHERE record = ?1)",
+                            params![id, b, f, rev],
+                        );
+                    }
                     let put = |kind: &str, result: Option<String>| {
                         let _ = tx.execute(
                             "INSERT OR REPLACE INTO analysis(record, kind, algorithm, source, result, edited, locked, made_at, rev) VALUES (?1, ?2, ?3, 'computed', ?4, 0, 0, ?5, ?6)",
@@ -301,6 +307,9 @@ impl Job {
                     }
                     if let Some(k) = ktext {
                         put("key", Some(k.to_string()));
+                    }
+                    if let Some(g) = gain_db {
+                        put("loudness", Some(format!("{g:+.1}")));
                     }
                     put("waveform_overview", text.take());
                     Ok(Progress::Done)
@@ -318,12 +327,15 @@ impl Drop for Job {
     }
 }
 
-/// (bpm, key, overview text) of one file; None when it cannot be decoded.
-fn analyse_file(path: &Path) -> Option<(f64, Option<u8>, String)> {
+/// (bpm, first_ms, key, gain_db, overview text) of one file; None when it cannot be decoded.
+fn analyse_file(path: &Path) -> Option<(f64, f64, Option<u8>, Option<f64>, String)> {
     let d = combine_wave::decode_file(path, combine_wave::Timeline::Traktor).ok()?;
     let wave = combine_wave::overview(d.sr, &d.data);
-    let (bpm, _first, key) = detect(&d.data, d.sr);
-    Some((bpm, key, bars_text(&bars(&wave))))
+    let (bpm, first_frames, key) = detect(&d.data, d.sr);
+    let first_ms = first_frames * 1000.0 / d.sr.max(1) as f64;
+    let gain_db = crate::audio_edit::loudness(&d.data, d.sr)
+        .map(|l| ((-14.0 - l).clamp(-24.0, 24.0) * 10.0).round() / 10.0);
+    Some((bpm, first_ms, key, gain_db, bars_text(&bars(&wave))))
 }
 
 #[cfg(test)]
