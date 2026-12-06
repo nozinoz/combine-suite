@@ -200,7 +200,6 @@ impl CrateApp {
                                             ui.label(RichText::new("Matching tracks").size(11.5).color(theme::GREY));
                                             if ui.small_button("Open in Library").clicked() {
                                                 self.table.search = text.clone();
-                                                self.table.reload(&l.handle);
                                                 self.page = Page::Library;
                                             }
                                         });
