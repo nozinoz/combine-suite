@@ -29,8 +29,8 @@ const SEARCH_COLS: [(&str, f32); 8] = [
 static HIDE_RIGHT_PANEL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 const LIVE_SEARCH_COLS: [(&str, f32); 9] = [
-    ("Folder", 220.0),
     ("File", 0.0),
+    ("Folder", 200.0),
     ("Format", 68.0),
     ("Quality", 105.0),
     ("Size", 80.0),
@@ -2832,7 +2832,7 @@ fn draw_search_row(
         } else {
             *cw
         };
-        if i == 0 {
+        if i == 1 {
             let cell_r = egui::Rect::from_min_size(egui::pos2(x + 8.0, r.top()), egui::vec2((w - 12.0).max(40.0), r.height()));
             let mut job = egui::text::LayoutJob::simple_singleline(folder.clone(), egui::FontId::proportional(11.5), theme::TEXT_2);
             job.wrap.max_width = cell_r.width();
