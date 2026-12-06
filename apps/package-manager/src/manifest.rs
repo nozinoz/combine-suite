@@ -602,14 +602,25 @@ pub fn import_offline_bundle(src_zip: &Path) -> Result<String, String> {
     Ok(format!("Imported offline bundle from {}", src_zip.display()))
 }
 
+/// Expand `%LOCALAPPDATA%` if present in a configured path.
+fn expand_install_dir(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return PackageManagerConfig::default().install_dir;
+    }
+    if trimmed.contains("%LOCALAPPDATA%") {
+        let local = std::env::var_os("LOCALAPPDATA")
+            .map(PathBuf::from)
+            .unwrap_or_else(std::env::temp_dir);
+        return trimmed.replace("%LOCALAPPDATA%", &local.to_string_lossy());
+    }
+    trimmed.to_string()
+}
+
 /// Target install directory for a component (`<config.install_dir>/bin/<slug>`).
 pub fn install_dir_for(slug: &str) -> PathBuf {
     let cfg = load_config(&config_path());
-    let base = if cfg.install_dir.trim().is_empty() {
-        PackageManagerConfig::default().install_dir
-    } else {
-        cfg.install_dir
-    };
+    let base = expand_install_dir(&cfg.install_dir);
     PathBuf::from(base).join("bin").join(slug)
 }
 
