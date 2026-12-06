@@ -37,7 +37,7 @@ const LIVE_SEARCH_COLS: [(&str, f32); 9] = [
     ("Length", 65.0),
     ("From", 115.0),
     ("Speed", 85.0),
-    ("Action", 120.0),
+    ("Action", 48.0),
 ];
 const DOWNLOAD_COLS: [(&str, f32); 6] = [
     ("File", 0.0),
@@ -2856,7 +2856,7 @@ fn draw_search_row(
                 Some(TransferStatus::Paused) => ("Paused", false, true),
                 Some(TransferStatus::Failed(_)) => ("Retry", true, true),
                 None if already_in_inbox => ("In Inbox", false, true),
-                None => ("Download", true, true),
+                None => ("\u{2B07}", true, true),
             };
             ui.push_id(("sr-dl", row.id), |ui| {
                 let b = egui::Button::new(RichText::new(btn_txt).size(11.5).color(if !enabled {
