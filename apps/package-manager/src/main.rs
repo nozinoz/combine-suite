@@ -15,7 +15,7 @@ use combine_package_manager::{ComponentId, SemVer, UpdateStatus};
 use std::path::PathBuf;
 use std::process::Command;
 use std::time::Duration;
-use tauri::menu::{Menu, MenuItem};
+use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::Manager;
 
@@ -384,10 +384,13 @@ fn main() {
             }
         }))
         .setup(|app| {
-            let show_item = MenuItem::with_id(app, "show", "Show Package Manager", true, None::<&str>)?;
-            let scan_item = MenuItem::with_id(app, "scan", "Check for Updates Now", true, None::<&str>)?;
-            let quit_item = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
-            let menu = Menu::with_items(app, &[&show_item, &scan_item, &quit_item])?;
+            let show_item = MenuItem::with_id(app, "show", "Show Combine Package Manager", true, None::<&str>)?;
+            let scan_item = MenuItem::with_id(app, "scan", "Check for Updates", true, None::<&str>)?;
+            let sep1 = PredefinedMenuItem::separator(app)?;
+            let github_item = MenuItem::with_id(app, "github", "Combine on GitHub", true, None::<&str>)?;
+            let sep2 = PredefinedMenuItem::separator(app)?;
+            let quit_item = MenuItem::with_id(app, "quit", "Quit Combine Package Manager", true, None::<&str>)?;
+            let menu = Menu::with_items(app, &[&show_item, &scan_item, &sep1, &github_item, &sep2, &quit_item])?;
 
             let mut tray_builder = TrayIconBuilder::with_id("main-tray")
                 .menu(&menu)
@@ -405,6 +408,11 @@ fn main() {
                         std::thread::spawn(|| {
                             let _ = run_background_scan_and_auto_update();
                         });
+                    }
+                    "github" => {
+                        let _ = Command::new("cmd")
+                            .args(["/c", "start", "https://github.com/nozinoz/combine-suite"])
+                            .spawn();
                     }
                     "quit" => {
                         app.exit(0);
