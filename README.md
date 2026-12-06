@@ -4,7 +4,7 @@
   <p><strong>A lean, low-latency DJ performance, library, and FOH soundbooth suite in native Rust.</strong></p>
 
   <p>
-    <a href="https://github.com/nozinoz/combine-suite-releases/releases/tag/package-manager-v0.3.1"><strong>Download Combine Package Manager</strong></a>
+    <a href="https://github.com/nozinoz/combine-suite-releases/releases/tag/package-manager-v0.3.4"><strong>Download Combine Package Manager</strong></a>
     &nbsp;·&nbsp;
     <a href="#whats-in-the-suite">Apps</a>
     &nbsp;·&nbsp;
@@ -22,7 +22,7 @@
 
 ```mermaid
 flowchart LR
-    PM["Combine Package Manager (v0.3.1)\nInstall · Update · Launch · Verify"] --> CR["Crate (v0.4.1)\nRead-Only Library · Prep · Gigs · Mashup"]
+    PM["Combine Package Manager (v0.3.4)\nInstall · Update · Launch · Verify"] --> CR["Crate (v0.4.1)\nRead-Only Library · Prep · Gigs · Mashup"]
     PM --> DK["DECKS (v2.0.0)\n4-Deck Stage Performance · ASIO · Stems"]
     PM --> CC["Combine Console (v0.3.0)\nFOH Soundbooth · Telemetry · Recording · Lighting"]
     CR -- "Read-only SQLite" --> DK
@@ -33,7 +33,7 @@ flowchart LR
 
 ## Quick Start (Windows 10 / 11 64-bit)
 
-1. **Download** **Combine Package Manager** from [GitHub Releases](https://github.com/nozinoz/combine-suite-releases/releases/tag/package-manager-v0.3.1).
+1. **Download** **Combine Package Manager** from [GitHub Releases](https://github.com/nozinoz/combine-suite-releases/releases/tag/package-manager-v0.3.4).
 2. **Install** **DECKS**, **Crate**, and/or **Combine Console** from the Package Manager dashboard (all downloads are verified with SHA-256).
 3. **Launch** any app directly from Package Manager — updates are handled in-app.
 
@@ -46,7 +46,7 @@ flowchart LR
 | **DECKS** | 4-deck DJ performance app with `combine-engine`, real-time stem separation, Signalsmith keylock, external ASIO mixer routing, native Crate SQLite loading, and live telemetry/PCM tap. | `v2.0.0` |
 | **Crate** | Standalone library, prep, gig-planning, export, and Mashup manager. Organizes your collection without ever modifying your original audio files. | `v0.4.1` |
 | **Combine Console** | FOH soundbooth & telemetry companion: live 4–8 deck meters, `LUFS` loudness, 60s overload history, flight dumps, 24-bit WAV + `.cue` recording, TCP broadcast offload, and OSC/Art-Net lighting. | `v0.3.0` |
-| **Combine Package Manager** | Unified installer, Ed25519 manifest signing CLI, updater, and launcher for every app in the Combine Suite. | `v0.3.1` |
+| **Combine Package Manager** | Unified installer, Ed25519 manifest signing CLI, updater, and launcher for every app in the Combine Suite. | `v0.3.4` |
 
 ---
 
@@ -71,7 +71,7 @@ flowchart LR
 - **Gig planning & export packs:** Build gig sets, verify missing files, and export self-contained packs.
 - **Floating track editor & Mashup timeline:** Edit beat grids, cue points, loops, and tags, or sketch multi-lane mashups.
 
-### Combine Package Manager (`v0.3.1`)
+### Combine Package Manager (`v0.3.4`)
 ![Combine Package Manager](docs/assets/pkg-mgr.png)
 
 ---

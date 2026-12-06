@@ -1038,6 +1038,7 @@ impl CrateApp {
                     ui.add_space(12.0);
                     if ui.add(egui::Button::new(RichText::new("Open DECKS").size(12.0)).corner_radius(8.0)).clicked() {
                         let candidates: Vec<std::path::PathBuf> = [
+                            std::env::var_os("LOCALAPPDATA").map(|d| std::path::PathBuf::from(d).join("Combine").join("bin").join("decks").join("decks.exe")),
                             std::env::var_os("LOCALAPPDATA").map(|d| std::path::PathBuf::from(d).join("Combine").join("apps").join("decks").join("decks.exe")),
                             std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.join("decks.exe"))),
                             Some(std::path::PathBuf::from("apps/decks/app/target/release/decks.exe")),

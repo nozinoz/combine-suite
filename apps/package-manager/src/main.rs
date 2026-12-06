@@ -1,19 +1,23 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use combine_package_manager::manifest::{
-    build_component_views, compute_manifest_signature, config_path, default_suite_manifest,
-    download_release_asset, export_offline_bundle as write_offline_bundle, fetch_github_releases,
-    fetch_manifest_url, import_offline_bundle as read_offline_bundle, install_dir_for,
-    install_downloaded_asset, installed_state_path, keygen_ed25519,
-    list_component_releases as fetch_component_releases, load_config, load_manifest_file,
-    manifest_cache_path, record_installed_version, restore_rollback, save_config as write_config,
-    save_manifest_file, sign_manifest_ed25519, verify_manifest_ed25519, ComponentView,
-    PackageManagerConfig, ReleaseEntry, SuiteManifest, DEFAULT_GITHUB_REPO,
-    RELEASE_PUBLIC_KEY_ED25519,
+    archive_for_rollback, build_component_views, build_component_views_from_manifest,
+    component_exe_name, config_path, default_suite_manifest, download_release_asset,
+    ensure_start_menu_shortcut, export_offline_bundle as write_offline_bundle,
+    fetch_github_releases_manifest, fetch_manifest_url,
+    import_offline_bundle as read_offline_bundle, install_dir_for, install_downloaded_asset,
+    installed_state_path, is_component_process_running, keygen_ed25519,
+    list_component_releases as fetch_component_releases, load_config, load_installed_versions,
+    load_manifest_file, manifest_cache_path, record_installed_version, remove_start_menu_shortcut,
+    resolve_install_root, restore_rollback, save_config as write_config, save_manifest_file,
+    sign_manifest_ed25519, sync_windows_startup, verify_manifest_ed25519, ComponentView,
+    PackageManagerConfig, ReleaseEntry, DEFAULT_GITHUB_REPO, RELEASE_PUBLIC_KEY_ED25519,
 };
 use combine_package_manager::{ComponentId, SemVer, UpdateStatus};
-use std::path::PathBuf;
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
@@ -21,6 +25,39 @@ use tauri::{Emitter, Manager};
 
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+fn active_installs() -> &'static Mutex<HashSet<String>> {
+    static ACTIVE: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
+    ACTIVE.get_or_init(|| Mutex::new(HashSet::new()))
+}
+
+struct InstallLockGuard {
+    slug: String,
+}
+
+impl InstallLockGuard {
+    fn acquire(slug: &str) -> Result<Self, String> {
+        let mut guard = active_installs()
+            .lock()
+            .map_err(|_| "Install lock poisoned".to_string())?;
+        if !guard.insert(slug.to_string()) {
+            return Err(format!(
+                "An install or update for '{slug}' is already in progress."
+            ));
+        }
+        Ok(Self {
+            slug: slug.to_string(),
+        })
+    }
+}
+
+impl Drop for InstallLockGuard {
+    fn drop(&mut self) {
+        if let Ok(mut guard) = active_installs().lock() {
+            guard.remove(&self.slug);
+        }
+    }
+}
 
 fn spawn_cmd_hidden(args: &[&str]) -> std::io::Result<std::process::Child> {
     let mut cmd = Command::new("cmd");
@@ -33,28 +70,95 @@ fn spawn_cmd_hidden(args: &[&str]) -> std::io::Result<std::process::Child> {
     cmd.spawn()
 }
 
+fn downloads_root() -> PathBuf {
+    let cfg = load_config(&config_path());
+    resolve_install_root(&cfg.install_dir).join("downloads")
+}
+
+fn user_downloads_bundle_path() -> PathBuf {
+    let home = std::env::var_os("USERPROFILE")
+        .map(PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir);
+    let dl = home.join("Downloads");
+    if dl.is_dir() {
+        dl.join("Combine-Offline-Bundle.zip")
+    } else {
+        home.join("Combine-Offline-Bundle.zip")
+    }
+}
+
+/// When a user launches `combine-package-manager.exe` from Downloads, Desktop, or a legacy folder,
+/// silently install it into `<install_dir>\bin\package-manager\combine-package-manager.exe`,
+/// register Start Menu & optional Windows startup entries, and relaunch from its canonical home.
+fn maybe_bootstrap_self_install() {
+    if std::env::var_os("COMBINE_PM_NO_BOOTSTRAP").is_some() {
+        return;
+    }
+    let Ok(current_exe) = std::env::current_exe() else {
+        return;
+    };
+    let lower_cur = current_exe.to_string_lossy().replace('/', "\\").to_ascii_lowercase();
+    // Do not relocate developer Cargo builds (`target\debug\` or `target\release\`).
+    if lower_cur.contains("\\target\\debug\\") || lower_cur.contains("\\target\\release\\") {
+        return;
+    }
+
+    let cfg = load_config(&config_path());
+    let canonical_dir = install_dir_for("package-manager");
+    let canonical_exe = canonical_dir.join("combine-package-manager.exe");
+    let lower_canon = canonical_exe.to_string_lossy().replace('/', "\\").to_ascii_lowercase();
+
+    if lower_cur == lower_canon {
+        let _ = ensure_start_menu_shortcut(ComponentId::PackageManager, &canonical_exe);
+        let _ = sync_windows_startup(cfg.start_with_windows, &canonical_exe);
+        if let Some(ver) = SemVer::parse(env!("CARGO_PKG_VERSION")) {
+            let _ = record_installed_version(&installed_state_path(), ComponentId::PackageManager, ver);
+        }
+        return;
+    }
+
+    if std::fs::create_dir_all(&canonical_dir).is_err() {
+        return;
+    }
+    // Copy exe and adjacent WebView2Loader.dll (if present) into canonical `bin\package-manager`
+    if std::fs::copy(&current_exe, &canonical_exe).is_ok() {
+        if let Some(src_dir) = current_exe.parent() {
+            let wv2 = src_dir.join("WebView2Loader.dll");
+            if wv2.is_file() {
+                let _ = std::fs::copy(&wv2, canonical_dir.join("WebView2Loader.dll"));
+            }
+        }
+        let _ = ensure_start_menu_shortcut(ComponentId::PackageManager, &canonical_exe);
+        let _ = sync_windows_startup(cfg.start_with_windows, &canonical_exe);
+        if let Some(ver) = SemVer::parse(env!("CARGO_PKG_VERSION")) {
+            let _ = record_installed_version(&installed_state_path(), ComponentId::PackageManager, ver);
+        }
+
+        let forwarded_args: Vec<String> = std::env::args().skip(1).collect();
+        let mut cmd = Command::new(&canonical_exe);
+        cmd.args(&forwarded_args)
+            .current_dir(&canonical_dir)
+            .env("COMBINE_PM_NO_BOOTSTRAP", "1");
+        if cmd.spawn().is_ok() {
+            std::process::exit(0);
+        }
+    }
+}
+
 #[tauri::command]
 fn get_suite_status() -> Vec<ComponentView> {
-    let manifest = load_manifest_file(&manifest_cache_path())
-        .map(|m| m.components)
-        .unwrap_or_else(|_| default_suite_manifest());
-    build_component_views(&manifest)
+    if let Ok(manifest) = load_manifest_file(&manifest_cache_path()) {
+        return build_component_views_from_manifest(&manifest);
+    }
+    build_component_views(&default_suite_manifest())
 }
 
 #[tauri::command]
 fn check_updates(repo: Option<String>) -> Result<Vec<ComponentView>, String> {
     let target = repo.unwrap_or_else(|| DEFAULT_GITHUB_REPO.to_string());
-    let releases = fetch_github_releases(&target)?;
-    let mut manifest = SuiteManifest {
-        schema_version: 1,
-        generated_at: None,
-        signature: None,
-        signature_ed25519: None,
-        components: releases.clone(),
-    };
-    manifest.signature = compute_manifest_signature(&manifest).ok();
+    let manifest = fetch_github_releases_manifest(&target)?;
     let _ = save_manifest_file(&manifest_cache_path(), &manifest);
-    Ok(build_component_views(&releases))
+    Ok(build_component_views_from_manifest(&manifest))
 }
 
 #[tauri::command]
@@ -62,7 +166,7 @@ fn check_manifest_url(url: String) -> Result<Vec<ComponentView>, String> {
     let manifest = fetch_manifest_url(&url)?;
     verify_manifest_ed25519(&manifest, &RELEASE_PUBLIC_KEY_ED25519)?;
     save_manifest_file(&manifest_cache_path(), &manifest)?;
-    Ok(build_component_views(&manifest.components))
+    Ok(build_component_views_from_manifest(&manifest))
 }
 
 #[tauri::command]
@@ -71,8 +175,17 @@ fn get_config() -> PackageManagerConfig {
 }
 
 #[tauri::command]
-fn save_config(config: PackageManagerConfig) -> Result<(), String> {
-    write_config(&config_path(), &config)
+fn save_config(config: PackageManagerConfig) -> Result<PackageManagerConfig, String> {
+    write_config(&config_path(), &config)?;
+    let saved = load_config(&config_path());
+    let pm_exe = install_dir_for("package-manager").join("combine-package-manager.exe");
+    let exe_for_startup = if pm_exe.is_file() {
+        pm_exe
+    } else {
+        std::env::current_exe().unwrap_or(pm_exe)
+    };
+    let _ = sync_windows_startup(saved.start_with_windows, &exe_for_startup);
+    Ok(saved)
 }
 
 #[tauri::command]
@@ -83,73 +196,118 @@ fn list_component_releases(slug: String, repo: Option<String>) -> Result<Vec<Rel
 
 #[tauri::command]
 async fn download_update(
+    app: tauri::AppHandle,
     slug: String,
     download_url: String,
     sha256: Option<String>,
     version: Option<String>,
 ) -> Result<String, String> {
     if load_config(&config_path()).gig_lock {
-        return Err("Gig Lock is enabled — installs and updates are frozen".to_string());
+        return Err("Gig Lock is enabled — installs and updates are frozen.".to_string());
     }
+    let _lock = InstallLockGuard::acquire(&slug)?;
+
     tauri::async_runtime::spawn_blocking(move || {
-        let base = std::env::var_os("LOCALAPPDATA")
-            .map(PathBuf::from)
-            .unwrap_or_else(std::env::temp_dir);
+        if let Some(id) = ComponentId::from_slug(&slug) {
+            if id != ComponentId::PackageManager && is_component_process_running(id) {
+                return Err(format!(
+                    "Please close {} first before updating or reinstalling it.",
+                    id.display_name()
+                ));
+            }
+        }
+
         let filename = download_url
             .rsplit('/')
             .next()
             .filter(|s| !s.is_empty())
             .unwrap_or("release.bin");
-        let dest = base.join("Combine").join("downloads").join(&slug).join(filename);
+        let dest = downloads_root().join(&slug).join(filename);
         let bytes = download_release_asset(&download_url, &dest, sha256.as_deref().unwrap_or(""))?;
+
         if slug == "package-manager" {
-            let ext = dest.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
-            let current_exe = std::env::current_exe()
-                .map_err(|e| format!("Could not locate current executable: {e}"))?;
+            let ext = dest
+                .extension()
+                .and_then(|e| e.to_str())
+                .unwrap_or("")
+                .to_ascii_lowercase();
+            let canonical_dir = install_dir_for("package-manager");
+            let _ = std::fs::create_dir_all(&canonical_dir);
+            let canonical_exe = canonical_dir.join("combine-package-manager.exe");
+
+            if let Some(ver) = version.as_deref().and_then(SemVer::parse) {
+                let _ = record_installed_version(
+                    &installed_state_path(),
+                    ComponentId::PackageManager,
+                    ver,
+                );
+            }
+
             if ext == "exe" {
+                let relaunch_exe = if canonical_exe.is_file() {
+                    canonical_exe
+                } else {
+                    std::env::current_exe().unwrap_or(canonical_exe)
+                };
                 let script_path = std::env::temp_dir().join("combine-pm-selfupdate.cmd");
                 let script = format!(
                     "@echo off\r\ntimeout /t 2 /nobreak >nul\r\n\"{}\" /S\r\nstart \"\" \"{}\"\r\ndel \"%~f0\" >nul 2>&1\r\n",
                     dest.display(),
-                    current_exe.display()
+                    relaunch_exe.display()
                 );
                 std::fs::write(&script_path, script)
                     .map_err(|e| format!("Failed to write self-update script: {e}"))?;
                 spawn_cmd_hidden(&["/C", &script_path.to_string_lossy()])
                     .map_err(|e| format!("Failed to launch self-updater: {e}"))?;
-                std::process::exit(0);
+                app.exit(0);
+                return Ok("Restarting Combine Package Manager…".to_string());
             }
+
             if ext == "zip" {
                 let stage = std::env::temp_dir().join(format!("combine-pm-stage-{}", std::process::id()));
                 install_downloaded_asset(&dest, &stage)?;
-                let target_dir = current_exe
-                    .parent()
-                    .ok_or_else(|| "Could not determine install directory".to_string())?;
                 let script_path = std::env::temp_dir().join("combine-pm-selfupdate.cmd");
                 let script = format!(
-                    "@echo off\r\ntimeout /t 2 /nobreak >nul\r\nxcopy /E /Y /I /Q \"{}\\*\" \"{}\" >nul\r\nrmdir /S /Q \"{}\" >nul 2>&1\r\nstart \"\" \"{}\"\r\ndel \"%~f0\" >nul 2>&1\r\n",
+                    "@echo off\r\nsetlocal\r\nset \"RETRIES=0\"\r\n:waitloop\r\ntimeout /t 1 /nobreak >nul\r\nxcopy /E /Y /I /Q \"{}\\*\" \"{}\" >nul 2>&1\r\nif errorlevel 1 (\r\n    set /a RETRIES+=1\r\n    if %RETRIES% LSS 15 goto waitloop\r\n)\r\nrmdir /S /Q \"{}\" >nul 2>&1\r\nstart \"\" \"{}\"\r\ndel \"%~f0\" >nul 2>&1\r\n",
                     stage.display(),
-                    target_dir.display(),
+                    canonical_dir.display(),
                     stage.display(),
-                    current_exe.display()
+                    canonical_exe.display()
                 );
                 std::fs::write(&script_path, script)
                     .map_err(|e| format!("Failed to write self-update script: {e}"))?;
                 spawn_cmd_hidden(&["/C", &script_path.to_string_lossy()])
                     .map_err(|e| format!("Failed to launch self-updater: {e}"))?;
-                std::process::exit(0);
+                app.exit(0);
+                return Ok("Restarting Combine Package Manager…".to_string());
             }
         }
+
+        let comp_id = ComponentId::from_slug(&slug);
+        if let Some(id) = comp_id {
+            if let Some(prev_ver) = load_installed_versions(&installed_state_path()).get(&id).copied() {
+                if install_dir_for(&slug).exists() {
+                    let _ = archive_for_rollback(&slug, &prev_ver.to_string());
+                }
+            }
+        }
+
         let target_dir = install_dir_for(&slug);
         install_downloaded_asset(&dest, &target_dir)?;
-        if let (Some(id), Some(ver)) = (
-            ComponentId::from_slug(&slug),
-            version.as_deref().and_then(SemVer::parse),
-        ) {
-            record_installed_version(&installed_state_path(), id, ver)?;
+
+        if let Some(id) = comp_id {
+            if let Some(ver) = version.as_deref().and_then(SemVer::parse) {
+                record_installed_version(&installed_state_path(), id, ver)?;
+            }
+            if let Some(exe) = component_exe_name(id) {
+                let _ = ensure_start_menu_shortcut(id, &target_dir.join(exe));
+            }
         }
+
+        let mb = (bytes as f64) / (1024.0 * 1024.0);
+        let disp = comp_id.map(|c| c.display_name()).unwrap_or(&slug);
         Ok(format!(
-            "Installed {bytes} bytes to {}",
+            "Installed {disp} ({mb:.1} MB) to {}",
             target_dir.display()
         ))
     })
@@ -162,41 +320,67 @@ fn launch_component(slug: String) -> Result<String, String> {
     if slug == "package-manager" {
         return Ok("Combine Package Manager is already running".to_string());
     }
-    let exe_name = match slug.as_str() {
-        "decks" => "decks.exe",
-        "crate" => "crate.exe",
-        "console" => "console.exe",
-        "package-manager" => "combine-package-manager.exe",
-        other => return Err(format!("No executable mapped for component '{other}'")),
+    let Some(id) = ComponentId::from_slug(&slug) else {
+        return Err(format!("Unknown component '{slug}'"));
     };
-    let installed_candidate = install_dir_for(&slug).join(exe_name);
-    let candidate = if installed_candidate.exists() {
-        installed_candidate
-    } else {
-        let current_dir = std::env::current_exe()
-            .ok()
-            .and_then(|p| p.parent().map(|d| d.to_path_buf()));
-        current_dir
-            .map(|d| d.join(exe_name))
-            .filter(|p| p.exists())
-            .unwrap_or_else(|| PathBuf::from(exe_name))
+    let Some(exe_name) = component_exe_name(id) else {
+        return Err(format!("{} is not available as a standalone app yet.", id.display_name()));
     };
 
-    Command::new(&candidate)
-        .spawn()
-        .map_err(|e| format!("Failed to launch {}: {e}", candidate.display()))?;
-    Ok(format!("Launched {}", candidate.display()))
+    let installed_candidate = install_dir_for(&slug).join(exe_name);
+    let candidate = if installed_candidate.is_file() {
+        installed_candidate
+    } else {
+        let sibling = std::env::current_exe()
+            .ok()
+            .and_then(|p| p.parent().map(|d| d.join(exe_name)))
+            .filter(|p| p.is_file());
+        match sibling {
+            Some(p) => p,
+            None => {
+                return Err(format!(
+                    "{} is not installed yet — click Install first.",
+                    id.display_name()
+                ));
+            }
+        }
+    };
+
+    let mut cmd = Command::new(&candidate);
+    if let Some(dir) = candidate.parent() {
+        cmd.current_dir(dir);
+    }
+    cmd.spawn()
+        .map_err(|e| format!("Failed to open {}: {e}", id.display_name()))?;
+    Ok(format!("Opened {}", id.display_name()))
 }
 
 #[tauri::command]
 fn uninstall_component(slug: String) -> Result<String, String> {
     if load_config(&config_path()).gig_lock {
-        return Err("Gig Lock is enabled — uninstalls are frozen".to_string());
+        return Err("Gig Lock is enabled — uninstalls are frozen.".to_string());
     }
+    if slug == "package-manager" {
+        return Err("Combine Package Manager cannot uninstall itself while running.".to_string());
+    }
+    let comp_id = ComponentId::from_slug(&slug);
+    if let Some(id) = comp_id {
+        if is_component_process_running(id) {
+            return Err(format!(
+                "Please close {} first before uninstalling it.",
+                id.display_name()
+            ));
+        }
+    }
+
     let dir = install_dir_for(&slug);
     if dir.exists() {
-        std::fs::remove_dir_all(&dir)
-            .map_err(|e| format!("Failed to remove {}: {e}", dir.display()))?;
+        std::fs::remove_dir_all(&dir).map_err(|e| {
+            format!("Could not remove {} (make sure the app is closed): {e}", dir.display())
+        })?;
+    }
+    if let Some(id) = comp_id {
+        remove_start_menu_shortcut(id);
     }
     if installed_state_path().exists() {
         if let Ok(raw) = std::fs::read_to_string(installed_state_path()) {
@@ -208,41 +392,72 @@ fn uninstall_component(slug: String) -> Result<String, String> {
             }
         }
     }
-    Ok(format!("Uninstalled {slug}"))
+    let disp = comp_id.map(|c| c.display_name()).unwrap_or(&slug);
+    Ok(format!("Uninstalled {disp} (your music and settings were kept untouched)"))
 }
 
 #[tauri::command]
 fn open_install_folder(slug: String) -> Result<String, String> {
-    let dir = install_dir_for(&slug);
-    std::fs::create_dir_all(&dir)
-        .map_err(|e| format!("Failed to access {}: {e}", dir.display()))?;
+    let target = if slug == "root" {
+        let cfg = load_config(&config_path());
+        let root_bin = resolve_install_root(&cfg.install_dir).join("bin");
+        let _ = std::fs::create_dir_all(&root_bin);
+        root_bin
+    } else {
+        let dir = install_dir_for(&slug);
+        if dir.is_dir() {
+            dir
+        } else if slug == "package-manager" {
+            std::env::current_exe()
+                .ok()
+                .and_then(|p| p.parent().map(Path::to_path_buf))
+                .unwrap_or(dir)
+        } else {
+            return Err(format!(
+                "'{}' is not installed yet — install it first to view its folder.",
+                slug
+            ));
+        }
+    };
+
     Command::new("explorer")
-        .arg(&dir)
+        .arg(&target)
         .spawn()
-        .map_err(|e| format!("Failed to open folder: {e}"))?;
-    Ok(format!("Opened {}", dir.display()))
+        .map_err(|e| format!("Failed to open Explorer: {e}"))?;
+    Ok(format!("Opened {}", target.display()))
 }
 
 #[tauri::command]
 fn rollback_component(slug: String) -> Result<String, String> {
     if load_config(&config_path()).gig_lock {
-        return Err("Gig Lock is enabled — rollbacks are frozen".to_string());
+        return Err("Gig Lock is enabled — rollbacks are frozen.".to_string());
     }
     let prev = restore_rollback(&slug)?;
-    Ok(format!("Rolled back {slug} to v{prev}"))
+    let disp = ComponentId::from_slug(&slug)
+        .map(|c| c.display_name())
+        .unwrap_or(&slug);
+    Ok(format!("Rolled back {disp} to v{prev}"))
 }
 
 #[tauri::command]
-fn export_offline_bundle(dest_zip: String) -> Result<String, String> {
-    write_offline_bundle(std::path::Path::new(&dest_zip))
+fn export_offline_bundle(dest_zip: Option<String>) -> Result<String, String> {
+    let path = dest_zip
+        .filter(|s| !s.trim().is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(user_downloads_bundle_path);
+    write_offline_bundle(&path)
 }
 
 #[tauri::command]
-fn import_offline_bundle(src_zip: String) -> Result<String, String> {
+fn import_offline_bundle(src_zip: Option<String>) -> Result<String, String> {
     if load_config(&config_path()).gig_lock {
-        return Err("Gig Lock is enabled — offline bundle import is frozen".to_string());
+        return Err("Gig Lock is enabled — offline bundle import is frozen.".to_string());
     }
-    read_offline_bundle(std::path::Path::new(&src_zip))
+    let path = src_zip
+        .filter(|s| !s.trim().is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(user_downloads_bundle_path);
+    read_offline_bundle(&path)
 }
 
 fn try_handle_cli() -> Option<i32> {
@@ -279,7 +494,7 @@ fn try_handle_cli() -> Option<i32> {
             .and_then(|i| args.get(i + 1))
             .map(String::as_str)
             .unwrap_or("");
-        let pkcs8_hex = if std::path::Path::new(key_arg).exists() {
+        let pkcs8_hex = if Path::new(key_arg).exists() {
             std::fs::read_to_string(key_arg).unwrap_or_default()
         } else if !key_arg.is_empty() {
             std::env::var(key_arg).unwrap_or_else(|_| key_arg.to_string())
@@ -287,7 +502,7 @@ fn try_handle_cli() -> Option<i32> {
             eprintln!("Missing --key <key_path_or_env>");
             return Some(1);
         };
-        let mut manifest = match load_manifest_file(std::path::Path::new(manifest_path)) {
+        let mut manifest = match load_manifest_file(Path::new(manifest_path)) {
             Ok(m) => m,
             Err(e) => {
                 eprintln!("{e}");
@@ -298,7 +513,7 @@ fn try_handle_cli() -> Option<i32> {
             eprintln!("{e}");
             return Some(1);
         }
-        if let Err(e) = save_manifest_file(std::path::Path::new(manifest_path), &manifest) {
+        if let Err(e) = save_manifest_file(Path::new(manifest_path), &manifest) {
             eprintln!("{e}");
             return Some(1);
         }
@@ -310,7 +525,7 @@ fn try_handle_cli() -> Option<i32> {
             eprintln!("Usage: --verify-manifest <manifest.json> [--pubkey <hex>]");
             return Some(1);
         };
-        let manifest = match load_manifest_file(std::path::Path::new(manifest_path)) {
+        let manifest = match load_manifest_file(Path::new(manifest_path)) {
             Ok(m) => m,
             Err(e) => {
                 eprintln!("{e}");
@@ -322,7 +537,7 @@ fn try_handle_cli() -> Option<i32> {
             .position(|a| a == "--pubkey")
             .and_then(|i| args.get(i + 1))
         {
-            let pk_str = if std::path::Path::new(pk_hex).exists() {
+            let pk_str = if Path::new(pk_hex).exists() {
                 std::fs::read_to_string(pk_hex).unwrap_or_default()
             } else {
                 pk_hex.clone()
@@ -348,52 +563,54 @@ fn try_handle_cli() -> Option<i32> {
     None
 }
 
-/// Runs a background version scan and, if `auto_update` is enabled (and `gig_lock` is off),
-/// silently downloads, installs, records, and verifies any available app updates.
+/// Runs a silent background version scan and, if `auto_update` is enabled (and `gig_lock` is off),
+/// silently downloads, archives rollback, installs, records, and verifies any available updates
+/// for non-running apps without any popups or console windows.
 fn run_background_scan_and_auto_update(app: Option<&tauri::AppHandle>) -> Result<Vec<String>, String> {
-    let releases = fetch_github_releases(DEFAULT_GITHUB_REPO)?;
-    let mut manifest = SuiteManifest {
-        schema_version: 1,
-        generated_at: None,
-        signature: None,
-        signature_ed25519: None,
-        components: releases.clone(),
-    };
-    manifest.signature = compute_manifest_signature(&manifest).ok();
+    let manifest = fetch_github_releases_manifest(DEFAULT_GITHUB_REPO)?;
     let _ = save_manifest_file(&manifest_cache_path(), &manifest);
 
     let cfg = load_config(&config_path());
+    let initial_views = build_component_views_from_manifest(&manifest);
+
     if !cfg.auto_update || cfg.gig_lock {
+        if let Some(handle) = app {
+            update_tray_tooltip(handle, &initial_views);
+            let _ = handle.emit("suite-updated", Vec::<String>::new());
+        }
         return Ok(Vec::new());
     }
 
-    let views = build_component_views(&releases);
-    let base = std::env::var_os("LOCALAPPDATA")
-        .map(PathBuf::from)
-        .unwrap_or_else(std::env::temp_dir);
+    let dl_root = downloads_root();
     let mut updated = Vec::new();
 
-    for view in views {
+    for view in initial_views {
         if view.status != UpdateStatus::UpdateAvailable {
             continue;
         }
-        // Skip self-replacing the running tray process in the background
-        if view.id == ComponentId::PackageManager {
+        // Never self-replace the tray app unexpectedly in the background or touch a running DJ app
+        if view.id == ComponentId::PackageManager || is_component_process_running(view.id) {
             continue;
         }
         let Some(avail_ver) = SemVer::parse(&view.available_version) else {
             continue;
         };
         let slug = view.id.slug();
+        let Ok(_guard) = InstallLockGuard::acquire(slug) else {
+            continue;
+        };
         let filename = view
             .download_url
             .rsplit('/')
             .next()
             .filter(|s| !s.is_empty())
             .unwrap_or("release.bin");
-        let dest = base.join("Combine").join("downloads").join(slug).join(filename);
+        let dest = dl_root.join(slug).join(filename);
         if download_release_asset(&view.download_url, &dest, &view.sha256).is_err() {
             continue;
+        }
+        if let Some(prev_ver) = view.installed_version.as_deref() {
+            let _ = archive_for_rollback(slug, prev_ver);
         }
         let target_dir = install_dir_for(slug);
         if install_downloaded_asset(&dest, &target_dir).is_err() {
@@ -402,61 +619,103 @@ fn run_background_scan_and_auto_update(app: Option<&tauri::AppHandle>) -> Result
         if record_installed_version(&installed_state_path(), view.id, avail_ver).is_err() {
             continue;
         }
-        // Verify the newly installed version is reflected in the suite state
-        let verified = build_component_views(&releases)
+        if let Some(exe) = component_exe_name(view.id) {
+            let _ = ensure_start_menu_shortcut(view.id, &target_dir.join(exe));
+        }
+        let verified = build_component_views_from_manifest(&manifest)
             .into_iter()
             .find(|v| v.id == view.id)
             .and_then(|v| v.installed_version)
             .and_then(|s| SemVer::parse(&s))
             == Some(avail_ver);
         if verified {
-            updated.push(format!("{slug} v{avail_ver}"));
+            updated.push(format!("{} v{avail_ver}", view.id.display_name()));
         }
     }
+
     if let Some(handle) = app {
+        let post_views = build_component_views_from_manifest(&manifest);
+        update_tray_tooltip(handle, &post_views);
         let _ = handle.emit("suite-updated", &updated);
     }
     Ok(updated)
+}
+
+fn update_tray_tooltip(app: &tauri::AppHandle, views: &[ComponentView]) {
+    let pending = views
+        .iter()
+        .filter(|v| v.status == UpdateStatus::UpdateAvailable)
+        .count();
+    let tip = if pending == 0 {
+        "Combine Package Manager — All apps up to date".to_string()
+    } else if pending == 1 {
+        "Combine Package Manager — 1 update available".to_string()
+    } else {
+        format!("Combine Package Manager — {pending} updates available")
+    };
+    if let Some(tray) = app.tray_by_id("main-tray") {
+        let _ = tray.set_tooltip(Some(&tip));
+    }
+}
+
+fn show_main_window(app: &tauri::AppHandle) {
+    if let Some(win) = app.get_webview_window("main") {
+        let _ = win.unminimize();
+        let _ = win.show();
+        let _ = win.set_focus();
+    }
 }
 
 fn main() {
     if let Some(code) = try_handle_cli() {
         std::process::exit(code);
     }
+    maybe_bootstrap_self_install();
+
+    let start_minimized = std::env::args().any(|a| a == "--minimized" || a == "--tray");
+
     tauri::Builder::default()
-        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
-            if let Some(win) = app.get_webview_window("main") {
-                let _ = win.unminimize();
-                let _ = win.show();
-                let _ = win.set_focus();
+        .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
+            // If a second instance was launched interactively (not `--minimized`), bring window forward
+            if !args.iter().any(|a| a == "--minimized" || a == "--tray") {
+                show_main_window(app);
             }
         }))
-        .setup(|app| {
-            let show_item = MenuItem::with_id(app, "show", "Show Combine Package Manager", true, None::<&str>)?;
-            let scan_item = MenuItem::with_id(app, "scan", "Check for Updates", true, None::<&str>)?;
+        .setup(move |app| {
+            if let Some(win) = app.get_webview_window("main") {
+                let _ = win.set_background_color(Some(tauri::window::Color(0x12, 0x12, 0x14, 0xFF)));
+                if !start_minimized {
+                    let _ = win.show();
+                    let _ = win.set_focus();
+                }
+            }
+
+            let show_item = MenuItem::with_id(app, "show", "Open Combine Package Manager", true, None::<&str>)?;
+            let scan_item = MenuItem::with_id(app, "scan", "Check for Updates Now", true, None::<&str>)?;
+            let folder_item = MenuItem::with_id(app, "folder", "Open Apps Install Folder", true, None::<&str>)?;
             let sep1 = PredefinedMenuItem::separator(app)?;
             let github_item = MenuItem::with_id(app, "github", "Combine on GitHub", true, None::<&str>)?;
             let sep2 = PredefinedMenuItem::separator(app)?;
             let quit_item = MenuItem::with_id(app, "quit", "Quit Combine Package Manager", true, None::<&str>)?;
-            let menu = Menu::with_items(app, &[&show_item, &scan_item, &sep1, &github_item, &sep2, &quit_item])?;
+            let menu = Menu::with_items(
+                app,
+                &[&show_item, &scan_item, &folder_item, &sep1, &github_item, &sep2, &quit_item],
+            )?;
 
             let mut tray_builder = TrayIconBuilder::with_id("main-tray")
                 .menu(&menu)
                 .tooltip("Combine Package Manager")
                 .show_menu_on_left_click(false)
                 .on_menu_event(|app, event| match event.id.as_ref() {
-                    "show" => {
-                        if let Some(win) = app.get_webview_window("main") {
-                            let _ = win.unminimize();
-                            let _ = win.show();
-                            let _ = win.set_focus();
-                        }
-                    }
+                    "show" => show_main_window(app),
                     "scan" => {
                         let handle = app.clone();
                         std::thread::spawn(move || {
                             let _ = run_background_scan_and_auto_update(Some(&handle));
                         });
+                    }
+                    "folder" => {
+                        let _ = open_install_folder("root".to_string());
                     }
                     "github" => {
                         let _ = spawn_cmd_hidden(&["/c", "start", "https://github.com/nozinoz/combine-suite"]);
@@ -473,11 +732,7 @@ fn main() {
                         ..
                     } = event
                     {
-                        if let Some(win) = tray.app_handle().get_webview_window("main") {
-                            let _ = win.unminimize();
-                            let _ = win.show();
-                            let _ = win.set_focus();
-                        }
+                        show_main_window(tray.app_handle());
                     }
                 });
             if let Some(icon) = app.default_window_icon().cloned() {
@@ -485,13 +740,13 @@ fn main() {
             }
             tray_builder.build(app)?;
 
-            // Periodic 24-hour background version scan & silent auto-update
+            // Periodic background version scan & silent auto-update (every 6 hours after initial check)
             let bg_handle = app.handle().clone();
             std::thread::spawn(move || {
-                std::thread::sleep(Duration::from_secs(10));
+                std::thread::sleep(Duration::from_secs(12));
                 loop {
                     let _ = run_background_scan_and_auto_update(Some(&bg_handle));
-                    std::thread::sleep(Duration::from_secs(24 * 60 * 60));
+                    std::thread::sleep(Duration::from_secs(6 * 60 * 60));
                 }
             });
             Ok(())

@@ -19,6 +19,8 @@ pub fn github_repo_for(_id: ComponentId) -> &'static str {
 struct GitHubAsset {
     name: String,
     browser_download_url: String,
+    #[serde(default)]
+    size: u64,
 }
 
 #[derive(Debug, Deserialize)]
@@ -76,6 +78,7 @@ pub struct ComponentView {
     pub health: &'static str,
     pub last_used: Option<String>,
     pub disk_bytes: u64,
+    pub published_at: Option<String>,
 }
 
 /// Embedded Ed25519 release public key (32 bytes) for verifying signed `manifest.json` payloads.
@@ -95,6 +98,10 @@ pub struct SuiteManifest {
     #[serde(default)]
     pub signature_ed25519: Option<String>,
     pub components: Vec<ComponentRelease>,
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub release_dates: HashMap<String, String>,
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub release_sizes: HashMap<String, u64>,
 }
 
 /// Parse a per-component release tag such as `decks-v1.2.1` or `package-manager-v0.1.0`.
@@ -148,28 +155,42 @@ pub fn default_suite_manifest() -> Vec<ComponentRelease> {
         .collect()
 }
 
-/// Baseline installed versions for components actually present on disk.
-pub fn default_installed_version(id: ComponentId) -> Option<SemVer> {
-    let exe_name = match id {
-        ComponentId::Decks => "decks.exe",
-        ComponentId::Crate => "crate.exe",
-        ComponentId::Console => "console.exe",
-        ComponentId::PackageManager => "combine-package-manager.exe",
-        _ => return None,
+/// Mapped executable filename for runnable desktop components.
+pub const fn component_exe_name(id: ComponentId) -> Option<&'static str> {
+    match id {
+        ComponentId::Decks => Some("decks.exe"),
+        ComponentId::Crate => Some("crate.exe"),
+        ComponentId::Console => Some("console.exe"),
+        ComponentId::PackageManager => Some("combine-package-manager.exe"),
+        _ => None,
+    }
+}
+
+/// True if the component's executable actually exists on disk (or is the running Package Manager).
+pub fn component_is_on_disk(id: ComponentId) -> bool {
+    if id == ComponentId::PackageManager {
+        return true;
+    }
+    let Some(exe_name) = component_exe_name(id) else {
+        return false;
     };
-    let on_disk = install_dir_for(id.slug()).join(exe_name).exists()
+    install_dir_for(id.slug()).join(exe_name).is_file()
         || std::env::current_exe()
             .ok()
-            .and_then(|p| p.parent().map(|d| d.join(exe_name).exists()))
-            .unwrap_or(false);
-    if !on_disk {
+            .and_then(|p| p.parent().map(|d| d.join(exe_name).is_file()))
+            .unwrap_or(false)
+}
+
+/// Baseline installed versions for components actually present on disk.
+pub fn default_installed_version(id: ComponentId) -> Option<SemVer> {
+    if !component_is_on_disk(id) {
         return None;
     }
     match id {
         ComponentId::Decks => Some(SemVer { major: 1, minor: 5, patch: 0 }),
         ComponentId::Crate => Some(SemVer { major: 0, minor: 4, patch: 1 }),
         ComponentId::Console => Some(SemVer { major: 0, minor: 1, patch: 0 }),
-        ComponentId::PackageManager => Some(SemVer { major: 0, minor: 3, patch: 1 }),
+        ComponentId::PackageManager => SemVer::parse(env!("CARGO_PKG_VERSION")),
         _ => None,
     }
 }
@@ -323,19 +344,85 @@ pub struct PackageManagerConfig {
     pub update_policies: HashMap<String, String>,
     #[serde(default)]
     pub onboarding_done: bool,
+    #[serde(default = "default_true")]
+    pub start_with_windows: bool,
+}
+
+fn default_true() -> bool {
+    true
 }
 
 fn default_update_policy() -> String {
     "notify".to_string()
 }
 
+pub fn default_install_root() -> PathBuf {
+    let base = std::env::var_os("LOCALAPPDATA")
+        .map(PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir);
+    base.join("Combine")
+}
+
+/// Case-insensitive `%VAR%` token replacement helper.
+fn replace_env_token_ci(input: &str, token: &str, env_key: &str) -> String {
+    let lower_in = input.to_ascii_lowercase();
+    let lower_tok = token.to_ascii_lowercase();
+    let Some(pos) = lower_in.find(&lower_tok) else {
+        return input.to_string();
+    };
+    let Some(val) = std::env::var_os(env_key) else {
+        return input.to_string();
+    };
+    let val_str = val.to_string_lossy();
+    let mut out = String::with_capacity(input.len() + val_str.len());
+    out.push_str(&input[..pos]);
+    out.push_str(&val_str);
+    out.push_str(&input[pos + token.len()..]);
+    out
+}
+
+/// Resolve and sanitize a configured install root directory.
+/// Expands `%LOCALAPPDATA%`, `%APPDATA%`, `%USERPROFILE%`, `%PROGRAMDATA%` (case-insensitively),
+/// strips accidental trailing `\bin`, and falls back to `%LOCALAPPDATA%\Combine` if empty,
+/// relative, or still containing unexpanded `%` placeholders.
+pub fn resolve_install_root(raw: &str) -> PathBuf {
+    let trimmed = raw.trim().trim_matches('"');
+    if trimmed.is_empty() {
+        return default_install_root();
+    }
+    let mut expanded = trimmed.to_string();
+    for (tok, key) in [
+        ("%LOCALAPPDATA%", "LOCALAPPDATA"),
+        ("%APPDATA%", "APPDATA"),
+        ("%USERPROFILE%", "USERPROFILE"),
+        ("%PROGRAMDATA%", "PROGRAMDATA"),
+    ] {
+        expanded = replace_env_token_ci(&expanded, tok, key);
+    }
+    if expanded.contains('%') {
+        return default_install_root();
+    }
+    let mut candidate = PathBuf::from(&expanded);
+    if !candidate.is_absolute() {
+        return default_install_root();
+    }
+    if candidate
+        .file_name()
+        .and_then(|n| n.to_str())
+        .map(|n| n.eq_ignore_ascii_case("bin"))
+        .unwrap_or(false)
+    {
+        if let Some(parent) = candidate.parent() {
+            candidate = parent.to_path_buf();
+        }
+    }
+    candidate
+}
+
 impl Default for PackageManagerConfig {
     fn default() -> Self {
-        let base = std::env::var_os("LOCALAPPDATA")
-            .map(PathBuf::from)
-            .unwrap_or_else(std::env::temp_dir);
         Self {
-            install_dir: base.join("Combine").to_string_lossy().to_string(),
+            install_dir: default_install_root().to_string_lossy().to_string(),
             auto_update: true,
             pre_release: false,
             gig_lock: false,
@@ -343,33 +430,43 @@ impl Default for PackageManagerConfig {
             global_update_policy: default_update_policy(),
             update_policies: HashMap::new(),
             onboarding_done: false,
+            start_with_windows: true,
         }
     }
 }
 
 /// Path to `%LOCALAPPDATA%/Combine/config.json`.
 pub fn config_path() -> PathBuf {
-    let base = std::env::var_os("LOCALAPPDATA")
-        .map(PathBuf::from)
-        .unwrap_or_else(std::env::temp_dir);
-    base.join("Combine").join("config.json")
+    default_install_root().join("config.json")
 }
 
-/// Load `PackageManagerConfig` from `path`, falling back to defaults.
+/// Load `PackageManagerConfig` from `path`, normalizing `install_dir` and self-healing `config.json` if needed.
 pub fn load_config(path: &Path) -> PackageManagerConfig {
     let Ok(raw) = fs::read_to_string(path) else {
         return PackageManagerConfig::default();
     };
-    serde_json::from_str(&raw).unwrap_or_default()
+    let mut cfg: PackageManagerConfig = serde_json::from_str(&raw).unwrap_or_default();
+    let normalized = resolve_install_root(&cfg.install_dir)
+        .to_string_lossy()
+        .to_string();
+    if cfg.install_dir != normalized {
+        cfg.install_dir = normalized;
+        let _ = save_config(path, &cfg);
+    }
+    cfg
 }
 
-/// Save `PackageManagerConfig` to `path`.
+/// Save `PackageManagerConfig` to `path`, always persisting a resolved absolute `install_dir`.
 pub fn save_config(path: &Path, cfg: &PackageManagerConfig) -> Result<(), String> {
+    let mut clean = cfg.clone();
+    clean.install_dir = resolve_install_root(&clean.install_dir)
+        .to_string_lossy()
+        .to_string();
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)
             .map_err(|e| format!("Failed to create config dir: {e}"))?;
     }
-    let json = serde_json::to_string_pretty(cfg)
+    let json = serde_json::to_string_pretty(&clean)
         .map_err(|e| format!("Failed to serialize config.json: {e}"))?;
     fs::write(path, json).map_err(|e| format!("Failed to write {}: {e}", path.display()))
 }
@@ -484,6 +581,177 @@ pub fn verify_manifest_ed25519(manifest: &SuiteManifest, pub_key_bytes: &[u8]) -
     verify_manifest_signature(manifest)
 }
 
+#[cfg(windows)]
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+/// Run a hidden, non-interactive PowerShell command with zero console popup or window flash.
+pub fn run_powershell_hidden(script: &str) -> Result<(), String> {
+    let mut cmd = std::process::Command::new("powershell");
+    cmd.args([
+        "-NoProfile",
+        "-NonInteractive",
+        "-WindowStyle",
+        "Hidden",
+        "-Command",
+        script,
+    ]);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    let output = cmd
+        .output()
+        .map_err(|e| format!("Failed to invoke PowerShell: {e}"))?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        if stderr.is_empty() {
+            return Err(format!("PowerShell exited with status {}", output.status));
+        }
+        return Err(stderr);
+    }
+    Ok(())
+}
+
+/// Check whether a component's process is currently running so background updates never interrupt live use.
+pub fn is_component_process_running(id: ComponentId) -> bool {
+    let Some(exe) = component_exe_name(id) else {
+        return false;
+    };
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        let filter = format!("IMAGENAME eq {exe}");
+        let Ok(out) = std::process::Command::new("tasklist")
+            .args(["/FI", &filter, "/NH"])
+            .creation_flags(CREATE_NO_WINDOW)
+            .output()
+        else {
+            return false;
+        };
+        let stdout = String::from_utf8_lossy(&out.stdout).to_ascii_lowercase();
+        stdout.contains(&exe.to_ascii_lowercase())
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = exe;
+        false
+    }
+}
+
+fn shortcut_display_name(id: ComponentId) -> &'static str {
+    match id {
+        ComponentId::Decks => "Combine DECKS",
+        ComponentId::Crate => "Combine Crate",
+        ComponentId::Console => "Combine Console",
+        ComponentId::PackageManager => "Combine Package Manager",
+        _ => id.display_name(),
+    }
+}
+
+/// Create or update the per-user Windows Start Menu shortcut under `Programs\Combine Suite\`.
+pub fn ensure_start_menu_shortcut(id: ComponentId, target_exe: &Path) -> Result<(), String> {
+    if !target_exe.is_file() {
+        return Ok(());
+    }
+    let Some(appdata) = std::env::var_os("APPDATA").map(PathBuf::from) else {
+        return Ok(());
+    };
+    let menu_dir = appdata
+        .join("Microsoft")
+        .join("Windows")
+        .join("Start Menu")
+        .join("Programs")
+        .join("Combine Suite");
+    let _ = fs::create_dir_all(&menu_dir);
+    let lnk_path = menu_dir.join(format!("{}.lnk", shortcut_display_name(id)));
+    let work_dir = target_exe.parent().unwrap_or_else(|| Path::new(""));
+    let escape = |p: &Path| p.to_string_lossy().replace('\'', "''");
+    let script = format!(
+        "$ws = New-Object -ComObject WScript.Shell; $s = $ws.CreateShortcut('{}'); $s.TargetPath = '{}'; $s.WorkingDirectory = '{}'; $s.Description = '{}'; $s.Save()",
+        escape(&lnk_path),
+        escape(target_exe),
+        escape(work_dir),
+        id.description().replace('\'', "''")
+    );
+    let _ = run_powershell_hidden(&script);
+    Ok(())
+}
+
+/// Remove the per-user Windows Start Menu shortcut when a component is uninstalled.
+pub fn remove_start_menu_shortcut(id: ComponentId) {
+    let Some(appdata) = std::env::var_os("APPDATA").map(PathBuf::from) else {
+        return;
+    };
+    let lnk_path = appdata
+        .join("Microsoft")
+        .join("Windows")
+        .join("Start Menu")
+        .join("Programs")
+        .join("Combine Suite")
+        .join(format!("{}.lnk", shortcut_display_name(id)));
+    let _ = fs::remove_file(lnk_path);
+}
+
+/// Register or unregister `CombinePackageManager` (`"<exe>" --minimized`) in `HKCU\...\Run`.
+pub fn sync_windows_startup(enabled: bool, pm_exe: &Path) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        let run_key = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
+        if enabled && pm_exe.is_file() {
+            let value = format!("\"{}\" --minimized", pm_exe.display());
+            let _ = std::process::Command::new("reg")
+                .args(["add", run_key, "/v", "CombinePackageManager", "/t", "REG_SZ", "/d", &value, "/f"])
+                .creation_flags(CREATE_NO_WINDOW)
+                .status();
+        } else {
+            let _ = std::process::Command::new("reg")
+                .args(["delete", run_key, "/v", "CombinePackageManager", "/f"])
+                .creation_flags(CREATE_NO_WINDOW)
+                .status();
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (enabled, pm_exe);
+    }
+    Ok(())
+}
+
+/// Return the highest available rollback version snapshot for `slug`, if any.
+pub fn latest_rollback_version(slug: &str) -> Option<String> {
+    let cfg = load_config(&config_path());
+    let root = resolve_install_root(&cfg.install_dir);
+    let rb_parent = root.join(".rollback").join(slug);
+    let mut versions: Vec<SemVer> = fs::read_dir(&rb_parent)
+        .ok()?
+        .filter_map(|e| e.ok().map(|x| x.path()))
+        .filter(|p| p.is_dir())
+        .filter_map(|p| p.file_name()?.to_str().and_then(SemVer::parse))
+        .collect();
+    versions.sort();
+    versions.pop().map(|v| v.to_string())
+}
+
+fn dir_size_bytes(dir: &Path) -> u64 {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return 0;
+    };
+    let mut total = 0u64;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if let Ok(meta) = entry.metadata() {
+            if meta.is_file() {
+                total = total.saturating_add(meta.len());
+            } else if meta.is_dir() {
+                total = total.saturating_add(dir_size_bytes(&path));
+            }
+        }
+    }
+    total
+}
+
 /// Archive the current install directory for `slug` under `<install_root>/.rollback/<slug>/<prev_version>/`.
 pub fn archive_for_rollback(slug: &str, prev_version: &str) -> Result<(), String> {
     let current = install_dir_for(slug);
@@ -491,48 +759,49 @@ pub fn archive_for_rollback(slug: &str, prev_version: &str) -> Result<(), String
         return Ok(());
     }
     let cfg = load_config(&config_path());
-    let root = if cfg.install_dir.trim().is_empty() {
-        PackageManagerConfig::default().install_dir
-    } else {
-        cfg.install_dir
-    };
-    let rb_dir = PathBuf::from(root).join(".rollback").join(slug).join(prev_version);
+    let root = resolve_install_root(&cfg.install_dir);
+    let rb_dir = root.join(".rollback").join(slug).join(prev_version);
     if rb_dir.exists() {
         let _ = fs::remove_dir_all(&rb_dir);
     }
     if let Some(parent) = rb_dir.parent() {
         fs::create_dir_all(parent).map_err(|e| format!("Failed creating rollback dir: {e}"))?;
     }
-    fs::rename(&current, &rb_dir).map_err(|e| format!("Failed archiving rollback: {e}"))?;
+    fs::create_dir_all(&rb_dir).map_err(|e| format!("Failed creating rollback snapshot: {e}"))?;
+    if let Ok(entries) = fs::read_dir(&current) {
+        for entry in entries.flatten() {
+            let src = entry.path();
+            if src.is_file() {
+                if let Some(name) = src.file_name() {
+                    let _ = fs::copy(&src, rb_dir.join(name));
+                }
+            }
+        }
+    }
     Ok(())
 }
 
 /// Restore the most recent rollback snapshot for `slug` into `install_dir_for(slug)`.
 pub fn restore_rollback(slug: &str) -> Result<String, String> {
+    if let Some(id) = ComponentId::from_slug(slug) {
+        if id != ComponentId::PackageManager && is_component_process_running(id) {
+            return Err(format!(
+                "Please close {} before rolling back.",
+                id.display_name()
+            ));
+        }
+    }
     let cfg = load_config(&config_path());
-    let root = if cfg.install_dir.trim().is_empty() {
-        PackageManagerConfig::default().install_dir
-    } else {
-        cfg.install_dir
-    };
-    let rb_parent = PathBuf::from(root).join(".rollback").join(slug);
-    let mut versions: Vec<PathBuf> = fs::read_dir(&rb_parent)
-        .map_err(|_| format!("No rollback snapshot found for '{slug}'"))?
-        .filter_map(|e| e.ok().map(|x| x.path()))
-        .filter(|p| p.is_dir())
-        .collect();
-    versions.sort();
-    let latest_rb = versions
-        .pop()
-        .ok_or_else(|| format!("No rollback snapshot found for '{slug}'"))?;
-    let prev_ver_str = latest_rb
-        .file_name()
-        .and_then(|n| n.to_str())
-        .unwrap_or("0.0.0")
-        .to_string();
+    let root = resolve_install_root(&cfg.install_dir);
+    let rb_parent = root.join(".rollback").join(slug);
+    let prev_ver_str = latest_rollback_version(slug)
+        .ok_or_else(|| format!("No previous version snapshot found for '{slug}'"))?;
+    let latest_rb = rb_parent.join(&prev_ver_str);
     let target = install_dir_for(slug);
     if target.exists() {
-        let _ = fs::remove_dir_all(&target);
+        fs::remove_dir_all(&target).map_err(|e| {
+            format!("Could not replace {} (close the app if running): {e}", target.display())
+        })?;
     }
     if let Some(parent) = target.parent() {
         let _ = fs::create_dir_all(parent);
@@ -540,6 +809,9 @@ pub fn restore_rollback(slug: &str) -> Result<String, String> {
     fs::rename(&latest_rb, &target).map_err(|e| format!("Rollback restore failed: {e}"))?;
     if let (Some(id), Some(ver)) = (ComponentId::from_slug(slug), SemVer::parse(&prev_ver_str)) {
         let _ = record_installed_version(&installed_state_path(), id, ver);
+        if let Some(exe) = component_exe_name(id) {
+            let _ = ensure_start_menu_shortcut(id, &target.join(exe));
+        }
     }
     Ok(prev_ver_str)
 }
@@ -547,81 +819,49 @@ pub fn restore_rollback(slug: &str) -> Result<String, String> {
 /// Export cached `manifest.json` and installed binaries into an offline `.zip` bundle.
 pub fn export_offline_bundle(dest_zip: &Path) -> Result<String, String> {
     let cfg = load_config(&config_path());
-    let root = PathBuf::from(if cfg.install_dir.trim().is_empty() {
-        PackageManagerConfig::default().install_dir
-    } else {
-        cfg.install_dir
-    });
+    let root = resolve_install_root(&cfg.install_dir);
     let bin_dir = root.join("bin");
+    if !bin_dir.exists() {
+        return Err("No installed apps found to export yet.".to_string());
+    }
     if let Some(parent) = dest_zip.parent() {
-        let _ = fs::create_dir_all(parent);
+        if !parent.as_os_str().is_empty() {
+            let _ = fs::create_dir_all(parent);
+        }
     }
-    let status = std::process::Command::new("powershell")
-        .args([
-            "-NoProfile",
-            "-Command",
-            &format!(
-                "Compress-Archive -Path '{}' -DestinationPath '{}' -Force",
-                bin_dir.display(),
-                dest_zip.display()
-            ),
-        ])
-        .status()
-        .map_err(|e| format!("Failed to run Compress-Archive: {e}"))?;
-    if !status.success() {
-        return Err(format!("Offline bundle export failed with status {status}"));
-    }
+    let script = format!(
+        "Compress-Archive -Path '{}' -DestinationPath '{}' -Force",
+        bin_dir.to_string_lossy().replace('\'', "''"),
+        dest_zip.to_string_lossy().replace('\'', "''")
+    );
+    run_powershell_hidden(&script)
+        .map_err(|e| format!("Offline bundle export failed: {e}"))?;
     Ok(format!("Exported offline bundle to {}", dest_zip.display()))
 }
 
 /// Import an offline `.zip` bundle into `<install_dir>/bin`.
 pub fn import_offline_bundle(src_zip: &Path) -> Result<String, String> {
+    if !src_zip.is_file() {
+        return Err(format!("Bundle file not found: {}", src_zip.display()));
+    }
     let cfg = load_config(&config_path());
-    let root = PathBuf::from(if cfg.install_dir.trim().is_empty() {
-        PackageManagerConfig::default().install_dir
-    } else {
-        cfg.install_dir
-    });
+    let root = resolve_install_root(&cfg.install_dir);
     let bin_dir = root.join("bin");
     fs::create_dir_all(&bin_dir).map_err(|e| format!("Failed creating bin dir: {e}"))?;
-    let status = std::process::Command::new("powershell")
-        .args([
-            "-NoProfile",
-            "-Command",
-            &format!(
-                "Expand-Archive -LiteralPath '{}' -DestinationPath '{}' -Force",
-                src_zip.display(),
-                bin_dir.display()
-            ),
-        ])
-        .status()
-        .map_err(|e| format!("Failed to run Expand-Archive: {e}"))?;
-    if !status.success() {
-        return Err(format!("Offline bundle import failed with status {status}"));
-    }
+    let script = format!(
+        "Expand-Archive -LiteralPath '{}' -DestinationPath '{}' -Force",
+        src_zip.to_string_lossy().replace('\'', "''"),
+        bin_dir.to_string_lossy().replace('\'', "''")
+    );
+    run_powershell_hidden(&script)
+        .map_err(|e| format!("Offline bundle import failed: {e}"))?;
     Ok(format!("Imported offline bundle from {}", src_zip.display()))
 }
 
-/// Expand `%LOCALAPPDATA%` if present in a configured path.
-fn expand_install_dir(raw: &str) -> String {
-    let trimmed = raw.trim();
-    if trimmed.is_empty() {
-        return PackageManagerConfig::default().install_dir;
-    }
-    if trimmed.contains("%LOCALAPPDATA%") {
-        let local = std::env::var_os("LOCALAPPDATA")
-            .map(PathBuf::from)
-            .unwrap_or_else(std::env::temp_dir);
-        return trimmed.replace("%LOCALAPPDATA%", &local.to_string_lossy());
-    }
-    trimmed.to_string()
-}
-
-/// Target install directory for a component (`<config.install_dir>/bin/<slug>`).
+/// Target install directory for a component (`<resolved install_dir>/bin/<slug>`).
 pub fn install_dir_for(slug: &str) -> PathBuf {
     let cfg = load_config(&config_path());
-    let base = expand_install_dir(&cfg.install_dir);
-    PathBuf::from(base).join("bin").join(slug)
+    resolve_install_root(&cfg.install_dir).join("bin").join(slug)
 }
 
 /// Extract (for `.zip`) or copy (for `.exe`/`.msi`/raw) a downloaded asset into `target_dir`,
@@ -640,24 +880,14 @@ pub fn install_downloaded_asset(asset_path: &Path, target_dir: &Path) -> Result<
         .unwrap_or(false);
 
     if is_zip {
-        let status = std::process::Command::new("powershell")
-            .args([
-                "-NoProfile",
-                "-Command",
-                &format!(
-                    "Expand-Archive -LiteralPath '{}' -DestinationPath '{}' -Force",
-                    asset_path.display(),
-                    stage_dir.display()
-                ),
-            ])
-            .status()
-            .map_err(|e| {
-                let _ = fs::remove_dir_all(&stage_dir);
-                format!("Failed to run Expand-Archive: {e}")
-            })?;
-        if !status.success() {
+        let script = format!(
+            "Expand-Archive -LiteralPath '{}' -DestinationPath '{}' -Force",
+            asset_path.to_string_lossy().replace('\'', "''"),
+            stage_dir.to_string_lossy().replace('\'', "''")
+        );
+        if let Err(e) = run_powershell_hidden(&script) {
             let _ = fs::remove_dir_all(&stage_dir);
-            return Err(format!("Archive extraction failed with status {status}"));
+            return Err(format!("Archive extraction failed: {e}"));
         }
     } else {
         let file_name = asset_path
@@ -674,7 +904,11 @@ pub fn install_downloaded_asset(asset_path: &Path, target_dir: &Path) -> Result<
         let _ = fs::remove_dir_all(&backup_dir);
         fs::rename(target_dir, &backup_dir).map_err(|e| {
             let _ = fs::remove_dir_all(&stage_dir);
-            format!("Failed to backup existing install: {e}")
+            if e.kind() == std::io::ErrorKind::PermissionDenied {
+                "App is currently running — please close it before updating.".to_string()
+            } else {
+                format!("Failed to backup existing install: {e}")
+            }
         })?;
     }
 
@@ -696,10 +930,18 @@ pub fn install_downloaded_asset(asset_path: &Path, target_dir: &Path) -> Result<
     Ok(())
 }
 
-/// Download a release asset to `dest_path` and verify its SHA-256 if provided.
+/// Download a release asset to `dest_path` and verify its SHA-256.
+/// Reuses an already-cached download if its SHA-256 already matches.
 pub fn download_release_asset(url: &str, dest_path: &Path, expected_sha256: &str) -> Result<u64, String> {
+    if dest_path.is_file() && !expected_sha256.trim().is_empty() {
+        if let Ok(existing) = fs::read(dest_path) {
+            if verify_sha256(&existing, expected_sha256).is_ok() {
+                return Ok(existing.len() as u64);
+            }
+        }
+    }
     let resp = ureq::get(url)
-        .set("User-Agent", "combine-package-manager/0.1.0")
+        .set("User-Agent", "combine-package-manager/0.3.4")
         .call()
         .map_err(|e| format!("Download failed: {e}"))?;
     let mut buf = Vec::new();
@@ -710,18 +952,26 @@ pub fn download_release_asset(url: &str, dest_path: &Path, expected_sha256: &str
     if let Some(parent) = dest_path.parent() {
         fs::create_dir_all(parent).map_err(|e| format!("Failed creating staging dir: {e}"))?;
     }
-    fs::write(dest_path, &buf).map_err(|e| format!("Failed writing asset: {e}"))?;
+    let part_path = dest_path.with_extension("part");
+    fs::write(&part_path, &buf).map_err(|e| format!("Failed writing asset: {e}"))?;
+    fs::rename(&part_path, dest_path).map_err(|e| {
+        let _ = fs::remove_file(&part_path);
+        format!("Failed finalizing downloaded asset: {e}")
+    })?;
     Ok(buf.len() as u64)
 }
 
-/// Parse GitHub Releases API JSON into the latest `ComponentRelease` per component.
-pub fn parse_github_releases_json(json: &str) -> Result<Vec<ComponentRelease>, String> {
+/// Parse GitHub Releases API JSON into a full `SuiteManifest` (including release dates & sizes).
+pub fn parse_github_releases_manifest(json: &str, include_prerelease: bool) -> Result<SuiteManifest, String> {
     let releases: Vec<GitHubRelease> =
         serde_json::from_str(json).map_err(|e| format!("Failed to parse GitHub releases JSON: {e}"))?;
 
     let mut latest: HashMap<ComponentId, ComponentRelease> = HashMap::new();
+    let mut release_dates: HashMap<String, String> = HashMap::new();
+    let mut release_sizes: HashMap<String, u64> = HashMap::new();
+
     for rel in releases {
-        if rel.draft {
+        if rel.draft || (!include_prerelease && rel.prerelease) {
             continue;
         }
         let Some((id, version)) = parse_component_tag(&rel.tag_name) else {
@@ -732,13 +982,21 @@ pub fn parse_github_releases_json(json: &str) -> Result<Vec<ComponentRelease>, S
             None => true,
         };
         if replace {
-            let download_url = rel
+            let asset = rel
                 .assets
                 .iter()
-                .find(|a| a.name.ends_with(".zip") || a.name.ends_with(".msi") || a.name.ends_with(".exe"))
+                .find(|a| a.name.ends_with(".zip") || a.name.ends_with(".msi") || a.name.ends_with(".exe"));
+            let download_url = asset
                 .map(|a| a.browser_download_url.clone())
                 .unwrap_or(rel.html_url);
+            let size = asset.map(|a| a.size).unwrap_or(0);
             let sha256 = extract_sha256_from_body(rel.body.as_deref());
+            if let Some(pub_at) = rel.published_at {
+                release_dates.insert(id.slug().to_string(), pub_at);
+            }
+            if size > 0 {
+                release_sizes.insert(id.slug().to_string(), size);
+            }
             latest.insert(
                 id,
                 ComponentRelease {
@@ -758,64 +1016,113 @@ pub fn parse_github_releases_json(json: &str) -> Result<Vec<ComponentRelease>, S
             *entry = found.clone();
         }
     }
-    Ok(merged)
+
+    let mut manifest = SuiteManifest {
+        schema_version: 1,
+        generated_at: None,
+        signature: None,
+        signature_ed25519: None,
+        components: merged,
+        release_dates,
+        release_sizes,
+    };
+    manifest.signature = compute_manifest_signature(&manifest).ok();
+    Ok(manifest)
 }
 
-/// Fetch per-component manifests from GitHub Releases (`decks-v*`, `crate-v*`, etc.).
-pub fn fetch_github_releases(repo: &str) -> Result<Vec<ComponentRelease>, String> {
-    let url = format!("https://api.github.com/repos/{repo}/releases?per_page=30");
+/// Parse GitHub Releases API JSON into the latest `ComponentRelease` per component.
+pub fn parse_github_releases_json(json: &str) -> Result<Vec<ComponentRelease>, String> {
+    Ok(parse_github_releases_manifest(json, false)?.components)
+}
+
+/// Fetch full `SuiteManifest` from GitHub Releases (`decks-v*`, `crate-v*`, etc.).
+pub fn fetch_github_releases_manifest(repo: &str) -> Result<SuiteManifest, String> {
+    let include_prerelease = load_config(&config_path()).pre_release;
+    let url = format!("https://api.github.com/repos/{repo}/releases?per_page=40");
     let resp = ureq::get(&url)
-        .set("User-Agent", "combine-package-manager/0.1.0")
+        .set("User-Agent", "combine-package-manager/0.3.4")
         .set("Accept", "application/vnd.github+json")
         .call()
         .map_err(|e| format!("GitHub API request failed: {e}"))?;
     let body = resp
         .into_string()
         .map_err(|e| format!("Failed to read GitHub API response: {e}"))?;
-    let mut parsed = parse_github_releases_json(&body)?;
+    let mut manifest = parse_github_releases_manifest(&body, include_prerelease)?;
     let defaults = default_suite_manifest();
-    for rel in &mut parsed {
+    for rel in &mut manifest.components {
         if rel.sha256.trim().is_empty() {
             if let Some(def) = defaults.iter().find(|d| d.id == rel.id) {
                 rel.sha256 = def.sha256.clone();
             }
         }
     }
-    Ok(parsed)
+    manifest.signature = compute_manifest_signature(&manifest).ok();
+    Ok(manifest)
 }
 
-/// Combine manifest releases with installed versions to produce UI-ready component rows.
-pub fn build_component_views(releases: &[ComponentRelease]) -> Vec<ComponentView> {
+/// Fetch per-component manifests from GitHub Releases (`decks-v*`, `crate-v*`, etc.).
+pub fn fetch_github_releases(repo: &str) -> Result<Vec<ComponentRelease>, String> {
+    Ok(fetch_github_releases_manifest(repo)?.components)
+}
+
+/// Combine a `SuiteManifest` with verified on-disk installed versions to produce UI-ready component rows.
+pub fn build_component_views_from_manifest(manifest: &SuiteManifest) -> Vec<ComponentView> {
     let installed_map = load_installed_versions(&installed_state_path());
-    releases
+    manifest
+        .components
         .iter()
         .map(|rel| {
             let installed = if rel.id == ComponentId::PackageManager {
                 SemVer::parse(env!("CARGO_PKG_VERSION"))
-            } else {
+            } else if component_is_on_disk(rel.id) {
                 installed_map.get(&rel.id).copied()
+            } else {
+                None
             };
             let status = check_update(installed, rel);
+            let slug = rel.id.slug();
+            let disk_bytes = if installed.is_some() {
+                dir_size_bytes(&install_dir_for(slug))
+            } else {
+                0
+            };
+            let size_bytes = manifest.release_sizes.get(slug).copied().unwrap_or(0);
+            let published_at = manifest.release_dates.get(slug).cloned();
             ComponentView {
                 id: rel.id,
-                slug: rel.id.slug(),
+                slug,
                 name: rel.id.display_name(),
                 description: rel.id.description(),
                 installed_version: installed.map(|v| v.to_string()),
-                previous_version: None,
+                previous_version: latest_rollback_version(slug),
                 available_version: rel.version.to_string(),
                 status,
                 download_url: rel.download_url.clone(),
                 sha256: rel.sha256.clone(),
                 min_api_version: rel.min_api_version,
-                size_bytes: 0,
+                size_bytes,
                 changelog: format!("Release {} v{}", rel.id.display_name(), rel.version),
                 health: if installed.is_some() { "healthy" } else { "not_installed" },
                 last_used: None,
-                disk_bytes: 0,
+                disk_bytes,
+                published_at,
             }
         })
         .collect()
+}
+
+/// Combine manifest releases with installed versions to produce UI-ready component rows.
+pub fn build_component_views(releases: &[ComponentRelease]) -> Vec<ComponentView> {
+    let manifest = SuiteManifest {
+        schema_version: 1,
+        generated_at: None,
+        signature: None,
+        signature_ed25519: None,
+        components: releases.to_vec(),
+        release_dates: HashMap::new(),
+        release_sizes: HashMap::new(),
+    };
+    build_component_views_from_manifest(&manifest)
 }
 
 #[cfg(test)]
@@ -896,6 +1203,8 @@ mod tests {
             signature: None,
             signature_ed25519: None,
             components: default_suite_manifest(),
+            release_dates: HashMap::new(),
+            release_sizes: HashMap::new(),
         };
         manifest.signature = Some(compute_manifest_signature(&manifest).unwrap());
         assert!(verify_manifest_signature(&manifest).is_ok());
@@ -966,6 +1275,8 @@ mod tests {
             signature: None,
             signature_ed25519: None,
             components: default_suite_manifest(),
+            release_dates: HashMap::new(),
+            release_sizes: HashMap::new(),
         };
         let payload = serde_json::to_vec(&manifest.components).unwrap();
         let sig = key_pair.sign(&payload);
@@ -977,5 +1288,31 @@ mod tests {
         let mut tampered = manifest.clone();
         tampered.components[0].version.patch += 1;
         assert!(verify_manifest_ed25519(&tampered, key_pair.public_key().as_ref()).is_err());
+    }
+
+    #[test]
+    fn resolve_install_root_expands_env_and_rejects_relative_paths() {
+        let expected_default = default_install_root();
+        assert_eq!(resolve_install_root(""), expected_default);
+        assert_eq!(resolve_install_root("relative\\folder"), expected_default);
+        assert_eq!(resolve_install_root("%UNKNOWN_VAR%\\Combine"), expected_default);
+        assert_eq!(resolve_install_root("%LOCALAPPDATA%\\Combine"), expected_default);
+        assert_eq!(resolve_install_root("%localappdata%\\Combine\\bin"), expected_default);
+
+        let dir = std::env::temp_dir().join("combine_pkg_mgr_cfg_heal_test");
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let cfg_file = dir.join("config.json");
+        fs::write(
+            &cfg_file,
+            r#"{"install_dir":"%LOCALAPPDATA%\\Combine","auto_update":true,"pre_release":false,"gig_lock":false,"theme":"dark"}"#,
+        )
+        .unwrap();
+        let loaded = load_config(&cfg_file);
+        assert!(!loaded.install_dir.contains('%'));
+        assert!(Path::new(&loaded.install_dir).is_absolute());
+        let healed_raw = fs::read_to_string(&cfg_file).unwrap();
+        assert!(!healed_raw.contains("%LOCALAPPDATA%"));
+        let _ = fs::remove_dir_all(&dir);
     }
 }

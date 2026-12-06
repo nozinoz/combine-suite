@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>COMBINE — App Suite</title>
+  <title>Combine Package Manager</title>
   <style>
     :root {
       --bg-canvas: #121214;
@@ -18,7 +18,9 @@
       --accent: #F59E0B;
       --accent-soft: rgba(245, 158, 11, 0.14);
       --play: #22C55E;
+      --play-soft: rgba(34, 197, 94, 0.12);
       --cue: #38BDF8;
+      --danger: #F87171;
     }
     body.high-contrast {
       --bg-canvas: #000000;
@@ -31,13 +33,15 @@
       --text-secondary: #E4E4E7;
       --text-muted: #A1A1AA;
     }
-    * { box-sizing: border-box; margin: 0; padding: 0; }
+    * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; }
+    input, pre { user-select: text; }
     body {
       background: var(--bg-canvas);
       color: var(--text-primary);
-      font-family: Inter, "Segoe UI", sans-serif;
+      font-family: Inter, "Segoe UI", system-ui, sans-serif;
       font-size: 12px;
-      min-height: 100vh;
+      height: 100vh;
+      overflow: hidden;
       display: flex;
       flex-direction: column;
     }
@@ -45,9 +49,10 @@
       display: flex;
       justify-content: space-between;
       align-items: center;
-      padding: 12px 20px;
+      padding: 11px 20px;
       border-bottom: 1px solid var(--border-subtle);
       background: var(--bg-canvas);
+      flex-shrink: 0;
     }
     .brand {
       display: flex;
@@ -63,11 +68,11 @@
     .brand-sub {
       color: var(--text-muted);
       font-size: 11px;
-      letter-spacing: 0.14em;
+      letter-spacing: 0.12em;
       border-left: 1px solid var(--border-subtle);
       padding-left: 14px;
     }
-    .topbar-actions { display: flex; gap: 8px; }
+    .topbar-actions { display: flex; align-items: center; gap: 8px; }
     .icon-btn {
       width: 30px;
       height: 30px;
@@ -76,65 +81,87 @@
       background: var(--bg-surface);
       color: var(--text-secondary);
       cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 13px;
+      transition: background 0.12s, color 0.12s, border-color 0.12s;
+    }
+    .icon-btn:hover {
+      background: var(--bg-hover);
+      color: var(--text-primary);
+      border-color: var(--border-strong);
+    }
+    .icon-btn.win-close:hover {
+      background: #DC2626;
+      border-color: #DC2626;
+      color: #FFFFFF;
     }
     .toolbar {
       display: flex;
       justify-content: space-between;
       align-items: center;
-      padding: 12px 20px;
+      padding: 10px 20px;
       border-bottom: 1px solid var(--border-subtle);
       background: var(--bg-surface);
       gap: 12px;
+      flex-shrink: 0;
     }
     .tabs { display: flex; align-items: center; gap: 6px; }
     .tab {
       padding: 6px 12px;
-      border-radius: 4px;
+      border-radius: 5px;
       font-size: 11px;
       font-weight: 700;
-      letter-spacing: 0.06em;
+      letter-spacing: 0.05em;
       border: 1px solid var(--border-subtle);
       background: transparent;
       color: var(--text-secondary);
       cursor: pointer;
+      transition: background 0.12s, color 0.12s;
     }
+    .tab:hover { background: var(--bg-elevated); color: var(--text-primary); }
     .tab.active {
       background: var(--text-primary);
       color: #111113;
       border-color: var(--text-primary);
     }
-    .search-wrap { display: flex; align-items: center; gap: 8px; }
-    .search {
-      width: 220px;
-      padding: 6px 10px;
-      border-radius: 4px;
-      border: 1px solid var(--border-subtle);
-      background: var(--bg-canvas);
-      color: var(--text-primary);
-      font-size: 12px;
+    .toolbar-hint {
+      font-size: 11px;
+      color: var(--text-muted);
     }
-    .table-wrap { flex: 1; padding: 0 20px; }
+    .table-wrap {
+      flex: 1;
+      padding: 0 20px;
+      overflow-y: auto;
+    }
     table { width: 100%; border-collapse: collapse; }
     th {
+      position: sticky;
+      top: 0;
+      background: var(--bg-canvas);
+      z-index: 5;
       text-align: left;
       font-size: 10px;
       font-weight: 600;
       letter-spacing: 0.1em;
       color: var(--text-muted);
-      padding: 12px 10px;
+      padding: 11px 10px;
       border-bottom: 1px solid var(--border-subtle);
     }
     td {
-      padding: 12px 10px;
+      padding: 11px 10px;
       border-bottom: 1px solid var(--border-subtle);
       vertical-align: middle;
     }
     tr:hover td { background: var(--bg-surface); }
-    .app-cell { display: flex; align-items: center; gap: 12px; }
+    tr.row-planned { opacity: 0.62; }
+    tr.row-planned:hover { opacity: 0.88; }
+    .app-cell { display: flex; align-items: center; gap: 12px; cursor: pointer; }
     .app-icon {
-      width: 34px;
-      height: 34px;
-      border-radius: 6px;
+      width: 36px;
+      height: 36px;
+      border-radius: 7px;
       background: var(--bg-elevated);
       border: 1px solid var(--border-strong);
       display: flex;
@@ -143,38 +170,52 @@
       font-weight: 800;
       font-size: 12px;
       color: var(--accent);
+      flex-shrink: 0;
     }
+    tr.row-planned .app-icon { color: var(--text-muted); border-color: var(--border-subtle); }
     .app-name { font-weight: 700; font-size: 13px; color: var(--text-primary); }
     .app-desc { font-size: 11px; color: var(--text-muted); margin-top: 2px; }
     .status-pill {
-      display: inline-block;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
       padding: 3px 8px;
       border-radius: 4px;
       font-size: 10px;
       font-weight: 700;
-      letter-spacing: 0.06em;
+      letter-spacing: 0.05em;
       border: 1px solid var(--border-strong);
       color: var(--text-secondary);
       background: var(--bg-elevated);
     }
+    .status-pill.installed {
+      color: var(--play);
+      border-color: rgba(34, 197, 94, 0.32);
+      background: var(--play-soft);
+    }
     .status-pill.avail {
       color: var(--accent);
-      border-color: rgba(245, 158, 11, 0.35);
+      border-color: rgba(245, 158, 11, 0.38);
       background: var(--accent-soft);
     }
-    .mono { font-family: "JetBrains Mono", Consolas, monospace; color: var(--text-secondary); }
+    .status-pill.ready {
+      color: var(--text-primary);
+      border-color: var(--border-strong);
+      background: var(--bg-elevated);
+    }
+    .mono { font-family: "JetBrains Mono", Consolas, monospace; color: var(--text-secondary); font-size: 11px; }
     .actions { position: relative; display: flex; justify-content: flex-end; gap: 6px; }
     .row-menu {
       position: absolute;
       right: 0;
       top: 34px;
       z-index: 50;
-      min-width: 156px;
+      min-width: 176px;
       background: #18181b;
       border: 1px solid var(--border-strong);
-      border-radius: 6px;
+      border-radius: 7px;
       padding: 4px;
-      box-shadow: 0 12px 28px rgba(0, 0, 0, 0.65);
+      box-shadow: 0 12px 28px rgba(0, 0, 0, 0.7);
       display: flex;
       flex-direction: column;
       gap: 2px;
@@ -191,47 +232,99 @@
       cursor: pointer;
     }
     .row-menu button:hover { background: #27272f; }
-    .row-menu button.danger { color: #f87171; }
+    .row-menu button.danger { color: var(--danger); }
     .btn-open {
-      min-width: 110px;
+      min-width: 108px;
       padding: 7px 14px;
-      border-radius: 4px;
+      border-radius: 5px;
       border: 1px solid var(--border-strong);
       background: var(--bg-surface);
       color: var(--text-primary);
       font-size: 11px;
       font-weight: 700;
-      letter-spacing: 0.08em;
+      letter-spacing: 0.06em;
       cursor: pointer;
+      transition: background 0.12s, border-color 0.12s;
+    }
+    .btn-open:hover:not(:disabled) {
+      background: var(--bg-hover);
+      border-color: var(--text-secondary);
+    }
+    .btn-open:disabled {
+      opacity: 0.5;
+      cursor: default;
     }
     .btn-install {
-      min-width: 110px;
+      min-width: 108px;
       padding: 7px 14px;
-      border-radius: 4px;
+      border-radius: 5px;
       border: 1px solid var(--accent);
       background: var(--accent);
       color: #111113;
       font-size: 11px;
       font-weight: 800;
-      letter-spacing: 0.08em;
+      letter-spacing: 0.06em;
+      cursor: pointer;
+      transition: filter 0.12s, opacity 0.12s;
+    }
+    .btn-install:hover:not(:disabled) { filter: brightness(1.08); }
+    .btn-install:disabled { opacity: 0.65; cursor: wait; }
+    .btn-danger {
+      padding: 7px 14px;
+      border-radius: 5px;
+      border: 1px solid var(--danger);
+      background: var(--danger);
+      color: #111113;
+      font-size: 11px;
+      font-weight: 800;
       cursor: pointer;
     }
     .btn-more {
       width: 30px;
-      border-radius: 4px;
+      border-radius: 5px;
       border: 1px solid var(--border-subtle);
       background: var(--bg-surface);
       color: var(--text-secondary);
       cursor: pointer;
+      font-weight: 700;
     }
+    .btn-more:hover {
+      background: var(--bg-hover);
+      color: var(--text-primary);
+      border-color: var(--border-strong);
+    }
+    @keyframes subtlePulse {
+      0%, 100% { opacity: 1; }
+      50% { opacity: 0.6; }
+    }
+    .btn-busy { animation: subtlePulse 1.2s ease-in-out infinite; pointer-events: none; }
     .statusbar {
-      padding: 10px 20px;
+      padding: 9px 20px;
       border-top: 1px solid var(--border-subtle);
+      background: var(--bg-canvas);
       color: var(--text-muted);
-      font-size: 10px;
-      letter-spacing: 0.1em;
+      font-size: 11px;
       display: flex;
       justify-content: space-between;
+      align-items: center;
+      gap: 16px;
+      flex-shrink: 0;
+    }
+    .folder-link {
+      color: var(--text-secondary);
+      cursor: pointer;
+      text-decoration: none;
+      border-bottom: 1px dotted var(--border-strong);
+    }
+    .folder-link:hover { color: var(--text-primary); border-bottom-color: var(--text-primary); }
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(0, 0, 0, 0.72);
+      z-index: 120;
+      display: flex;
+      align-items: center;
+      justify-content: center;
     }
   </style>
 </head>
@@ -239,15 +332,15 @@
   <div class="topbar" data-tauri-drag-region>
     <div class="brand" data-tauri-drag-region>
       <div class="brand-logo" data-tauri-drag-region>COMBINE</div>
-      <div class="brand-sub" data-tauri-drag-region>COMBINE APP SUITE</div>
+      <div class="brand-sub" data-tauri-drag-region>APP SUITE &amp; UPDATER</div>
     </div>
     <div class="topbar-actions">
-      <button id="update-all-btn" class="btn-install" style="display:none;margin-right:8px;">UPDATE ALL</button>
-      <button class="icon-btn" title="Notifications">🔔</button>
-      <button class="icon-btn" title="Settings">⚙</button>
-      <button id="win-min" class="icon-btn" title="Minimize to tray" style="margin-left:10px;">—</button>
+      <button id="update-all-btn" class="btn-install" style="display:none;margin-right:6px;">UPDATE ALL</button>
+      <button id="btn-notifications" class="icon-btn" title="Recent Activity">🔔</button>
+      <button id="btn-settings" class="icon-btn" title="Settings">⚙</button>
+      <button id="win-min" class="icon-btn" title="Minimize to system tray" style="margin-left:8px;">—</button>
       <button id="win-max" class="icon-btn" title="Maximize / Restore">□</button>
-      <button id="win-close" class="icon-btn" title="Close to tray">✕</button>
+      <button id="win-close" class="icon-btn win-close" title="Hide to system tray (keeps automatic updates running quietly)">✕</button>
     </div>
   </div>
 
@@ -255,21 +348,21 @@
     <div class="tabs">
       <button id="tab-apps" class="tab active">APPS</button>
       <button id="tab-packs" class="tab">STEMS &amp; PACKS</button>
-      <button class="icon-btn" title="Refresh">↻</button>
-      <button id="tab-hidden" class="tab">HIDDEN APPS 0</button>
+      <button id="btn-refresh" class="icon-btn" title="Check for updates now">↻</button>
+      <button id="tab-hidden" class="tab" style="display:none;">HIDDEN APPS 0</button>
     </div>
+    <div id="gig-lock-indicator" class="toolbar-hint">Updates run quietly in the background</div>
   </div>
 
-  <div class="table-wrap">
-    <table>
+  <div class="table-wrap" id="main-content">
+    <table id="apps-table">
       <thead>
         <tr>
           <th>APP</th>
           <th>STATUS</th>
           <th>VERSION</th>
           <th>RELEASED</th>
-          <th>AUTHOR</th>
-          <th style="text-align:right"></th>
+          <th style="text-align:right">ACTION</th>
         </tr>
       </thead>
       <tbody id="rows"></tbody>
@@ -277,11 +370,13 @@
   </div>
 
   <div class="statusbar">
-    <div id="status-line">CHECKED JUST NOW · USING COMBINE MANIFEST &amp; GITHUB</div>
-    <div>LIBRARY: C:\CrateLibrary · ENGINE API v1</div>
+    <div id="status-line">Ready · Checking for updates…</div>
+    <div>Apps folder: <span id="install-folder-link" class="folder-link mono" title="Click to open installed apps folder in Windows Explorer">AppData\Local\Combine\bin</span></div>
   </div>
 
   <script>
+    const APP_VERSION = "0.3.4";
+
     const codeMap = {
       "decks": "DK",
       "crate": "CR",
@@ -294,15 +389,42 @@
     };
 
     const fallbackApps = [
-      { slug: "decks", name: "DECKS", description: "Live 4-deck DJ performance, stems, mixer & ASIO engine", status: "up_to_date", installed_version: "1.5.0", available_version: "1.5.0", download_url: "" },
-      { slug: "crate", name: "Crate", description: "100k-track library, pre-listen, gigs & export tool", status: "up_to_date", installed_version: "0.4.1", available_version: "0.4.1", download_url: "" },
-      { slug: "console", name: "Combine Console", description: "Companion desk & live monitor", status: "not_installed", installed_version: null, available_version: "0.1.0", download_url: "https://github.com/nozinoz/combine-suite-releases/releases/download/console-v0.1.0/console-v0.1.0-win64.zip" },
-      { slug: "trellis", name: "Trellis", description: "Controller cue & automation sequences", status: "not_installed", installed_version: null, available_version: "0.0.0", download_url: "" },
-      { slug: "kit", name: "Combine Kit", description: "Block contract, dev host & test bench", status: "not_installed", installed_version: null, available_version: "0.0.0", download_url: "" },
-      { slug: "assist", name: "Combine Assist", description: "Local MCP assistant for set prep", status: "not_installed", installed_version: null, available_version: "0.0.0", download_url: "" },
-      { slug: "link", name: "Combine Link", description: "Wired laptop-to-laptop sync", status: "not_installed", installed_version: null, available_version: "0.0.0", download_url: "" },
-      { slug: "package-manager", name: "Package Manager", description: "Unified suite installer & updater", status: "up_to_date", installed_version: "0.3.1", available_version: "0.3.1", download_url: "" }
+      { slug: "decks", name: "DECKS", description: "Live 4-deck DJ performance, stems, mixer & ASIO engine.", status: "up_to_date", installed_version: "2.0.0", available_version: "2.0.0", download_url: "", published_at: "2026-12-05T05:41:40Z", size_bytes: 23449074, disk_bytes: 67857258 },
+      { slug: "crate", name: "Crate", description: "100k-track library, pre-listen, gigs & export tool.", status: "up_to_date", installed_version: "0.4.1", available_version: "0.4.1", download_url: "", published_at: "2026-12-04T18:49:06Z", size_bytes: 21260004, disk_bytes: 62129795 },
+      { slug: "console", name: "Combine Console", description: "Companion desk & live monitor.", status: "not_installed", installed_version: null, available_version: "0.3.0", download_url: "https://github.com/nozinoz/combine-suite-releases/releases/download/console-v0.3.0/console-v0.3.0-win64.zip", published_at: "2026-12-05T05:41:02Z", size_bytes: 12014437, disk_bytes: 0 },
+      { slug: "package-manager", name: "Package Manager", description: "Unified suite installer & updater.", status: "up_to_date", installed_version: APP_VERSION, available_version: APP_VERSION, download_url: "", published_at: "2026-12-06T06:06:23Z", size_bytes: 7389096, disk_bytes: 26200000 },
+      { slug: "trellis", name: "Trellis", description: "Controller cue & automation sequences.", status: "not_installed", installed_version: null, available_version: "0.0.0", download_url: "", published_at: null, size_bytes: 0, disk_bytes: 0 },
+      { slug: "kit", name: "Combine Kit", description: "Block contract, dev host & test bench.", status: "not_installed", installed_version: null, available_version: "0.0.0", download_url: "", published_at: null, size_bytes: 0, disk_bytes: 0 },
+      { slug: "assist", name: "Combine Assist", description: "Local MCP assistant for set prep.", status: "not_installed", installed_version: null, available_version: "0.0.0", download_url: "", published_at: null, size_bytes: 0, disk_bytes: 0 },
+      { slug: "link", name: "Combine Link", description: "Wired laptop-to-laptop sync.", status: "not_installed", installed_version: null, available_version: "0.0.0", download_url: "", published_at: null, size_bytes: 0, disk_bytes: 0 }
     ];
+
+    let currentApps = fallbackApps.slice();
+    let showHidden = false;
+    const busySlugs = new Map(); // slug -> label ("INSTALLING…", "UPDATING…", "REMOVING…")
+
+    let currentConfig = {
+      install_dir: "",
+      auto_update: true,
+      pre_release: false,
+      gig_lock: false,
+      theme: "dark",
+      global_update_policy: "notify",
+      update_policies: {},
+      onboarding_done: false,
+      start_with_windows: true
+    };
+
+    const activityLog = [];
+    function logActivity(msg) {
+      activityLog.unshift({ time: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }), msg });
+      if (activityLog.length > 40) activityLog.pop();
+    }
+
+    function setStatus(msg) {
+      const el = document.getElementById("status-line");
+      if (el) el.textContent = msg;
+    }
 
     function invokeTauri(cmd, args) {
       const tauri = window.__TAURI__;
@@ -312,7 +434,27 @@
       return null;
     }
 
-    let showHidden = false;
+    function formatBytes(bytes) {
+      if (!bytes || bytes <= 0) return "";
+      const mb = bytes / (1024 * 1024);
+      return mb >= 1 ? `${mb.toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`;
+    }
+
+    function formatReleaseDate(iso) {
+      if (!iso) return "—";
+      const d = new Date(iso);
+      if (Number.isNaN(d.getTime())) return "—";
+      return d.toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
+    }
+
+    function escapeHtml(str) {
+      return String(str ?? "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+    }
+
     function getHiddenSlugs() {
       try { return JSON.parse(localStorage.getItem("combine_hidden_apps") || "[]"); }
       catch { return []; }
@@ -324,135 +466,280 @@
       const list = getHiddenSlugs();
       const idx = list.indexOf(slug);
       if (idx >= 0) list.splice(idx, 1); else list.push(slug);
+      if (list.length === 0) showHidden = false;
       setHiddenSlugs(list);
-      loadInitial();
+      renderRows(currentApps);
+    }
+
+    function applyConfigUI() {
+      document.body.classList.toggle("high-contrast", currentConfig.theme === "high-contrast");
+      const folderEl = document.getElementById("install-folder-link");
+      if (folderEl && currentConfig.install_dir) {
+        folderEl.textContent = `${currentConfig.install_dir}\\bin`;
+      }
+      const hintEl = document.getElementById("gig-lock-indicator");
+      if (hintEl) {
+        if (currentConfig.gig_lock) {
+          hintEl.textContent = "🔒 Gig Lock is ON — installs & updates are frozen";
+          hintEl.style.color = "var(--accent)";
+        } else if (currentConfig.auto_update) {
+          hintEl.textContent = "Automatic background updates enabled";
+          hintEl.style.color = "var(--text-muted)";
+        } else {
+          hintEl.textContent = "Manual updates mode";
+          hintEl.style.color = "var(--text-muted)";
+        }
+      }
+    }
+
+    async function syncConfig() {
+      const p = invokeTauri("get_config");
+      if (p) {
+        try {
+          currentConfig = await p;
+        } catch {}
+      }
+      applyConfigUI();
+    }
+
+    function isPlannedComponent(a) {
+      return a.status === "not_installed" && (!a.download_url || a.available_version === "0.0.0");
+    }
+
+    function sortAppsForDisplay(apps) {
+      const pinnedSlug = localStorage.getItem("combine_pm_pinned");
+      const priorityOrder = ["decks", "crate", "console", "package-manager"];
+      return apps.slice().sort((a, b) => {
+        if (pinnedSlug) {
+          if (a.slug === pinnedSlug && b.slug !== pinnedSlug) return -1;
+          if (b.slug === pinnedSlug && a.slug !== pinnedSlug) return 1;
+        }
+        const aPlanned = isPlannedComponent(a) ? 1 : 0;
+        const bPlanned = isPlannedComponent(b) ? 1 : 0;
+        if (aPlanned !== bPlanned) return aPlanned - bPlanned;
+        const ai = priorityOrder.indexOf(a.slug);
+        const bi = priorityOrder.indexOf(b.slug);
+        if (ai !== -1 && bi !== -1) return ai - bi;
+        if (ai !== -1) return -1;
+        if (bi !== -1) return 1;
+        return a.name.localeCompare(b.name);
+      });
+    }
+
+    function closeAllModalsAndMenus() {
+      document.querySelectorAll(".row-menu, .modal-backdrop, #activity-drawer").forEach(el => el.remove());
+    }
+
+    function confirmUninstallModal(a) {
+      closeAllModalsAndMenus();
+      const modal = document.createElement("div");
+      modal.className = "modal-backdrop";
+      modal.innerHTML = `
+        <div style="width:440px;max-width:92vw;background:#141418;border:1px solid #2e2e36;border-radius:10px;padding:22px;color:#f4f4f5;box-shadow:0 24px 64px rgba(0,0,0,0.75);">
+          <div style="font-size:16px;font-weight:700;margin-bottom:8px;">Uninstall ${escapeHtml(a.name)}?</div>
+          <div style="font-size:12px;line-height:1.55;color:#a1a1aa;margin-bottom:18px;">
+            Only the ${escapeHtml(a.name)} program files will be removed.<br/>
+            <strong style="color:#e4e4e7;">Your music files, playlists, recordings, and settings are never touched.</strong>
+          </div>
+          <div style="display:flex;justify-content:flex-end;gap:8px;">
+            <button id="uninst-cancel" class="btn-open" style="min-width:86px;">Cancel</button>
+            <button id="uninst-confirm" class="btn-danger">Uninstall</button>
+          </div>
+        </div>
+      `;
+      modal.onclick = (e) => { if (e.target === modal) modal.remove(); };
+      document.body.appendChild(modal);
+      document.getElementById("uninst-cancel").onclick = () => modal.remove();
+      document.getElementById("uninst-confirm").onclick = () => {
+        modal.remove();
+        handleUninstall(a.slug, a.name);
+      };
     }
 
     function openAppProfile(a) {
-      const old = document.getElementById("app-profile-modal");
-      if (old) old.remove();
+      closeAllModalsAndMenus();
       const isUpdate = a.status === "update_available";
-      const isInstalled = a.status === "up_to_date";
-      const canInstall = !isInstalled && !isUpdate && Boolean(a.download_url);
+      const isInstalled = a.status === "up_to_date" || Boolean(a.installed_version);
+      const planned = isPlannedComponent(a);
+      const canInstall = !isInstalled && !planned && Boolean(a.download_url);
       const isCurrentPm = a.slug === "package-manager";
       const code = codeMap[a.slug] || a.slug.slice(0, 2).toUpperCase();
-      const statusLabel = isUpdate ? "UPDATE AVAILABLE" : isInstalled ? "INSTALLED" : canInstall ? "NOT INSTALLED" : "PLANNED";
-      const ctaLabel = isCurrentPm ? "CURRENT" : isUpdate ? "Update" : isInstalled ? "Open" : canInstall ? "Install" : "Coming Soon";
+
+      const pillClass = isUpdate ? "avail" : isInstalled ? "installed" : canInstall ? "ready" : "";
+      const statusLabel = isUpdate ? "UPDATE READY" : isInstalled ? "INSTALLED" : canInstall ? "READY TO INSTALL" : "COMING SOON";
+      const ctaLabel = isUpdate ? `Update to v${a.available_version}` : isCurrentPm ? "Running" : isInstalled ? `Open ${a.name}` : canInstall ? `Install ${a.name}` : "Coming Soon";
+      const ctaDisabled = (isCurrentPm && !isUpdate) || planned || busySlugs.has(a.slug);
+
+      const sizeParts = [];
+      if (a.size_bytes > 0) sizeParts.push(`Download: ${formatBytes(a.size_bytes)}`);
+      if (a.disk_bytes > 0) sizeParts.push(`On disk: ${formatBytes(a.disk_bytes)}`);
+      const sizeSummary = sizeParts.length ? `<div style="margin-top:4px;"><strong>Size:</strong> ${sizeParts.join(" · ")}</div>` : "";
+      const locPath = currentConfig.install_dir ? `${currentConfig.install_dir}\\bin\\${a.slug}` : `AppData\\Local\\Combine\\bin\\${a.slug}`;
+
       const modal = document.createElement("div");
       modal.id = "app-profile-modal";
-      modal.style.cssText = "position:fixed;inset:0;background:rgba(0,0,0,0.72);z-index:120;display:flex;align-items:center;justify-content:center;";
+      modal.className = "modal-backdrop";
       modal.innerHTML = `
         <div style="width:540px;max-width:92vw;background:#141418;border:1px solid #2e2e36;border-radius:10px;padding:24px;color:#f4f4f5;box-shadow:0 24px 64px rgba(0,0,0,0.75);">
           <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:16px;margin-bottom:16px;">
             <div style="display:flex;gap:14px;align-items:center;">
               <div class="app-icon" style="width:48px;height:48px;font-size:16px;">${code}</div>
               <div>
-                <div style="font-size:18px;font-weight:700;">${a.name}</div>
-                <div style="font-size:12px;color:#a1a1aa;margin-top:2px;">Combine Suite • <span class="mono">${a.slug}</span></div>
+                <div style="font-size:18px;font-weight:700;">${escapeHtml(a.name)}</div>
+                <div style="font-size:12px;color:#a1a1aa;margin-top:2px;">Combine Suite · Released ${formatReleaseDate(a.published_at)}</div>
               </div>
             </div>
-            <button id="profile-close" style="background:none;border:0;color:#a1a1aa;font-size:16px;cursor:pointer;">✕</button>
+            <button id="profile-close" class="icon-btn" title="Close">✕</button>
           </div>
           <div style="display:flex;gap:10px;align-items:center;margin-bottom:16px;">
-            <span class="status-pill ${isUpdate || canInstall ? 'avail' : ''}">${statusLabel}</span>
-            <span class="mono" style="font-size:12px;color:#a1a1aa;">Installed: ${a.installed_version || "—"} • Available: ${a.available_version || "—"}</span>
+            <span class="status-pill ${pillClass}">${statusLabel}</span>
+            <span class="mono">Installed: ${a.installed_version ? `v${a.installed_version}` : "—"} · Latest: ${planned ? "—" : `v${a.available_version}`}</span>
           </div>
-          <div style="font-size:13px;line-height:1.55;color:#e4e4e7;margin-bottom:18px;">${a.description}</div>
+          <div style="font-size:13px;line-height:1.55;color:#e4e4e7;margin-bottom:18px;">${escapeHtml(a.description)}</div>
           <div style="background:#1a1a20;border:1px solid #27272f;border-radius:8px;padding:12px 14px;font-size:12px;color:#a1a1aa;margin-bottom:18px;">
-            <div><strong>Publisher:</strong> Combine</div>
-            <div style="margin-top:4px;"><strong>Verification:</strong> SHA-256 + Ed25519 signed release manifest</div>
+            <div><strong>Install folder:</strong> <span class="mono">${escapeHtml(locPath)}</span></div>
+            ${sizeSummary}
+            <div style="margin-top:4px;"><strong>Safety:</strong> Verified SHA-256 release · Never modifies your music files</div>
           </div>
           <div style="display:flex;justify-content:flex-end;gap:10px;">
-            <button id="profile-cta" class="${(isUpdate || canInstall || (isInstalled && !isCurrentPm)) ? 'btn-install' : 'btn-open'}" ${isCurrentPm || (!isInstalled && !isUpdate && !canInstall) ? 'disabled' : ''}>${ctaLabel}</button>
+            ${isInstalled ? `<button id="profile-folder" class="btn-open">Show in Explorer</button>` : ""}
+            <button id="profile-cta" class="${(isUpdate || canInstall) ? 'btn-install' : 'btn-open'}" ${ctaDisabled ? 'disabled' : ''}>${escapeHtml(ctaLabel)}</button>
           </div>
         </div>
       `;
       modal.onclick = (e) => { if (e.target === modal) modal.remove(); };
       document.body.appendChild(modal);
       document.getElementById("profile-close").onclick = () => modal.remove();
+      const folderBtn = document.getElementById("profile-folder");
+      if (folderBtn) {
+        folderBtn.onclick = () => invokeTauri("open_install_folder", { slug: a.slug });
+      }
       const cta = document.getElementById("profile-cta");
       if (cta && !cta.disabled) {
         cta.onclick = () => {
           modal.remove();
           if (isUpdate || canInstall) {
-            handleUpdate(a.slug, a.download_url, a.sha256 || null, a.available_version);
+            handleUpdate(a.slug, a.name, a.download_url, a.sha256 || null, a.available_version, isUpdate);
           } else if (isInstalled && !isCurrentPm) {
-            invokeTauri("launch_component", { slug: a.slug });
+            handleLaunch(a.slug, a.name);
           }
         };
       }
     }
 
     function renderRows(apps) {
+      currentApps = apps.slice();
       const tbody = document.getElementById("rows");
       tbody.innerHTML = "";
-      const updatable = apps.filter(a => a.status === "update_available" && a.download_url);
+
+      const updatable = apps.filter(a => a.status === "update_available" && a.download_url && !busySlugs.has(a.slug));
       const updateAllBtn = document.getElementById("update-all-btn");
       if (updateAllBtn) {
         updateAllBtn.style.display = updatable.length ? "inline-block" : "none";
         updateAllBtn.textContent = `UPDATE ALL (${updatable.length})`;
         updateAllBtn.onclick = async () => {
           updateAllBtn.disabled = true;
-          for (const u of updatable) {
-            await handleUpdate(u.slug, u.download_url, u.sha256 || null, u.available_version);
+          // Update non-PM apps first so Package Manager doesn't restart mid-batch
+          const ordered = updatable.slice().sort((a, b) => (a.slug === "package-manager" ? 1 : b.slug === "package-manager" ? -1 : 0));
+          for (const u of ordered) {
+            await handleUpdate(u.slug, u.name, u.download_url, u.sha256 || null, u.available_version, true);
           }
           updateAllBtn.disabled = false;
         };
       }
+
       const hidden = getHiddenSlugs();
       const hiddenBtn = document.getElementById("tab-hidden");
       if (hiddenBtn) {
-        hiddenBtn.textContent = `HIDDEN APPS ${hidden.length}`;
-        hiddenBtn.onclick = () => { showHidden = !showHidden; renderRows(apps); };
+        if (hidden.length > 0 || showHidden) {
+          hiddenBtn.style.display = "inline-block";
+          hiddenBtn.classList.toggle("active", showHidden);
+          hiddenBtn.textContent = showHidden ? `SHOWING HIDDEN (${hidden.length})` : `HIDDEN (${hidden.length})`;
+          hiddenBtn.onclick = () => { showHidden = !showHidden; renderRows(currentApps); };
+        } else {
+          hiddenBtn.style.display = "none";
+        }
       }
 
-      const pinnedSlug = localStorage.getItem("combine_pm_pinned");
-      const visibleApps = apps
-        .filter(a => showHidden || !hidden.includes(a.slug))
-        .slice()
-        .sort((a, b) => (a.slug === pinnedSlug ? -1 : b.slug === pinnedSlug ? 1 : 0));
+      const sortedApps = sortAppsForDisplay(apps).filter(a => showHidden || !hidden.includes(a.slug));
 
-      visibleApps.forEach(a => {
+      sortedApps.forEach(a => {
         const tr = document.createElement("tr");
+        const planned = isPlannedComponent(a);
+        if (planned) tr.className = "row-planned";
+
         const isUpdate = a.status === "update_available";
-        const isInstalled = a.status === "up_to_date";
-        const canInstall = !isInstalled && !isUpdate && Boolean(a.download_url);
-        const statusLabel = isUpdate ? "UPDATE AVAILABLE" : isInstalled ? "INSTALLED" : canInstall ? "NOT INSTALLED" : "PLANNED";
+        const isInstalled = a.status === "up_to_date" || (Boolean(a.installed_version) && !isUpdate);
+        const canInstall = !isInstalled && !isUpdate && !planned && Boolean(a.download_url);
         const isCurrentPm = a.slug === "package-manager";
-        const btnClass = (isCurrentPm && !isUpdate) ? "btn-open" : (isUpdate || canInstall || (isInstalled && !isCurrentPm)) ? "btn-install" : "btn-open";
-        const btnText = isUpdate ? "UPDATE" : isCurrentPm ? "CURRENT" : isInstalled ? "OPEN" : canInstall ? "INSTALL" : "SOON";
-        const verText = a.installed_version
-          ? (isUpdate ? `${a.installed_version} -> ${a.available_version}` : a.installed_version)
-          : a.available_version;
+        const busyLabel = busySlugs.get(a.slug);
+
+        const pillClass = isUpdate ? "avail" : isInstalled ? "installed" : canInstall ? "ready" : "";
+        const statusLabel = busyLabel
+          ? busyLabel
+          : isUpdate
+            ? "UPDATE READY"
+            : isInstalled
+              ? "INSTALLED"
+              : canInstall
+                ? "NOT INSTALLED"
+                : "COMING SOON";
+
+        const useAccentBtn = Boolean(busyLabel) || isUpdate || canInstall;
+        const btnClass = `${useAccentBtn ? "btn-install" : "btn-open"}${busyLabel ? " btn-busy" : ""}`;
+        const btnText = busyLabel
+          ? busyLabel
+          : isUpdate
+            ? "UPDATE"
+            : isCurrentPm
+              ? "RUNNING"
+              : isInstalled
+                ? "OPEN"
+                : canInstall
+                  ? "INSTALL"
+                  : "SOON";
+        const btnDisabled = Boolean(busyLabel) || (isCurrentPm && !isUpdate) || (!isInstalled && !isUpdate && !canInstall);
+
+        const verText = planned
+          ? "—"
+          : a.installed_version
+            ? (isUpdate ? `v${a.installed_version} → v${a.available_version}` : `v${a.installed_version}`)
+            : `v${a.available_version}`;
+
+        const sizeHint = (!isInstalled && a.size_bytes > 0) ? ` · ${formatBytes(a.size_bytes)}` : "";
         const code = codeMap[a.slug] || a.slug.slice(0, 2).toUpperCase();
         const isHidden = hidden.includes(a.slug);
+
         tr.innerHTML = `
           <td>
-            <div class="app-cell" style="cursor:pointer;" title="View app profile">
+            <div class="app-cell" title="Click for details">
               <div class="app-icon">${code}</div>
               <div>
-                <div class="app-name">${a.name}</div>
-                <div class="app-desc">${a.description}</div>
+                <div class="app-name">${escapeHtml(a.name)}</div>
+                <div class="app-desc">${escapeHtml(a.description)}${sizeHint}</div>
               </div>
             </div>
           </td>
-          <td><span class="status-pill ${isUpdate || canInstall ? 'avail' : ''}">${statusLabel}</span></td>
-          <td class="mono">${verText}</td>
-          <td>—</td>
-          <td>Combine</td>
+          <td><span class="status-pill ${pillClass}">${statusLabel}</span></td>
+          <td class="mono">${escapeHtml(verText)}</td>
+          <td style="color:var(--text-secondary);">${formatReleaseDate(a.published_at)}</td>
           <td>
             <div class="actions">
-              <button class="${btnClass}" ${!isInstalled && !isUpdate && !canInstall ? 'disabled' : ''}>${btnText}</button>
-              <button class="btn-more" title="More actions">···</button>
+              <button class="primary-act ${btnClass}" ${btnDisabled ? "disabled" : ""}>${btnText}</button>
+              <button class="btn-more" title="More options">···</button>
             </div>
           </td>
         `;
-        const primaryBtn = tr.querySelector(`.${btnClass}`);
-        if (isInstalled) {
-          primaryBtn.onclick = () => handleLaunch(a.slug);
-        } else if (isUpdate || canInstall) {
-          primaryBtn.onclick = () => handleUpdate(a.slug, a.download_url, a.sha256 || null, a.available_version);
+
+        const primaryBtn = tr.querySelector(".primary-act");
+        if (!btnDisabled) {
+          if (isUpdate || canInstall) {
+            primaryBtn.onclick = () => handleUpdate(a.slug, a.name, a.download_url, a.sha256 || null, a.available_version, isUpdate);
+          } else if (isInstalled && !isCurrentPm) {
+            primaryBtn.onclick = () => handleLaunch(a.slug, a.name);
+          }
         }
+
         tr.querySelector(".btn-more").onclick = (ev) => {
           ev.stopPropagation();
           document.querySelectorAll(".row-menu").forEach(m => m.remove());
@@ -465,233 +752,301 @@
             b.onclick = () => { menu.remove(); fn(); };
             menu.appendChild(b);
           };
-          addItem("Check for updates", () => refreshFromGitHub());
-          addItem("Choose version", async () => {
-            const p = invokeTauri("list_component_releases", { slug: a.slug, repo: null });
-            const list = p ? await p.catch(() => []) : [];
-            const modal = document.createElement("div");
-            modal.style.cssText = "position:fixed;inset:0;background:rgba(0,0,0,0.72);z-index:110;display:flex;align-items:center;justify-content:center;";
-            const rows = list.length
-              ? list.map(r => `<div style="display:flex;justify-content:space-between;align-items:center;padding:8px 0;border-bottom:1px solid #27272f;"><span class="mono">${r.version} (${r.tag_name})</span><button class="btn-install" data-url="${r.download_url}" data-sha="${r.sha256}" data-ver="${r.version}" style="padding:4px 10px;">Install</button></div>`).join("")
-              : `<div style="font-size:12px;color:#a1a1aa;">Current: v${a.available_version}</div>`;
-            modal.innerHTML = `<div style="width:460px;max-width:92vw;background:#141418;border:1px solid #2e2e36;border-radius:8px;padding:18px;color:#f4f4f5;"><div style="display:flex;justify-content:space-between;margin-bottom:12px;"><strong>Choose version — ${a.name}</strong><button id="ver-close" style="background:none;border:0;color:#a1a1aa;cursor:pointer;">✕</button></div>${rows}</div>`;
-            document.body.appendChild(modal);
-            modal.querySelectorAll("button[data-url]").forEach(btn => {
-              btn.onclick = () => { modal.remove(); handleUpdate(a.slug, btn.dataset.url, btn.dataset.sha || null, btn.dataset.ver); };
+
+          addItem("App details", () => openAppProfile(a));
+
+          if (!planned) {
+            addItem("Release notes", async () => {
+              const p = invokeTauri("list_component_releases", { slug: a.slug, repo: null });
+              const list = p ? await p.catch(() => []) : [];
+              const latest = list[0];
+              const rawBody = latest && latest.body ? latest.body : a.changelog || `Release ${a.name} v${a.available_version}`;
+              const cleanBody = rawBody.replace(/\n*SHA-256:\s*[0-9A-Fa-f]{64}\s*/g, "").trim() || rawBody;
+              const modal = document.createElement("div");
+              modal.className = "modal-backdrop";
+              modal.innerHTML = `
+                <div style="width:520px;max-width:92vw;max-height:72vh;overflow-y:auto;background:#141418;border:1px solid #2e2e36;border-radius:10px;padding:20px;color:#f4f4f5;">
+                  <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
+                    <strong>What's new in ${escapeHtml(a.name)} v${escapeHtml(a.available_version)}</strong>
+                    <button id="notes-close" class="icon-btn">✕</button>
+                  </div>
+                  <pre style="white-space:pre-wrap;font-size:12px;line-height:1.55;color:#d4d4d8;font-family:inherit;">${escapeHtml(cleanBody)}</pre>
+                </div>
+              `;
+              modal.onclick = (e) => { if (e.target === modal) modal.remove(); };
+              document.body.appendChild(modal);
+              document.getElementById("notes-close").onclick = () => modal.remove();
             });
-            document.getElementById("ver-close").onclick = () => modal.remove();
-          });
-          addItem("Release notes", async () => {
-            const p = invokeTauri("list_component_releases", { slug: a.slug, repo: null });
-            const list = p ? await p.catch(() => []) : [];
-            const latest = list[0];
-            const body = latest && latest.body ? latest.body : `Release ${a.name} v${a.available_version} — Signed manifest & Tauri v2.`;
-            const modal = document.createElement("div");
-            modal.style.cssText = "position:fixed;inset:0;background:rgba(0,0,0,0.72);z-index:110;display:flex;align-items:center;justify-content:center;";
-            modal.innerHTML = `<div style="width:520px;max-width:92vw;max-height:70vh;overflow-y:auto;background:#141418;border:1px solid #2e2e36;border-radius:8px;padding:18px;color:#f4f4f5;"><div style="display:flex;justify-content:space-between;margin-bottom:12px;"><strong>Release notes — ${a.name} v${a.available_version}</strong><button id="notes-close" style="background:none;border:0;color:#a1a1aa;cursor:pointer;">✕</button></div><pre style="white-space:pre-wrap;font-size:12px;color:#d4d4d8;font-family:inherit;">${body}</pre></div>`;
-            document.body.appendChild(modal);
-            document.getElementById("notes-close").onclick = () => modal.remove();
-          });
+
+            addItem("Choose version…", async () => {
+              const p = invokeTauri("list_component_releases", { slug: a.slug, repo: null });
+              const list = p ? await p.catch(() => []) : [];
+              const modal = document.createElement("div");
+              modal.className = "modal-backdrop";
+              const rows = list.length
+                ? list.map(r => `
+                    <div style="display:flex;justify-content:space-between;align-items:center;padding:9px 0;border-bottom:1px solid #27272f;">
+                      <div>
+                        <span class="mono" style="color:#f4f4f5;">v${escapeHtml(r.version)}</span>
+                        <span style="color:#71717a;font-size:11px;margin-left:8px;">${formatReleaseDate(r.published_at)}</span>
+                      </div>
+                      <button class="btn-open" data-url="${escapeHtml(r.download_url)}" data-sha="${escapeHtml(r.sha256)}" data-ver="${escapeHtml(r.version)}" style="min-width:84px;padding:5px 10px;">${r.version === a.installed_version ? "Reinstall" : "Install"}</button>
+                    </div>`).join("")
+                : `<div style="font-size:12px;color:#a1a1aa;padding:8px 0;">Latest available: v${escapeHtml(a.available_version)}</div>`;
+              modal.innerHTML = `
+                <div style="width:460px;max-width:92vw;max-height:72vh;overflow-y:auto;background:#141418;border:1px solid #2e2e36;border-radius:10px;padding:20px;color:#f4f4f5;">
+                  <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
+                    <strong>Versions — ${escapeHtml(a.name)}</strong>
+                    <button id="ver-close" class="icon-btn">✕</button>
+                  </div>
+                  ${rows}
+                </div>
+              `;
+              modal.onclick = (e) => { if (e.target === modal) modal.remove(); };
+              document.body.appendChild(modal);
+              modal.querySelectorAll("button[data-url]").forEach(btn => {
+                btn.onclick = () => {
+                  modal.remove();
+                  handleUpdate(a.slug, a.name, btn.dataset.url, btn.dataset.sha || null, btn.dataset.ver, false);
+                };
+              });
+              document.getElementById("ver-close").onclick = () => modal.remove();
+            });
+          }
+
           if (isInstalled) {
-            addItem("Show in Explorer", () => invokeTauri("open_install_folder", { slug: a.slug }));
-            addItem("Rollback", async () => {
+            addItem("Show in Explorer", async () => {
+              const p = invokeTauri("open_install_folder", { slug: a.slug });
+              if (p) {
+                try { setStatus(await p); }
+                catch (err) { setStatus(`${err}`); }
+              }
+            });
+          }
+
+          if (isInstalled && a.previous_version && !isCurrentPm) {
+            addItem(`Roll back to v${a.previous_version}`, async () => {
               const p = invokeTauri("rollback_component", { slug: a.slug });
               if (!p) return;
               try {
                 const msg = await p;
                 logActivity(msg);
-                document.getElementById("status-line").textContent = msg.toUpperCase();
-                await loadInitial();
+                setStatus(msg);
+                await loadSuiteStatus();
               } catch (err) {
                 logActivity(`Rollback failed: ${err}`);
-                document.getElementById("status-line").textContent = `ROLLBACK FAILED: ${err}`;
+                setStatus(`Rollback failed: ${err}`);
               }
             });
           }
-          if (a.download_url) {
-            addItem(isInstalled ? "Reinstall" : "Install", () => handleUpdate(a.slug, a.download_url, a.sha256 || null, a.available_version));
+
+          if (!planned && a.download_url && isInstalled && !isCurrentPm) {
+            addItem("Reinstall", () => handleUpdate(a.slug, a.name, a.download_url, a.sha256 || null, a.available_version, false));
           }
-          if (isInstalled) {
-            addItem("Uninstall", () => handleUninstall(a.slug), true);
-          }
+
           addItem("Pin to top", () => {
-            localStorage.setItem("combine_pm_pinned", a.slug);
-            logActivity(`Pinned ${a.name} to top`);
-            loadInitial();
+            const currentPin = localStorage.getItem("combine_pm_pinned");
+            if (currentPin === a.slug) {
+              localStorage.removeItem("combine_pm_pinned");
+              setStatus(`Unpinned ${a.name}`);
+            } else {
+              localStorage.setItem("combine_pm_pinned", a.slug);
+              setStatus(`Pinned ${a.name} to top`);
+            }
+            renderRows(currentApps);
           });
-          addItem(isHidden ? "Unhide App" : "Hide App", () => toggleHideSlug(a.slug));
+
+          if (!isCurrentPm) {
+            addItem(isHidden ? "Unhide app" : "Hide from list", () => toggleHideSlug(a.slug));
+          }
+
+          if (isInstalled && !isCurrentPm) {
+            addItem("Uninstall…", () => confirmUninstallModal(a), true);
+          }
+
           const actionsEl = tr.querySelector(".actions");
           const rect = actionsEl.getBoundingClientRect();
-          if (rect.bottom + 190 > window.innerHeight) {
+          if (rect.bottom + 210 > window.innerHeight) {
             menu.style.top = "auto";
             menu.style.bottom = "34px";
           }
           actionsEl.appendChild(menu);
         };
-        const cell = tr.querySelector(".app-cell");
-        if (cell) cell.onclick = () => openAppProfile(a);
+
+        tr.querySelector(".app-cell").onclick = () => openAppProfile(a);
         tbody.appendChild(tr);
       });
     }
 
-    async function handleUninstall(slug) {
-      const statusLine = document.getElementById("status-line");
-      statusLine.textContent = `UNINSTALLING ${slug.toUpperCase()}...`;
+    async function handleUninstall(slug, displayName) {
+      busySlugs.set(slug, "REMOVING…");
+      renderRows(currentApps);
+      setStatus(`Uninstalling ${displayName}…`);
       const promise = invokeTauri("uninstall_component", { slug });
+      if (!promise) {
+        busySlugs.delete(slug);
+        renderRows(currentApps);
+        return;
+      }
+      try {
+        const msg = await promise;
+        busySlugs.delete(slug);
+        logActivity(msg);
+        setStatus(msg);
+        await loadSuiteStatus();
+      } catch (err) {
+        busySlugs.delete(slug);
+        renderRows(currentApps);
+        setStatus(`${err}`);
+      }
+    }
+
+    async function handleLaunch(slug, displayName) {
+      setStatus(`Opening ${displayName}…`);
+      const promise = invokeTauri("launch_component", { slug });
       if (!promise) return;
       try {
-        statusLine.textContent = (await promise).toUpperCase();
-        await loadInitial();
+        const msg = await promise;
+        logActivity(msg);
+        setStatus(msg);
       } catch (err) {
-        statusLine.textContent = `UNINSTALL FAILED: ${err}`;
+        setStatus(`${err}`);
       }
     }
 
-    async function handleLaunch(slug) {
-      const statusLine = document.getElementById("status-line");
-      const promise = invokeTauri("launch_component", { slug });
-      if (!promise) {
-        statusLine.textContent = `LAUNCH ${slug.toUpperCase()} REQUIRES TAURI RUNTIME`;
-        return;
-      }
-      try {
-        statusLine.textContent = (await promise).toUpperCase();
-      } catch (err) {
-        statusLine.textContent = `LAUNCH FAILED: ${err}`;
-      }
-    }
-
-    async function handleUpdate(slug, downloadUrl, sha256, version) {
-      const statusLine = document.getElementById("status-line");
-      statusLine.textContent = `DOWNLOADING ${slug.toUpperCase()}...`;
+    async function handleUpdate(slug, displayName, downloadUrl, sha256, version, isUpgrade) {
+      if (busySlugs.has(slug)) return;
+      const verb = isUpgrade ? "UPDATING…" : "INSTALLING…";
+      busySlugs.set(slug, verb);
+      renderRows(currentApps);
+      setStatus(`${isUpgrade ? "Updating" : "Downloading & installing"} ${displayName} v${version}…`);
       const promise = invokeTauri("download_update", { slug, downloadUrl, sha256, version });
       if (!promise) {
-        statusLine.textContent = `DOWNLOAD ${slug.toUpperCase()} REQUIRES TAURI RUNTIME`;
+        busySlugs.delete(slug);
+        renderRows(currentApps);
         return;
       }
       try {
-        statusLine.textContent = (await promise).toUpperCase();
-        await loadInitial();
+        const msg = await promise;
+        busySlugs.delete(slug);
+        logActivity(msg);
+        setStatus(msg);
+        await loadSuiteStatus();
       } catch (err) {
-        statusLine.textContent = `DOWNLOAD FAILED: ${err}`;
+        busySlugs.delete(slug);
+        renderRows(currentApps);
+        logActivity(`${displayName} failed: ${err}`);
+        setStatus(`${err}`);
       }
     }
 
-    async function refreshFromGitHub() {
-      const statusLine = document.getElementById("status-line");
-      statusLine.textContent = "CHECKING GITHUB RELEASES (decks-v*, crate-v*, ...)...";
+    async function refreshFromGitHub(quiet = false) {
+      if (!quiet) setStatus("Checking for updates…");
       const promise = invokeTauri("check_updates", {});
       if (!promise) {
-        statusLine.textContent = "OFFLINE PREVIEW MODE (TAURI IPC UNAVAILABLE)";
+        setStatus("Preview mode");
         return;
       }
       try {
         const items = await promise;
         renderRows(items);
-        statusLine.textContent = "MANIFEST UPDATED FROM GITHUB RELEASES";
-      } catch (err) {
-        statusLine.textContent = `OFFLINE / GITHUB CHECK FAILED: ${err}`;
+        maybeShowOnboarding(items);
+        const pending = items.filter(a => a.status === "update_available").length;
+        setStatus(pending > 0 ? `${pending} update${pending > 1 ? "s" : ""} ready to install` : "All installed apps are up to date");
+      } catch {
+        setStatus("Working offline — showing cached suite status");
       }
     }
 
-    let currentConfig = {
-      install_dir: "%LOCALAPPDATA%\\Combine",
-      auto_update: true,
-      pre_release: false,
-      gig_lock: false,
-      theme: "dark",
-      global_update_policy: "notify",
-      update_policies: {},
-      onboarding_done: false
-    };
-
-    function applyTheme(theme) {
-      document.body.classList.toggle("high-contrast", theme === "high-contrast");
-    }
-
-    function updateGigLockBtn() {
-      const btn = document.getElementById("gig-lock-btn");
-      if (!btn) return;
-      const locked = Boolean(currentConfig.gig_lock);
-      btn.textContent = locked ? "GIG LOCK: ON" : "GIG LOCK: OFF";
-      btn.style.borderColor = locked ? "var(--accent)" : "var(--border-strong)";
-      btn.style.color = locked ? "var(--accent)" : "var(--text-primary)";
-      btn.title = "Gig Lock freezes all installs, updates, and uninstalls so nothing changes before or during a live set.";
-    }
-
-    async function syncConfig() {
-      const p = invokeTauri("get_config");
-      if (p) {
-        try {
-          currentConfig = await p;
-        } catch {}
-      }
-      applyTheme(currentConfig.theme);
-      updateGigLockBtn();
-    }
-
-    const gigLockBtn = document.getElementById("gig-lock-btn");
-    if (gigLockBtn) {
-      gigLockBtn.onclick = async () => {
-        currentConfig.gig_lock = !currentConfig.gig_lock;
-        updateGigLockBtn();
-        const p = invokeTauri("save_config", { config: currentConfig });
-        if (p) await p.catch(() => {});
-        const msg = currentConfig.gig_lock ? "Gig Lock enabled — updates frozen" : "Gig Lock disabled";
-        logActivity(msg);
-        document.getElementById("status-line").textContent = msg.toUpperCase();
-      };
-    }
-
-    async function loadInitial() {
+    async function loadSuiteStatus() {
       const promise = invokeTauri("get_suite_status");
       if (promise) {
         try {
           const items = await promise;
           renderRows(items);
-          maybeShowOnboarding(items);
-          return;
+          return items;
         } catch (err) {
-          document.getElementById("status-line").textContent = `LOCAL STATUS ERROR: ${err}`;
+          setStatus(`Status check error: ${err}`);
         }
       }
       renderRows(fallbackApps);
-      maybeShowOnboarding(fallbackApps);
+      return fallbackApps;
     }
 
+    function maybeShowOnboarding(apps) {
+      if (currentConfig.onboarding_done || localStorage.getItem("combine_pm_onboarded") || document.getElementById("onboarding-banner")) return;
+      const decks = apps.find(a => a.slug === "decks");
+      const crate = apps.find(a => a.slug === "crate");
+      if (!decks || !crate || !decks.sha256 || !crate.sha256) return;
+      if (decks.installed_version || crate.installed_version) return;
+
+      const banner = document.createElement("div");
+      banner.id = "onboarding-banner";
+      banner.style.cssText = "margin:14px 0 6px;padding:14px 16px;background:#18181f;border:1px solid rgba(245,158,11,0.38);border-radius:8px;display:flex;justify-content:space-between;align-items:center;font-size:12px;gap:12px;";
+      banner.innerHTML = `
+        <div>
+          <strong style="color:#f4f4f5;">Welcome to Combine Suite</strong>
+          <div style="color:#a1a1aa;margin-top:3px;">Get started in one click — installs <strong>DECKS</strong> (DJ performance) and <strong>Crate</strong> (music library) and adds them to your Start Menu.</div>
+        </div>
+        <div style="display:flex;gap:8px;align-items:center;flex-shrink:0;">
+          <button id="onboard-install" class="btn-install" style="padding:7px 14px;">Install DECKS + Crate</button>
+          <button id="onboard-dismiss" class="btn-open" style="min-width:74px;padding:7px 10px;">Dismiss</button>
+        </div>
+      `;
+      const mainEl = document.getElementById("main-content");
+      if (mainEl) mainEl.insertBefore(banner, mainEl.firstChild);
+
+      const markDone = async () => {
+        localStorage.setItem("combine_pm_onboarded", "1");
+        currentConfig.onboarding_done = true;
+        const p = invokeTauri("save_config", { config: currentConfig });
+        if (p) await p.catch(() => {});
+      };
+
+      document.getElementById("onboard-install").onclick = async () => {
+        banner.remove();
+        await markDone();
+        logActivity("Starting 1-click setup for DECKS + Crate");
+        await handleUpdate(decks.slug, decks.name, decks.download_url, decks.sha256, decks.available_version, false);
+        await handleUpdate(crate.slug, crate.name, crate.download_url, crate.sha256, crate.available_version, false);
+      };
+      document.getElementById("onboard-dismiss").onclick = async () => {
+        banner.remove();
+        await markDone();
+      };
+    }
+
+    // Window frame buttons
     const tauriWin = window.__TAURI__?.window?.getCurrentWindow?.();
     if (tauriWin) {
-      const minBtn = document.getElementById("win-min");
-      const maxBtn = document.getElementById("win-max");
-      const closeBtn = document.getElementById("win-close");
-      if (minBtn) minBtn.onclick = () => tauriWin.minimize();
-      if (maxBtn) maxBtn.onclick = () => tauriWin.toggleMaximize();
-      if (closeBtn) closeBtn.onclick = () => tauriWin.hide();
+      document.getElementById("win-min").onclick = () => tauriWin.minimize();
+      document.getElementById("win-max").onclick = () => tauriWin.toggleMaximize();
+      document.getElementById("win-close").onclick = () => tauriWin.hide();
     }
 
+    // Install folder link in status bar
+    document.getElementById("install-folder-link").onclick = () => {
+      invokeTauri("open_install_folder", { slug: "root" });
+    };
+
+    // Global click & Escape key cleanup
     document.addEventListener("click", (e) => {
       if (!e.target.closest(".row-menu") && !e.target.closest(".btn-more")) {
         document.querySelectorAll(".row-menu").forEach(m => m.remove());
       }
+      if (!e.target.closest("#activity-drawer") && !e.target.closest("#btn-notifications")) {
+        const d = document.getElementById("activity-drawer");
+        if (d) d.remove();
+      }
+    });
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") closeAllModalsAndMenus();
     });
 
-    syncConfig();
-    loadInitial().then(() => refreshFromGitHub());
-
-    if (window.__TAURI__?.event?.listen) {
-      window.__TAURI__.event.listen("suite-updated", (ev) => {
-        const updated = Array.isArray(ev?.payload) ? ev.payload : [];
-        if (updated.length) {
-          logActivity(`Background auto-updated: ${updated.join(", ")}`);
-          document.getElementById("status-line").textContent = `AUTO-UPDATED: ${updated.join(", ").toUpperCase()}`;
-        }
-        loadInitial();
-      });
-    }
-
+    // Tabs
     const tabApps = document.getElementById("tab-apps");
     const tabPacks = document.getElementById("tab-packs");
-    const tableEl = document.querySelector(".table-wrap table");
+    const tableEl = document.getElementById("apps-table");
     if (tabApps && tabPacks && tableEl) {
       let packsNotice = null;
       tabPacks.onclick = () => {
@@ -700,8 +1055,12 @@
         tableEl.style.display = "none";
         if (!packsNotice) {
           packsNotice = document.createElement("div");
-          packsNotice.style.cssText = "padding:48px 24px;text-align:center;color:var(--text-secondary);";
-          packsNotice.innerHTML = `<div style="font-size:15px;font-weight:700;color:var(--text-primary);margin-bottom:8px;">Stems &amp; Sample Packs</div><div style="font-size:12px;color:var(--text-muted);">Coming soon. Use <strong>Crate</strong> to manage your local audio library and stems.</div>`;
+          packsNotice.style.cssText = "padding:56px 24px;text-align:center;color:var(--text-secondary);";
+          packsNotice.innerHTML = `
+            <div style="font-size:15px;font-weight:700;color:var(--text-primary);margin-bottom:8px;">Stems &amp; Expansion Packs</div>
+            <div style="font-size:12px;color:var(--text-muted);max-width:420px;margin:0 auto;line-height:1.5;">
+              Stem separation models are already built directly into <strong>DECKS</strong>. Optional sound &amp; stem packs will appear here in a future release.
+            </div>`;
           tableEl.parentElement.appendChild(packsNotice);
         }
         packsNotice.style.display = "block";
@@ -714,175 +1073,195 @@
       };
     }
 
-    const refreshBtn = document.querySelector('button[title="Refresh"]');
-    if (refreshBtn) refreshBtn.onclick = () => refreshFromGitHub();
+    document.getElementById("btn-refresh").onclick = () => refreshFromGitHub(false);
 
-    const settingsBtn = document.querySelector('button[title="Settings"]');
-    if (settingsBtn) {
-      settingsBtn.onclick = async () => {
-        if (document.getElementById("settings-modal")) return;
-        await syncConfig();
-        const prefs = {
-          autoUpdate: currentConfig.auto_update,
-          preRelease: currentConfig.pre_release,
-          gigLock: currentConfig.gig_lock,
-          installDir: currentConfig.install_dir,
-          theme: currentConfig.theme || "dark"
-        };
-        const overlay = document.createElement("div");
-        overlay.id = "settings-modal";
-        overlay.style.cssText = "position:fixed;inset:0;background:rgba(0,0,0,0.72);z-index:100;display:flex;align-items:center;justify-content:center;";
-        overlay.innerHTML = `
-          <div style="width:720px;max-width:94vw;background:#141418;border:1px solid #2e2e36;border-radius:10px;padding:24px;color:#f4f4f5;box-shadow:0 24px 64px rgba(0,0,0,0.75);">
-            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:18px;border-bottom:1px solid #27272f;padding-bottom:12px;">
-              <div>
-                <div style="font-size:18px;font-weight:700;">Settings</div>
-                <div style="font-size:11px;color:#a1a1aa;letter-spacing:0.1em;">COMBINE PACKAGE MANAGER v0.3.3</div>
-              </div>
-              <button id="settings-close" style="background:#f4f4f5;color:#111113;border:0;border-radius:4px;padding:7px 16px;font-size:11px;font-weight:700;cursor:pointer;">DONE</button>
+    // Settings Modal (popup-free, bound directly to backend config.json)
+    document.getElementById("btn-settings").onclick = async () => {
+      if (document.getElementById("settings-modal")) return;
+      closeAllModalsAndMenus();
+      await syncConfig();
+
+      const overlay = document.createElement("div");
+      overlay.id = "settings-modal";
+      overlay.className = "modal-backdrop";
+      overlay.innerHTML = `
+        <div style="width:680px;max-width:94vw;background:#141418;border:1px solid #2e2e36;border-radius:10px;padding:24px;color:#f4f4f5;box-shadow:0 24px 64px rgba(0,0,0,0.78);">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:18px;border-bottom:1px solid #27272f;padding-bottom:12px;">
+            <div>
+              <div style="font-size:18px;font-weight:700;">Settings</div>
+              <div style="font-size:11px;color:#a1a1aa;letter-spacing:0.08em;">COMBINE PACKAGE MANAGER v${APP_VERSION}</div>
             </div>
-            <div style="display:grid;grid-template-columns:1fr 1fr;gap:16px;">
-              <div style="border:1px solid #27272f;border-radius:8px;padding:14px;">
-                <div style="font-size:10px;letter-spacing:0.12em;color:#a1a1aa;margin-bottom:10px;">UPDATES</div>
-                <label style="display:flex;align-items:center;gap:8px;font-size:12px;margin-bottom:8px;cursor:pointer;">
-                  <input id="pref-auto-update" type="checkbox" ${prefs.autoUpdate ? "checked" : ""} /> Auto-update installed apps
-                </label>
-                <label style="display:flex;align-items:center;gap:8px;font-size:12px;margin-bottom:8px;cursor:pointer;">
-                  <input id="pref-prerelease" type="checkbox" ${prefs.preRelease ? "checked" : ""} /> Include pre-release builds
-                </label>
-                <label style="display:flex;align-items:center;gap:8px;font-size:12px;margin-bottom:8px;cursor:pointer;">
-                  <input id="pref-gig-lock" type="checkbox" ${prefs.gigLock ? "checked" : ""} /> Gig Lock (freeze installs/updates)
-                </label>
-                <div style="font-size:11px;color:#71717a;">Feed: nozinoz/combine-suite-releases</div>
-              </div>
-              <div style="border:1px solid #27272f;border-radius:8px;padding:14px;">
-                <div style="font-size:10px;letter-spacing:0.12em;color:#a1a1aa;margin-bottom:10px;">STORAGE &amp; SETUPS</div>
-                <input id="pref-install-dir" type="text" value="${prefs.installDir}" style="width:100%;box-sizing:border-box;font-family:monospace;font-size:11px;background:#0e0e11;border:1px solid #27272f;border-radius:4px;padding:8px;color:#d4d4d8;" />
-                <div style="display:flex;gap:8px;margin-top:8px;">
-                  <button id="btn-export-bundle" class="btn-open" style="padding:5px 10px;font-size:11px;">Export Offline Bundle</button>
-                  <button id="btn-import-bundle" class="btn-open" style="padding:5px 10px;font-size:11px;">Import Bundle</button>
+            <button id="settings-close" class="btn-install" style="min-width:88px;">Save &amp; Close</button>
+          </div>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:14px;">
+            <div style="border:1px solid #27272f;border-radius:8px;padding:14px;">
+              <div style="font-size:10px;font-weight:700;letter-spacing:0.1em;color:#a1a1aa;margin-bottom:10px;">AUTOMATIC UPDATES &amp; BACKGROUND</div>
+              <label style="display:flex;align-items:flex-start;gap:8px;font-size:12px;margin-bottom:10px;cursor:pointer;">
+                <input id="pref-auto-update" type="checkbox" style="margin-top:2px;" ${currentConfig.auto_update ? "checked" : ""} />
+                <span><strong>Auto-update installed apps</strong><br/><span style="font-size:11px;color:#71717a;">Silently updates apps when they are not in use</span></span>
+              </label>
+              <label style="display:flex;align-items:flex-start;gap:8px;font-size:12px;margin-bottom:10px;cursor:pointer;">
+                <input id="pref-startup" type="checkbox" style="margin-top:2px;" ${currentConfig.start_with_windows !== false ? "checked" : ""} />
+                <span><strong>Start quietly with Windows</strong><br/><span style="font-size:11px;color:#71717a;">Starts hidden in the system tray (no popup window)</span></span>
+              </label>
+              <label style="display:flex;align-items:flex-start;gap:8px;font-size:12px;margin-bottom:10px;cursor:pointer;">
+                <input id="pref-gig-lock" type="checkbox" style="margin-top:2px;" ${currentConfig.gig_lock ? "checked" : ""} />
+                <span><strong>Gig Lock</strong><br/><span style="font-size:11px;color:#71717a;">Freeze all installs &amp; updates before a live set</span></span>
+              </label>
+              <label style="display:flex;align-items:center;gap:8px;font-size:12px;cursor:pointer;">
+                <input id="pref-prerelease" type="checkbox" ${currentConfig.pre_release ? "checked" : ""} />
+                <span>Include beta / pre-release builds</span>
+              </label>
+            </div>
+
+            <div style="border:1px solid #27272f;border-radius:8px;padding:14px;display:flex;flex-direction:column;justify-content:space-between;">
+              <div>
+                <div style="font-size:10px;font-weight:700;letter-spacing:0.1em;color:#a1a1aa;margin-bottom:10px;">INSTALL LOCATION</div>
+                <div style="font-size:11px;color:#a1a1aa;margin-bottom:6px;">Suite folder (apps are placed inside <span class="mono">\\bin</span>):</div>
+                <div style="display:flex;gap:6px;">
+                  <input id="pref-install-dir" type="text" value="${escapeHtml(currentConfig.install_dir)}" style="flex:1;font-family:Consolas,monospace;font-size:11px;background:#0e0e11;border:1px solid #27272f;border-radius:5px;padding:7px 8px;color:#e4e4e7;" />
+                  <button id="btn-open-root" class="btn-open" style="min-width:68px;padding:6px 10px;">Open</button>
                 </div>
               </div>
-              <div style="border:1px solid #27272f;border-radius:8px;padding:14px;">
-                <div style="font-size:10px;letter-spacing:0.12em;color:#a1a1aa;margin-bottom:10px;">APPEARANCE</div>
-                <select id="pref-theme" style="width:100%;background:#0e0e11;border:1px solid #27272f;border-radius:4px;padding:7px;color:#f4f4f5;font-size:12px;">
-                  <option value="dark" ${prefs.theme === "dark" ? "selected" : ""}>Analog Console (Dark)</option>
-                  <option value="high-contrast" ${prefs.theme === "high-contrast" ? "selected" : ""}>High Contrast</option>
-                </select>
-              </div>
-              <div style="border:1px solid #27272f;border-radius:8px;padding:14px;">
-                <div style="font-size:10px;letter-spacing:0.12em;color:#a1a1aa;margin-bottom:10px;">ABOUT</div>
-                <div style="font-size:12px;color:#d4d4d8;">Combine Package Manager <strong>v0.3.3</strong></div>
-                <div style="font-size:11px;color:#71717a;margin-top:4px;">Unified suite installer &amp; updater · Zero-account</div>
+              <div style="margin-top:14px;padding-top:12px;border-top:1px solid #27272f;">
+                <div style="font-size:10px;font-weight:700;letter-spacing:0.1em;color:#a1a1aa;margin-bottom:6px;">OFFLINE USB TRANSFER</div>
+                <div style="font-size:11px;color:#71717a;margin-bottom:8px;">Saves or restores <span class="mono">Downloads\\Combine-Offline-Bundle.zip</span></div>
+                <div style="display:flex;gap:8px;">
+                  <button id="btn-export-bundle" class="btn-open" style="flex:1;min-width:0;padding:6px 8px;">Export Bundle</button>
+                  <button id="btn-import-bundle" class="btn-open" style="flex:1;min-width:0;padding:6px 8px;">Import Bundle</button>
+                </div>
+                <div id="bundle-feedback" style="font-size:11px;color:var(--accent);margin-top:6px;min-height:15px;"></div>
               </div>
             </div>
+
+            <div style="border:1px solid #27272f;border-radius:8px;padding:14px;">
+              <div style="font-size:10px;font-weight:700;letter-spacing:0.1em;color:#a1a1aa;margin-bottom:8px;">APPEARANCE</div>
+              <select id="pref-theme" style="width:100%;background:#0e0e11;border:1px solid #27272f;border-radius:5px;padding:7px;color:#f4f4f5;font-size:12px;">
+                <option value="dark" ${currentConfig.theme !== "high-contrast" ? "selected" : ""}>Analog Console (Dark)</option>
+                <option value="high-contrast" ${currentConfig.theme === "high-contrast" ? "selected" : ""}>High Contrast</option>
+              </select>
+            </div>
+
+            <div style="border:1px solid #27272f;border-radius:8px;padding:14px;">
+              <div style="font-size:10px;font-weight:700;letter-spacing:0.1em;color:#a1a1aa;margin-bottom:8px;">ABOUT &amp; SAFETY</div>
+              <div style="font-size:12px;color:#e4e4e7;">Combine Package Manager <strong>v${APP_VERSION}</strong></div>
+              <div style="font-size:11px;color:#71717a;margin-top:4px;line-height:1.45;">Zero-account installer · Your music library and DJ crates are strictly never modified.</div>
+            </div>
           </div>
-        `;
-        const saveAndClose = async () => {
-          const nextCfg = {
-            ...currentConfig,
-            install_dir: document.getElementById("pref-install-dir").value.trim() || currentConfig.install_dir,
-            auto_update: document.getElementById("pref-auto-update").checked,
-            pre_release: document.getElementById("pref-prerelease").checked,
-            gig_lock: document.getElementById("pref-gig-lock").checked,
-            theme: document.getElementById("pref-theme").value
-          };
-          currentConfig = nextCfg;
-          applyTheme(nextCfg.theme);
-          updateGigLockBtn();
-          const p = invokeTauri("save_config", { config: nextCfg });
-          if (p) await p.catch(() => {});
-          overlay.remove();
-        };
-        overlay.onclick = (e) => { if (e.target === overlay) saveAndClose(); };
-        document.body.appendChild(overlay);
-        document.getElementById("settings-close").onclick = saveAndClose;
-        document.getElementById("btn-export-bundle").onclick = async () => {
-          const dest = prompt("Enter destination zip path for offline bundle:", "combine-offline-bundle.zip");
-          if (!dest) return;
-          const p = invokeTauri("export_offline_bundle", { destZip: dest });
-          if (p) {
-            try {
-              const msg = await p;
-              logActivity(msg);
-              document.getElementById("status-line").textContent = msg.toUpperCase();
-            } catch (err) {
-              document.getElementById("status-line").textContent = `EXPORT FAILED: ${err}`;
-            }
-          }
-        };
-        document.getElementById("btn-import-bundle").onclick = async () => {
-          const src = prompt("Enter source zip path of offline bundle:", "combine-offline-bundle.zip");
-          if (!src) return;
-          const p = invokeTauri("import_offline_bundle", { srcZip: src });
-          if (p) {
-            try {
-              const msg = await p;
-              logActivity(msg);
-              document.getElementById("status-line").textContent = msg.toUpperCase();
-              await loadInitial();
-            } catch (err) {
-              document.getElementById("status-line").textContent = `IMPORT FAILED: ${err}`;
-            }
-          }
-        };
-      };
-    }
-
-    const activityLog = [];
-    function logActivity(msg) {
-      activityLog.unshift({ time: new Date().toLocaleTimeString(), msg });
-      if (activityLog.length > 30) activityLog.pop();
-    }
-
-    const notifBtn = document.querySelector('button[title="Notifications"]');
-    if (notifBtn) {
-      notifBtn.onclick = () => {
-        const existing = document.getElementById("activity-drawer");
-        if (existing) { existing.remove(); return; }
-        const drawer = document.createElement("div");
-        drawer.id = "activity-drawer";
-        drawer.style.cssText = "position:fixed;top:52px;right:18px;width:340px;max-height:400px;overflow-y:auto;background:#141418;border:1px solid #2e2e36;border-radius:8px;padding:14px;color:#f4f4f5;z-index:95;box-shadow:0 16px 40px rgba(0,0,0,0.75);";
-        const rows = activityLog.length
-          ? activityLog.map(e => `<div style="font-size:11px;padding:6px 0;border-bottom:1px solid #27272f;"><span style="color:#71717a;">${e.time}</span> · ${e.msg}</div>`).join("")
-          : `<div style="font-size:11px;color:#71717a;">No activity recorded yet.</div>`;
-        drawer.innerHTML = `<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;"><strong style="font-size:12px;">Activity &amp; Updates</strong><button id="drawer-close" style="background:none;border:0;color:#a1a1aa;cursor:pointer;">✕</button></div>${rows}`;
-        document.body.appendChild(drawer);
-        document.getElementById("drawer-close").onclick = () => drawer.remove();
-      };
-    }
-
-    function maybeShowOnboarding(apps) {
-      if (localStorage.getItem("combine_pm_onboarded") || document.getElementById("onboarding-banner")) return;
-      const decks = apps.find(a => a.slug === "decks");
-      const crate = apps.find(a => a.slug === "crate");
-      const decksInstalled = decks && decks.status === "up_to_date";
-      const crateInstalled = crate && crate.status === "up_to_date";
-      if (decksInstalled || crateInstalled) return;
-      const banner = document.createElement("div");
-      banner.id = "onboarding-banner";
-      banner.style.cssText = "margin:10px 24px 0;padding:12px 16px;background:#18181f;border:1px solid #3f3f46;border-radius:8px;display:flex;justify-content:space-between;align-items:center;font-size:12px;gap:12px;";
-      banner.innerHTML = `
-        <div><strong>Welcome to Combine Suite</strong> — Set up <span class="mono">C:\\CrateLibrary</span> and install <strong>DECKS</strong> + <strong>Crate</strong>.</div>
-        <div style="display:flex;gap:8px;align-items:center;">
-          <button id="onboard-install" class="btn-install" style="padding:6px 12px;">Install DECKS + Crate</button>
-          <button id="onboard-dismiss" class="btn-open" style="padding:6px 10px;">Dismiss</button>
         </div>
       `;
-      const mainEl = document.querySelector(".table-wrap") || document.body;
-      mainEl.insertBefore(banner, mainEl.firstChild);
-      document.getElementById("onboard-install").onclick = async () => {
-        logActivity("Starting 1-click install for DECKS + Crate");
-        if (decks && decks.download_url) await handleUpdate(decks.slug, decks.download_url, decks.sha256 || null, decks.available_version);
-        if (crate && crate.download_url) await handleUpdate(crate.slug, crate.download_url, crate.sha256 || null, crate.available_version);
-        localStorage.setItem("combine_pm_onboarded", "1");
-        banner.remove();
+
+      const saveAndClose = async () => {
+        const rawDir = document.getElementById("pref-install-dir").value.trim();
+        const nextCfg = {
+          ...currentConfig,
+          install_dir: rawDir || currentConfig.install_dir,
+          auto_update: document.getElementById("pref-auto-update").checked,
+          start_with_windows: document.getElementById("pref-startup").checked,
+          pre_release: document.getElementById("pref-prerelease").checked,
+          gig_lock: document.getElementById("pref-gig-lock").checked,
+          theme: document.getElementById("pref-theme").value
+        };
+        const p = invokeTauri("save_config", { config: nextCfg });
+        if (p) {
+          try { currentConfig = await p; }
+          catch { currentConfig = nextCfg; }
+        } else {
+          currentConfig = nextCfg;
+        }
+        applyConfigUI();
+        overlay.remove();
+        await loadSuiteStatus();
       };
-      document.getElementById("onboard-dismiss").onclick = () => {
-        localStorage.setItem("combine_pm_onboarded", "1");
-        banner.remove();
+
+      overlay.onclick = (e) => { if (e.target === overlay) saveAndClose(); };
+      document.body.appendChild(overlay);
+      document.getElementById("settings-close").onclick = saveAndClose;
+      document.getElementById("btn-open-root").onclick = () => invokeTauri("open_install_folder", { slug: "root" });
+
+      document.getElementById("btn-export-bundle").onclick = async (ev) => {
+        const btn = ev.currentTarget;
+        const fb = document.getElementById("bundle-feedback");
+        btn.disabled = true;
+        fb.textContent = "Creating offline bundle…";
+        const p = invokeTauri("export_offline_bundle", { destZip: null });
+        if (p) {
+          try {
+            const msg = await p;
+            fb.style.color = "var(--play)";
+            fb.textContent = msg;
+            logActivity(msg);
+          } catch (err) {
+            fb.style.color = "var(--danger)";
+            fb.textContent = `${err}`;
+          }
+        }
+        btn.disabled = false;
       };
+
+      document.getElementById("btn-import-bundle").onclick = async (ev) => {
+        const btn = ev.currentTarget;
+        const fb = document.getElementById("bundle-feedback");
+        btn.disabled = true;
+        fb.textContent = "Importing offline bundle…";
+        const p = invokeTauri("import_offline_bundle", { srcZip: null });
+        if (p) {
+          try {
+            const msg = await p;
+            fb.style.color = "var(--play)";
+            fb.textContent = msg;
+            logActivity(msg);
+            await loadSuiteStatus();
+          } catch (err) {
+            fb.style.color = "var(--danger)";
+            fb.textContent = `${err}`;
+          }
+        }
+        btn.disabled = false;
+      };
+    };
+
+    // Notifications / Activity drawer
+    document.getElementById("btn-notifications").onclick = (ev) => {
+      ev.stopPropagation();
+      const existing = document.getElementById("activity-drawer");
+      if (existing) { existing.remove(); return; }
+      const drawer = document.createElement("div");
+      drawer.id = "activity-drawer";
+      drawer.style.cssText = "position:fixed;top:52px;right:18px;width:340px;max-height:380px;overflow-y:auto;background:#141418;border:1px solid #2e2e36;border-radius:8px;padding:14px;color:#f4f4f5;z-index:95;box-shadow:0 16px 40px rgba(0,0,0,0.75);";
+      const rows = activityLog.length
+        ? activityLog.map(e => `<div style="font-size:11px;padding:6px 0;border-bottom:1px solid #27272f;"><span style="color:#71717a;">${escapeHtml(e.time)}</span> · ${escapeHtml(e.msg)}</div>`).join("")
+        : `<div style="font-size:11px;color:#71717a;padding:6px 0;">All quiet — background updates will be logged here.</div>`;
+      drawer.innerHTML = `
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+          <strong style="font-size:12px;">Recent Activity</strong>
+          <button id="drawer-close" class="icon-btn" style="width:24px;height:24px;">✕</button>
+        </div>
+        ${rows}
+      `;
+      document.body.appendChild(drawer);
+      document.getElementById("drawer-close").onclick = () => drawer.remove();
+    };
+
+    // Listen for silent background auto-updates
+    if (window.__TAURI__?.event?.listen) {
+      window.__TAURI__.event.listen("suite-updated", async (ev) => {
+        const updated = Array.isArray(ev?.payload) ? ev.payload : [];
+        if (updated.length) {
+          const summary = `Auto-updated in background: ${updated.join(", ")}`;
+          logActivity(summary);
+          setStatus(summary);
+        }
+        await loadSuiteStatus();
+      });
     }
+
+    // Startup sequence
+    (async () => {
+      await syncConfig();
+      await loadSuiteStatus();
+      await refreshFromGitHub(true);
+    })();
   </script>
 </body>
 </html>
