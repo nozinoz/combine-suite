@@ -1051,13 +1051,8 @@ impl CrateApp {
                             let _ = std::process::Command::new(&exe).spawn();
                         }
                     }
-                    if ui.add(egui::Button::new(RichText::new(format!("This laptop \u{00B7} {lib_dir}")).size(11.0)).corner_radius(8.0)).clicked() {
-                        if let Some(folder) = rfd::FileDialog::new().pick_folder() {
-                            if let Ok(l) = &mut self.library {
-                                let _ = l.switch(&folder);
-                            }
-                        }
-                    }
+                    ui.label(RichText::new(format!("This laptop \u{00B7} {lib_dir}")).size(11.0).color(theme::GREY))
+                        .on_hover_text("Current library folder (change in Prefs)");
                     if let Some(Some(rec_path)) = ui.ctx().data_mut(|d| d.get_temp::<Option<std::path::PathBuf>>(egui::Id::new("crate_open_recording"))) {
                         ui.ctx().data_mut(|d| d.remove_temp::<Option<std::path::PathBuf>>(egui::Id::new("crate_open_recording")));
                         let _ = rec_path;
