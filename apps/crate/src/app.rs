@@ -1550,6 +1550,7 @@ impl CrateApp {
                 reset = true;
             }
             let mut drop_chip: Option<usize> = None;
+            let mut clear_all_search = false;
             let mut te_resp: Option<egui::Response> = None;
             let box_r = egui::Frame::new().stroke(egui::Stroke::new(1.0, egui::Color32::from_rgb(0x30, 0x34, 0x3C))).corner_radius(6.0).inner_margin(egui::Margin::symmetric(6, 0)).show(ui, |ui| {
                 ui.set_width(308.0);
@@ -1565,13 +1566,19 @@ impl CrateApp {
                             }
                         });
                     }
-                    let w = (ui.available_width() - 70.0).max(40.0);
+                    let has_q = !chips.is_empty() || !typed.is_empty();
+                    let w = (ui.available_width() - if has_q { 92.0 } else { 70.0 }).max(40.0);
                     te_resp = Some(ui.add_sized([w, 20.0], egui::TextEdit::singleline(&mut typed).frame(egui::Frame::NONE).hint_text("Search the library").vertical_align(egui::Align::Center)));
+                    if has_q && ui.add(egui::Button::new(RichText::new("\u{2715}").size(11.0).color(theme::GREY)).frame(false).min_size(egui::vec2(18.0, 18.0))).on_hover_text("Clear search").clicked() {
+                        chips.clear();
+                        typed.clear();
+                        clear_all_search = true;
+                    }
                 });
             });
             let r = egui::Response { rect: box_r.response.rect, ..te_resp.clone().unwrap().clone() };
             let te = te_resp.unwrap();
-            let mut changed = te.changed();
+            let mut changed = te.changed() || clear_all_search;
             if let Some(i) = drop_chip {
                 chips.remove(i);
                 changed = true;
