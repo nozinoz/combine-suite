@@ -705,6 +705,16 @@ impl Store {
         tx.commit().map_err(|e| e.to_string())
     }
 
+    /// Deletes a gig and its associated slots/lists (songs stay in the library).
+    pub fn delete_gig(&mut self, gig_id: i64) -> Result<(), String> {
+        let tx = self.conn.transaction().map_err(|e| e.to_string())?;
+        tx.execute("DELETE FROM tlist_track WHERE list IN (SELECT id FROM tlist WHERE gig = ?1)", [gig_id]).map_err(|e| e.to_string())?;
+        tx.execute("DELETE FROM tlist WHERE gig = ?1", [gig_id]).map_err(|e| e.to_string())?;
+        tx.execute("DELETE FROM slot WHERE gig = ?1", [gig_id]).map_err(|e| e.to_string())?;
+        tx.execute("DELETE FROM gig WHERE id = ?1 OR shadow_of = ?1", [gig_id]).map_err(|e| e.to_string())?;
+        tx.commit().map_err(|e| e.to_string())
+    }
+
     /// Takes these songs out of one gig list (the list only: the songs stay in the library and in other lists). Returns how many rows went.
     pub fn remove_tracks(&mut self, list: i64, records: &[[u8; 16]]) -> Result<usize, String> {
         let tx = self.conn.transaction().map_err(|e| e.to_string())?;
