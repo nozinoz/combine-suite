@@ -923,7 +923,7 @@ pub fn swap_channels(map: &mut crate::outputs::OutputMap, s: Swap) {
 /// next to the default recordings folder and outside every music folder.
 pub fn default_sample_dir() -> std::path::PathBuf {
     let home = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")).unwrap_or_default();
-    std::path::PathBuf::from(home).join("Documents").join("Harvesta").join("Samples")
+    std::path::PathBuf::from(home).join("Documents").join("DECKS").join("Samples")
 }
 
 /// File Management > Directories > Sample Dir.
