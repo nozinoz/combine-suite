@@ -132,7 +132,27 @@ pub fn read_cover(path: &Path) -> Option<Vec<u8>> {
         }
         meta.pop();
     }
+    if best.is_none() {
+        if let Some(dir) = path.parent() {
+            best = art_cache_bytes(dir, "label").or_else(|| art_cache_bytes(dir, "sleeve"));
+        }
+    }
     best
+}
+
+fn art_cache_bytes(dir: &Path, kind: &str) -> Option<Vec<u8>> {
+    use sha2::{Digest, Sha256};
+    let base = std::env::var_os("LOCALAPPDATA").map(std::path::PathBuf::from)?;
+    let key_bytes = Sha256::digest(dir.to_string_lossy().to_lowercase().as_bytes());
+    let key: String = key_bytes.iter().take(8).map(|b| format!("{b:02X}")).collect();
+    let folder = base.join("Combine").join("Crate").join("art-cache").join(key);
+    for ext in ["jpg", "jpeg", "png", "webp"] {
+        let p = folder.join(format!("{kind}.{ext}"));
+        if let Ok(bytes) = std::fs::read(&p) {
+            return Some(bytes);
+        }
+    }
+    None
 }
 
 /// Decode an image and shrink it to at most `max` pixels across.
