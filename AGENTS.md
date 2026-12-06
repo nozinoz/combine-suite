@@ -4,7 +4,7 @@ This repository is the unified **Combine** monorepo (`apps/decks`, `apps/crate`,
 
 ## 1. Hard Safety Rules
 
-- **Music files are strictly read-only:** Never move, rename, edit, or delete audio files (`.wav`, `.flac`, `.mp3`, etc.) or `_Serato_` folders.
+- **Dev & Test Safety for Music Files:** Automated tests and coding agents must never move, rename, edit, or delete live audio files (`.wav`, `.flac`, `.mp3`, etc.) or `_Serato_` folders — always use scratch copies. User-facing apps keep `art-cache` + DB edits as the non-destructive default, and any user-triggered tag/artwork write-back must use atomic temp-file write + verify.
 - **Never touch `C:\CrateLibrary` in tests:** All Crate tests and screenshot runs must use a scratch copy of `.db` files.
 - **Never run `--help` or `-h` on Harvesta/DECKS binaries:** Use `--build-info` only (`harvesta_pro.exe` / `decks.exe`).
 - **`brand/` is read-only:** Never edit logo or brand source assets unless explicitly asked.
