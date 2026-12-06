@@ -1648,23 +1648,35 @@ impl CrateApp {
                             egui::Frame::new()
                                 .fill(theme::BOARD_BAR)
                                 .stroke(egui::Stroke::new(1.0, theme::BOARD_LINE))
-                                .corner_radius(8.0)
-                                .inner_margin(egui::Margin::symmetric(8, 6))
+                                .corner_radius(6.0)
+                                .inner_margin(egui::Margin::symmetric(8, 4))
                                 .show(ui, |ui| {
                                     ui.set_width(ui.available_width());
                                     ui.horizontal(|ui| {
-                                        let label_w = (ui.available_width() - 108.0).max(60.0);
+                                        let count_reserve = if item.last_searched_ms.is_some() { 56.0 } else { 0.0 };
+                                        let label_w = (ui.available_width() - 62.0 - count_reserve).max(60.0);
                                         let (shown, cut) = super::setup_page::ellipsize(
                                             ui.painter(),
                                             &item.query,
-                                            &egui::FontId::proportional(12.0),
+                                            &egui::FontId::proportional(11.5),
                                             label_w,
                                         );
                                         let r = ui.label(
-                                            RichText::new(shown).size(12.0).color(theme::TEXT),
+                                            RichText::new(shown).size(11.5).color(theme::TEXT),
                                         );
                                         if cut {
                                             r.on_hover_text(&item.query);
+                                        }
+                                        if item.last_searched_ms.is_some() {
+                                            ui.label(
+                                                RichText::new(format!("({})", item.match_count))
+                                                    .size(11.0)
+                                                    .color(if item.match_count > 0 {
+                                                        theme::OK_TEXT
+                                                    } else {
+                                                        theme::GREY
+                                                    }),
+                                            );
                                         }
                                         ui.with_layout(
                                             egui::Layout::right_to_left(egui::Align::Center),
@@ -1672,26 +1684,15 @@ impl CrateApp {
                                                 if small_btn(ui, "\u{2715}", false, true) {
                                                     remove_id = Some(item.id);
                                                 }
-                                                if small_btn(ui, "Search", false, true) {
+                                                if small_btn(ui, "\u{1F50D}", false, true) {
                                                     *want_to_search =
                                                         Some((Some(item.id), item.query.clone()));
                                                 }
                                             },
                                         );
                                     });
-                                    if item.last_searched_ms.is_some() {
-                                        ui.label(
-                                            RichText::new(format!("{} match(es)", item.match_count))
-                                                .size(10.5)
-                                                .color(if item.match_count > 0 {
-                                                    theme::OK_TEXT
-                                                } else {
-                                                    theme::GREY
-                                                }),
-                                        );
-                                    }
                                 });
-                            ui.add_space(4.0);
+                            ui.add_space(2.0);
                         }
                     });
                 if let Some(id) = remove_id {
