@@ -26,6 +26,8 @@ const SEARCH_COLS: [(&str, f32); 8] = [
     ("Speed", 100.0),
     ("Check", 120.0),
 ];
+static HIDE_RIGHT_PANEL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 const LIVE_SEARCH_COLS: [(&str, f32); 9] = [
     ("Folder", 220.0),
     ("File", 0.0),
@@ -593,15 +595,22 @@ impl CrateApp {
         }
 
         let full = ui.available_rect_before_wrap();
-        let side_w = 340.0;
+        let hide_side = HIDE_RIGHT_PANEL.load(std::sync::atomic::Ordering::Relaxed);
+        let side_w = if hide_side { 0.0 } else { 340.0 };
         let main = egui::Rect::from_min_max(full.min, egui::pos2(full.right() - side_w, full.bottom()));
         let side = egui::Rect::from_min_max(egui::pos2(full.right() - side_w, full.top()), full.max);
-        ui.painter().rect_filled(side, 0.0, theme::BOARD_PANEL);
-        ui.painter().vline(
-            side.left() + 0.5,
-            side.y_range(),
-            egui::Stroke::new(1.0, theme::BOARD_LINE),
-        );
+        if !hide_side {
+            ui.painter().rect_filled(side, 0.0, theme::BOARD_PANEL);
+            ui.painter().vline(
+                side.left() + 0.5,
+                side.y_range(),
+                egui::Stroke::new(1.0, theme::BOARD_LINE),
+            );
+        }
+        let toggle_rect = egui::Rect::from_min_size(egui::pos2(main.right() - 32.0, main.top() + 8.0), egui::vec2(24.0, 22.0));
+        if header_btn(ui, toggle_rect, if hide_side { "\u{00AB}" } else { "\u{00BB}" }, false) {
+            HIDE_RIGHT_PANEL.store(!hide_side, std::sync::atomic::Ordering::Relaxed);
+        }
 
         let mut want_to_search: Option<(Option<u64>, String)> = None;
         let mut download_target: Option<SearchResult> = None;
@@ -1086,7 +1095,9 @@ impl CrateApp {
         }
 
         // Right Sidebar: DOWNLOADS, WANT LIST, DEVICES, STREAMING
-        self.draw_sidebar(ui, side, &snap, &mut want_to_search);
+        if !hide_side {
+            self.draw_sidebar(ui, side, &snap, &mut want_to_search);
+        }
 
         // Modal: Add a list of songs
         self.draw_add_list_modal(ui.ctx());
@@ -2281,15 +2292,22 @@ impl CrateApp {
     /// Original fixture-only board layout for `CRATE_SHOT_FIXTURE=1` screenshot baseline verification.
     fn get_music_fixture_ui(&mut self, ui: &mut egui::Ui, arrivals: &[crate::inbox::Arrival]) {
         let full = ui.available_rect_before_wrap();
-        let side_w = 340.0;
+        let hide_side = HIDE_RIGHT_PANEL.load(std::sync::atomic::Ordering::Relaxed);
+        let side_w = if hide_side { 0.0 } else { 340.0 };
         let main = egui::Rect::from_min_max(full.min, egui::pos2(full.right() - side_w, full.bottom()));
         let side = egui::Rect::from_min_max(egui::pos2(full.right() - side_w, full.top()), full.max);
-        ui.painter().rect_filled(side, 0.0, theme::BOARD_PANEL);
-        ui.painter().vline(
-            side.left() + 0.5,
-            side.y_range(),
-            egui::Stroke::new(1.0, theme::BOARD_LINE),
-        );
+        if !hide_side {
+            ui.painter().rect_filled(side, 0.0, theme::BOARD_PANEL);
+            ui.painter().vline(
+                side.left() + 0.5,
+                side.y_range(),
+                egui::Stroke::new(1.0, theme::BOARD_LINE),
+            );
+        }
+        let toggle_rect = egui::Rect::from_min_size(egui::pos2(main.right() - 32.0, main.top() + 8.0), egui::vec2(24.0, 22.0));
+        if header_btn(ui, toggle_rect, if hide_side { "\u{00AB}" } else { "\u{00BB}" }, false) {
+            HIDE_RIGHT_PANEL.store(!hide_side, std::sync::atomic::Ordering::Relaxed);
+        }
 
         ui.scope_builder(egui::UiBuilder::new().max_rect(main), |ui| {
             let (head, _) =
@@ -2996,7 +3014,7 @@ fn draw_transfer_row(ui: &mut egui::Ui, t: &TransferItem, inbox_dir: &Path) {
 
             let act_rect = egui::Rect::from_min_size(
                 egui::pos2(pill.right() + 4.0, mid - 11.0),
-                egui::vec2(46.0, 22.0),
+                egui::vec2(58.0, 22.0),
             );
             let cancel_rect = egui::Rect::from_min_size(
                 egui::pos2(act_rect.right() + 4.0, mid - 11.0),
