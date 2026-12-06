@@ -316,11 +316,16 @@ impl CrateApp {
                             });
                         });
                         card(ui, card_w, "Soulseek account", "Sign in once and Crate stays connected for Get music. Your password is kept by Windows, not in Crate's files.", |ui| {
+                            let saved_creds = crate::soulseek::load_credentials();
                             ui.horizontal(|ui| {
                                 label(ui, "User name");
                                 let mut name = p.get("slsk_user", "").to_string();
-                                if name.is_empty() && std::env::var_os("CRATE_SHOT_FIXTURE").is_some() {
-                                    name = "sample_user".to_string(); // PRF-023: the board's sample name, only in the test render
+                                if name.is_empty() {
+                                    if let Some(c) = &saved_creds {
+                                        name = c.username.clone();
+                                    } else if std::env::var_os("CRATE_SHOT_FIXTURE").is_some() {
+                                        name = "sample_user".to_string(); // PRF-023: the board's sample name, only in the test render
+                                    }
                                 }
                                 let w = (ui.available_width() - 8.0).min(220.0).max(120.0);
                                 let r = ui.add(egui::TextEdit::singleline(&mut name).desired_width(w).min_size(egui::vec2(w, 32.0)).vertical_align(egui::Align::Center));
@@ -331,6 +336,11 @@ impl CrateApp {
                             ui.horizontal(|ui| {
                                 label(ui, "Password");
                                 let mut pass = p.get("slsk_pass", "").to_string();
+                                if pass.is_empty() {
+                                    if let Some(c) = &saved_creds {
+                                        pass = c.password.clone();
+                                    }
+                                }
                                 let w = (ui.available_width() - 8.0).min(220.0).max(120.0);
                                 let r = ui.add(egui::TextEdit::singleline(&mut pass).password(true).desired_width(w).min_size(egui::vec2(w, 32.0)).vertical_align(egui::Align::Center));
                                 if r.changed() {
