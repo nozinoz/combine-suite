@@ -81,9 +81,8 @@ impl EngineStatus {
             missing.push("htdemucs.onnx");
         }
         format!(
-            "Missing {} (checked {})",
-            missing.join(", "),
-            self.checked_models_dir.display()
+            "Stems not installed ({}) — open Combine Package Manager -> Stems & Packs to download it.",
+            missing.join(", ")
         )
     }
 }
