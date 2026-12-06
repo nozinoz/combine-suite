@@ -3,10 +3,14 @@ use crate::protocol::{
     now_ms, SyncCueEntry, SyncError, SyncGigEntry, SyncGridEntry, SyncManifest, SyncPlaylistEntry,
     SyncScope, SyncTrackEntry,
 };
-use combine_library::api::{ImportCue, ImportGrid, ImportRecord, PlaylistKind, Uid};
-use combine_library::{LibraryService, Role};
+use combine_library::api::{
+    ColumnSet, Dir, Filter, ImportCue, ImportGrid, ImportRecord, ListQuery, PlaylistKind, SortKey,
+    Uid,
+};
+use combine_library::{LibraryHandle, LibraryService, Role};
 use crate_schema as cs;
-use rusqlite::{params, Connection, OpenFlags};
+use rusqlite::{params, Connection, OpenFlags, OptionalExtension};
+use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
@@ -151,10 +155,16 @@ pub fn import_manifest_to_library(
                 id
             };
 
-            let uids: Vec<Uid> = pl
+            let raw_uids: Vec<Uid> = pl
                 .track_uids
                 .iter()
                 .filter_map(|u| resolved_uid_map.get(u).copied())
+                .collect();
+            let already_in_playlist = load_existing_playlist_uids(&handle, pid)?;
+            let mut seen = already_in_playlist;
+            let uids: Vec<Uid> = raw_uids
+                .into_iter()
+                .filter(|u| seen.insert(*u))
                 .collect();
             if !uids.is_empty() {
                 handle
@@ -163,10 +173,15 @@ pub fn import_manifest_to_library(
             }
         }
 
-        // Also create playlists for transferred gigs if they aren't already represented.
+        // Also create or merge playlists for transferred gigs so gig sets are always visible.
         for gig in &manifest.gigs {
-            if !gig.name.trim().is_empty() && !playlist_ids_by_name.contains_key(&gig.name) {
-                let pid = handle
+            if gig.name.trim().is_empty() {
+                continue;
+            }
+            let pid = if let Some(&existing_id) = playlist_ids_by_name.get(&gig.name) {
+                existing_id
+            } else {
+                let id = handle
                     .create_playlist_in_run(
                         Role::Prep,
                         Some(run),
@@ -176,18 +191,24 @@ pub fn import_manifest_to_library(
                         None,
                     )
                     .map_err(|e| SyncError::Database(e.plain))?;
-                playlist_ids_by_name.insert(gig.name.clone(), pid);
+                playlist_ids_by_name.insert(gig.name.clone(), id);
                 summary.playlists_created += 1;
-                let uids: Vec<Uid> = gig
-                    .track_uids
-                    .iter()
-                    .filter_map(|u| resolved_uid_map.get(u).copied())
-                    .collect();
-                if !uids.is_empty() {
-                    handle
-                        .add_playlist_items_in_run(Role::Prep, Some(run), pid, uids)
-                        .map_err(|e| SyncError::Database(e.plain))?;
-                }
+                id
+            };
+            let raw_uids: Vec<Uid> = gig
+                .track_uids
+                .iter()
+                .filter_map(|u| resolved_uid_map.get(u).copied())
+                .collect();
+            let mut seen = load_existing_playlist_uids(&handle, pid)?;
+            let uids: Vec<Uid> = raw_uids
+                .into_iter()
+                .filter(|u| seen.insert(*u))
+                .collect();
+            if !uids.is_empty() {
+                handle
+                    .add_playlist_items_in_run(Role::Prep, Some(run), pid, uids)
+                    .map_err(|e| SyncError::Database(e.plain))?;
             }
         }
 
@@ -219,19 +240,46 @@ pub fn import_manifest_to_library(
             .map_err(|e| SyncError::Database(e.to_string()))?;
         for gig in &manifest.gigs {
             let rev = cs::next_rev(&tx).map_err(|e| SyncError::Database(e.to_string()))?;
-            let uid = cs::new_uid();
-            tx.execute(
-                "INSERT INTO gig(uid, name, started, notes, rev) VALUES (?1, ?2, ?3, ?4, ?5)",
-                params![&uid[..], gig.name, now_ms(), gig.notes, rev],
-            )
-            .map_err(|e| SyncError::Database(e.to_string()))?;
-            summary.gigs_recorded += 1;
+            let existing_id: Option<i64> = tx
+                .query_row(
+                    "SELECT id FROM gig WHERE coalesce(name, '') = ?1 AND coalesce(notes, '') = ?2 LIMIT 1",
+                    params![gig.name, gig.notes],
+                    |r| r.get(0),
+                )
+                .optional()
+                .map_err(|e| SyncError::Database(e.to_string()))?;
+            if let Some(id) = existing_id {
+                tx.execute("UPDATE gig SET rev = ?1 WHERE id = ?2", params![rev, id])
+                    .map_err(|e| SyncError::Database(e.to_string()))?;
+            } else {
+                let uid = cs::new_uid();
+                tx.execute(
+                    "INSERT INTO gig(uid, name, started, notes, rev) VALUES (?1, ?2, ?3, ?4, ?5)",
+                    params![&uid[..], gig.name, now_ms(), gig.notes, rev],
+                )
+                .map_err(|e| SyncError::Database(e.to_string()))?;
+                summary.gigs_recorded += 1;
+            }
             summary.db_rev = rev;
         }
         tx.commit().map_err(|e| SyncError::Database(e.to_string()))?;
     }
 
     Ok(summary)
+}
+
+/// Payload written atomically to `<library_dir>/sync/link-import.json` on import completion.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct IpcRefreshSignal {
+    pub transfer_id: String,
+    pub sender_name: String,
+    pub scope: SyncScope,
+    pub created: usize,
+    pub existing: usize,
+    pub playlists_created: usize,
+    pub gigs_recorded: usize,
+    pub db_rev: i64,
+    pub updated_at_ms: i64,
 }
 
 /// Writes an atomic JSON refresh notification into `<library_dir>/sync/link-import.json` so a
@@ -245,21 +293,28 @@ pub fn write_ipc_refresh_signal(
     std::fs::create_dir_all(&sync_dir)?;
     let target = sync_dir.join("link-import.json");
     let tmp = sync_dir.join(format!(".link-import.{}.tmp", std::process::id()));
-    let payload = serde_json::json!({
-        "transfer_id": manifest.transfer_id,
-        "sender_name": manifest.sender_name,
-        "scope": manifest.scope,
-        "created": summary.created,
-        "existing": summary.existing,
-        "playlists_created": summary.playlists_created,
-        "gigs_recorded": summary.gigs_recorded,
-        "db_rev": summary.db_rev,
-        "updated_at_ms": now_ms(),
-    });
+    let payload = IpcRefreshSignal {
+        transfer_id: manifest.transfer_id.clone(),
+        sender_name: manifest.sender_name.clone(),
+        scope: manifest.scope,
+        created: summary.created,
+        existing: summary.existing,
+        playlists_created: summary.playlists_created,
+        gigs_recorded: summary.gigs_recorded,
+        db_rev: summary.db_rev,
+        updated_at_ms: now_ms(),
+    };
     let bytes = serde_json::to_vec_pretty(&payload).map_err(|e| SyncError::Protocol(e.to_string()))?;
     std::fs::write(&tmp, &bytes)?;
     std::fs::rename(&tmp, &target)?;
     Ok(target)
+}
+
+/// Reads the latest IPC refresh notification written by Combine Link, if present and valid.
+pub fn read_ipc_refresh_signal(library_dir: &Path) -> Option<IpcRefreshSignal> {
+    let target = library_dir.join("sync").join("link-import.json");
+    let raw = std::fs::read_to_string(target).ok()?;
+    serde_json::from_str(&raw).ok()
 }
 
 /// Builds a [`SyncManifest`] and local source file map (`relative_path -> local_path`) directly
@@ -526,6 +581,37 @@ pub fn build_manifest_from_library(
     Ok((manifest, source_files))
 }
 
+fn load_existing_playlist_uids(
+    handle: &LibraryHandle,
+    playlist_id: i64,
+) -> Result<HashSet<Uid>, SyncError> {
+    let mut existing = HashSet::new();
+    let mut after = None;
+    loop {
+        let page = handle
+            .list_page(ListQuery {
+                sort: SortKey::Title,
+                dir: Dir::Asc,
+                after,
+                limit: Some(500),
+                filter: Filter {
+                    playlist: Some(playlist_id),
+                    ..Default::default()
+                },
+                columns: ColumnSet(Vec::new()),
+            })
+            .map_err(|e| SyncError::Database(e.plain))?;
+        for row in page.rows {
+            existing.insert(row.uid);
+        }
+        match page.next {
+            Some(cursor) => after = Some(cursor),
+            None => break,
+        }
+    }
+    Ok(existing)
+}
+
 fn load_playlist_track_uids(conn: &Connection, playlist_id: i64) -> Result<Vec<String>, SyncError> {
     let mut st = conn
         .prepare("SELECT r.uid FROM playlist_item i JOIN record r ON r.id = i.record WHERE i.playlist = ?1 ORDER BY i.position")
@@ -591,4 +677,20 @@ fn parse_uid_hex(hex: &str) -> Option<Uid> {
         out[i] = byte;
     }
     Some(out)
+}
+
+/// Counts visible tracks in an existing Crate SQLite database without modifying or creating it.
+pub fn count_library_tracks(db_path: &Path) -> Option<u64> {
+    if !db_path.is_file() {
+        return None;
+    }
+    let conn = Connection::open_with_flags(db_path, OpenFlags::SQLITE_OPEN_READ_ONLY).ok()?;
+    let count: i64 = conn
+        .query_row(
+            "SELECT count(*) FROM record WHERE state NOT IN ('hidden', 'removed')",
+            [],
+            |r| r.get(0),
+        )
+        .ok()?;
+    u64::try_from(count).ok()
 }

@@ -2,7 +2,7 @@ use crate::hash::{sanitize_rel_path, sha256_file};
 use crate::protocol::{DeltaReport, SyncError, SyncManifest};
 use rusqlite::{Connection, OpenFlags};
 use std::collections::HashSet;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// Compares an incoming [`SyncManifest`] against both the receiver's `dest_dir` and (optionally)
 /// an existing Crate SQLite library database (`library_db`).
@@ -66,7 +66,7 @@ impl KnownLibraryFiles {
     }
 }
 
-fn file_matches_track(path: &Path, expected_size: u64, expected_sha256: &str) -> Result<bool, SyncError> {
+pub(crate) fn file_matches_track(path: &Path, expected_size: u64, expected_sha256: &str) -> Result<bool, SyncError> {
     if !path.is_file() {
         return Ok(false);
     }
@@ -107,7 +107,7 @@ fn load_known_library_files(db_path: &Path) -> Result<KnownLibraryFiles, SyncErr
 
     for row in rows.flatten() {
         let (rec_size, audio_hash, rel_path, path_size) = row;
-        let path_obj = Path::new(&rel_path);
+        let path_obj = resolve_record_path(db_path, &rel_path);
         // Only treat a DB entry as already present if the referenced file still exists on disk.
         if !path_obj.is_file() {
             continue;
@@ -117,7 +117,7 @@ fn load_known_library_files(db_path: &Path) -> Result<KnownLibraryFiles, SyncErr
                 known.hashes.insert(crate::hash::hex_lower(&hash_bytes));
             }
         }
-        let disk_size = std::fs::metadata(path_obj).map(|m| m.len()).ok();
+        let disk_size = std::fs::metadata(&path_obj).map(|m| m.len()).ok();
         let effective_size = disk_size
             .or_else(|| path_size.and_then(|s| u64::try_from(s).ok()))
             .or_else(|| rec_size.and_then(|s| u64::try_from(s).ok()));
@@ -132,4 +132,18 @@ fn load_known_library_files(db_path: &Path) -> Result<KnownLibraryFiles, SyncErr
     }
 
     Ok(known)
+}
+
+fn resolve_record_path(db_path: &Path, rel_path: &str) -> PathBuf {
+    let p = Path::new(rel_path);
+    if p.is_absolute() {
+        return p.to_path_buf();
+    }
+    if let Some(parent) = db_path.parent() {
+        let joined = parent.join(p);
+        if joined.is_file() {
+            return joined;
+        }
+    }
+    p.to_path_buf()
 }

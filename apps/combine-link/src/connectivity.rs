@@ -1,0 +1,371 @@
+use combine_sync::{count_library_tracks, read_ipc_refresh_signal};
+use serde::{Deserialize, Serialize};
+use std::fs::OpenOptions;
+use std::io::Write;
+use std::net::{TcpStream, ToSocketAddrs};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::thread::JoinHandle;
+use std::time::Duration;
+
+#[cfg(windows)]
+use std::os::windows::process::CommandExt;
+
+/// Persistent configuration for Combine Link's Audio, MIDI, Telemetry/Clock, and Combine Assist bridges.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct BridgeSettings {
+    pub audio_streams_enabled: bool,
+    pub midi_bridge_enabled: bool,
+    pub telemetry_clock_enabled: bool,
+    pub combine_assist_enabled: bool,
+    pub combine_assist_endpoint: String,
+    pub engine_pipe_name: String,
+    /// `"Master"`, `"Dj"`, or `"Watch"`.
+    pub clock_role: String,
+}
+
+impl Default for BridgeSettings {
+    fn default() -> Self {
+        Self {
+            audio_streams_enabled: true,
+            midi_bridge_enabled: true,
+            telemetry_clock_enabled: true,
+            combine_assist_enabled: true,
+            combine_assist_endpoint: "127.0.0.1:47430".to_string(),
+            engine_pipe_name: r"\\.\pipe\combine-engine".to_string(),
+            clock_role: "Watch".to_string(),
+        }
+    }
+}
+
+/// Honest, non-fabricated runtime status of local IPC & LAN bridges.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LiveConnectivitySnapshot {
+    pub library_track_count: Option<u64>,
+    pub library_status: String,
+    pub local_apps_status: String,
+    pub crate_running: bool,
+    pub decks_running: bool,
+    pub ipc_sync_status: String,
+    pub engine_pipe_connected: bool,
+    pub engine_pipe_status: String,
+    pub combine_assist_connected: bool,
+    pub combine_assist_status: String,
+    pub audio_status: String,
+    pub midi_status: String,
+}
+
+impl Default for LiveConnectivitySnapshot {
+    fn default() -> Self {
+        Self {
+            library_track_count: None,
+            library_status: "Checking library...".to_string(),
+            local_apps_status: "Standby — no local Crate/DECKS process detected".to_string(),
+            crate_running: false,
+            decks_running: false,
+            ipc_sync_status: "No Crate/DECKS IPC activity yet".to_string(),
+            engine_pipe_connected: false,
+            engine_pipe_status: "Standby — no engine pipe".to_string(),
+            combine_assist_connected: false,
+            combine_assist_status: "Standby — endpoint offline".to_string(),
+            audio_status: "Standby — 0 LAN peers online".to_string(),
+            midi_status: "Standby — 0 LAN peers online".to_string(),
+        }
+    }
+}
+
+/// Background non-blocking probe worker for local pipes, SQLite library count, and endpoints.
+pub struct ConnectivityMonitor {
+    settings: Arc<Mutex<BridgeSettings>>,
+    library_db_path: Arc<Mutex<PathBuf>>,
+    snapshot: Arc<Mutex<LiveConnectivitySnapshot>>,
+    online_peer_count: Arc<AtomicU64>,
+    track_count_out: Arc<AtomicU64>,
+    stop_flag: Arc<AtomicBool>,
+    worker: Option<JoinHandle<()>>,
+}
+
+impl ConnectivityMonitor {
+    pub fn start(
+        settings: BridgeSettings,
+        library_db_path: PathBuf,
+        track_count_out: Arc<AtomicU64>,
+        disable_live_probes: bool,
+    ) -> Self {
+        let settings_arc = Arc::new(Mutex::new(settings));
+        let db_arc = Arc::new(Mutex::new(library_db_path));
+        let snapshot = Arc::new(Mutex::new(LiveConnectivitySnapshot::default()));
+        let online_peer_count = Arc::new(AtomicU64::new(0));
+        let stop_flag = Arc::new(AtomicBool::new(false));
+
+        let worker = if disable_live_probes {
+            let s = settings_arc.lock().unwrap().clone();
+            let db = db_arc.lock().unwrap().clone();
+            let snap = compute_snapshot(&s, &db, 0, false);
+            *snapshot.lock().unwrap() = snap;
+            None
+        } else {
+            let s_ref = Arc::clone(&settings_arc);
+            let db_ref = Arc::clone(&db_arc);
+            let snap_ref = Arc::clone(&snapshot);
+            let peers_ref = Arc::clone(&online_peer_count);
+            let tc_ref = Arc::clone(&track_count_out);
+            let stop_ref = Arc::clone(&stop_flag);
+            Some(std::thread::spawn(move || {
+                while !stop_ref.load(Ordering::Relaxed) {
+                    let s = s_ref.lock().unwrap().clone();
+                    let db = db_ref.lock().unwrap().clone();
+                    let peers = peers_ref.load(Ordering::Relaxed);
+                    let snap = compute_snapshot(&s, &db, peers, true);
+                    if let Some(count) = snap.library_track_count {
+                        tc_ref.store(count, Ordering::Relaxed);
+                    }
+                    *snap_ref.lock().unwrap() = snap;
+                    for _ in 0..20 {
+                        if stop_ref.load(Ordering::Relaxed) {
+                            break;
+                        }
+                        std::thread::sleep(Duration::from_millis(100));
+                    }
+                }
+            }))
+        };
+
+        Self {
+            settings: settings_arc,
+            library_db_path: db_arc,
+            snapshot,
+            online_peer_count,
+            track_count_out,
+            stop_flag,
+            worker,
+        }
+    }
+
+    pub fn update_inputs(&self, settings: &BridgeSettings, library_db_path: &Path, online_peers: usize) {
+        *self.settings.lock().unwrap() = settings.clone();
+        *self.library_db_path.lock().unwrap() = library_db_path.to_path_buf();
+        self.online_peer_count
+            .store(online_peers as u64, Ordering::Relaxed);
+        // Refresh derived audio/MIDI labels immediately so peer count changes show right away.
+        let mut snap = self.snapshot.lock().unwrap();
+        snap.audio_status = format_bridge_peer_status(settings.audio_streams_enabled, online_peers as u64);
+        snap.midi_status = format_bridge_peer_status(settings.midi_bridge_enabled, online_peers as u64);
+        let _ = self.track_count_out.load(Ordering::Relaxed);
+    }
+
+    pub fn snapshot(&self) -> LiveConnectivitySnapshot {
+        self.snapshot.lock().unwrap().clone()
+    }
+
+    pub fn probe_now(&self, run_network_probes: bool) {
+        let s = self.settings.lock().unwrap().clone();
+        let db = self.library_db_path.lock().unwrap().clone();
+        let peers = self.online_peer_count.load(Ordering::Relaxed);
+        let snap = compute_snapshot(&s, &db, peers, run_network_probes);
+        if let Some(count) = snap.library_track_count {
+            self.track_count_out.store(count, Ordering::Relaxed);
+        }
+        *self.snapshot.lock().unwrap() = snap;
+    }
+
+    pub fn stop(&mut self) {
+        self.stop_flag.store(true, Ordering::Relaxed);
+        if let Some(h) = self.worker.take() {
+            let _ = h.join();
+        }
+    }
+}
+
+impl Drop for ConnectivityMonitor {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
+fn format_bridge_peer_status(enabled: bool, online_peers: u64) -> String {
+    if !enabled {
+        "Disabled".to_string()
+    } else if online_peers == 0 {
+        "Standby — 0 LAN peers online".to_string()
+    } else if online_peers == 1 {
+        "Ready — 1 LAN peer online (standby)".to_string()
+    } else {
+        format!("Ready — {online_peers} LAN peers online (standby)")
+    }
+}
+
+pub(crate) fn compute_snapshot(
+    settings: &BridgeSettings,
+    library_db_path: &Path,
+    online_peers: u64,
+    run_network_probes: bool,
+) -> LiveConnectivitySnapshot {
+    let library_track_count = count_library_tracks(library_db_path);
+    let library_status = match library_track_count {
+        Some(n) => format!("Crate DB ready ({n} tracks)"),
+        None => "No Crate DB at configured path".to_string(),
+    };
+
+    let (crate_running, decks_running, local_apps_status) = if run_network_probes {
+        detect_local_combine_apps(library_db_path)
+    } else {
+        (
+            false,
+            false,
+            "Standby — live process probes disabled".to_string(),
+        )
+    };
+
+    let ipc_sync_status = inspect_sync_ipc(library_db_path);
+
+    let (engine_pipe_connected, engine_pipe_status) = if !settings.telemetry_clock_enabled {
+        (false, "Disabled".to_string())
+    } else if run_network_probes && probe_engine_pipe(&settings.engine_pipe_name) {
+        (
+            true,
+            format!("Connected ({}, role: {})", settings.engine_pipe_name, settings.clock_role),
+        )
+    } else {
+        (
+            false,
+            format!(
+                "Standby — engine offline ({}, role: {})",
+                settings.engine_pipe_name, settings.clock_role
+            ),
+        )
+    };
+
+    let (combine_assist_connected, combine_assist_status) = if !settings.combine_assist_enabled {
+        (false, "Disabled".to_string())
+    } else if run_network_probes && probe_tcp_endpoint(&settings.combine_assist_endpoint) {
+        (
+            true,
+            format!("Connected ({})", settings.combine_assist_endpoint),
+        )
+    } else {
+        (
+            false,
+            format!("Standby — endpoint offline ({})", settings.combine_assist_endpoint),
+        )
+    };
+
+    LiveConnectivitySnapshot {
+        library_track_count,
+        library_status,
+        local_apps_status,
+        crate_running,
+        decks_running,
+        ipc_sync_status,
+        engine_pipe_connected,
+        engine_pipe_status,
+        combine_assist_connected,
+        combine_assist_status,
+        audio_status: format_bridge_peer_status(settings.audio_streams_enabled, online_peers),
+        midi_status: format_bridge_peer_status(settings.midi_bridge_enabled, online_peers),
+    }
+}
+
+fn detect_local_combine_apps(library_db_path: &Path) -> (bool, bool, String) {
+    let (crate_proc, decks_proc) = query_running_combine_processes();
+    let wal_active = library_db_path
+        .with_file_name("library.db-wal")
+        .metadata()
+        .map(|m| m.len() > 0)
+        .unwrap_or(false);
+
+    let mut active = Vec::new();
+    if crate_proc {
+        active.push("Crate");
+    }
+    if decks_proc {
+        active.push("DECKS");
+    }
+
+    let status = if !active.is_empty() {
+        format!("Running locally: {}", active.join(" + "))
+    } else if wal_active {
+        "Local SQLite WAL active (app attached)".to_string()
+    } else {
+        "Standby — Crate/DECKS closed (background sync ready)".to_string()
+    };
+    (crate_proc, decks_proc, status)
+}
+
+#[cfg(windows)]
+fn query_running_combine_processes() -> (bool, bool) {
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let Ok(output) = Command::new("tasklist")
+        .args(["/FO", "CSV", "/NH"])
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+    else {
+        return (false, false);
+    };
+    if !output.status.success() {
+        return (false, false);
+    }
+    let text = String::from_utf8_lossy(&output.stdout).to_ascii_lowercase();
+    let crate_running = text.contains("\"crate.exe\"") || text.contains("\"combine-crate.exe\"");
+    let decks_running = text.contains("\"decks.exe\"") || text.contains("\"harvesta_pro.exe\"");
+    (crate_running, decks_running)
+}
+
+#[cfg(not(windows))]
+fn query_running_combine_processes() -> (bool, bool) {
+    (false, false)
+}
+
+fn inspect_sync_ipc(library_db_path: &Path) -> String {
+    let Some(lib_dir) = library_db_path.parent() else {
+        return "No library directory".to_string();
+    };
+    if let Some(sig) = read_ipc_refresh_signal(lib_dir) {
+        let total = sig.created + sig.existing;
+        return format!(
+            "IPC signal ready — {} tracks imported from {} (rev {})",
+            total, sig.sender_name, sig.db_rev
+        );
+    }
+    let sync_dir = lib_dir.join("sync");
+    let decks_acks = sync_dir.join("decks-acks.jsonl");
+    let crate_deltas = sync_dir.join("crate-deltas.jsonl");
+
+    if crate_deltas.is_file() || decks_acks.is_file() {
+        return "Crate <-> DECKS sync dir active".to_string();
+    }
+    "Standby — no sync IPC files yet".to_string()
+}
+
+fn probe_engine_pipe(pipe_name: &str) -> bool {
+    if pipe_name.trim().is_empty() {
+        return false;
+    }
+    let Ok(mut stream) = OpenOptions::new().read(true).write(true).open(pipe_name) else {
+        return false;
+    };
+    let _ = stream.write_all(
+        b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"Hello\",\"params\":{\"scope\":\"observe\"}}\n",
+    );
+    let _ = stream.flush();
+    true
+}
+
+fn probe_tcp_endpoint(endpoint: &str) -> bool {
+    let trimmed = endpoint.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    let Ok(addrs) = trimmed.to_socket_addrs() else {
+        return false;
+    };
+    for addr in addrs {
+        if TcpStream::connect_timeout(&addr, Duration::from_millis(120)).is_ok() {
+            return true;
+        }
+    }
+    false
+}

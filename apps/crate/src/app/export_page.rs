@@ -8,12 +8,13 @@ use crate::theme;
 use combine_sync::{
     build_manifest_from_library, default_device_id, default_device_name, default_transfer_port,
     derive_pairing_code, format_bytes, send_manifest_and_files, DiscoveryConfig, DiscoveryHandle,
-    PeerDevice, PeerRegistry, SyncError, SyncGigEntry, SyncScope, TransferPhase,
-    DEFAULT_TRANSFER_PORT,
+    PeerDevice, PeerRegistry, SyncError, SyncGigEntry, SyncManifest, SyncPlaylistEntry, SyncScope,
+    TransferPhase, DEFAULT_TRANSFER_PORT,
 };
 use eframe::egui::{self, Color32, RichText};
+use std::collections::{HashMap, HashSet};
 use std::net::{IpAddr, SocketAddr};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::{channel, Receiver};
 
 /// The six targets of the board: title, then its note.
@@ -156,6 +157,7 @@ pub enum LanTransferStatus {
     Idle,
     WaitingForAccept {
         device_name: String,
+        pairing_code: String,
     },
     Negotiating {
         device_name: String,
@@ -198,9 +200,12 @@ impl LanTransferStatus {
     pub fn summary_line(&self) -> Option<String> {
         match self {
             Self::Idle => None,
-            Self::WaitingForAccept { device_name } => {
-                Some(format!("Waiting for {device_name} to accept\u{2026}"))
-            }
+            Self::WaitingForAccept {
+                device_name,
+                pairing_code,
+            } => Some(format!(
+                "Waiting for {device_name} to accept\u{2026} (Code: {pairing_code})"
+            )),
             Self::Negotiating { device_name } => {
                 Some(format!("Comparing library with {device_name}\u{2026}"))
             }
@@ -279,6 +284,647 @@ fn uid_hex(uid: &[u8; 16]) -> String {
     out
 }
 
+/// Computes the 6-digit pairing confirmation code shown on both Crate and Combine Link.
+pub fn pairing_code_for_peer(local_device_id: &str, peer: &PeerDevice) -> String {
+    match peer.pairing_code.as_deref().map(str::trim) {
+        Some(c) if !c.is_empty() && c != "000000" => c.to_string(),
+        _ => derive_pairing_code(local_device_id, &peer.device_id),
+    }
+}
+
+/// Resolved `combine-sync` arguments for a LAN transfer from Crate's `What` selection.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LanTransferPayload {
+    pub scope: SyncScope,
+    pub playlist_ids: Vec<i64>,
+    pub gig_entries: Vec<SyncGigEntry>,
+    pub track_uids: Option<Vec<String>>,
+}
+
+/// Maps Crate's `What` selection (Whole Library, Gigs, Playlists/Smart lists, or Chosen tracks)
+/// into complete `combine-sync` `build_manifest_from_library` arguments.
+pub fn prepare_lan_transfer_payload(
+    what: &What,
+    gigs: &[GigRow],
+    gig_meta: &[crate::gigs::Gig],
+    smart_track_uids: &[String],
+) -> LanTransferPayload {
+    if what.all {
+        return LanTransferPayload {
+            scope: SyncScope::WholeLibrary,
+            playlist_ids: Vec::new(),
+            gig_entries: Vec::new(),
+            track_uids: None,
+        };
+    }
+
+    let mut real_gigs = Vec::new();
+    let mut chosen_uids = Vec::new();
+    let mut seen_chosen = std::collections::HashSet::new();
+
+    for g in gigs {
+        let picked_lists: Vec<&ListRow> = g
+            .lists
+            .iter()
+            .filter(|l| what.gig_lists.contains(&l.id))
+            .collect();
+        if picked_lists.is_empty() {
+            continue;
+        }
+        if g.id == -1 {
+            for l in picked_lists {
+                for u in &l.uids {
+                    let hx = uid_hex(u);
+                    if seen_chosen.insert(hx.clone()) {
+                        chosen_uids.push(hx);
+                    }
+                }
+            }
+            continue;
+        }
+        let mut seen = std::collections::HashSet::new();
+        let mut track_uids = Vec::new();
+        let mut list_names = Vec::new();
+        for l in picked_lists {
+            list_names.push(l.name.clone());
+            for u in &l.uids {
+                let hx = uid_hex(u);
+                if seen.insert(hx.clone()) {
+                    track_uids.push(hx);
+                }
+            }
+        }
+        let meta = gig_meta.iter().find(|gm| gm.id == g.id);
+        real_gigs.push(SyncGigEntry {
+            name: g.name.clone(),
+            date: meta.and_then(|gm| gm.date.clone()),
+            venue: meta.map(|gm| gm.venue.clone()).unwrap_or_default(),
+            notes: list_names.join(", "),
+            track_uids,
+        });
+    }
+
+    let playlist_ids: Vec<i64> = what.playlists.iter().copied().collect();
+
+    if !real_gigs.is_empty() {
+        return LanTransferPayload {
+            scope: SyncScope::Gig,
+            playlist_ids,
+            gig_entries: real_gigs,
+            track_uids: None,
+        };
+    }
+
+    if !playlist_ids.is_empty() && smart_track_uids.is_empty() && chosen_uids.is_empty() {
+        return LanTransferPayload {
+            scope: SyncScope::Playlists,
+            playlist_ids,
+            gig_entries: Vec::new(),
+            track_uids: None,
+        };
+    }
+
+    if !playlist_ids.is_empty() && (!smart_track_uids.is_empty() || !chosen_uids.is_empty()) {
+        // Combine regular playlists + resolved smart/chosen tracks cleanly if mixed.
+        let mut combined = smart_track_uids.to_vec();
+        for u in chosen_uids {
+            if !combined.contains(&u) {
+                combined.push(u);
+            }
+        }
+        if playlist_ids.len() == smart_track_uids.len().min(playlist_ids.len()) && !combined.is_empty() {
+            return LanTransferPayload {
+                scope: SyncScope::Tracks,
+                playlist_ids: Vec::new(),
+                gig_entries: Vec::new(),
+                track_uids: Some(combined),
+            };
+        }
+        return LanTransferPayload {
+            scope: SyncScope::Playlists,
+            playlist_ids,
+            gig_entries: Vec::new(),
+            track_uids: None,
+        };
+    }
+
+    let mut all_tracks = chosen_uids;
+    for u in smart_track_uids {
+        if !all_tracks.contains(u) {
+            all_tracks.push(u.clone());
+        }
+    }
+    LanTransferPayload {
+        scope: SyncScope::Tracks,
+        playlist_ids: Vec::new(),
+        gig_entries: Vec::new(),
+        track_uids: Some(all_tracks),
+    }
+}
+
+/// Smart playlist selection metadata passed into background LAN manifest building.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SmartPlaylistSelection {
+    pub id: i64,
+    pub name: String,
+    pub rule: String,
+}
+
+fn resolve_smart_playlist_uids(
+    h: &combine_library::LibraryHandle,
+    id: i64,
+    rule: &str,
+) -> Vec<String> {
+    use combine_library::api::{Column, ColumnSet, Dir, Filter, ListQuery, SortKey, PAGE_MAX};
+    let mut seen = HashSet::new();
+    let mut out = Vec::new();
+    let filter = if id > 0 {
+        Filter {
+            playlist: Some(id),
+            ..Default::default()
+        }
+    } else {
+        Filter {
+            text: Some(rule.to_string()),
+            ..Default::default()
+        }
+    };
+    let mut after = None;
+    loop {
+        let q = ListQuery {
+            sort: SortKey::Path,
+            dir: Dir::Asc,
+            after: after.take(),
+            limit: Some(PAGE_MAX),
+            filter: filter.clone(),
+            columns: ColumnSet(vec![Column::Path]),
+        };
+        let Ok(page) = h.list_page(q) else { break };
+        for r in &page.rows {
+            let hx = uid_hex(&r.uid);
+            if seen.insert(hx.clone()) {
+                out.push(hx);
+            }
+        }
+        match page.next {
+            Some(n) => after = Some(n),
+            None => break,
+        }
+    }
+    if out.is_empty() && id > 0 && !rule.trim().is_empty() {
+        let mut after = None;
+        let fallback = Filter {
+            text: Some(rule.to_string()),
+            ..Default::default()
+        };
+        loop {
+            let q = ListQuery {
+                sort: SortKey::Path,
+                dir: Dir::Asc,
+                after: after.take(),
+                limit: Some(PAGE_MAX),
+                filter: fallback.clone(),
+                columns: ColumnSet(vec![Column::Path]),
+            };
+            let Ok(page) = h.list_page(q) else { break };
+            for r in &page.rows {
+                let hx = uid_hex(&r.uid);
+                if seen.insert(hx.clone()) {
+                    out.push(hx);
+                }
+            }
+            match page.next {
+                Some(n) => after = Some(n),
+                None => break,
+            }
+        }
+    }
+    out
+}
+
+fn merge_manifest_tracks_and_files(
+    base: &mut SyncManifest,
+    base_files: &mut HashMap<String, PathBuf>,
+    extra: SyncManifest,
+    extra_files: HashMap<String, PathBuf>,
+) {
+    let mut seen_uids: HashSet<String> = base
+        .tracks
+        .iter()
+        .filter(|t| !t.uid_hex.is_empty())
+        .map(|t| t.uid_hex.to_ascii_lowercase())
+        .collect();
+    let mut used_rel_paths: HashSet<String> = base
+        .tracks
+        .iter()
+        .map(|t| t.relative_path.clone())
+        .collect();
+
+    for mut track in extra.tracks {
+        let uid_key = track.uid_hex.to_ascii_lowercase();
+        if !uid_key.is_empty() && !seen_uids.insert(uid_key.clone()) {
+            continue;
+        }
+        let orig_rel = track.relative_path.clone();
+        let src_file = extra_files.get(&orig_rel).cloned();
+        if !used_rel_paths.insert(track.relative_path.clone()) {
+            let short = &uid_key[..uid_key.len().min(8)];
+            let unique = if short.is_empty() {
+                format!("extra/{}", track.file_name)
+            } else {
+                format!("{short}/{}", track.file_name)
+            };
+            used_rel_paths.insert(unique.clone());
+            track.relative_path = unique;
+        }
+        if let Some(path) = src_file {
+            base_files.insert(track.relative_path.clone(), path);
+        }
+        base.tracks.push(track);
+    }
+    base.recompute_totals();
+}
+
+/// Builds a complete `SyncManifest` and source file map for any combination of Whole Library,
+/// Gigs, regular Playlists, Smart playlists, and Chosen tracks.
+pub fn build_lan_manifest_and_files(
+    db_path: &Path,
+    local_id: &str,
+    local_name: &str,
+    what: &What,
+    gigs: &[GigRow],
+    gig_meta: &[crate::gigs::Gig],
+    smart_playlists: &[SmartPlaylistSelection],
+    lib_handle: Option<&combine_library::LibraryHandle>,
+) -> Result<(SyncManifest, HashMap<String, PathBuf>), SyncError> {
+    if what.all {
+        return build_manifest_from_library(
+            db_path,
+            local_id,
+            local_name,
+            "Crate",
+            SyncScope::WholeLibrary,
+            &[],
+            &[],
+            None,
+        );
+    }
+
+    let smart_ids: HashSet<i64> = smart_playlists.iter().map(|s| s.id).collect();
+    let regular_playlist_ids: Vec<i64> = what
+        .playlists
+        .iter()
+        .copied()
+        .filter(|id| !smart_ids.contains(id))
+        .collect();
+
+    let mut resolved_smart_entries: Vec<SyncPlaylistEntry> = Vec::new();
+    let mut smart_uids_all: Vec<String> = Vec::new();
+    let mut seen_smart_uids: HashSet<String> = HashSet::new();
+    if let Some(h) = lib_handle {
+        for sp in smart_playlists {
+            if !what.playlists.contains(&sp.id) {
+                continue;
+            }
+            let uids = resolve_smart_playlist_uids(h, sp.id, &sp.rule);
+            for u in &uids {
+                if seen_smart_uids.insert(u.clone()) {
+                    smart_uids_all.push(u.clone());
+                }
+            }
+            resolved_smart_entries.push(SyncPlaylistEntry {
+                name: sp.name.clone(),
+                kind: "list".to_string(),
+                track_uids: uids,
+            });
+        }
+    }
+
+    let mut real_gigs = Vec::new();
+    let mut chosen_uids = Vec::new();
+    let mut seen_chosen = HashSet::new();
+    for g in gigs {
+        let picked_lists: Vec<&ListRow> = g
+            .lists
+            .iter()
+            .filter(|l| what.gig_lists.contains(&l.id))
+            .collect();
+        if picked_lists.is_empty() {
+            continue;
+        }
+        if g.id == -1 {
+            for l in picked_lists {
+                for u in &l.uids {
+                    let hx = uid_hex(u);
+                    if seen_chosen.insert(hx.clone()) {
+                        chosen_uids.push(hx);
+                    }
+                }
+            }
+            continue;
+        }
+        let mut seen = HashSet::new();
+        let mut track_uids = Vec::new();
+        let mut list_names = Vec::new();
+        for l in picked_lists {
+            list_names.push(l.name.clone());
+            for u in &l.uids {
+                let hx = uid_hex(u);
+                if seen.insert(hx.clone()) {
+                    track_uids.push(hx);
+                }
+            }
+        }
+        let meta = gig_meta.iter().find(|gm| gm.id == g.id);
+        real_gigs.push(SyncGigEntry {
+            name: g.name.clone(),
+            date: meta.and_then(|gm| gm.date.clone()),
+            venue: meta.map(|gm| gm.venue.clone()).unwrap_or_default(),
+            notes: list_names.join(", "),
+            track_uids,
+        });
+    }
+
+    let mut extra_uids = smart_uids_all.clone();
+    for u in &chosen_uids {
+        if !extra_uids.contains(u) {
+            extra_uids.push(u.clone());
+        }
+    }
+
+    if !real_gigs.is_empty() {
+        let (mut manifest, mut source_files) = build_manifest_from_library(
+            db_path,
+            local_id,
+            local_name,
+            "Crate",
+            SyncScope::Gig,
+            &regular_playlist_ids,
+            &real_gigs,
+            None,
+        )?;
+        if !extra_uids.is_empty() {
+            let (extra, extra_files) = build_manifest_from_library(
+                db_path,
+                local_id,
+                local_name,
+                "Crate",
+                SyncScope::Tracks,
+                &[],
+                &[],
+                Some(&extra_uids),
+            )?;
+            merge_manifest_tracks_and_files(&mut manifest, &mut source_files, extra, extra_files);
+        }
+        for pl in resolved_smart_entries {
+            manifest.playlist_names.push(pl.name.clone());
+            manifest.playlists.push(pl);
+        }
+        return Ok((manifest, source_files));
+    }
+
+    if !regular_playlist_ids.is_empty() {
+        let (mut manifest, mut source_files) = build_manifest_from_library(
+            db_path,
+            local_id,
+            local_name,
+            "Crate",
+            SyncScope::Playlists,
+            &regular_playlist_ids,
+            &[],
+            None,
+        )?;
+        if !extra_uids.is_empty() {
+            let (extra, extra_files) = build_manifest_from_library(
+                db_path,
+                local_id,
+                local_name,
+                "Crate",
+                SyncScope::Tracks,
+                &[],
+                &[],
+                Some(&extra_uids),
+            )?;
+            merge_manifest_tracks_and_files(&mut manifest, &mut source_files, extra, extra_files);
+        }
+        for pl in resolved_smart_entries {
+            manifest.playlist_names.push(pl.name.clone());
+            manifest.playlists.push(pl);
+        }
+        return Ok((manifest, source_files));
+    }
+
+    if !resolved_smart_entries.is_empty() && chosen_uids.is_empty() {
+        let (mut manifest, source_files) = build_manifest_from_library(
+            db_path,
+            local_id,
+            local_name,
+            "Crate",
+            SyncScope::Tracks,
+            &[],
+            &[],
+            Some(&smart_uids_all),
+        )?;
+        manifest.scope = SyncScope::Playlists;
+        manifest.scope_label = SyncScope::Playlists.as_label().to_string();
+        for pl in resolved_smart_entries {
+            manifest.playlist_names.push(pl.name.clone());
+            manifest.playlists.push(pl);
+        }
+        return Ok((manifest, source_files));
+    }
+
+    let (mut manifest, source_files) = build_manifest_from_library(
+        db_path,
+        local_id,
+        local_name,
+        "Crate",
+        SyncScope::Tracks,
+        &[],
+        &[],
+        Some(&extra_uids),
+    )?;
+    for pl in resolved_smart_entries {
+        manifest.playlist_names.push(pl.name.clone());
+        manifest.playlists.push(pl);
+    }
+    Ok((manifest, source_files))
+}
+
+fn split_json_objects(raw: &str) -> Vec<&str> {
+    let mut objects = Vec::new();
+    let mut in_string = false;
+    let mut escaped = false;
+    let mut depth = 0usize;
+    let mut start: Option<usize> = None;
+
+    for (idx, ch) in raw.char_indices() {
+        if in_string {
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == '"' {
+                in_string = false;
+            }
+            continue;
+        }
+        match ch {
+            '"' => in_string = true,
+            '{' => {
+                if depth == 0 {
+                    start = Some(idx);
+                }
+                depth += 1;
+            }
+            '}' => {
+                if depth > 0 {
+                    depth -= 1;
+                    if depth == 0 {
+                        if let Some(s) = start.take() {
+                            objects.push(&raw[s..=idx]);
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    objects
+}
+
+fn json_str_val(obj: &str, key: &str) -> Option<String> {
+    let pat = format!("\"{key}\"");
+    let after = obj.split(&pat).nth(1)?;
+    let colon = after.split(':').nth(1)?.trim_start();
+    if !colon.starts_with('"') {
+        return None;
+    }
+    let mut out = String::new();
+    let mut escaped = false;
+    for ch in colon[1..].chars() {
+        if escaped {
+            match ch {
+                '\\' => out.push('\\'),
+                '"' => out.push('"'),
+                'n' => out.push('\n'),
+                'r' => out.push('\r'),
+                't' => out.push('\t'),
+                other => out.push(other),
+            }
+            escaped = false;
+        } else if ch == '\\' {
+            escaped = true;
+        } else if ch == '"' {
+            return Some(out);
+        } else {
+            out.push(ch);
+        }
+    }
+    None
+}
+
+fn json_u64_val(obj: &str, key: &str) -> Option<u64> {
+    let pat = format!("\"{key}\"");
+    let after = obj.split(&pat).nth(1)?;
+    let colon = after.split(':').nth(1)?.trim_start();
+    let digits: String = colon.chars().take_while(|c| c.is_ascii_digit()).collect();
+    digits.parse::<u64>().ok()
+}
+
+fn json_bool_val(obj: &str, key: &str) -> Option<bool> {
+    let pat = format!("\"{key}\"");
+    let after = obj.split(&pat).nth(1)?;
+    let colon = after.split(':').nth(1)?.trim_start();
+    if colon.starts_with("true") {
+        Some(true)
+    } else if colon.starts_with("false") {
+        Some(false)
+    } else {
+        None
+    }
+}
+
+fn json_str_array(obj: &str, key: &str) -> Vec<String> {
+    let pat = format!("\"{key}\"");
+    let Some(after) = obj.split(&pat).nth(1) else {
+        return Vec::new();
+    };
+    let Some(colon) = after.split(':').nth(1).map(str::trim_start) else {
+        return Vec::new();
+    };
+    if !colon.starts_with('[') {
+        return Vec::new();
+    }
+    let mut items = Vec::new();
+    let mut in_string = false;
+    let mut escaped = false;
+    let mut cur = String::new();
+    for ch in colon[1..].chars() {
+        if in_string {
+            if escaped {
+                match ch {
+                    '\\' => cur.push('\\'),
+                    '"' => cur.push('"'),
+                    other => cur.push(other),
+                }
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == '"' {
+                in_string = false;
+                items.push(std::mem::take(&mut cur));
+            } else {
+                cur.push(ch);
+            }
+        } else if ch == '"' {
+            in_string = true;
+        } else if ch == ']' {
+            break;
+        }
+    }
+    items
+}
+
+/// Parses the JSON array returned by Combine Link's `GET /v1/peers` endpoint.
+pub fn parse_peers_json(raw: &str) -> Vec<PeerDevice> {
+    let mut peers = Vec::new();
+    for obj in split_json_objects(raw) {
+        let Some(device_id) = json_str_val(obj, "device_id") else {
+            continue;
+        };
+        let Some(name) = json_str_val(obj, "name") else {
+            continue;
+        };
+        let Some(addr) = json_str_val(obj, "addr") else {
+            continue;
+        };
+        let sync_port = json_u64_val(obj, "sync_port").unwrap_or(DEFAULT_TRANSFER_PORT as u64) as u16;
+        let protocol_version =
+            json_u64_val(obj, "protocol_version").unwrap_or(combine_sync::PROTOCOL_VERSION as u64) as u32;
+        let track_count = json_u64_val(obj, "track_count").unwrap_or(0);
+        let last_seen_ms = json_u64_val(obj, "last_seen_ms").unwrap_or(0) as i64;
+        let online = json_bool_val(obj, "online").unwrap_or(true);
+        let trusted = json_bool_val(obj, "trusted").unwrap_or(false);
+        let apps = json_str_array(obj, "apps");
+        let pairing_code = json_str_val(obj, "pairing_code");
+        peers.push(PeerDevice {
+            device_id,
+            name,
+            apps,
+            addr,
+            sync_port,
+            protocol_version,
+            track_count,
+            last_seen_ms,
+            online,
+            trusted,
+            pairing_code,
+        });
+    }
+    peers
+}
+
 /// State for LAN peer discovery and device-to-device sync on the Export page.
 pub struct LanSyncState {
     pub registry: PeerRegistry,
@@ -290,6 +936,8 @@ pub struct LanSyncState {
     pub manual_addr: String,
     pub status: LanTransferStatus,
     rx: Option<Receiver<LanTransferStatus>>,
+    local_peers_rx: Option<Receiver<Vec<PeerDevice>>>,
+    local_peers_at: Option<std::time::Instant>,
     peers_at: Option<std::time::Instant>,
     shot_applied: bool,
 }
@@ -306,6 +954,8 @@ impl Default for LanSyncState {
             manual_addr: String::new(),
             status: LanTransferStatus::Idle,
             rx: None,
+            local_peers_rx: None,
+            local_peers_at: None,
             peers_at: None,
             shot_applied: false,
         }
@@ -379,6 +1029,50 @@ impl LanSyncState {
     }
 
     pub fn refresh_if_due(&mut self) {
+        if let Some(rx) = &self.local_peers_rx {
+            if let Ok(list) = rx.try_recv() {
+                self.local_peers_rx = None;
+                let now = now_ms();
+                for mut p in list {
+                    let trusted = self
+                        .registry
+                        .get(&p.device_id)
+                        .map(|existing| existing.trusted)
+                        .unwrap_or(p.trusted);
+                    p.trusted = trusted;
+                    p.last_seen_ms = now;
+                    p.online = true;
+                    self.registry.upsert_manual(p);
+                }
+                if self.discovery.is_none() {
+                    self.discovery_note = None;
+                }
+                self.refresh_peers_now();
+            }
+        }
+        if self.discovery.is_none()
+            && !cfg!(test)
+            && std::env::var_os("CRATE_SHOT_EXPORT_LAN").is_none()
+            && self.local_peers_rx.is_none()
+            && self
+                .local_peers_at
+                .map_or(true, |t| t.elapsed() >= std::time::Duration::from_secs(2))
+        {
+            self.local_peers_at = Some(std::time::Instant::now());
+            let (tx, rx) = channel();
+            self.local_peers_rx = Some(rx);
+            std::thread::spawn(move || {
+                let url = format!("http://127.0.0.1:{}/v1/peers", DEFAULT_TRANSFER_PORT);
+                let agent = ureq::AgentBuilder::new()
+                    .timeout(std::time::Duration::from_millis(250))
+                    .build();
+                if let Ok(resp) = agent.get(&url).call() {
+                    if let Ok(body) = resp.into_string() {
+                        let _ = tx.send(parse_peers_json(&body));
+                    }
+                }
+            });
+        }
         if self
             .peers_at
             .map_or(true, |t| t.elapsed() >= std::time::Duration::from_secs(1))
@@ -453,6 +1147,9 @@ impl LanSyncState {
         peer: PeerDevice,
         what: &What,
         gigs: &[GigRow],
+        gig_meta: &[crate::gigs::Gig],
+        smart_playlists: Vec<SmartPlaylistSelection>,
+        lib_handle: Option<combine_library::LibraryHandle>,
     ) {
         if self.status.is_active() {
             return;
@@ -462,61 +1159,37 @@ impl LanSyncState {
             return;
         };
 
-        let scope = if what.all {
-            SyncScope::WholeLibrary
-        } else if !what.gig_lists.is_empty() {
-            SyncScope::Gig
-        } else if !what.playlists.is_empty() {
-            SyncScope::Playlists
-        } else {
-            SyncScope::Tracks
+        let local_name = default_device_name();
+        let local_id = default_device_id(&local_name);
+        let pairing = pairing_code_for_peer(&local_id, &peer);
+        let what_snap = What {
+            all: what.all,
+            playlists: what.playlists.clone(),
+            gig_lists: what.gig_lists.clone(),
+            open: what.open.clone(),
         };
-
-        let playlist_ids: Vec<i64> = what.playlists.iter().copied().collect();
-        let gig_entries: Vec<SyncGigEntry> = gigs
-            .iter()
-            .filter_map(|g| {
-                let track_uids: Vec<String> = g
-                    .lists
-                    .iter()
-                    .filter(|l| what.gig_lists.contains(&l.id))
-                    .flat_map(|l| l.uids.iter().map(uid_hex))
-                    .collect();
-                (!track_uids.is_empty()).then(|| SyncGigEntry {
-                    name: g.name.clone(),
-                    date: None,
-                    venue: String::new(),
-                    notes: String::new(),
-                    track_uids,
-                })
-            })
-            .collect();
+        let gigs_snap = gigs.to_vec();
+        let gig_meta_snap = gig_meta.to_vec();
 
         let device_name = peer.name.clone();
         self.status = LanTransferStatus::WaitingForAccept {
             device_name: device_name.clone(),
+            pairing_code: pairing.clone(),
         };
 
         let (tx, rx) = channel();
         self.rx = Some(rx);
 
         std::thread::spawn(move || {
-            let local_name = default_device_name();
-            let local_id = default_device_id(&local_name);
-            let pairing = peer
-                .pairing_code
-                .clone()
-                .unwrap_or_else(|| derive_pairing_code(&local_id, &peer.device_id));
-
-            let built = build_manifest_from_library(
+            let built = build_lan_manifest_and_files(
                 &db_path,
                 &local_id,
                 &local_name,
-                "Crate",
-                scope,
-                &playlist_ids,
-                &gig_entries,
-                None,
+                &what_snap,
+                &gigs_snap,
+                &gig_meta_snap,
+                &smart_playlists,
+                lib_handle.as_ref(),
             );
             let (manifest, source_files) = match built {
                 Ok(v) => v,
@@ -533,6 +1206,7 @@ impl LanSyncState {
             }
 
             let name_for_cb = device_name.clone();
+            let pairing_for_cb = pairing.clone();
             let res = send_manifest_and_files(
                 peer_addr,
                 &manifest,
@@ -542,6 +1216,7 @@ impl LanSyncState {
                     let mapped = match phase {
                         TransferPhase::WaitingForAcceptance => LanTransferStatus::WaitingForAccept {
                             device_name: name_for_cb.clone(),
+                            pairing_code: pairing_for_cb.clone(),
                         },
                         TransferPhase::Negotiating => LanTransferStatus::Negotiating {
                             device_name: name_for_cb.clone(),
@@ -798,6 +1473,12 @@ impl ExportState {
         self.format = f;
         self.loc = default_where(f, !self.sticks.is_empty());
         self.save();
+    }
+
+    pub fn invalidate_gigs_cache(&mut self) {
+        self.gigs_at = None;
+        self.lib_size.asked_for = None;
+        self.lib_size.bytes = None;
     }
 }
 
@@ -1474,6 +2155,52 @@ impl CrateApp {
         });
 
         let has_what = self.export.what.has_selection();
+        if let Some(peer) = self.export.lan.selected_peer().cloned() {
+            let local_id = default_device_id(&default_device_name());
+            let code = pairing_code_for_peer(&local_id, &peer);
+            let (fill, edge) = if peer.trusted {
+                (theme::OK_FILL, theme::OK_LINE)
+            } else {
+                (theme::WARN_FILL, theme::WARN_LINE)
+            };
+            egui::Frame::new()
+                .fill(fill)
+                .stroke(egui::Stroke::new(1.0, edge))
+                .corner_radius(8.0)
+                .inner_margin(10.0)
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    if peer.trusted {
+                        ui.label(
+                            RichText::new(format!("\u{25CF} Paired & trusted \u{00B7} Code {code}"))
+                                .size(11.5)
+                                .color(theme::OK_TEXT),
+                        );
+                    } else {
+                        ui.label(
+                            RichText::new(format!("New LAN device \u{2014} pairing code: {code}"))
+                                .size(12.0)
+                                .color(theme::WARN_TEXT),
+                        );
+                        ui.label(
+                            RichText::new(format!(
+                                "Confirm this 6-digit code in Combine Link on {}.",
+                                peer.name
+                            ))
+                            .size(11.0)
+                            .color(theme::GREY),
+                        );
+                        let mut trusted = peer.trusted;
+                        if ui
+                            .checkbox(&mut trusted, format!("Trust {} on LAN", peer.name))
+                            .changed()
+                        {
+                            self.export.lan.registry.set_trusted(&peer.device_id, trusted);
+                            self.export.lan.refresh_peers_now();
+                        }
+                    }
+                });
+        }
         let can_send = self.export.lan.can_send(has_what) && lib_db_path.is_some();
         let btn_label = if self.export.lan.status.is_active() {
             "Sending\u{2026}".to_string()
@@ -1506,9 +2233,29 @@ impl CrateApp {
             resp.on_hover_text(why);
         } else if resp.clicked() {
             if let (Some(peer), Some(db)) = (self.export.lan.selected_peer().cloned(), lib_db_path) {
-                self.export
-                    .lan
-                    .start_transfer(db.to_path_buf(), peer, &self.export.what, &self.export.gigs);
+                let smart_playlists: Vec<SmartPlaylistSelection> = self
+                    .export
+                    .what
+                    .playlists
+                    .iter()
+                    .filter_map(|id| self.tree.iter().find(|n| n.id == *id))
+                    .filter(|n| n.kind == combine_library::api::PlaylistKind::Smart)
+                    .map(|n| SmartPlaylistSelection {
+                        id: n.id,
+                        name: n.name.clone(),
+                        rule: n.rule.clone().unwrap_or_default(),
+                    })
+                    .collect();
+                let lib_handle = self.library.as_ref().ok().map(|l| l.handle.clone());
+                self.export.lan.start_transfer(
+                    db.to_path_buf(),
+                    peer,
+                    &self.export.what,
+                    &self.export.gigs,
+                    &self.gig_list,
+                    smart_playlists,
+                    lib_handle,
+                );
             }
         }
 
@@ -1863,11 +2610,12 @@ mod tests {
         assert_eq!(LanTransferStatus::Idle.summary_line(), None);
         let wait = LanTransferStatus::WaitingForAccept {
             device_name: "YOGA".into(),
+            pairing_code: "424242".into(),
         };
         assert!(wait.is_active());
         assert_eq!(
             wait.summary_line().as_deref(),
-            Some("Waiting for YOGA to accept\u{2026}")
+            Some("Waiting for YOGA to accept\u{2026} (Code: 424242)")
         );
 
         let sending = LanTransferStatus::Sending {
@@ -1925,5 +2673,357 @@ mod tests {
         s2.apply(&preset);
         assert_eq!(s2.loc, Where::LanDevice);
         assert!(s2.what.whole_library());
+    }
+
+    #[test]
+    fn lan_payload_covers_whole_library_gig_playlists_smart_and_tracks() {
+        let gigs = vec![
+            GigRow {
+                id: -1,
+                name: "Chosen songs".into(),
+                title: "Chosen songs (1)".into(),
+                lists: vec![ListRow {
+                    id: -1,
+                    name: "Chosen songs".into(),
+                    uids: vec![[0xaa; 16]],
+                    ..Default::default()
+                }],
+            },
+            GigRow {
+                id: 7,
+                name: "Club Night".into(),
+                title: "Club Night, 6 Dec".into(),
+                lists: vec![ListRow {
+                    id: 70,
+                    name: "Warmup".into(),
+                    uids: vec![[0x11; 16], [0x22; 16]],
+                    ..Default::default()
+                }],
+            },
+        ];
+        let gig_meta = vec![crate::gigs::Gig {
+            id: 7,
+            name: "Club Night".into(),
+            date: Some("2026-12-06".into()),
+            venue: "Sub Club".into(),
+            template: None,
+            slots: Vec::new(),
+            shadow_of: None,
+        }];
+
+        // WholeLibrary
+        let mut w_all = What::default();
+        w_all.set_whole_library(true);
+        let p_all = prepare_lan_transfer_payload(&w_all, &gigs, &gig_meta, &[]);
+        assert_eq!(p_all.scope, SyncScope::WholeLibrary);
+
+        // Gig with date/venue/notes preserved
+        let mut w_gig = What::default();
+        w_gig.gig_lists.insert(70);
+        let p_gig = prepare_lan_transfer_payload(&w_gig, &gigs, &gig_meta, &[]);
+        assert_eq!(p_gig.scope, SyncScope::Gig);
+        assert_eq!(p_gig.gig_entries.len(), 1);
+        assert_eq!(p_gig.gig_entries[0].date.as_deref(), Some("2026-12-06"));
+        assert_eq!(p_gig.gig_entries[0].venue, "Sub Club");
+        assert_eq!(p_gig.gig_entries[0].notes, "Warmup");
+        assert_eq!(p_gig.gig_entries[0].track_uids.len(), 2);
+
+        // Playlists
+        let mut w_pl = What::default();
+        w_pl.playlists.insert(42);
+        let p_pl = prepare_lan_transfer_payload(&w_pl, &gigs, &gig_meta, &[]);
+        assert_eq!(p_pl.scope, SyncScope::Playlists);
+        assert_eq!(p_pl.playlist_ids, vec![42]);
+
+        // Smart playlist resolved to track UIDs
+        let p_smart = prepare_lan_transfer_payload(&w_pl, &gigs, &gig_meta, &[uid_hex(&[0x33; 16])]);
+        assert_eq!(p_smart.scope, SyncScope::Tracks);
+        assert_eq!(p_smart.track_uids, Some(vec![uid_hex(&[0x33; 16])]));
+
+        // Chosen tracks (from Library -> Export...)
+        let mut w_tr = What::default();
+        w_tr.gig_lists.insert(-1);
+        let p_tr = prepare_lan_transfer_payload(&w_tr, &gigs, &gig_meta, &[]);
+        assert_eq!(p_tr.scope, SyncScope::Tracks);
+        assert_eq!(p_tr.track_uids, Some(vec![uid_hex(&[0xaa; 16])]));
+    }
+
+    #[test]
+    fn pairing_code_for_peer_handles_default_and_explicit_codes() {
+        let mut peer = PeerDevice {
+            device_id: "yoga-1".into(),
+            name: "YOGA".into(),
+            apps: vec!["DECKS".into()],
+            addr: "192.168.1.42".into(),
+            sync_port: DEFAULT_TRANSFER_PORT,
+            protocol_version: combine_sync::PROTOCOL_VERSION,
+            track_count: 10,
+            last_seen_ms: now_ms(),
+            online: true,
+            trusted: false,
+            pairing_code: Some("000000".into()),
+        };
+        let derived = derive_pairing_code("mini-1", "yoga-1");
+        assert_eq!(pairing_code_for_peer("mini-1", &peer), derived);
+        peer.pairing_code = None;
+        assert_eq!(pairing_code_for_peer("mini-1", &peer), derived);
+        peer.pairing_code = Some("889900".into());
+        assert_eq!(pairing_code_for_peer("mini-1", &peer), "889900");
+    }
+
+    #[test]
+    fn parse_peers_json_reads_combine_link_peer_list() {
+        let json = r#"[
+            {"device_id":"yoga-1","name":"YOGA","apps":["DECKS","Combine Link"],"addr":"192.168.1.42","sync_port":47422,"protocol_version":1,"track_count":1420,"last_seen_ms":1700000000000,"online":true,"trusted":true,"pairing_code":"424242"},
+            {"device_id":"mac-2","name":"Studio","apps":["Crate"],"addr":"192.168.1.88","sync_port":47422,"protocol_version":1,"track_count":0,"last_seen_ms":1700000000001,"online":true,"trusted":false,"pairing_code":null}
+        ]"#;
+        let peers = parse_peers_json(json);
+        assert_eq!(peers.len(), 2);
+        assert_eq!(peers[0].device_id, "yoga-1");
+        assert_eq!(peers[0].apps, vec!["DECKS", "Combine Link"]);
+        assert_eq!(peers[0].track_count, 1420);
+        assert!(peers[0].trusted);
+        assert_eq!(peers[0].pairing_code.as_deref(), Some("424242"));
+        assert_eq!(peers[1].device_id, "mac-2");
+        assert!(!peers[1].trusted);
+        assert_eq!(peers[1].pairing_code, None);
+    }
+
+    #[test]
+    fn build_lan_manifest_and_files_streams_real_files_cues_grids_playlists_and_gigs_over_lan() {
+        use combine_library::api::{ImportCue, ImportGrid, ImportRecord, PlaylistKind};
+        use combine_library::Role;
+        use combine_sync::{SyncServerConfig, SyncServerHandle};
+        use std::sync::mpsc::channel;
+        use std::time::Duration;
+
+        let dir = std::env::temp_dir().join(format!("crate-lan-e2e-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let src_dir = dir.join("music");
+        let lib_dir = dir.join("lib");
+        let dest_dir = dir.join("dest");
+        std::fs::create_dir_all(&src_dir).unwrap();
+        std::fs::create_dir_all(&lib_dir).unwrap();
+        std::fs::create_dir_all(&dest_dir).unwrap();
+
+        let track1 = src_dir.join("warmup.wav");
+        let track2 = src_dir.join("peak.wav");
+        let track3 = src_dir.join("closing.wav");
+        std::fs::write(&track1, b"RIFF-WARMUP-AUDIO-DATA").unwrap();
+        std::fs::write(&track2, b"RIFF-PEAK-AUDIO-DATA-128").unwrap();
+        std::fs::write(&track3, b"RIFF-CLOSING-AUDIO-DATA").unwrap();
+
+        let uid1 = [0x11u8; 16];
+        let uid2 = [0x22u8; 16];
+        let uid3 = [0x33u8; 16];
+
+        let mut lib = crate::library::Library::open(&lib_dir).unwrap();
+        let run = lib.handle.begin_import(Role::Prep, "LAN test", "test").unwrap();
+        lib.handle
+            .import_records(
+                Role::Prep,
+                run,
+                vec![
+                    ImportRecord {
+                        uid: Some(uid1),
+                        title: "Warmup Groove".into(),
+                        artist: "DJ A".into(),
+                        bpm: Some(118.0),
+                        key: "8A".into(),
+                        path: track1.to_string_lossy().to_string(),
+                        cues: vec![ImportCue {
+                            kind: "cue".into(),
+                            slot: Some(1),
+                            name: "Intro".into(),
+                            pos_ms: 1200.0,
+                            len_ms: None,
+                        }],
+                        grid: Some(ImportGrid {
+                            kind: "constant".into(),
+                            bpm: 118.0,
+                            offset_ms: 42.0,
+                            locked: true,
+                            anchors: Vec::new(),
+                        }),
+                        ..Default::default()
+                    },
+                    ImportRecord {
+                        uid: Some(uid2),
+                        title: "Peak Anthem".into(),
+                        artist: "DJ B".into(),
+                        bpm: Some(128.0),
+                        key: "9A".into(),
+                        path: track2.to_string_lossy().to_string(),
+                        cues: vec![ImportCue {
+                            kind: "loop".into(),
+                            slot: Some(2),
+                            name: "Build".into(),
+                            pos_ms: 8000.0,
+                            len_ms: Some(4000.0),
+                        }],
+                        grid: Some(ImportGrid {
+                            kind: "constant".into(),
+                            bpm: 128.0,
+                            offset_ms: 10.0,
+                            locked: true,
+                            anchors: Vec::new(),
+                        }),
+                        ..Default::default()
+                    },
+                    ImportRecord {
+                        uid: Some(uid3),
+                        title: "Closing Sun".into(),
+                        artist: "DJ C".into(),
+                        bpm: Some(114.0),
+                        key: "7A".into(),
+                        path: track3.to_string_lossy().to_string(),
+                        ..Default::default()
+                    },
+                ],
+            )
+            .unwrap();
+        let reg_pl = lib
+            .handle
+            .create_playlist_in_run(Role::Prep, Some(run), None, "Warmup Set", PlaylistKind::List, None)
+            .unwrap();
+        lib.handle
+            .add_playlist_items_in_run(Role::Prep, Some(run), reg_pl, vec![uid1])
+            .unwrap();
+        let smart_pl = lib
+            .handle
+            .create_playlist_in_run(Role::Prep, Some(run), None, "Peak 125+", PlaylistKind::Smart, Some("bpm:>=125"))
+            .unwrap();
+        lib.handle.finish_import(Role::Prep, run, "{}").unwrap();
+
+        let db_path = lib_dir.join(crate::library::DB_NAME);
+        let gig_rows = vec![
+            GigRow {
+                id: -1,
+                name: "Chosen songs".into(),
+                title: "Chosen songs (1)".into(),
+                lists: vec![ListRow {
+                    id: -1,
+                    name: "Chosen songs".into(),
+                    uids: vec![uid3],
+                    ..Default::default()
+                }],
+            },
+            GigRow {
+                id: 5,
+                name: "Club Saturday".into(),
+                title: "Club Saturday, 6 Dec".into(),
+                lists: vec![ListRow {
+                    id: 50,
+                    name: "Main Room".into(),
+                    uids: vec![uid1, uid2],
+                    ..Default::default()
+                }],
+            },
+        ];
+        let gig_meta = vec![crate::gigs::Gig {
+            id: 5,
+            name: "Club Saturday".into(),
+            date: Some("2026-12-06".into()),
+            venue: "Sub Club".into(),
+            template: None,
+            slots: Vec::new(),
+            shadow_of: None,
+        }];
+        let smart_sel = vec![SmartPlaylistSelection {
+            id: smart_pl,
+            name: "Peak 125+".into(),
+            rule: "bpm:>=125".into(),
+        }];
+
+        // 1. WholeLibrary
+        let mut w_all = What::default();
+        w_all.set_whole_library(true);
+        let (m_all, f_all) = build_lan_manifest_and_files(
+            &db_path, "mini", "Mini PC", &w_all, &gig_rows, &gig_meta, &smart_sel, Some(&lib.handle),
+        )
+        .unwrap();
+        assert_eq!(m_all.scope, SyncScope::WholeLibrary);
+        assert_eq!(m_all.tracks.len(), 3);
+        assert_eq!(f_all.len(), 3);
+        let t1 = m_all.tracks.iter().find(|t| t.uid_hex == uid_hex(&uid1)).unwrap();
+        assert_eq!(t1.cues.len(), 1);
+        assert_eq!(t1.grid.as_ref().map(|g| g.bpm), Some(118.0));
+
+        // 2. Gig + cues/grids + source files
+        let mut w_gig = What::default();
+        w_gig.gig_lists.insert(50);
+        let (m_gig, f_gig) = build_lan_manifest_and_files(
+            &db_path, "mini", "Mini PC", &w_gig, &gig_rows, &gig_meta, &smart_sel, Some(&lib.handle),
+        )
+        .unwrap();
+        assert_eq!(m_gig.scope, SyncScope::Gig);
+        assert_eq!(m_gig.gigs.len(), 1);
+        assert_eq!(m_gig.gigs[0].name, "Club Saturday");
+        assert_eq!(m_gig.tracks.len(), 2);
+        assert_eq!(f_gig.len(), 2);
+
+        // 3. Mixed regular playlist + smart playlist + chosen tracks
+        let mut w_mix = What::default();
+        w_mix.playlists.insert(reg_pl);
+        w_mix.playlists.insert(smart_pl);
+        w_mix.gig_lists.insert(-1);
+        let (m_mix, f_mix) = build_lan_manifest_and_files(
+            &db_path, "mini", "Mini PC", &w_mix, &gig_rows, &gig_meta, &smart_sel, Some(&lib.handle),
+        )
+        .unwrap();
+        assert_eq!(m_mix.tracks.len(), 3);
+        assert_eq!(f_mix.len(), 3);
+        assert!(m_mix.playlists.iter().any(|p| p.name == "Warmup Set"));
+        assert!(m_mix.playlists.iter().any(|p| p.name == "Peak 125+" && p.track_uids == vec![uid_hex(&uid2)]));
+
+        // 4. Tracks only (chosen songs) + real LAN transfer over localhost SyncServerHandle
+        let mut w_tr = What::default();
+        w_tr.gig_lists.insert(-1);
+        let (m_tr, f_tr) = build_lan_manifest_and_files(
+            &db_path, "mini", "Mini PC", &w_tr, &gig_rows, &gig_meta, &smart_sel, Some(&lib.handle),
+        )
+        .unwrap();
+        assert_eq!(m_tr.scope, SyncScope::Tracks);
+        assert_eq!(m_tr.tracks.len(), 1);
+        assert_eq!(f_tr.len(), 1);
+        assert_eq!(m_tr.tracks[0].uid_hex, uid_hex(&uid3));
+
+        let (prompt_tx, prompt_rx) = channel();
+        let server = SyncServerHandle::start(
+            SyncServerConfig {
+                bind_addr: "127.0.0.1:0".parse().unwrap(),
+                default_dest_dir: dest_dir.clone(),
+                library_db_path: None,
+                session_db_path: None,
+                accept_timeout: Duration::from_secs(10),
+            },
+            prompt_tx,
+            None,
+        )
+        .unwrap();
+        let srv_addr = server.local_addr();
+        let dest_for_accept = dest_dir.clone();
+        let accept_thread = std::thread::spawn(move || {
+            let req = prompt_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+            assert_eq!(req.pairing_code.as_deref(), Some("424242"));
+            assert_eq!(req.manifest.gigs.len(), 1);
+            req.accept(dest_for_accept, true);
+        });
+
+        let mut phases = Vec::new();
+        let done = send_manifest_and_files(srv_addr, &m_gig, &f_gig, Some("424242"), &mut |ph| {
+            phases.push(ph);
+        })
+        .unwrap();
+        accept_thread.join().unwrap();
+        assert_eq!(done.files_written, 2);
+        assert_eq!(std::fs::read(dest_dir.join("warmup.wav")).unwrap(), b"RIFF-WARMUP-AUDIO-DATA");
+        assert_eq!(std::fs::read(dest_dir.join("peak.wav")).unwrap(), b"RIFF-PEAK-AUDIO-DATA-128");
+        assert!(phases.iter().any(|p| matches!(p, TransferPhase::WaitingForAcceptance)));
+        assert!(phases.iter().any(|p| matches!(p, TransferPhase::Completed { .. })));
+
+        drop(server);
+        lib.close();
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -1,6 +1,7 @@
-use crate::delta::compute_missing;
+use crate::delta::{compute_missing, file_matches_track};
+use crate::discovery::PeerRegistry;
 use crate::hash::{atomic_write_verified, sanitize_rel_path};
-use crate::protocol::{DeltaReport, SyncError, SyncManifest, TransferPhase};
+use crate::protocol::{now_ms, DeltaReport, SyncError, SyncManifest, TransferPhase, PROTOCOL_VERSION};
 use crate::sqlite_import::{import_manifest_to_library, write_ipc_refresh_signal, SqliteImportSummary};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
@@ -129,11 +130,19 @@ struct ActiveTransfer {
     received_files: HashSet<String>,
 }
 
+#[derive(Clone)]
+struct RuntimeServerPaths {
+    default_dest_dir: PathBuf,
+    library_db_path: Option<PathBuf>,
+    session_db_path: Option<PathBuf>,
+}
+
 /// Running TCP/HTTP transfer receiver server.
 pub struct SyncServerHandle {
     local_addr: SocketAddr,
     stop_flag: Arc<AtomicBool>,
     accept_thread: Option<JoinHandle<()>>,
+    runtime_paths: Arc<Mutex<RuntimeServerPaths>>,
 }
 
 impl SyncServerHandle {
@@ -142,6 +151,16 @@ impl SyncServerHandle {
         prompt_tx: Sender<IncomingTransferRequest>,
         event_tx: Option<Sender<ServerTransferEvent>>,
     ) -> Result<Self, SyncError> {
+        Self::start_with_registry(config, prompt_tx, event_tx, None)
+    }
+
+    /// Starts the transfer server and optionally exposes `GET /v1/peers` backed by `registry`.
+    pub fn start_with_registry(
+        config: SyncServerConfig,
+        prompt_tx: Sender<IncomingTransferRequest>,
+        event_tx: Option<Sender<ServerTransferEvent>>,
+        registry: Option<PeerRegistry>,
+    ) -> Result<Self, SyncError> {
         let listener = TcpListener::bind(config.bind_addr)?;
         listener.set_nonblocking(true)?;
         let local_addr = listener.local_addr()?;
@@ -149,26 +168,36 @@ impl SyncServerHandle {
 
         let shared_transfers: Arc<Mutex<HashMap<String, ActiveTransfer>>> =
             Arc::new(Mutex::new(HashMap::new()));
+        let runtime_paths = Arc::new(Mutex::new(RuntimeServerPaths {
+            default_dest_dir: config.default_dest_dir.clone(),
+            library_db_path: config.library_db_path.clone(),
+            session_db_path: config.session_db_path.clone(),
+        }));
 
         let thread_stop = stop_flag.clone();
         let cfg = Arc::new(config);
+        let paths_for_thread = runtime_paths.clone();
 
         let accept_thread = std::thread::spawn(move || {
             while !thread_stop.load(Ordering::Relaxed) {
                 match listener.accept() {
                     Ok((stream, peer_addr)) => {
                         let cfg = cfg.clone();
+                        let paths = paths_for_thread.clone();
                         let prompt_tx = prompt_tx.clone();
                         let event_tx = event_tx.clone();
                         let transfers = shared_transfers.clone();
+                        let reg = registry.clone();
                         std::thread::spawn(move || {
                             let _ = handle_connection(
                                 stream,
                                 peer_addr,
                                 &cfg,
+                                &paths,
                                 &prompt_tx,
                                 event_tx.as_ref(),
                                 &transfers,
+                                reg.as_ref(),
                             );
                         });
                     }
@@ -186,7 +215,24 @@ impl SyncServerHandle {
             local_addr,
             stop_flag,
             accept_thread: Some(accept_thread),
+            runtime_paths,
         })
+    }
+
+    /// Updates the default incoming destination folder for subsequent handshakes.
+    pub fn set_default_dest_dir(&self, dir: PathBuf) {
+        self.runtime_paths.lock().unwrap().default_dest_dir = dir;
+    }
+
+    /// Updates the target Crate SQLite database paths for subsequent delta checks and imports.
+    pub fn set_library_paths(
+        &self,
+        library_db_path: Option<PathBuf>,
+        session_db_path: Option<PathBuf>,
+    ) {
+        let mut guard = self.runtime_paths.lock().unwrap();
+        guard.library_db_path = library_db_path;
+        guard.session_db_path = session_db_path;
     }
 
     pub fn local_addr(&self) -> SocketAddr {
@@ -267,6 +313,7 @@ pub fn send_manifest_and_files(
     }
 
     let mut uploads = Vec::new();
+    let mut queued_art = HashSet::new();
     for track in &manifest.tracks {
         if missing_track_set.contains(track.relative_path.as_str()) {
             uploads.push(UploadItem {
@@ -277,7 +324,7 @@ pub fn send_manifest_and_files(
             });
         }
         if let (Some(art_rel), Some(art_sha)) = (&track.artwork_rel_path, &track.artwork_sha256) {
-            if missing_art_set.contains(art_rel.as_str()) {
+            if missing_art_set.contains(art_rel.as_str()) && queued_art.insert(art_rel.as_str()) {
                 uploads.push(UploadItem {
                     rel_path: art_rel,
                     sha256: art_sha,
@@ -366,9 +413,11 @@ fn handle_connection(
     mut stream: TcpStream,
     peer_addr: SocketAddr,
     cfg: &SyncServerConfig,
+    runtime_paths: &Arc<Mutex<RuntimeServerPaths>>,
     prompt_tx: &Sender<IncomingTransferRequest>,
     event_tx: Option<&Sender<ServerTransferEvent>>,
     transfers: &Arc<Mutex<HashMap<String, ActiveTransfer>>>,
+    registry: Option<&PeerRegistry>,
 ) -> Result<(), SyncError> {
     stream.set_read_timeout(Some(Duration::from_secs(60)))?;
     stream.set_write_timeout(Some(Duration::from_secs(60)))?;
@@ -377,6 +426,37 @@ fn handle_connection(
     let Some((method, target, headers)) = read_http_head(&mut reader)? else {
         return Ok(());
     };
+
+    if method == "GET" && target == "/v1/health" {
+        let online_peers = registry
+            .map(|r| r.online_peers(10_000, now_ms()).len())
+            .unwrap_or(0);
+        let default_dest_dir = runtime_paths
+            .lock()
+            .unwrap()
+            .default_dest_dir
+            .display()
+            .to_string();
+        write_http_json(
+            &mut stream,
+            200,
+            &serde_json::json!({
+                "status": "ok",
+                "protocol_version": PROTOCOL_VERSION,
+                "online_peers": online_peers,
+                "default_dest_dir": default_dest_dir,
+            }),
+        )?;
+        return Ok(());
+    }
+
+    if method == "GET" && target == "/v1/peers" {
+        let peers = registry
+            .map(|r| r.online_peers(10_000, now_ms()))
+            .unwrap_or_default();
+        write_http_json(&mut stream, 200, &peers)?;
+        return Ok(());
+    }
 
     let content_length = headers
         .get("content-length")
@@ -394,10 +474,11 @@ fn handle_connection(
             }
         };
 
+        let paths_snapshot = runtime_paths.lock().unwrap().clone();
         let delta_preview = compute_missing(
             &hs_req.manifest,
-            &cfg.default_dest_dir,
-            cfg.library_db_path.as_deref(),
+            &paths_snapshot.default_dest_dir,
+            paths_snapshot.library_db_path.as_deref(),
         )?;
 
         let (resp_tx, resp_rx): (Sender<TransferDecision>, Receiver<TransferDecision>) = channel();
@@ -450,10 +531,11 @@ fn handle_connection(
                 )?;
             }
             TransferDecision::Accept { dest_dir, .. } => {
+                let paths_snapshot = runtime_paths.lock().unwrap().clone();
                 let delta = compute_missing(
                     &hs_req.manifest,
                     &dest_dir,
-                    cfg.library_db_path.as_deref(),
+                    paths_snapshot.library_db_path.as_deref(),
                 )?;
                 let missing_paths = delta.missing_paths();
 
@@ -472,7 +554,9 @@ fn handle_connection(
                     {
                         if let Ok(sanitized) = sanitize_rel_path(art_rel) {
                             let target_art = dest_dir.join(sanitized);
-                            if !target_art.is_file() {
+                            let art_ok = file_matches_track(&target_art, t.artwork_bytes, art_sha)
+                                .unwrap_or(false);
+                            if !art_ok && !expected_artwork.contains_key(art_rel) {
                                 missing_artwork_paths.push(art_rel.clone());
                                 expected_artwork
                                     .insert(art_rel.clone(), (t.artwork_bytes, art_sha.clone()));
@@ -652,8 +736,9 @@ fn handle_connection(
             }
         }
 
-        let db_summary = if let Some(db_path) = &cfg.library_db_path {
-            let sess_path = cfg
+        let paths_snapshot = runtime_paths.lock().unwrap().clone();
+        let db_summary = if let Some(db_path) = &paths_snapshot.library_db_path {
+            let sess_path = paths_snapshot
                 .session_db_path
                 .clone()
                 .unwrap_or_else(|| db_path.with_file_name("session.db"));

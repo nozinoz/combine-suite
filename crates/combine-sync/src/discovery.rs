@@ -208,11 +208,37 @@ pub struct DiscoveryHandle {
     stop_flag: Arc<AtomicBool>,
     threads: Vec<JoinHandle<()>>,
     targets: Arc<Mutex<Vec<SocketAddr>>>,
+    device_name: Arc<Mutex<String>>,
 }
 
 impl DiscoveryHandle {
     pub fn start(config: DiscoveryConfig, registry: PeerRegistry) -> Result<Self, SyncError> {
         let sock = UdpSocket::bind(config.listen_addr)?;
+        Self::start_with_socket(sock, config, registry)
+    }
+
+    /// Starts discovery on `config.listen_addr`, falling back to an ephemeral port on the same IP
+    /// if the configured port is already bound on this host. Returns `(handle, used_fallback)`.
+    pub fn start_with_port_fallback(
+        config: DiscoveryConfig,
+        registry: PeerRegistry,
+    ) -> Result<(Self, bool), SyncError> {
+        match UdpSocket::bind(config.listen_addr) {
+            Ok(sock) => Ok((Self::start_with_socket(sock, config, registry)?, false)),
+            Err(e) if e.kind() == std::io::ErrorKind::AddrInUse && config.listen_addr.port() != 0 => {
+                let fallback = SocketAddr::new(config.listen_addr.ip(), 0);
+                let sock = UdpSocket::bind(fallback)?;
+                Ok((Self::start_with_socket(sock, config, registry)?, true))
+            }
+            Err(e) => Err(SyncError::Io(e.to_string())),
+        }
+    }
+
+    fn start_with_socket(
+        sock: UdpSocket,
+        config: DiscoveryConfig,
+        registry: PeerRegistry,
+    ) -> Result<Self, SyncError> {
         let local_addr = sock.local_addr()?;
         let _ = sock.set_broadcast(true);
         if let Some(mcast) = config.multicast_addr {
@@ -222,6 +248,7 @@ impl DiscoveryHandle {
 
         let stop_flag = Arc::new(AtomicBool::new(false));
         let targets = Arc::new(Mutex::new(config.beacon_targets.clone()));
+        let device_name = Arc::new(Mutex::new(config.device_name.clone()));
 
         let recv_sock = sock.try_clone()?;
         let recv_stop = stop_flag.clone();
@@ -251,12 +278,14 @@ impl DiscoveryHandle {
 
         let send_stop = stop_flag.clone();
         let send_targets = targets.clone();
+        let send_name = device_name.clone();
         let broadcaster = std::thread::spawn(move || {
             while !send_stop.load(Ordering::Relaxed) {
+                let current_name = send_name.lock().unwrap().clone();
                 let payload = BeaconPayload {
                     service: SERVICE_TYPE.to_string(),
                     device_id: config.device_id.clone(),
-                    name: config.device_name.clone(),
+                    name: current_name,
                     apps: config.apps.clone(),
                     sync_port: config.sync_port,
                     protocol_version: PROTOCOL_VERSION,
@@ -284,11 +313,20 @@ impl DiscoveryHandle {
             stop_flag,
             threads: vec![listener, broadcaster],
             targets,
+            device_name,
         })
     }
 
     pub fn local_addr(&self) -> SocketAddr {
         self.local_addr
+    }
+
+    /// Updates the friendly device name broadcast in subsequent UDP discovery beacons.
+    pub fn set_device_name(&self, name: impl Into<String>) {
+        let name = name.into();
+        if !name.trim().is_empty() {
+            *self.device_name.lock().unwrap() = name;
+        }
     }
 
     /// Adds a target socket address to receive periodic beacons (useful in loopback tests).

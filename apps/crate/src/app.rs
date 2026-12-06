@@ -70,6 +70,9 @@ pub struct CrateApp {
     sel_row: Option<[u8; 16]>,
     /// follows another window's writes (data_version polling); None without a library
     poller: Option<crate::live::Poller>,
+    /// watches `<library_dir>/sync/link-import.json` for Combine Link SQLite imports
+    link_watcher: crate::sync_bridge::LinkImportWatcher,
+    link_notice: Option<(std::time::Instant, String)>,
     /// the rows on screen at the last frame, so a change re-queries only those
     visible: (usize, usize),
     /// the songs picked in the table (click, Ctrl-click, Shift-click) and the one a Shift-click counts from
@@ -351,7 +354,7 @@ impl CrateApp {
             if ["CRATE_SHOT_GIG_OPEN", "CRATE_SHOT_GIG_PLAYED", "CRATE_SHOT_GIG_PASTLIST", "CRATE_SHOT_GIG_TEMPLATE", "CRATE_SHOT_GIG_DIALOG"].iter().any(|k| on(k)) { std::env::set_var("CRATE_SHOT_GIGS", "1"); }
             if on("CRATE_SHOT_GIGS") || on("CRATE_SHOT_PAGE_GIGS") { std::env::set_var("CRATE_SHOT_GIGS", "1"); std::env::set_var("CRATE_SHOT_PAGE_GIGS", "1"); }
         }
-        let mut app = CrateApp { analysis: None, panel_wave: None, panel_source: None, rail: crate::rail::Rail::load(&dir), rail_menu: std::env::var_os("CRATE_SHOT_RAIL_MENU").is_some().then(|| egui::pos2(8.0, 8.0)), rail_dlg: std::env::var_os("CRATE_SHOT_RAIL_DLG").is_some(), smart_ed: organise_page::SmartEd::start(), gm_tab: std::env::var("CRATE_SHOT_GM_TAB").ok().and_then(|t| t.parse().ok()).unwrap_or(0), gm_query: String::new(), editor: None, editor_tab: Default::default(), editor_wave: None, browser: Default::default(), editor_grid: None, editor_run: None, ed: Default::default(), ed_reanalyse: None, tag_dlg: None, library, dir, stage: Stage::Idle, table, source, tree: Vec::new(), selected: None, shot, pre: crate::prelisten_ui::Pre::new(), play: None, editing: None, sel_row: picked_at_start.iter().next().copied(), poller, visible: (0, 40), picked: picked_at_start, anchor: None, tags: None, tag_text: String::new(), new_tag: None, tag_note: None, view, all_total: None, track_menu: None, quick: 0, footer: None, quick_counts: None, panel_open: crate::views::load_panel(&dir_for_panel) && std::env::var_os("CRATE_SHOT_PANEL_CLOSED").is_none(), covers: Default::default(), grouped: crate::grouped::Groups::new(), page: if std::env::var_os("CRATE_SHOT_PAGE_RECORDINGS").is_some() { Page::Recordings } else if std::env::var_os("CRATE_SHOT_PAGE_MASHUP").is_some() { Page::Mashup } else if std::env::var_os("CRATE_SHOT_PAGE_GETMUSIC").is_some() { Page::GetMusic } else if std::env::var_os("CRATE_SHOT_PAGE_ORGANISE").is_some() { Page::Organise } else if std::env::var_os("CRATE_SHOT_PAGE_HOME").is_some() { Page::Home } else if std::env::var_os("CRATE_SHOT_PAGE_IMPORT").is_some() { Page::Import } else if std::env::var_os("CRATE_SHOT_PAGE_PREFS").is_some() { Page::Prefs } else if std::env::var_os("CRATE_SHOT_PAGE_GIGS").is_some() { Page::Gigs } else if std::env::var_os("CRATE_SHOT_PAGE_EXPORT").is_some() { Page::Export } else if std::env::var_os("CRATE_SHOT_PAGE_SETUP").is_some() || (shot_is_none && first_run) { Page::Setup } else if shot_is_none { Page::Home } else { Page::Library }, traktor_found: import_page::traktor_found(), import_from: import_page::Src::Usb, mixxx_found: crate::mixxx_import::default_db().is_some(), mixxx_file: None, other_file: None, mixxx_opts: Default::default(), traktor_file: None, import_note: None, keep: Default::default(), gigs: None, gig_list: Vec::new(), gig_pick: None, open_gigs: Vec::new(), gig_view: None, new_gig: None, slot_name: String::new(), slot_focus: false, slot_rename: None, slot_menu: None, gig_lists: Vec::new(), open_lists: Default::default(), list_rename: None, list_name: String::new(), list_focus: false, gigs_list_view: false, add_to_gig: None, add_songs: None, add_request: false, times_dlg: None, export: export_page::ExportState::load(&dir_for_panel), setup: { let mut s = setup_page::SetupState::load(&dir_for_panel); if let Some(n) = std::env::var("CRATE_SHOT_SETUP_STEP").ok().and_then(|n| n.parse::<usize>().ok()) { s.step = n.min(6); } s }, rules_dlg: None, gig_copy: None, gig_tracks: Default::default(), list_sel: None, tick_menu: None, gig_fixes: None, gig_check: None, files: std::collections::HashMap::new(), row_state: Default::default(), panel_cues: None, last_import: std::env::var_os("CRATE_SHOT_FOOTER").map(|_| "Import done: 3,311 of 3,311 tracks, 0 skipped".to_string()) };
+        let mut app = CrateApp { analysis: None, panel_wave: None, panel_source: None, rail: crate::rail::Rail::load(&dir), rail_menu: std::env::var_os("CRATE_SHOT_RAIL_MENU").is_some().then(|| egui::pos2(8.0, 8.0)), rail_dlg: std::env::var_os("CRATE_SHOT_RAIL_DLG").is_some(), smart_ed: organise_page::SmartEd::start(), gm_tab: std::env::var("CRATE_SHOT_GM_TAB").ok().and_then(|t| t.parse().ok()).unwrap_or(0), gm_query: String::new(), editor: None, editor_tab: Default::default(), editor_wave: None, browser: Default::default(), editor_grid: None, editor_run: None, ed: Default::default(), ed_reanalyse: None, tag_dlg: None, link_watcher: crate::sync_bridge::LinkImportWatcher::new(&dir_for_panel), link_notice: None, library, dir, stage: Stage::Idle, table, source, tree: Vec::new(), selected: None, shot, pre: crate::prelisten_ui::Pre::new(), play: None, editing: None, sel_row: picked_at_start.iter().next().copied(), poller, visible: (0, 40), picked: picked_at_start, anchor: None, tags: None, tag_text: String::new(), new_tag: None, tag_note: None, view, all_total: None, track_menu: None, quick: 0, footer: None, quick_counts: None, panel_open: crate::views::load_panel(&dir_for_panel) && std::env::var_os("CRATE_SHOT_PANEL_CLOSED").is_none(), covers: Default::default(), grouped: crate::grouped::Groups::new(), page: if std::env::var_os("CRATE_SHOT_PAGE_RECORDINGS").is_some() { Page::Recordings } else if std::env::var_os("CRATE_SHOT_PAGE_MASHUP").is_some() { Page::Mashup } else if std::env::var_os("CRATE_SHOT_PAGE_GETMUSIC").is_some() { Page::GetMusic } else if std::env::var_os("CRATE_SHOT_PAGE_ORGANISE").is_some() { Page::Organise } else if std::env::var_os("CRATE_SHOT_PAGE_HOME").is_some() { Page::Home } else if std::env::var_os("CRATE_SHOT_PAGE_IMPORT").is_some() { Page::Import } else if std::env::var_os("CRATE_SHOT_PAGE_PREFS").is_some() { Page::Prefs } else if std::env::var_os("CRATE_SHOT_PAGE_GIGS").is_some() { Page::Gigs } else if std::env::var_os("CRATE_SHOT_PAGE_EXPORT").is_some() { Page::Export } else if std::env::var_os("CRATE_SHOT_PAGE_SETUP").is_some() || (shot_is_none && first_run) { Page::Setup } else if shot_is_none { Page::Home } else { Page::Library }, traktor_found: import_page::traktor_found(), import_from: import_page::Src::Usb, mixxx_found: crate::mixxx_import::default_db().is_some(), mixxx_file: None, other_file: None, mixxx_opts: Default::default(), traktor_file: None, import_note: None, keep: Default::default(), gigs: None, gig_list: Vec::new(), gig_pick: None, open_gigs: Vec::new(), gig_view: None, new_gig: None, slot_name: String::new(), slot_focus: false, slot_rename: None, slot_menu: None, gig_lists: Vec::new(), open_lists: Default::default(), list_rename: None, list_name: String::new(), list_focus: false, gigs_list_view: false, add_to_gig: None, add_songs: None, add_request: false, times_dlg: None, export: export_page::ExportState::load(&dir_for_panel), setup: { let mut s = setup_page::SetupState::load(&dir_for_panel); if let Some(n) = std::env::var("CRATE_SHOT_SETUP_STEP").ok().and_then(|n| n.parse::<usize>().ok()) { s.step = n.min(6); } s }, rules_dlg: None, gig_copy: None, gig_tracks: Default::default(), list_sel: None, tick_menu: None, gig_fixes: None, gig_check: None, files: std::collections::HashMap::new(), row_state: Default::default(), panel_cues: None, last_import: std::env::var_os("CRATE_SHOT_FOOTER").map(|_| "Import done: 3,311 of 3,311 tracks, 0 skipped".to_string()) };
         // CRATE_SHOT_RAIL_MOVED=1 (RAIL-020): the rail after a drag of the last movable item to the top of the movable ones, shown in the customise dialog
         if app.shot.is_some() && std::env::var_os("CRATE_SHOT_RAIL_MOVED").is_some() {
             app.rail_dlg = true;
@@ -837,19 +840,61 @@ impl CrateApp {
         }
     }
 
-    /// Another window wrote: show it in the rows on screen. Not while this window is importing (its own writes would fire it every poll).
+    /// Another window wrote, or Combine Link imported into the shared SQLite DB: refresh visible rows, tree, counts, and cached views.
+    /// Not while this window is importing (its own writes would fire it every poll).
     fn follow_other_windows(&mut self, ctx: &egui::Context) {
         let importing = matches!(self.stage, Stage::Importing(_));
-        let Some(p) = self.poller.as_mut() else { return };
-        p.focused.store(ctx.input(|i| i.focused), std::sync::atomic::Ordering::Relaxed);
-        if !p.changed() || importing {
+        let (db_changed, link_changed) = match self.poller.as_mut() {
+            Some(p) => {
+                p.focused.store(ctx.input(|i| i.focused), std::sync::atomic::Ordering::Relaxed);
+                (p.changed(), p.link_changed())
+            }
+            None => (false, false),
+        };
+        let link_sig = if link_changed {
+            self.link_watcher.force_check()
+        } else {
+            self.link_watcher.poll()
+        };
+        if importing {
+            return;
+        }
+        if let Some(sig) = link_sig {
+            self.reload_after_link_import(&sig);
+            return;
+        }
+        if !db_changed {
             return;
         }
         let Some(src) = self.source.as_ref() else { return };
         let (a, b) = self.visible;
         if !self.table.refresh_visible(src.as_ref(), a, b) {
             self.table.reload_keep(src.as_ref());
+            self.all_total = src.count(&combine_library::api::Filter::default()).ok();
+            self.load_tree();
         }
+    }
+
+    fn reload_after_link_import(&mut self, sig: &crate::sync_bridge::LinkImportSignal) {
+        self.load_tree();
+        if let Some(src) = self.source.as_ref() {
+            self.table.reload_keep(src.as_ref());
+            self.all_total = src.count(&combine_library::api::Filter::default()).ok();
+        }
+        self.covers.clear();
+        self.grouped = crate::grouped::Groups::new();
+        self.footer = None;
+        self.quick_counts = None;
+        self.tags = None;
+        self.gigs = None;
+        self.gig_list.clear();
+        self.gig_fixes = None;
+        self.gig_check = None;
+        self.export.invalidate_gigs_cache();
+        if let Ok(lib) = &self.library {
+            let _ = self.browser.refresh(&lib.handle, &mut self.table);
+        }
+        self.link_notice = Some((std::time::Instant::now(), sig.notice_text()));
     }
 
     /// The MyTag panel (the approved Organise board): groups of tag chips; a tap tags the picked songs, an Alt-click filters the table by the tag,
@@ -1062,6 +1107,20 @@ impl CrateApp {
                         ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("crate_nav_missing"), false));
                         self.table.search = "missing:yes".to_string();
                         self.page = Page::Library;
+                    }
+                    if let Some((at, notice)) = &self.link_notice {
+                        if at.elapsed() < std::time::Duration::from_secs(12) {
+                            egui::Frame::new()
+                                .fill(theme::OK_FILL)
+                                .stroke(egui::Stroke::new(1.0, theme::OK_LINE))
+                                .corner_radius(10.0)
+                                .inner_margin(egui::Margin::symmetric(8, 2))
+                                .show(ui, |ui| {
+                                    ui.label(RichText::new(notice).size(11.0).color(theme::OK_TEXT));
+                                });
+                        } else {
+                            self.link_notice = None;
+                        }
                     }
                     if live {
                         egui::Frame::new().fill(theme::DANGER_FILL).stroke(egui::Stroke::new(1.0, theme::DANGER_LINE)).corner_radius(10.0).inner_margin(egui::Margin::symmetric(8, 2)).show(ui, |ui| {
@@ -2589,4 +2648,76 @@ fn split_chips(chips: &mut Vec<String>, typed: &mut String) {
     rest.push_str(&raw[at..]);
     chips.extend(parts);
     *typed = rest.split_whitespace().collect::<Vec<_>>().join(" ");
+}
+
+#[cfg(test)]
+mod link_ipc_tests {
+    use super::*;
+
+    #[test]
+    fn combine_link_ipc_signal_reloads_open_crate_library_without_restart() {
+        let dir = std::env::temp_dir().join(format!("crate-app-link-ipc-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let incoming_dir = dir.join("incoming");
+        std::fs::create_dir_all(&incoming_dir).unwrap();
+        let track_path = incoming_dir.join("synced_anthem.wav");
+        std::fs::write(&track_path, b"FAKE-SYNCED-AUDIO").unwrap();
+        let (sha256, size_bytes) = combine_sync::sha256_file(&track_path).unwrap();
+
+        let ctx = egui::Context::default();
+        let mut app = CrateApp::with_ctx(&ctx, dir.clone(), None);
+        assert_eq!(app.table.rows.len(), 0);
+        assert!(app.tree.is_empty());
+
+        // Close Crate's LibraryService temporarily only if needed, or import via SQLite/LibraryService.
+        // Wait: LibraryService allows external SQLite writes on separate connections in WAL mode!
+        // Here we verify Combine Link writing into the shared DB + IPC signal reloads Crate's tree/table/total.
+        let uid_hex = sha256[..32].to_string();
+        let mut manifest = combine_sync::SyncManifest::new("yoga-1", "YOGA", "DECKS", combine_sync::SyncScope::Playlists);
+        manifest.transfer_id = "tx-crate-reload-1".into();
+        manifest.playlist_names.push("Synced Warmup".into());
+        manifest.tracks.push(combine_sync::SyncTrackEntry {
+            uid_hex: uid_hex.clone(),
+            relative_path: "synced_anthem.wav".into(),
+            file_name: "synced_anthem.wav".into(),
+            size_bytes,
+            mtime_ms: 1_700_000_000_000,
+            sha256,
+            title: "Synced Anthem".into(),
+            artist: "YOGA DJ".into(),
+            bpm: Some(124.0),
+            key: "8A".into(),
+            ..Default::default()
+        });
+        manifest.playlists.push(combine_sync::SyncPlaylistEntry {
+            name: "Synced Warmup".into(),
+            kind: "list".into(),
+            track_uids: vec![uid_hex],
+        });
+        manifest.recompute_totals();
+
+        let summary = combine_sync::import_manifest_to_library(
+            &dir.join(crate::library::DB_NAME),
+            &dir.join(crate::library::SESSION_NAME),
+            &incoming_dir,
+            &manifest,
+        )
+        .unwrap();
+        combine_sync::write_ipc_refresh_signal(&dir, &summary, &manifest).unwrap();
+
+        // Trigger Crate's live watcher without restarting Crate.
+        std::thread::sleep(std::time::Duration::from_millis(450));
+        app.follow_other_windows(&ctx);
+
+        assert_eq!(app.table.rows.len(), 1, "open Crate table should show newly imported track");
+        assert_eq!(app.table.rows[0].title.as_deref(), Some("Synced Anthem"));
+        assert_eq!(app.all_total, Some(1));
+        assert!(app.tree.iter().any(|n| n.name == "Synced Warmup"), "open Crate tree should show imported playlist");
+        assert!(app.link_notice.as_ref().is_some_and(|(_, msg)| msg.contains("YOGA") && msg.contains("1 new track")));
+
+        drop(app);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

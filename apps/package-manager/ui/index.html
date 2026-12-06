@@ -392,11 +392,11 @@
       { slug: "decks", name: "DECKS", description: "Live 4-deck DJ performance, stems, mixer & ASIO engine.", status: "up_to_date", installed_version: "2.0.0", available_version: "2.0.0", download_url: "", published_at: "2026-12-05T05:41:40Z", size_bytes: 23449074, disk_bytes: 67857258 },
       { slug: "crate", name: "Crate", description: "100k-track library, pre-listen, gigs & export tool.", status: "up_to_date", installed_version: "0.4.1", available_version: "0.4.1", download_url: "", published_at: "2026-12-04T18:49:06Z", size_bytes: 21260004, disk_bytes: 62129795 },
       { slug: "console", name: "Combine Console", description: "Companion desk & live monitor.", status: "not_installed", installed_version: null, available_version: "0.3.0", download_url: "https://github.com/nozinoz/combine-suite-releases/releases/download/console-v0.3.0/console-v0.3.0-win64.zip", published_at: "2026-12-05T05:41:02Z", size_bytes: 12014437, disk_bytes: 0 },
+      { slug: "link", name: "Combine Link", description: "LAN library/gig sync, audio, MIDI, telemetry & Combine Assist bridge.", status: "not_installed", installed_version: null, available_version: "0.1.0", download_url: "https://github.com/nozinoz/combine-suite-releases/releases/download/link-v0.1.0/link-v0.1.0-win64.zip", published_at: null, size_bytes: 0, disk_bytes: 0 },
       { slug: "package-manager", name: "Package Manager", description: "Unified suite installer & updater.", status: "up_to_date", installed_version: APP_VERSION, available_version: APP_VERSION, download_url: "", published_at: "2026-12-06T06:06:23Z", size_bytes: 7389096, disk_bytes: 26200000 },
       { slug: "trellis", name: "Trellis", description: "Controller cue & automation sequences.", status: "not_installed", installed_version: null, available_version: "0.0.0", download_url: "", published_at: null, size_bytes: 0, disk_bytes: 0 },
       { slug: "kit", name: "Combine Kit", description: "Block contract, dev host & test bench.", status: "not_installed", installed_version: null, available_version: "0.0.0", download_url: "", published_at: null, size_bytes: 0, disk_bytes: 0 },
-      { slug: "assist", name: "Combine Assist", description: "Local MCP assistant for set prep.", status: "not_installed", installed_version: null, available_version: "0.0.0", download_url: "", published_at: null, size_bytes: 0, disk_bytes: 0 },
-      { slug: "link", name: "Combine Link", description: "Wired laptop-to-laptop sync.", status: "not_installed", installed_version: null, available_version: "0.0.0", download_url: "", published_at: null, size_bytes: 0, disk_bytes: 0 }
+      { slug: "assist", name: "Combine Assist", description: "Local MCP assistant for set prep.", status: "not_installed", installed_version: null, available_version: "0.0.0", download_url: "", published_at: null, size_bytes: 0, disk_bytes: 0 }
     ];
 
     let currentApps = fallbackApps.slice();
@@ -508,7 +508,7 @@
 
     function sortAppsForDisplay(apps) {
       const pinnedSlug = localStorage.getItem("combine_pm_pinned");
-      const priorityOrder = ["decks", "crate", "console", "package-manager"];
+      const priorityOrder = ["decks", "crate", "console", "link", "package-manager"];
       return apps.slice().sort((a, b) => {
         if (pinnedSlug) {
           if (a.slug === pinnedSlug && b.slug !== pinnedSlug) return -1;
@@ -682,7 +682,7 @@
             : isInstalled
               ? "INSTALLED"
               : canInstall
-                ? "NOT INSTALLED"
+                ? "READY TO INSTALL"
                 : "COMING SOON";
 
         const useAccentBtn = Boolean(busyLabel) || isUpdate || canInstall;

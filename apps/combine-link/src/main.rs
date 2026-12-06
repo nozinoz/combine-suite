@@ -1,13 +1,21 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod connectivity;
 mod daemon;
 mod tray;
 mod ui;
 
 use daemon::{default_config_path, CombineLinkConfig, CombineLinkDaemon};
 use eframe::egui;
+use std::path::PathBuf;
 use tray::TrayController;
 use ui::CombineLinkApp;
+
+fn parse_config_arg(args: &[String]) -> Option<PathBuf> {
+    args.windows(2)
+        .find(|w| w[0] == "--config")
+        .map(|w| PathBuf::from(&w[1]))
+}
 
 fn main() -> eframe::Result<()> {
     let args: Vec<String> = std::env::args().collect();
@@ -20,11 +28,13 @@ fn main() -> eframe::Result<()> {
         return Ok(());
     }
     if args.iter().any(|a| a == "--headless-check") {
-        let cfg = CombineLinkConfig::default();
+        let cfg_path = parse_config_arg(&args).unwrap_or_else(default_config_path);
+        let cfg = CombineLinkConfig::load_or_default(&cfg_path);
         println!(
-            "combine-link headless check ok: device={} incoming={} discovery_port={} transfer_port={}",
+            "combine-link headless check ok: device={} incoming={} config={} discovery_port={} transfer_port={}",
             cfg.device_name,
             cfg.default_dest_dir.display(),
+            cfg_path.display(),
             cfg.discovery_port,
             cfg.transfer_port
         );
@@ -32,16 +42,25 @@ fn main() -> eframe::Result<()> {
     }
 
     let minimized = args.iter().any(|a| a == "--minimized");
-    let cfg_path = default_config_path();
-    let cfg = CombineLinkConfig::load_or_default(&cfg_path);
-    let daemon = CombineLinkDaemon::start(cfg, cfg_path, false)
+    let loopback_only = std::env::var_os("COMBINE_LINK_LOOPBACK").is_some();
+    let cfg_path = parse_config_arg(&args).unwrap_or_else(default_config_path);
+    let mut cfg = CombineLinkConfig::load_or_default(&cfg_path);
+    if !cfg_path.exists() {
+        let _ = cfg.save(&cfg_path);
+    }
+    let initial_auto_accept = cfg.auto_accept_trusted;
+    if cfg.device_name.trim().is_empty() {
+        cfg.device_name = combine_sync::default_device_name();
+    }
+
+    let mut daemon = CombineLinkDaemon::start(cfg, cfg_path, loopback_only)
         .unwrap_or_else(|e| panic!("failed to start Combine Link daemon: {e}"));
 
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("Combine Link")
-            .with_inner_size([460.0, 520.0])
-            .with_min_inner_size([380.0, 420.0])
+            .with_inner_size([480.0, 660.0])
+            .with_min_inner_size([400.0, 460.0])
             .with_visible(!minimized),
         ..Default::default()
     };
@@ -50,7 +69,13 @@ fn main() -> eframe::Result<()> {
         "Combine Link",
         options,
         Box::new(move |_cc| {
-            let tray = TrayController::create().ok();
+            let tray = match TrayController::create(initial_auto_accept) {
+                Ok(t) => Some(t),
+                Err(e) => {
+                    daemon.last_error = Some(format!("System tray unavailable: {e}"));
+                    None
+                }
+            };
             Ok(Box::new(CombineLinkApp::new(daemon, tray, minimized)))
         }),
     )

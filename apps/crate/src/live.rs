@@ -16,7 +16,14 @@ pub struct Poller {
     pub focused: Arc<AtomicBool>,
     count: Arc<AtomicU64>,
     seen: u64,
+    link_count: Arc<AtomicU64>,
+    link_seen: u64,
     handle: Option<std::thread::JoinHandle<()>>,
+}
+
+fn file_stamp(path: &Path) -> Option<(u64, std::time::SystemTime)> {
+    let m = std::fs::metadata(path).ok()?;
+    Some((m.len(), m.modified().ok()?))
 }
 
 impl Poller {
@@ -25,11 +32,13 @@ impl Poller {
         let c = Connection::open_with_flags(db, OpenFlags::SQLITE_OPEN_READ_ONLY).map_err(|e| e.to_string())?;
         let version = |c: &Connection| c.query_row("PRAGMA data_version", [], |r| r.get::<_, i64>(0));
         let mut last = version(&c).map_err(|e| e.to_string())?;
+        let link_signal_path = db.parent().map(crate::sync_bridge::link_import_signal_path);
+        let mut last_link = link_signal_path.as_deref().and_then(file_stamp);
         // after the first read: never wait on a lock (rusqlite waits up to 5 s by default); a poll that finds the library busy is skipped and
         // tried again at the next beat, so closing the window never waits behind the library's own checkpoint
         c.busy_timeout(Duration::ZERO).map_err(|e| e.to_string())?;
-        let (focused, count) = (Arc::new(AtomicBool::new(true)), Arc::new(AtomicU64::new(0)));
-        let (f2, c2) = (focused.clone(), count.clone());
+        let (focused, count, link_count) = (Arc::new(AtomicBool::new(true)), Arc::new(AtomicU64::new(0)), Arc::new(AtomicU64::new(0)));
+        let (f2, c2, lc2) = (focused.clone(), count.clone(), link_count.clone());
         let (stop, rx) = std::sync::mpsc::channel::<()>();
         let handle = std::thread::spawn(move || loop {
             let every = Duration::from_millis(if f2.load(SeqCst) { FOCUSED_MS } else { UNFOCUSED_MS });
@@ -37,22 +46,42 @@ impl Poller {
             if !matches!(rx.recv_timeout(every), Err(std::sync::mpsc::RecvTimeoutError::Timeout)) {
                 break;
             }
+            let mut woke = false;
             if let Ok(v) = version(&c) {
                 if v != last {
                     last = v;
                     c2.fetch_add(1, SeqCst);
-                    wake();
+                    woke = true;
                 }
             }
+            if let Some(p) = &link_signal_path {
+                let stamp = file_stamp(p);
+                if stamp != last_link && stamp.is_some() {
+                    last_link = stamp;
+                    lc2.fetch_add(1, SeqCst);
+                    woke = true;
+                }
+            }
+            if woke {
+                wake();
+            }
         });
-        Ok(Poller { stop: Some(stop), focused, count, seen: 0, handle: Some(handle) })
+        Ok(Poller { stop: Some(stop), focused, count, seen: 0, link_count, link_seen: 0, handle: Some(handle) })
     }
 
-    /// True once for each change since the last call.
+    /// True once for each SQLite change since the last call.
     pub fn changed(&mut self) -> bool {
         let n = self.count.load(SeqCst);
         let was = self.seen != n;
         self.seen = n;
+        was
+    }
+
+    /// True once for each `sync/link-import.json` IPC signal update since the last call.
+    pub fn link_changed(&mut self) -> bool {
+        let n = self.link_count.load(SeqCst);
+        let was = self.link_seen != n;
+        self.link_seen = n;
         was
     }
 }
@@ -175,6 +204,38 @@ mod tests {
         eprintln!("MEASURE poller close, slowest of 30: {worst:?}");
         assert!(worst < Duration::from_millis(500), "the slowest close took {worst:?}");
         drop(src);
+        lib.close();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn poller_wakes_within_500ms_when_combine_link_writes_ipc_refresh_signal() {
+        let dir = std::env::temp_dir().join(format!("crate-live-link-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut lib = crate::library::Library::open(&dir).unwrap();
+        let db = lib.dir.join(crate::library::DB_NAME);
+        let woken = Arc::new(AtomicBool::new(false));
+        let w2 = woken.clone();
+        let mut poller = Poller::start(&db, move || w2.store(true, SeqCst)).unwrap();
+        assert!(!poller.link_changed());
+
+        let mut manifest = combine_sync::SyncManifest::new("yoga-1", "YOGA", "DECKS", combine_sync::SyncScope::WholeLibrary);
+        manifest.transfer_id = "tx-live-wake".into();
+        let summary = combine_sync::SqliteImportSummary { created: 3, existing: 0, playlists_created: 1, gigs_recorded: 0, db_rev: 7 };
+        combine_sync::write_ipc_refresh_signal(&dir, &summary, &manifest).unwrap();
+
+        let t0 = Instant::now();
+        let mut detected = false;
+        while t0.elapsed() < Duration::from_secs(2) {
+            if poller.link_changed() {
+                detected = true;
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(15));
+        }
+        assert!(detected, "Poller should detect link-import.json signal");
+        assert!(woken.load(SeqCst), "Poller should call wake callback on IPC signal");
+        drop(poller);
         lib.close();
         let _ = std::fs::remove_dir_all(&dir);
     }

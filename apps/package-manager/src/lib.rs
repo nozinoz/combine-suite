@@ -65,7 +65,7 @@ impl ComponentId {
             Self::Trellis => "Controller cue & automation sequences.",
             Self::Kit => "Block contract, dev host & test bench.",
             Self::Assist => "Local MCP assistant for set prep.",
-            Self::Link => "Wired laptop-to-laptop sync.",
+            Self::Link => "LAN library/gig sync, audio, MIDI, telemetry & Combine Assist bridge.",
             Self::PackageManager => "Unified suite installer & updater.",
         }
     }

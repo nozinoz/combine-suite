@@ -133,6 +133,11 @@ pub fn default_suite_manifest() -> Vec<ComponentRelease> {
                     String::new(),
                     "https://github.com/nozinoz/combine-suite-releases/releases/download/console-v0.1.0/console-v0.1.0-win64.zip".to_string(),
                 ),
+                ComponentId::Link => (
+                    SemVer { major: 0, minor: 1, patch: 0 },
+                    String::new(),
+                    "https://github.com/nozinoz/combine-suite-releases/releases/download/link-v0.1.0/link-v0.1.0-win64.zip".to_string(),
+                ),
                 ComponentId::PackageManager => (
                     SemVer { major: 0, minor: 3, patch: 1 },
                     String::new(),
@@ -161,6 +166,7 @@ pub const fn component_exe_name(id: ComponentId) -> Option<&'static str> {
         ComponentId::Decks => Some("decks.exe"),
         ComponentId::Crate => Some("crate.exe"),
         ComponentId::Console => Some("console.exe"),
+        ComponentId::Link => Some("combine-link.exe"),
         ComponentId::PackageManager => Some("combine-package-manager.exe"),
         _ => None,
     }
@@ -190,6 +196,7 @@ pub fn default_installed_version(id: ComponentId) -> Option<SemVer> {
         ComponentId::Decks => Some(SemVer { major: 1, minor: 5, patch: 0 }),
         ComponentId::Crate => Some(SemVer { major: 0, minor: 4, patch: 1 }),
         ComponentId::Console => Some(SemVer { major: 0, minor: 1, patch: 0 }),
+        ComponentId::Link => Some(SemVer { major: 0, minor: 1, patch: 0 }),
         ComponentId::PackageManager => SemVer::parse(env!("CARGO_PKG_VERSION")),
         _ => None,
     }
@@ -1313,6 +1320,95 @@ mod tests {
         assert!(Path::new(&loaded.install_dir).is_absolute());
         let healed_raw = fs::read_to_string(&cfg_file).unwrap();
         assert!(!healed_raw.contains("%LOCALAPPDATA%"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn link_component_is_first_class_in_manifest_and_views() {
+        assert_eq!(component_exe_name(ComponentId::Link), Some("combine-link.exe"));
+        assert_eq!(
+            parse_component_tag("link-v0.1.0"),
+            Some((ComponentId::Link, SemVer { major: 0, minor: 1, patch: 0 }))
+        );
+
+        let manifest = default_suite_manifest();
+        let link_rel = manifest
+            .iter()
+            .find(|r| r.id == ComponentId::Link)
+            .expect("ComponentId::Link missing from default_suite_manifest");
+        assert_eq!(link_rel.version, SemVer { major: 0, minor: 1, patch: 0 });
+        assert_eq!(
+            link_rel.download_url,
+            "https://github.com/nozinoz/combine-suite-releases/releases/download/link-v0.1.0/link-v0.1.0-win64.zip"
+        );
+
+        let views = build_component_views(&manifest);
+        let link_view = views
+            .iter()
+            .find(|v| v.id == ComponentId::Link)
+            .expect("ComponentId::Link missing from build_component_views");
+        assert_eq!(link_view.slug, "link");
+        assert_eq!(link_view.name, "Combine Link");
+        assert_eq!(link_view.description, ComponentId::Link.description());
+        assert!(link_view.description.contains("LAN library/gig sync"));
+        assert!(link_view.description.contains("Combine Assist"));
+        assert_eq!(link_view.available_version, "0.1.0");
+        assert_eq!(link_view.download_url, link_rel.download_url);
+
+        if component_is_on_disk(ComponentId::Link) {
+            assert!(link_view.installed_version.is_some());
+        } else {
+            assert_eq!(link_view.installed_version, None);
+            assert_eq!(link_view.status, UpdateStatus::NotInstalled);
+            assert_eq!(default_installed_version(ComponentId::Link), None);
+        }
+    }
+
+    #[test]
+    fn parses_github_release_for_link_and_extracts_root_exe_zip() {
+        let sha = "ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789";
+        let json = format!(
+            r#"[{{
+                "tag_name": "link-v0.1.0",
+                "draft": false,
+                "prerelease": false,
+                "published_at": "2026-12-07T00:00:00Z",
+                "html_url": "https://github.com/nozinoz/combine-suite-releases/releases/tag/link-v0.1.0",
+                "body": "Combine Link v0.1.0\nSHA-256: {sha}",
+                "assets": [{{
+                    "name": "link-v0.1.0-win64.zip",
+                    "browser_download_url": "https://github.com/nozinoz/combine-suite-releases/releases/download/link-v0.1.0/link-v0.1.0-win64.zip",
+                    "size": 1234567
+                }}]
+            }}]"#
+        );
+        let parsed = parse_github_releases_manifest(&json, false).unwrap();
+        let link_rel = parsed
+            .components
+            .iter()
+            .find(|r| r.id == ComponentId::Link)
+            .unwrap();
+        assert_eq!(link_rel.version, SemVer { major: 0, minor: 1, patch: 0 });
+        assert_eq!(link_rel.sha256, sha);
+        assert_eq!(parsed.release_sizes.get("link").copied(), Some(1234567));
+
+        let dir = std::env::temp_dir().join("combine_pkg_mgr_link_zip_test");
+        let _ = fs::remove_dir_all(&dir);
+        let src = dir.join("src");
+        fs::create_dir_all(&src).unwrap();
+        let exe_src = src.join("combine-link.exe");
+        fs::write(&exe_src, b"dummy-combine-link").unwrap();
+        let zip_path = dir.join("link-v0.1.0-win64.zip");
+        let compress_script = format!(
+            "Compress-Archive -Path '{}' -DestinationPath '{}' -Force",
+            exe_src.to_string_lossy().replace('\'', "''"),
+            zip_path.to_string_lossy().replace('\'', "''")
+        );
+        run_powershell_hidden(&compress_script).unwrap();
+
+        let target = dir.join("bin").join("link");
+        install_downloaded_asset(&zip_path, &target).unwrap();
+        assert!(target.join("combine-link.exe").is_file());
         let _ = fs::remove_dir_all(&dir);
     }
 }
