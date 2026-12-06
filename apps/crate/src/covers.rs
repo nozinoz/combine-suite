@@ -87,6 +87,25 @@ pub fn find(track: &Path) -> Option<Found> {
             return Some(Found { source: Source::Named(n.to_string()), bytes });
         }
     }
+    if let Some(bytes) = art_cache_file(dir, "sleeve").as_deref().and_then(read) {
+        return Some(Found { source: Source::Named("art-cache".to_string()), bytes });
+    }
+    None
+}
+
+/// Looks up cached sleeve or centre-label art in `%LOCALAPPDATA%\Combine\Crate\art-cache`.
+pub fn art_cache_file(dir: &Path, kind: &str) -> Option<PathBuf> {
+    use sha2::{Digest, Sha256};
+    let base = std::env::var_os("LOCALAPPDATA").map(PathBuf::from)?;
+    let key_bytes = Sha256::digest(dir.to_string_lossy().to_lowercase().as_bytes());
+    let key: String = key_bytes.iter().take(8).map(|b| format!("{b:02X}")).collect();
+    let folder = base.join("Combine").join("Crate").join("art-cache").join(key);
+    for ext in ["jpg", "jpeg", "png", "webp"] {
+        let p = folder.join(format!("{kind}.{ext}"));
+        if p.exists() {
+            return Some(p);
+        }
+    }
     None
 }
 
