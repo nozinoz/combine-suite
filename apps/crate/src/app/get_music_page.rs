@@ -3014,7 +3014,7 @@ fn draw_transfer_row(ui: &mut egui::Ui, t: &TransferItem, inbox_dir: &Path) {
 
             let act_rect = egui::Rect::from_min_size(
                 egui::pos2(pill.right() + 4.0, mid - 11.0),
-                egui::vec2(58.0, 22.0),
+                egui::vec2(28.0, 22.0),
             );
             let cancel_rect = egui::Rect::from_min_size(
                 egui::pos2(act_rect.right() + 4.0, mid - 11.0),
@@ -3024,7 +3024,7 @@ fn draw_transfer_row(ui: &mut egui::Ui, t: &TransferItem, inbox_dir: &Path) {
                 TransferStatus::Downloading
                 | TransferStatus::Requested
                 | TransferStatus::Queued(_) => {
-                    if header_btn(ui, act_rect, "Pause", false) {
+                    if header_btn(ui, act_rect, "\u{23F8}", false) {
                         soulseek::client().pause_transfer(t.id);
                     }
                     if header_btn(ui, cancel_rect, "\u{2715}", false) {
@@ -3032,7 +3032,7 @@ fn draw_transfer_row(ui: &mut egui::Ui, t: &TransferItem, inbox_dir: &Path) {
                     }
                 }
                 TransferStatus::Paused | TransferStatus::Failed(_) => {
-                    if header_btn(ui, act_rect, "Retry", true) {
+                    if header_btn(ui, act_rect, "\u{25B6}", true) {
                         soulseek::client().resume_transfer(t.id);
                     }
                     if header_btn(ui, cancel_rect, "\u{2715}", false) {
