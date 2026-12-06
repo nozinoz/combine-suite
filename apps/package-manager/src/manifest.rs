@@ -139,9 +139,9 @@ pub fn default_suite_manifest() -> Vec<ComponentRelease> {
                     "https://github.com/nozinoz/combine-suite-releases/releases/download/link-v0.1.0/link-v0.1.0-win64.zip".to_string(),
                 ),
                 ComponentId::PackageManager => (
-                    SemVer { major: 0, minor: 3, patch: 1 },
+                    SemVer { major: 0, minor: 3, patch: 5 },
                     String::new(),
-                    "https://github.com/nozinoz/combine-suite-releases/releases/download/package-manager-v0.3.1/Combine.Package.Manager_0.3.1_x64-setup.exe".to_string(),
+                    "https://github.com/nozinoz/combine-suite-releases/releases/download/package-manager-v0.3.5/combine-package-manager-v0.3.5-windows-x64.zip".to_string(),
                 ),
                 _ => (
                     SemVer { major: 0, minor: 0, patch: 0 },
@@ -948,7 +948,7 @@ pub fn download_release_asset(url: &str, dest_path: &Path, expected_sha256: &str
         }
     }
     let resp = ureq::get(url)
-        .set("User-Agent", "combine-package-manager/0.3.4")
+        .set("User-Agent", "combine-package-manager/0.3.5")
         .call()
         .map_err(|e| format!("Download failed: {e}"))?;
     let mut buf = Vec::new();
@@ -1047,7 +1047,7 @@ pub fn fetch_github_releases_manifest(repo: &str) -> Result<SuiteManifest, Strin
     let include_prerelease = load_config(&config_path()).pre_release;
     let url = format!("https://api.github.com/repos/{repo}/releases?per_page=40");
     let resp = ureq::get(&url)
-        .set("User-Agent", "combine-package-manager/0.3.4")
+        .set("User-Agent", "combine-package-manager/0.3.5")
         .set("Accept", "application/vnd.github+json")
         .call()
         .map_err(|e| format!("GitHub API request failed: {e}"))?;
