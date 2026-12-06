@@ -165,7 +165,7 @@ impl CrateApp {
         }
         let area = egui::Rect::from_min_max(egui::pos2(head.left() + 24.0, head.bottom() + 24.0), egui::pos2(head.right() - 24.0, ui.max_rect().bottom() - 8.0));
         let gap = 20.0;
-        let card_w = ((area.width() - gap - 16.0) / 2.0).max(280.0);
+        let card_w = ((area.width() - gap - 36.0) / 2.0).max(280.0);
         let mut p = Prefs::load(&self.dir);
         let before = p.clone();
         let lib_dir = self.dir.display().to_string();
@@ -322,9 +322,19 @@ impl CrateApp {
                                 if name.is_empty() && std::env::var_os("CRATE_SHOT_FIXTURE").is_some() {
                                     name = "sample_user".to_string(); // PRF-023: the board's sample name, only in the test render
                                 }
-                                let r = ui.add(egui::TextEdit::singleline(&mut name).desired_width(240.0).min_size(egui::vec2(240.0, 32.0)).vertical_align(egui::Align::Center));
+                                let w = (ui.available_width() - 8.0).min(220.0).max(120.0);
+                                let r = ui.add(egui::TextEdit::singleline(&mut name).desired_width(w).min_size(egui::vec2(w, 32.0)).vertical_align(egui::Align::Center));
                                 if r.changed() {
                                     p.set("slsk_user", &name);
+                                }
+                            });
+                            ui.horizontal(|ui| {
+                                label(ui, "Password");
+                                let mut pass = p.get("slsk_pass", "").to_string();
+                                let w = (ui.available_width() - 8.0).min(220.0).max(120.0);
+                                let r = ui.add(egui::TextEdit::singleline(&mut pass).password(true).desired_width(w).min_size(egui::vec2(w, 32.0)).vertical_align(egui::Align::Center));
+                                if r.changed() {
+                                    p.set("slsk_pass", &pass);
                                 }
                             });
                             ui.horizontal(|ui| {
@@ -334,13 +344,13 @@ impl CrateApp {
                                     p.set("slsk_connect", if on { "0" } else { "1" });
                                 }
                             });
-                            pick(ui, &mut p, "Sharing", "slsk_share", 240.0, &opts(&["Share only what you choose", "Share nothing"]));
+                            pick(ui, &mut p, "Sharing", "slsk_share", 210.0, &opts(&["Share only what you choose", "Share nothing"]));
                         });
                         card(ui, card_w, "Import, export and mashups", "Defaults for Import, Export and Render. You can still change them each time.", |ui| {
-                            pick(ui, &mut p, "Music files on import", "imp_files", 300.0, &opts(&["Copy into the Crate library", "Leave where they are"]));
-                            pick(ui, &mut p, "Track already in Crate: cues", "imp_cues", 200.0, &opts(&["Keep both", "Keep mine", "Use the imported ones"]));
-                            pick(ui, &mut p, "Track already in Crate: grids", "imp_grids", 200.0, &opts(&["Keep mine", "Use the imported ones"]));
-                            pick(ui, &mut p, "Rendered mashups go to", "mashup_dir", 300.0, &[format!("{lib_dir}\\Mashups")]);
+                            pick(ui, &mut p, "Music files on import", "imp_files", 210.0, &opts(&["Copy into the Crate library", "Leave where they are"]));
+                            pick(ui, &mut p, "Track already in Crate: cues", "imp_cues", 190.0, &opts(&["Keep both", "Keep mine", "Use the imported ones"]));
+                            pick(ui, &mut p, "Track already in Crate: grids", "imp_grids", 190.0, &opts(&["Keep mine", "Use the imported ones"]));
+                            pick(ui, &mut p, "Rendered mashups go to", "mashup_dir", 210.0, &[format!("{lib_dir}\\Mashups")]);
                         });
                         card(ui, card_w, "Library", "How Crate shows things in the library. This changes only what you see: your files and tags are not touched.", |ui| {
                             ui.horizontal(|ui| {
