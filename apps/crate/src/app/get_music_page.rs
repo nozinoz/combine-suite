@@ -501,6 +501,19 @@ impl CrateApp {
                     if creds.auto_connect && self.shot.is_none() && !cfg!(test) {
                         client.connect(&creds.username, &creds.password);
                     }
+                } else if self.shot.is_none() && !cfg!(test) {
+                    let seed = (soulseek::now_ms() as u64) ^ (std::process::id() as u64);
+                    let u = format!("combine_{:08x}", (seed & 0xFFFF_FFFF) as u32);
+                    let p = format!("cb_{:012x}", seed ^ 0x5A5A_A5A5_1234);
+                    st.username = u.clone();
+                    st.password = p.clone();
+                    st.remember = true;
+                    let _ = soulseek::save_credentials(&soulseek::Credentials {
+                        username: u.clone(),
+                        password: p.clone(),
+                        auto_connect: true,
+                    });
+                    client.connect(&u, &p);
                 }
             }
             // Poll background streaming connection test / catalog search results
