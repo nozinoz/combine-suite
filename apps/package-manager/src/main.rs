@@ -104,24 +104,30 @@ async fn download_update(
         let bytes = download_release_asset(&download_url, &dest, sha256.as_deref().unwrap_or(""))?;
         if slug == "package-manager" {
             let ext = dest.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+            let current_exe = std::env::current_exe()
+                .map_err(|e| format!("Could not locate current executable: {e}"))?;
             if ext == "exe" {
-                Command::new(&dest)
-                    .arg("/S")
-                    .spawn()
-                    .map_err(|e| format!("Failed to launch updater {}: {e}", dest.display()))?;
+                let script_path = std::env::temp_dir().join("combine-pm-selfupdate.cmd");
+                let script = format!(
+                    "@echo off\r\ntimeout /t 2 /nobreak >nul\r\n\"{}\" /S\r\nstart \"\" \"{}\"\r\ndel \"%~f0\" >nul 2>&1\r\n",
+                    dest.display(),
+                    current_exe.display()
+                );
+                std::fs::write(&script_path, script)
+                    .map_err(|e| format!("Failed to write self-update script: {e}"))?;
+                spawn_cmd_hidden(&["/C", &script_path.to_string_lossy()])
+                    .map_err(|e| format!("Failed to launch self-updater: {e}"))?;
                 std::process::exit(0);
             }
             if ext == "zip" {
                 let stage = std::env::temp_dir().join(format!("combine-pm-stage-{}", std::process::id()));
                 install_downloaded_asset(&dest, &stage)?;
-                let current_exe = std::env::current_exe()
-                    .map_err(|e| format!("Could not locate current executable: {e}"))?;
                 let target_dir = current_exe
                     .parent()
                     .ok_or_else(|| "Could not determine install directory".to_string())?;
                 let script_path = std::env::temp_dir().join("combine-pm-selfupdate.cmd");
                 let script = format!(
-                    "@echo off\r\ntimeout /t 1 /nobreak >nul\r\nxcopy /E /Y /I /Q \"{}\\*\" \"{}\" >nul\r\nrmdir /S /Q \"{}\" >nul 2>&1\r\nstart \"\" \"{}\"\r\ndel \"%~f0\" >nul 2>&1\r\n",
+                    "@echo off\r\ntimeout /t 2 /nobreak >nul\r\nxcopy /E /Y /I /Q \"{}\\*\" \"{}\" >nul\r\nrmdir /S /Q \"{}\" >nul 2>&1\r\nstart \"\" \"{}\"\r\ndel \"%~f0\" >nul 2>&1\r\n",
                     stage.display(),
                     target_dir.display(),
                     stage.display(),
