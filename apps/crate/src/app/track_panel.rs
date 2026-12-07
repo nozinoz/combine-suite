@@ -3,7 +3,58 @@
 use super::CrateApp;
 use crate::theme;
 use eframe::egui::{self, Color32, RichText};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+
+type WaveReady = (f64, Vec<[f32; 6]>, Vec<u8>);
+
+/// Background real audio overview decoder for the side-panel waveform + vinyl groove envelope.
+pub struct PanelWaveLoad {
+    pub uid: [u8; 16],
+    pub path: String,
+    pub result: Arc<Mutex<Option<Result<WaveReady, ()>>>>,
+}
+
+impl PanelWaveLoad {
+    pub fn start(uid: [u8; 16], path: String, ctx: egui::Context) -> Self {
+        let result = Arc::new(Mutex::new(None));
+        let out = result.clone();
+        let p_clone = path.clone();
+        std::thread::spawn(move || {
+            let res = combine_wave::decode_file(std::path::Path::new(&p_clone), combine_wave::Timeline::Traktor)
+                .map(|d| {
+                    let secs = (d.data.len() / 2) as f64 / d.sr.max(1) as f64;
+                    let wave = combine_wave::overview(d.sr, &d.data);
+                    let bars = crate::analysis::bars(&wave);
+                    (secs, wave, bars)
+                })
+                .map_err(|_| ());
+            *out.lock().unwrap_or_else(|e| e.into_inner()) = Some(res);
+            ctx.request_repaint();
+        });
+        Self { uid, path, result }
+    }
+
+    pub fn peek(&self) -> Option<(f64, Vec<[f32; 6]>, Vec<u8>)> {
+        let guard = self.result.lock().unwrap_or_else(|e| e.into_inner());
+        guard.as_ref().and_then(|r| r.as_ref().ok().cloned())
+    }
+}
+
+/// Computes normalized playback fraction `(0.0..=1.0)` for the side panel waveform and stylus.
+pub fn playback_fraction(pos_secs: f64, total_secs: Option<f64>) -> Option<f32> {
+    let total = total_secs.filter(|t| *t > 0.0)?;
+    Some((pos_secs / total).clamp(0.0, 1.0) as f32)
+}
+
+/// Maps a normalized `[0.0..=1.0]` drag/click offset in the waveform rect to target seconds.
+pub fn seek_seconds_at(x: f32, inner: egui::Rect, total_secs: f64) -> Option<f64> {
+    if !(total_secs > 0.0) || inner.width() <= 0.0 {
+        return None;
+    }
+    let frac = ((x - inner.left()) / inner.width()).clamp(0.0, 1.0) as f64;
+    Some(frac * total_secs)
+}
 
 /// "10 Nov" from a time in milliseconds since 1970 (UTC; the civil date by the days-from-epoch rule).
 /// "10 Nov 2026".
@@ -71,56 +122,104 @@ impl CrateApp {
         }
         ui.add_space(8.0);
         let ctx = ui.ctx().clone();
-        // Sleeve + sliding vinyl visual (33⅓ RPM when playing), metadata shifted below
-        let playing = self.play.is_some();
-        let stage_h = 116.0;
-        let (stage_rect, stage_resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), stage_h), egui::Sense::click());
-        let sleeve_sz: f32 = 104.0;
-        let disc_r: f32 = 50.0;
-        let gap: f32 = 14.0;
-        let total_w = (sleeve_sz + gap + disc_r * 2.0).min(stage_rect.width());
-        let left_x = stage_rect.center().x - total_w / 2.0;
-        let sleeve_rect = egui::Rect::from_min_size(egui::pos2(left_x, stage_rect.top() + (stage_h - sleeve_sz) / 2.0), egui::vec2(sleeve_sz, sleeve_sz));
-        let disc_center = egui::pos2(sleeve_rect.right() + gap + disc_r, sleeve_rect.center().y);
+        let now_s = ui.input(|i| i.time);
+        let track_path_str = r.path.as_deref().unwrap_or("").to_string();
 
-        let p = ui.painter();
-        // Vinyl disc (behind sleeve on the left, sliding out to the right)
-        p.circle_filled(disc_center + egui::vec2(0.0, 2.0), disc_r, Color32::from_black_alpha(90));
-        p.circle_filled(disc_center, disc_r, Color32::from_rgb(16, 16, 18));
-        for gr in [49.0, 44.0, 39.0, 34.0, 29.0, 24.0] {
-            p.circle_stroke(disc_center, gr, egui::Stroke::new(0.8, Color32::from_rgb(34, 34, 38)));
+        // Start/reuse async full-resolution Spectrum waveform decode for the selected track
+        if !track_path_str.is_empty()
+            && self.panel_spec.as_ref().is_none_or(|s| s.uid != uid || s.path != track_path_str)
+        {
+            self.panel_spec = Some(PanelWaveLoad::start(uid, track_path_str.clone(), ctx.clone()));
         }
-        let angle = if playing {
-            ctx.request_repaint();
-            (ui.input(|i| i.time) * (100.0 / 3.0 / 60.0) * std::f64::consts::TAU) as f32
+        let spec_ready = self.panel_spec.as_ref().filter(|s| s.uid == uid).and_then(PanelWaveLoad::peek);
+
+        // Keep 90-bar loudness envelope synced: prefer freshly decoded `combine_wave` bars, else DB fallback
+        if let Some((_, _, ref decoded_bars)) = spec_ready {
+            if self.panel_wave.as_ref().is_none_or(|(u, w)| *u != uid || *w != *decoded_bars) {
+                self.panel_wave = Some((uid, decoded_bars.clone()));
+            }
+        } else if self.panel_wave.as_ref().map_or(true, |(u, w)| {
+            *u != uid
+                || (w.is_empty()
+                    && self
+                        .analysis
+                        .as_ref()
+                        .is_some_and(|a| a.progress.done.load(std::sync::atomic::Ordering::Relaxed) > 0))
+        }) {
+            let w = self
+                .library
+                .as_ref()
+                .ok()
+                .map(|l| crate::analysis::overview_of(&l.dir.join(crate::library::DB_NAME), uid))
+                .unwrap_or_default();
+            let w = if self.shot.is_some() && std::env::var_os("CRATE_SHOT_PANEL_WAVE").is_some() {
+                (0..crate::analysis::BARS)
+                    .map(|i| (60.0 + 150.0 * ((i as f32 / 6.0).sin() * 0.5 + 0.5)) as u8)
+                    .collect()
+            } else {
+                w
+            };
+            self.panel_wave = Some((uid, w));
+        }
+
+        // Playback tracking for BOTH the vinyl stage and live side-panel waveform
+        let total_secs = spec_ready
+            .as_ref()
+            .map(|(s, _, _)| *s)
+            .filter(|s| *s > 0.0)
+            .or_else(|| if self.pre.uid == Some(uid) { self.pre.length() } else { None })
+            .or(r.length_s);
+        let is_current = self.pre.uid == Some(uid);
+        let is_playing = (is_current && self.pre.playing())
+            || self.play.as_ref().is_some_and(|(u, _, _)| *u == uid);
+        let raw_pos = if is_current { self.pre.position().unwrap_or(0.0) } else { 0.0 };
+        let shown_secs = self
+            .panel_glide
+            .step(raw_pos, if is_playing { 1.0 } else { 0.0 }, now_s, None)
+            .max(0.0);
+        if is_playing || (is_current && self.pre.loading()) {
+            ctx.request_repaint_after(Duration::from_millis(16));
+        }
+        let pos_frac = if is_current {
+            playback_fraction(shown_secs, total_secs)
         } else {
-            0.0
+            None
         };
-        // Subtle rotating sheen & center label (33⅓ RPM)
-        let sheen_dir = egui::vec2(angle.cos(), angle.sin());
-        p.line_segment([disc_center + sheen_dir * 21.0, disc_center + sheen_dir * (disc_r - 3.0)], egui::Stroke::new(1.5, Color32::from_white_alpha(26)));
-        p.line_segment([disc_center - sheen_dir * 21.0, disc_center - sheen_dir * (disc_r - 3.0)], egui::Stroke::new(1.5, Color32::from_white_alpha(26)));
-        p.circle_filled(disc_center, 18.0, Color32::from_rgb(235, 227, 210));
-        p.circle_stroke(disc_center, 17.5, egui::Stroke::new(1.0, Color32::from_black_alpha(40)));
-        p.circle_filled(disc_center + sheen_dir * 11.0, 1.8, Color32::from_rgb(180, 140, 45));
-        p.circle_filled(disc_center, 3.2, Color32::from_rgb(29, 28, 26));
 
-        // Record sleeve (on top of the left half of the disc)
-        p.rect_filled(sleeve_rect.translate(egui::vec2(0.0, 2.0)), 6.0, Color32::from_black_alpha(95));
-        p.rect_filled(sleeve_rect, 6.0, theme::BOARD_RAISE);
-        p.text(sleeve_rect.center(), egui::Align2::CENTER_CENTER, "art", egui::FontId::proportional(11.0), theme::GREY);
-        let has_cover = matches!(self.covers.get(&ctx, r.uid, r.path.as_deref()), Some(Some(_)));
-        if let Some(Some(tex)) = self.covers.get(&ctx, r.uid, r.path.as_deref()) {
-            let ts = tex.size_vec2();
-            let s = (sleeve_sz / ts.x).max(sleeve_sz / ts.y);
-            let (vw, vh) = (sleeve_sz / s / ts.x, sleeve_sz / s / ts.y);
-            let uv = egui::Rect::from_min_max(egui::pos2((1.0 - vw) / 2.0, (1.0 - vh) / 2.0), egui::pos2((1.0 + vw) / 2.0, (1.0 + vh) / 2.0));
-            p.image(tex.id(), sleeve_rect, uv, Color32::WHITE);
-        }
-        p.rect_stroke(sleeve_rect, 6.0, egui::Stroke::new(1.0, theme::BOARD_LINE), egui::StrokeKind::Inside);
-        if stage_resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
-            if self.play.is_some() {
-                self.play = None;
+        let cover_tex = self.covers.get(&ctx, r.uid, r.path.as_deref()).flatten();
+        let has_cover = cover_tex.is_some();
+        let empty_bars: Vec<u8> = Vec::new();
+        let bars_slice: &[u8] = self.panel_wave.as_ref().map(|(_, w)| w.as_slice()).unwrap_or(&empty_bars);
+        let title_str = r.title.as_deref().unwrap_or("Untitled");
+        let artist_str = r.artist.as_deref().unwrap_or("");
+        let bpm_str = r.bpm.map(|b| format!("{b:.1} BPM")).unwrap_or_default();
+
+        let stage_resp = super::vinyl_view::paint_stage(
+            ui,
+            &mut self.vinyl,
+            super::vinyl_view::VinylStageParams {
+                uid,
+                path: r.path.as_deref(),
+                title: title_str,
+                artist: artist_str,
+                bpm_text: &bpm_str,
+                bars: bars_slice,
+                cover_tex,
+                playing: is_playing,
+                position_frac: pos_frac,
+                is_shot: self.shot.is_some(),
+            },
+        );
+        if stage_resp
+            .on_hover_text(if is_playing { "Click to pause" } else { "Click to play" })
+            .clicked()
+        {
+            if is_playing {
+                self.pre.stop();
+            } else if is_current && (self.pre.position().is_some() || self.pre.loading()) {
+                self.pre.resume();
+            } else if !track_path_str.is_empty() {
+                self.play = Some((uid, track_path_str.clone(), title_str.to_string()));
             }
         }
 
@@ -185,35 +284,139 @@ impl CrateApp {
         let g = p.layout_job(line(&facts.join(" \u{00B7} "), 11.0, theme::GREY));
         p.galley(egui::pos2(meta_rect.left(), meta_rect.top() + 38.0), g, Color32::WHITE);
         ui.add_space(6.0);
-        // opens the Editor over the Library (Q-55)
-        let (eb, eresp) = ui.allocate_exact_size(egui::vec2(150.0_f32.min(ui.available_width()), 24.0), egui::Sense::click());
-        ui.painter().rect_filled(eb, 6.0, theme::BOARD_RAISE);
-        ui.painter().rect_stroke(eb, 6.0, egui::Stroke::new(1.0, theme::ACCENT_LINE), egui::StrokeKind::Inside);
-        ui.painter().text(eb.center(), egui::Align2::CENTER_CENTER, "Edit grid and cues", egui::FontId::proportional(11.5), theme::TEXT);
-        if eresp.clicked() {
+        // Compact Editor button (Q-55)
+        let (eb, eresp) = ui.allocate_exact_size(egui::vec2(114.0_f32.min(ui.available_width()), 20.0), egui::Sense::click());
+        let eb_resp = eresp.on_hover_cursor(egui::CursorIcon::PointingHand);
+        let eb_fill = if eb_resp.hovered() { theme::ACCENT.gamma_multiply(0.16) } else { theme::BOARD_RAISE };
+        ui.painter().rect_filled(eb, 4.0, eb_fill);
+        ui.painter().rect_stroke(eb, 4.0, egui::Stroke::new(1.0, theme::ACCENT_LINE), egui::StrokeKind::Inside);
+        ui.painter().text(eb.center(), egui::Align2::CENTER_CENTER, "Edit grid and cues", egui::FontId::proportional(10.5), theme::TEXT);
+        if eb_resp.clicked() {
             self.editor = Some(r.uid);
         }
         ui.add_space(10.0);
-        // the waveform preview (64 px): 90 thin bars, the first 30 blue and the rest lighter; with no analysis yet the bars are drawn flat and dim
-        if self.panel_wave.as_ref().map_or(true, |(u, w)| *u != uid || (w.is_empty() && self.analysis.as_ref().map_or(false, |a| a.progress.done.load(std::sync::atomic::Ordering::Relaxed) > 0))) {
-            let w = self.library.as_ref().ok().map(|l| crate::analysis::overview_of(&l.dir.join(crate::library::DB_NAME), uid)).unwrap_or_default();
-            // test renders only: CRATE_SHOT_PANEL_WAVE=1 gives the preview 90 bars (LIB-068)
-            let w = if self.shot.is_some() && std::env::var_os("CRATE_SHOT_PANEL_WAVE").is_some() { (0..crate::analysis::BARS).map(|i| (60.0 + 150.0 * ((i as f32 / 6.0).sin() * 0.5 + 0.5)) as u8).collect() } else { w };
-            self.panel_wave = Some((uid, w));
-        }
-        let (wf, wfr) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 64.0), egui::Sense::hover());
+        // Live interactive Spectrum waveform preview (64 px) matching DECKS / Crate Editor
+        let (wf, wfr) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 64.0), egui::Sense::click_and_drag());
+        let wfr = wfr.on_hover_cursor(if total_secs.is_some_and(|t| t > 0.0) { egui::CursorIcon::PointingHand } else { egui::CursorIcon::Default });
         wfr.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, "Waveform preview"));
-        ui.painter().rect_filled(wf, 8.0, theme::BOARD_RAISE.gamma_multiply(0.5));
-        ui.painter().rect_stroke(wf, 8.0, egui::Stroke::new(1.0, theme::BOARD_LINE), egui::StrokeKind::Inside);
+        ui.painter().rect_filled(wf, 6.0, Color32::from_rgb(16, 17, 21));
+        ui.painter().rect_stroke(wf, 6.0, egui::Stroke::new(1.0, theme::BOARD_LINE), egui::StrokeKind::Inside);
+        let inner = wf.shrink2(egui::vec2(6.0, 5.0));
         {
-            let bars: Vec<u8> = self.panel_wave.as_ref().map(|(_, w)| w.clone()).unwrap_or_default();
-            let inner = wf.shrink2(egui::vec2(8.0, 8.0));
-            let step = inner.width() / crate::analysis::BARS as f32;
-            for i in 0..crate::analysis::BARS {
-                let h = bars.get(i).map_or(2.0, |v| (*v as f32 / 255.0 * inner.height()).max(2.0));
-                let col = if bars.is_empty() { theme::LINE2 } else if i < 30 { theme::ACCENT } else { theme::ACCENT_LINE };
-                let x = inner.left() + step * (i as f32 + 0.5);
-                ui.painter().line_segment([egui::pos2(x, inner.center().y - h / 2.0), egui::pos2(x, inner.center().y + h / 2.0)], egui::Stroke::new((step * 0.55).max(1.0), col));
+            let p = ui.painter_at(inner);
+            let cols = inner.width().max(1.0) as usize;
+            let mid = inner.center().y;
+            let half = inner.height() * 0.5;
+            let paint_spectrum = |wave: &[[f32; 6]]| {
+                let bins = wave.len();
+                if bins == 0 {
+                    return;
+                }
+                for i in 0..cols {
+                    let b0 = i * bins / cols;
+                    let b1 = (((i + 1) * bins / cols).max(b0 + 1)).min(bins);
+                    let (mut lo_pk, mut hi_pk, mut lo_b, mut mid_b, mut hi_b) = (0.0f32, 0.0f32, 0.0f32, 0.0f32, 0.0f32);
+                    for c in &wave[b0..b1] {
+                        lo_b += c[0] * c[0];
+                        mid_b += c[1] * c[1];
+                        hi_b += c[2] * c[2];
+                        hi_pk = hi_pk.max(c[3]);
+                        lo_pk = lo_pk.min(c[4]);
+                    }
+                    let n = (b1 - b0).max(1) as f32;
+                    let [cr, cg, cb] = combine_wave::spectrum_rgb((lo_b / n).sqrt(), (mid_b / n).sqrt(), (hi_b / n).sqrt());
+                    let col = Color32::from_rgb(cr, cg, cb);
+                    let x = inner.left() + i as f32 + 0.5;
+                    let top = mid - hi_pk.clamp(-1.0, 1.0) * half;
+                    let bot = mid - lo_pk.clamp(-1.0, 1.0) * half;
+                    p.line_segment([egui::pos2(x, top), egui::pos2(x, bot.max(top + 1.0))], egui::Stroke::new(1.0, col));
+                }
+            };
+            if let Some((_, ref wave, _)) = spec_ready {
+                paint_spectrum(wave);
+            } else if self.shot.is_some() && std::env::var_os("CRATE_SHOT_PANEL_WAVE").is_some() {
+                let synth: Vec<[f32; 6]> = (0..180)
+                    .map(|i| {
+                        let t = i as f32 / 180.0;
+                        let env = 0.28 + 0.62 * ((t * 14.0).sin() * 0.5 + 0.5) * ((t * 47.0).cos().abs() * 0.45 + 0.55);
+                        let lo = env * (0.45 + 0.45 * (t * 9.0).cos().abs());
+                        let mid = env * (0.35 + 0.35 * (t * 21.0).sin().abs());
+                        let hi = env * (0.08 + 0.16 * (t * 63.0).sin().abs());
+                        [lo, mid, hi, env, -env * 0.92, env * 0.65]
+                    })
+                    .collect();
+                paint_spectrum(&synth);
+            } else {
+                // Fallback from DB bars / CRATE_SHOT_PANEL_WAVE=1 while background decode finishes
+                let bars = self.panel_wave.as_ref().map(|(_, w)| w.as_slice()).unwrap_or(&[]);
+                if bars.is_empty() {
+                    p.line_segment([egui::pos2(inner.left(), mid), egui::pos2(inner.right(), mid)], egui::Stroke::new(1.0, theme::LINE2));
+                } else {
+                    let step = inner.width() / bars.len() as f32;
+                    for (i, &v) in bars.iter().enumerate() {
+                        let h = ((v as f32 / 255.0) * inner.height()).max(2.0);
+                        let x = inner.left() + step * (i as f32 + 0.5);
+                        p.line_segment(
+                            [egui::pos2(x, mid - h * 0.5), egui::pos2(x, mid + h * 0.5)],
+                            egui::Stroke::new((step * 0.65).max(1.0), theme::ACCENT_LINE),
+                        );
+                    }
+                }
+            }
+
+            if let Some(total) = total_secs.filter(|t| *t > 0.0) {
+                // Minute ticks
+                let mins = (total / 60.0).floor() as usize;
+                for m in 1..=mins {
+                    let mx = inner.left() + ((m as f64 * 60.0) / total).clamp(0.0, 1.0) as f32 * inner.width();
+                    p.line_segment([egui::pos2(mx, inner.top()), egui::pos2(mx, inner.top() + 3.0)], egui::Stroke::new(1.0, Color32::from_gray(140)));
+                    p.line_segment([egui::pos2(mx, inner.bottom() - 3.0), egui::pos2(mx, inner.bottom())], egui::Stroke::new(1.0, Color32::from_gray(140)));
+                }
+                // Cue ticks
+                if let Some((_, ref cues)) = self.panel_cues {
+                    for cue in cues {
+                        if let Some(pos_ms) = cue.pos_ms {
+                            let cx = inner.left() + ((pos_ms / 1000.0) / total).clamp(0.0, 1.0) as f32 * inner.width();
+                            let ccol = match cue.kind.as_str() {
+                                "loop" => Color32::from_rgb(46, 204, 113),
+                                "load" => Color32::from_rgb(77, 166, 255),
+                                "fade_in" | "fade_out" => Color32::from_rgb(245, 166, 35),
+                                _ => Color32::from_rgb(0xC9, 0xA2, 0x27),
+                            };
+                            p.line_segment([egui::pos2(cx, inner.top()), egui::pos2(cx, inner.top() + 5.0)], egui::Stroke::new(1.5, ccol));
+                        }
+                    }
+                }
+                // Live playback dim overlay + red playhead cursor
+                if is_current {
+                    let frac = (shown_secs / total).clamp(0.0, 1.0) as f32;
+                    let hx = inner.left() + frac * inner.width();
+                    p.rect_filled(egui::Rect::from_min_max(inner.left_top(), egui::pos2(hx, inner.bottom())), 0.0, Color32::from_black_alpha(140));
+                    let head_col = Color32::from_rgb(242, 76, 68);
+                    p.vline(hx, inner.y_range(), egui::Stroke::new(1.5, head_col));
+                    p.add(egui::Shape::convex_polygon(
+                        vec![egui::pos2(hx - 3.0, inner.top()), egui::pos2(hx + 3.0, inner.top()), egui::pos2(hx, inner.top() + 4.0)],
+                        head_col,
+                        egui::Stroke::NONE,
+                    ));
+                }
+            }
+        }
+        // Interactive seek when clicking or dragging on the side panel waveform
+        if (wfr.clicked() || wfr.dragged()) && !track_path_str.is_empty() {
+            if let Some(ptr) = wfr.interact_pointer_pos() {
+                if let Some(total) = total_secs.filter(|t| *t > 0.0) {
+                    if let Some(target_secs) = seek_seconds_at(ptr.x, inner, total) {
+                        self.panel_glide.shown = target_secs;
+                        self.panel_glide.raw = target_secs;
+                        if self.pre.uid == Some(uid) {
+                            self.pre.seek_or_queue(target_secs);
+                        } else if let Ok(l) = &self.library {
+                            self.pre.play(&l.handle, uid, track_path_str.clone(), title_str.to_string());
+                            self.pre.seek_or_queue(target_secs);
+                        }
+                    }
+                }
             }
         }
         ui.add_space(10.0);
@@ -322,5 +525,16 @@ mod tests {
         assert_eq!(day_month(0), "1 Jan");
         assert_eq!(day_month(1_699_574_400_000), "10 Nov", "10 Nov 2023");
         assert_eq!(day_month(1_709_164_800_000), "29 Feb", "a leap day");
+    }
+
+    #[test]
+    fn playback_fraction_and_seek_clamps_within_waveform_bounds() {
+        assert_eq!(playback_fraction(30.0, Some(120.0)), Some(0.25));
+        assert_eq!(playback_fraction(150.0, Some(120.0)), Some(1.0));
+        assert_eq!(playback_fraction(10.0, None), None);
+        let rect = egui::Rect::from_min_max(egui::pos2(10.0, 0.0), egui::pos2(210.0, 50.0));
+        assert_eq!(seek_seconds_at(110.0, rect, 200.0), Some(100.0));
+        assert_eq!(seek_seconds_at(0.0, rect, 200.0), Some(0.0));
+        assert_eq!(seek_seconds_at(300.0, rect, 200.0), Some(200.0));
     }
 }

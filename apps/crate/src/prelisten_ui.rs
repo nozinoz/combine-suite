@@ -31,6 +31,7 @@ pub struct Pre {
     pub device: Option<String>,
     /// set from the library's performance flag every frame
     pub gig_lock: Arc<AtomicBool>,
+    pending_seek: Option<f64>,
 }
 
 impl Pre {
@@ -54,6 +55,7 @@ impl Pre {
         }
         self.title = title;
         self.uid = Some(uid);
+        self.pending_seek = None;
         let (tx, rx) = channel();
         let (h, lock) = (h.clone(), self.gig_lock.clone());
         std::thread::spawn(move || {
@@ -70,6 +72,7 @@ impl Pre {
         }
         self.title = title;
         self.uid = Some(uid);
+        self.pending_seek = None;
         let (tx, rx) = channel();
         let _ = tx.send(Ok((song, 0)));
         self.loading = Some(rx);
@@ -96,6 +99,9 @@ impl Pre {
     pub fn position(&self) -> Option<f64> {
         self.player.as_ref().map(|p| p.position_seconds())
     }
+    pub fn length(&self) -> Option<f64> {
+        self.player.as_ref().map(|p| p.length_seconds()).filter(|l| *l > 0.0)
+    }
     pub fn playing(&self) -> bool {
         self.player.as_ref().is_some_and(|p| p.is_playing())
     }
@@ -105,6 +111,14 @@ impl Pre {
     pub fn seek(&self, s: f64) {
         if let Some(p) = &self.player {
             p.seek_seconds(s.max(0.0));
+        }
+    }
+    /// Seek once an in-flight async decode completes (or immediately if loaded).
+    pub fn seek_or_queue(&mut self, s: f64) {
+        if self.loading.is_some() {
+            self.pending_seek = Some(s.max(0.0));
+        } else {
+            self.seek(s);
         }
     }
     /// The metronome click of the Editor: on or off, and the grid it follows (None: no click).
@@ -156,6 +170,9 @@ impl Pre {
                 }
                 if let Some(p) = &self.player {
                     p.load(song);
+                    if let Some(s) = self.pending_seek.take() {
+                        p.seek_seconds(s);
+                    }
                     p.play();
                 }
             }
