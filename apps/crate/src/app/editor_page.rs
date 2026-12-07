@@ -96,7 +96,7 @@ impl WaveLoad {
     }
 
     /// For the test render only: a finished waveform of a 6 minute, 124 BPM kick pattern, no file read.
-    fn synthetic(uid: combine_library::api::Uid) -> WaveLoad {
+    pub(super) fn synthetic(uid: combine_library::api::Uid) -> WaveLoad {
         let (sr, secs) = (44_100u32, 365.0f64);
         let cols = (secs * sr as f64 / 256.0) as usize;
         let beat_cols = 60.0 / 124.0 * sr as f64 / 256.0;

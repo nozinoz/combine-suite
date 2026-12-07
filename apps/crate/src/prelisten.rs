@@ -112,6 +112,8 @@ pub struct Shared {
     /// active audio loop bounds in ms (loop_out_ms > loop_in_ms = active)
     loop_in_ms: AtomicU64,
     loop_out_ms: AtomicU64,
+    /// reverse playback direction (Traktor/DECKS REV)
+    reverse: AtomicBool,
 }
 
 impl Shared {
@@ -129,6 +131,7 @@ impl Shared {
             click_n: AtomicU32::new(u32::MAX),
             loop_in_ms: AtomicU64::new(0f64.to_bits()),
             loop_out_ms: AtomicU64::new(0f64.to_bits()),
+            reverse: AtomicBool::new(false),
         }
     }
 }
@@ -152,12 +155,13 @@ pub fn fill(sh: &Shared, out: &mut [f32], ch: usize, dev_sr: u32) -> bool {
     let (lin, lout) = (f64::from_bits(sh.loop_in_ms.load(Relaxed)), f64::from_bits(sh.loop_out_ms.load(Relaxed)));
     let loop_active = lout > lin;
     let (lin_f, lout_f) = if loop_active { (lin * song.sr as f64 / 1000.0, lout * song.sr as f64 / 1000.0) } else { (0.0, 0.0) };
+    let rev = sh.reverse.load(Relaxed);
     let click = sh.click_on.load(Relaxed) && blen > 0.0;
     let (mut cbeat, mut cn) = (sh.click_beat.load(Relaxed), sh.click_n.load(Relaxed));
     const CLICK_LEN: u32 = 1200;
     for o in out.chunks_mut(ch.max(1)) {
         let i = pos as usize;
-        if i + 1 >= frames {
+        if i + 1 >= frames || (rev && pos <= 0.0) {
             sh.playing.store(false, Relaxed);
             break;
         }
@@ -183,9 +187,20 @@ pub fn fill(sh: &Shared, out: &mut [f32], ch: usize, dev_sr: u32) -> bool {
         if o.len() > 1 {
             o[1] = r * vol + add;
         }
-        pos += step;
-        if loop_active && pos >= lout_f {
-            pos = lin_f + (pos - lout_f).rem_euclid((lout_f - lin_f).max(1.0));
+        if rev {
+            pos -= step;
+            if loop_active && pos < lin_f {
+                pos = lout_f - (lin_f - pos).rem_euclid((lout_f - lin_f).max(1.0));
+            } else if pos < 0.0 {
+                pos = 0.0;
+                sh.playing.store(false, Relaxed);
+                break;
+            }
+        } else {
+            pos += step;
+            if loop_active && pos >= lout_f {
+                pos = lin_f + (pos - lout_f).rem_euclid((lout_f - lin_f).max(1.0));
+            }
         }
     }
     sh.pos.store(pos.to_bits(), Relaxed);
@@ -277,6 +292,9 @@ impl Player {
         };
         self.shared.loop_in_ms.store(a.to_bits(), Relaxed);
         self.shared.loop_out_ms.store(z.to_bits(), Relaxed);
+    }
+    pub fn set_reverse(&self, rev: bool) {
+        self.shared.reverse.store(rev, Relaxed);
     }
     pub fn is_playing(&self) -> bool {
         self.shared.playing.load(Relaxed)
@@ -374,6 +392,21 @@ mod tests {
     fn listing_the_outputs_does_not_panic_with_or_without_a_sound_card() {
         let _ = devices();
         let _ = default_device();
+    }
+
+    #[test]
+    fn reverse_decrements_position_and_wraps_inside_active_loop() {
+        let sh = song(44100, 44100);
+        sh.playing.store(true, Relaxed);
+        sh.reverse.store(true, Relaxed);
+        sh.loop_in_ms.store(200.0_f64.to_bits(), Relaxed);
+        sh.loop_out_ms.store(500.0_f64.to_bits(), Relaxed);
+        // Start just inside loop_in (210 ms -> 9261 frames)
+        sh.pos.store((9261.0_f64).to_bits(), Relaxed);
+        let mut out = vec![0.0f32; 2048];
+        assert!(fill(&sh, &mut out, 2, 44100));
+        let end_ms = f64::from_bits(sh.pos.load(Relaxed)) * 1000.0 / 44100.0;
+        assert!(end_ms >= 200.0 && end_ms <= 500.0, "expected reverse loop wrap in 200..500ms, got {end_ms}");
     }
 }
 

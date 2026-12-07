@@ -78,6 +78,13 @@ pub struct EdState {
     pub gain_eq_undo: Vec<(Option<f64>, [f32; 10])>,
     pub clip_l: bool,
     pub clip_r: bool,
+    /// Momentary hold-to-play anchor (ms) when holding `CUE` or a hotcue button/key.
+    pub cue_hold: Option<f64>,
+    /// Active keyboard hotcue slot (`0..=7`) while held down.
+    pub cue_hold_key: Option<i64>,
+    /// Ghost Flux timeline position (ms) while `flux` is active during momentary jump/loop/reverse.
+    pub flux_ms: Option<f64>,
+    pub flux_last_t: Option<f64>,
 }
 
 impl Default for EdState {
@@ -127,6 +134,10 @@ impl Default for EdState {
             gain_eq_undo: Vec::new(),
             clip_l: false,
             clip_r: false,
+            cue_hold: None,
+            cue_hold_key: None,
+            flux_ms: None,
+            flux_last_t: None,
         }
     }
 }
@@ -229,6 +240,29 @@ fn tool_btn(ui: &mut egui::Ui, text: &str, on: bool, enabled: bool, w: f32) -> e
     ui.add_enabled(enabled, b)
 }
 
+fn press_edges(ui: &egui::Ui, resp: &egui::Response) -> (bool, bool) {
+    let down = resp.is_pointer_button_down_on() && ui.input(|i| i.pointer.primary_down());
+    let id = resp.id.with("held");
+    let was = ui.data(|d| d.get_temp::<bool>(id)).unwrap_or(false);
+    if down != was {
+        ui.data_mut(|d| d.insert_temp(id, down));
+    }
+    (down && !was, !down && was)
+}
+
+fn hold_tool_btn(ui: &mut egui::Ui, text: &str, on: bool, w: f32) -> (egui::Response, bool, bool) {
+    let (r, resp) = ui.allocate_exact_size(egui::vec2(w, 26.0), egui::Sense::click_and_drag());
+    let held = resp.is_pointer_button_down_on() && ui.input(|i| i.pointer.primary_down());
+    let lit = on || held;
+    let fill = if lit { SEL_FILL } else if resp.hovered() { theme::BOARD_RAISE.gamma_multiply(1.25) } else { theme::BOARD_RAISE };
+    let stroke = egui::Stroke::new(1.0, if lit { theme::ACCENT_LINE } else { theme::LINE2 });
+    ui.painter().rect_filled(r, 5.0, fill);
+    ui.painter().rect_stroke(r, 5.0, stroke, egui::StrokeKind::Inside);
+    ui.painter().text(r.center(), egui::Align2::CENTER_CENTER, text, egui::FontId::proportional(12.0), theme::TEXT);
+    let (pressed, released) = press_edges(ui, &resp);
+    (resp, pressed, released)
+}
+
 impl CrateApp {
     pub(super) fn ed_beats_pub(&self) -> Option<Beats> {
         self.ed_beats()
@@ -329,20 +363,39 @@ impl CrateApp {
         }
         self.pre.set_click(self.ed.metronome, self.ed_beats().map(|b| (b.first_ms / 1000.0, b.beat_ms() / 1000.0)));
         self.pre.set_loop(self.ed.loop_in, self.ed.loop_out);
+        self.pre.set_reverse(self.ed.reverse);
         if self.pre.uid == Some(uid) && self.pre.playing() {
             if let Some(p) = self.pre.position() {
                 self.ed.head_ms = p * 1000.0;
             }
-            // a loop plays round
+            // a loop plays round (forward or reverse)
             if let (Some(a), Some(z)) = (self.ed.loop_in, self.ed.loop_out) {
-                if z > a && self.ed.head_ms >= z {
-                    self.pre.seek(a / 1000.0);
-                    self.ed.head_ms = a;
+                if z > a {
+                    if self.ed.reverse && self.ed.head_ms <= a {
+                        self.pre.seek(z / 1000.0);
+                        self.ed.head_ms = z;
+                    } else if !self.ed.reverse && self.ed.head_ms >= z {
+                        self.pre.seek(a / 1000.0);
+                        self.ed.head_ms = a;
+                    }
                 }
             }
         } else if let (Some(s), true) = (self.ed.pending_seek, self.pre.uid == Some(uid) && self.pre.playing()) {
             self.pre.seek(s / 1000.0);
             self.ed.pending_seek = None;
+        }
+        // Advance Flux ghost timeline in real time when active
+        if self.ed.flux && self.ed.flux_ms.is_some() && self.pre.uid == Some(uid) && self.pre.playing() {
+            let now_s = std::time::Instant::now().elapsed().as_secs_f64();
+            let _ = now_s;
+            let t = self.ed.started.elapsed().as_secs_f64();
+            let dt = self.ed.flux_last_t.map_or(0.0, |prev| (t - prev).clamp(0.0, 0.1));
+            self.ed.flux_last_t = Some(t);
+            if let Some(fm) = &mut self.ed.flux_ms {
+                *fm += dt * 1000.0;
+            }
+        } else {
+            self.ed.flux_last_t = None;
         }
     }
 
@@ -365,19 +418,27 @@ impl CrateApp {
             }
             return;
         }
-        let (space, key_i, key_o, key_l, num) = ctx.input(|i| {
+        let (space, key_i, key_o, key_l, num, held_key_released) = ctx.input(|i| {
             let nums = [
-                (egui::Key::Num1, 1i64), (egui::Key::Num2, 2), (egui::Key::Num3, 3), (egui::Key::Num4, 4),
-                (egui::Key::Num5, 5), (egui::Key::Num6, 6), (egui::Key::Num7, 7), (egui::Key::Num8, 8),
+                (egui::Key::Num1, 0i64), (egui::Key::Num2, 1), (egui::Key::Num3, 2), (egui::Key::Num4, 3),
+                (egui::Key::Num5, 4), (egui::Key::Num6, 5), (egui::Key::Num7, 6), (egui::Key::Num8, 7),
             ];
             let num = nums.iter().find(|(k, _)| i.key_pressed(*k)).map(|(_, n)| *n);
-            (i.key_pressed(egui::Key::Space), i.key_pressed(egui::Key::I), i.key_pressed(egui::Key::O), i.key_pressed(egui::Key::L), num)
+            let rel = self.ed.cue_hold_key.is_some_and(|s| {
+                nums.iter().find(|(_, n)| *n == s).is_some_and(|(k, _)| !i.key_down(*k))
+            });
+            (i.key_pressed(egui::Key::Space), i.key_pressed(egui::Key::I), i.key_pressed(egui::Key::O), i.key_pressed(egui::Key::L), num, rel)
         });
+        if held_key_released {
+            self.ed_cue_hold_stop(uid);
+        }
         if space {
+            self.ed.cue_hold = None;
+            self.ed.cue_hold_key = None;
             if self.pre.uid == Some(uid) && self.pre.playing() {
                 self.pre.stop();
             } else {
-                self.pre.resume();
+                self.ed_play_from(uid, None);
             }
         }
         let head = self.ed.head_ms;
@@ -407,11 +468,18 @@ impl CrateApp {
         }
         if let Some(slot) = num {
             if let Some(c) = self.ed.cues.iter().find(|c| c.slot == Some(slot)).cloned() {
-                self.ed.head_ms = c.pos_ms;
-                self.ed.pending_seek = Some(c.pos_ms);
+                self.ed.pad = slot;
+                let normal_playing = self.pre.uid == Some(uid) && self.pre.playing() && self.ed.cue_hold.is_none();
+                if normal_playing {
+                    self.ed_seek(c.pos_ms);
+                } else {
+                    self.ed.cue_hold_key = Some(slot);
+                    self.ed_cue_hold_start(uid, c.pos_ms);
+                }
             } else {
                 let f = self.ed_frames(head);
-                self.ed_write_cue(uid, Edit::Put { slot: Some(slot), kind: "cue".into(), name: format!("Cue {slot}"), pos_frames: f, end_frames: None, colour: Some(cue_edit::SWATCHES[((slot - 1) as usize) % cue_edit::SWATCHES.len()]) });
+                self.ed.pad = slot;
+                self.ed_write_cue(uid, Edit::Put { slot: Some(slot), kind: "cue".into(), name: format!("Cue {}", slot + 1), pos_frames: f, end_frames: None, colour: Some(cue_edit::SWATCHES[(slot as usize) % cue_edit::SWATCHES.len()]) });
             }
         }
     }
@@ -516,7 +584,17 @@ impl CrateApp {
     }
 
     fn ed_seek(&mut self, ms: f64) {
-        let ms = ms.clamp(0.0, self.ed_secs() * 1000.0);
+        let max_ms = {
+            let s = self.ed_secs();
+            if s > 0.0 {
+                s * 1000.0
+            } else if let Some(l) = self.pre.length() {
+                l * 1000.0
+            } else {
+                f64::MAX
+            }
+        };
+        let ms = ms.clamp(0.0, max_ms);
         self.ed.head_ms = ms;
         if let Some(u) = self.ed.uid {
             if self.pre.uid == Some(u) {
@@ -926,6 +1004,12 @@ if self.shot.is_some() && std::env::var_os("CRATE_SHOT_EDITOR_AUDIO").is_some() 
                 p.vline(cx, zr.y_range(), egui::Stroke::new(1.0, Color32::WHITE));
                 draw_tri(&p, cx, zr.top() + 1.0, 9.0, 7.0, false, Color32::WHITE);
             }
+            // Flux ghost timeline indicator (cyan vertical line)
+            if let Some(fm) = self.ed.flux_ms {
+                if fm >= win_l - 50.0 && fm <= win_l + span + 50.0 {
+                    p.vline(x_at(fm), zr.y_range(), egui::Stroke::new(1.5, Color32::from_rgb(0x4D, 0xA6, 0xFF)));
+                }
+            }
             // DECKS Playhead: 1.5 px orange-red line with pentagon cap
             let hx = x_at(shown_ms);
             p.vline(hx, zr.y_range(), egui::Stroke::new(1.5, DECK_PLAYHEAD));
@@ -1118,6 +1202,10 @@ if self.shot.is_some() && std::env::var_os("CRATE_SHOT_EDITOR_AUDIO").is_some() 
                     self.ed_adv_panel(ui, uid, beats);
                 });
             }
+            // Fail-safe release if pointer leaves held cue/hotcue button before releasing
+            if self.ed.cue_hold.is_some() && self.ed.cue_hold_key.is_none() && !ui.input(|i| i.pointer.primary_down()) {
+                self.ed_cue_hold_stop(uid);
+            }
             // EDT-040..043: the stem strips (interactive in live mode; fixture in shot mode)
             if super::editor_stems::mode() == super::editor_stems::Mode::On && !super::editor_audio::active() {
                 ui.add_space(6.0);
@@ -1155,53 +1243,103 @@ if self.shot.is_some() && std::env::var_os("CRATE_SHOT_EDITOR_AUDIO").is_some() 
             if let Some((sr, data)) = super::editor_stems::mixed_audio() {
                 let title = self.table.rows.iter().find(|r| r.uid == uid).and_then(|r| r.title.clone()).unwrap_or_default();
                 self.pre.play_decoded(uid, format!("{title} (stems)"), crate::prelisten::Decoded { sr, truncated: false, data });
-                self.ed.pending_seek = Some(self.ed.head_ms);
-            } else if self.pre.uid == Some(uid) && self.pre.position().is_some() {
-                self.pre.seek(self.ed.head_ms / 1000.0);
-                self.pre.resume();
+                self.pre.seek_or_queue(self.ed.head_ms / 1000.0);
+            } else if self.pre.uid == Some(uid) && (self.pre.position().is_some() || self.pre.loading()) {
+                self.pre.seek_or_queue(self.ed.head_ms / 1000.0);
+                if !self.pre.playing() && !self.pre.loading() {
+                    self.pre.resume();
+                }
             } else if let (Some(r), Ok(l)) = (self.table.rows.iter().find(|r| r.uid == uid).cloned(), &self.library) {
                 self.pre.play(&l.handle, uid, r.path.clone().unwrap_or_default(), r.title.clone().unwrap_or_default());
-                self.ed.pending_seek = Some(self.ed.head_ms);
+                self.pre.seek_or_queue(self.ed.head_ms / 1000.0);
             }
-        } else if self.pre.uid == Some(uid) && self.pre.position().is_some() {
-            self.pre.seek(self.ed.head_ms / 1000.0);
-            self.pre.resume();
+        } else if self.pre.uid == Some(uid) && (self.pre.position().is_some() || self.pre.loading()) {
+            self.pre.seek_or_queue(self.ed.head_ms / 1000.0);
+            if !self.pre.playing() && !self.pre.loading() {
+                self.pre.resume();
+            }
+        } else if let Some((sr, pcm)) = self.editor_wave.as_ref().and_then(|w| w.pcm.lock().unwrap().clone()) {
+            let title = self.table.rows.iter().find(|r| r.uid == uid).and_then(|r| r.title.clone()).unwrap_or_default();
+            self.pre.play_decoded(uid, title, crate::prelisten::Decoded { sr, truncated: false, data: pcm.as_ref().clone() });
+            self.pre.seek_or_queue(self.ed.head_ms / 1000.0);
         } else if let (Some(r), Ok(l)) = (self.table.rows.iter().find(|r| r.uid == uid).cloned(), &self.library) {
             self.pre.play(&l.handle, uid, r.path.clone().unwrap_or_default(), r.title.clone().unwrap_or_default());
-            self.ed.pending_seek = Some(self.ed.head_ms);
+            self.pre.seek_or_queue(self.ed.head_ms / 1000.0);
+        }
+    }
+
+    fn ed_cue_hold_start(&mut self, uid: [u8; 16], anchor_ms: f64) {
+        let a = anchor_ms.max(0.0);
+        self.ed.cue_hold = Some(a);
+        self.ed_play_from(uid, Some(a));
+    }
+
+    fn ed_cue_hold_stop(&mut self, uid: [u8; 16]) {
+        if let Some(anchor) = self.ed.cue_hold.take() {
+            self.ed.cue_hold_key = None;
+            self.ed.pending_seek = None;
+            if self.pre.uid == Some(uid) {
+                self.pre.stop();
+            }
+            self.ed_seek(anchor);
         }
     }
 
     fn ed_transport(&mut self, ui: &mut egui::Ui, uid: [u8; 16], beats: Option<Beats>) {
         let beat_ms = beats.map_or(500.0, |b| b.beat_ms());
         let playing = self.pre.uid == Some(uid) && self.pre.playing();
-        if tool_btn(ui, if playing { "\u{23F8}" } else { "\u{25B6}" }, playing, true, 46.0).on_hover_text("Play / Pause (Space)").clicked() {
-            if playing {
+        let real_playing = playing && self.ed.cue_hold.is_none();
+        if tool_btn(ui, if real_playing { "\u{23F8}" } else { "\u{25B6}" }, real_playing, true, 46.0).on_hover_text("Play / Pause (Space)").clicked() {
+            self.ed.cue_hold = None;
+            self.ed.cue_hold_key = None;
+            if real_playing {
                 self.pre.stop();
-            } else {
+            } else if !playing {
                 self.ed_play_from(uid, None);
             }
         }
-        // CUE: sets Floating Cue when stopped; jumps to Floating Cue and stops when playing
-        if tool_btn(ui, "CUE", false, true, 42.0).on_hover_text("CUE: Set Floating Cue (stopped) / Jump to Cue & stop (playing)").clicked() {
-            if playing {
+        // CUE: when playing normally, stop & return to cue; when paused, hold to play from cue & stop/return on release
+        let (cue_resp, cue_down, cue_up) = hold_tool_btn(ui, "CUE", self.ed.cue_hold.is_some(), 42.0);
+        cue_resp.on_hover_text("CUE: hold when paused to play from cue point (stops & returns on release); press while playing to jump to cue & stop");
+        if cue_down {
+            if playing && self.ed.cue_hold.is_none() {
                 self.pre.stop();
                 let c = self.ed.cue_point_ms;
                 self.ed_seek(c);
             } else {
                 self.ed.cue_point_ms = self.ed.head_ms;
+                self.ed_cue_hold_start(uid, self.ed.cue_point_ms);
             }
+        }
+        if cue_up {
+            self.ed_cue_hold_stop(uid);
         }
         // CUP (Cue Play): jumps to Floating Cue and plays
         if tool_btn(ui, "CUP", false, true, 42.0).on_hover_text("Cue Play: jump to Floating Cue and play").clicked() {
             let c = self.ed.cue_point_ms;
             self.ed_play_from(uid, Some(c));
         }
-        if tool_btn(ui, "FLX", self.ed.flux, true, 36.0).on_hover_text("Flux mode").clicked() {
+        if tool_btn(ui, "FLX", self.ed.flux, true, 36.0).on_hover_text("Flux mode: momentary loops, hotcues & reverse snap back to ghost timeline").clicked() {
             self.ed.flux = !self.ed.flux;
+            if !self.ed.flux {
+                self.ed.flux_ms = None;
+                self.ed.flux_last_t = None;
+            }
         }
-        if tool_btn(ui, "REV", self.ed.reverse, true, 36.0).on_hover_text("Reverse").clicked() {
+        if tool_btn(ui, "REV", self.ed.reverse, true, 36.0).on_hover_text("Reverse playback").clicked() {
             self.ed.reverse = !self.ed.reverse;
+            self.pre.set_reverse(self.ed.reverse);
+            if self.ed.flux && playing {
+                if self.ed.reverse {
+                    if self.ed.flux_ms.is_none() {
+                        self.ed.flux_ms = Some(self.ed.head_ms);
+                        self.ed.flux_last_t = Some(self.ed.started.elapsed().as_secs_f64());
+                    }
+                } else if let Some(fm) = self.ed.flux_ms.take() {
+                    self.ed.flux_last_t = None;
+                    self.ed_seek(fm);
+                }
+            }
         }
         ui.add_space(6.0);
         // DECKS beat/loop size strip: < | 1 | 2 | 4 | 8 | 16 | 32 | 64 | >
@@ -1344,7 +1482,7 @@ if self.shot.is_some() && std::env::var_os("CRATE_SHOT_EDITOR_AUDIO").is_some() 
             ui.spacing_mut().item_spacing.x = 2.0;
             for s in 0..8i64 {
                 let cue = cues.iter().find(|c| c.slot == Some(s));
-                let (r, resp) = ui.allocate_exact_size(egui::vec2(cell_w, 20.0), egui::Sense::click());
+                let (r, resp) = ui.allocate_exact_size(egui::vec2(cell_w, 20.0), egui::Sense::click_and_drag());
                 let is_sel = self.ed.pad == s;
                 match cue {
                     Some(c) => {
@@ -1363,10 +1501,11 @@ if self.shot.is_some() && std::env::var_os("CRATE_SHOT_EDITOR_AUDIO").is_some() 
                     ui.painter().rect_stroke(r, 2.0, egui::Stroke::new(1.0, Color32::WHITE), egui::StrokeKind::Inside);
                 }
                 let resp = resp.on_hover_text(match cue {
-                    Some(c) => format!("Hotcue {}: {} (click to jump)", s + 1, c.name),
+                    Some(c) => format!("Hotcue {}: {} (hold while paused to play & release to stop; click while playing to jump)", s + 1, c.name),
                     None => format!("Hotcue {}: empty (click to store at playhead)", s + 1),
                 });
-                if resp.clicked() {
+                let (pressed, released) = press_edges(ui, &resp);
+                if pressed {
                     if self.ed.map_mode {
                         if let Some(sel_c) = cues.iter().find(|c| c.slot == Some(self.ed.pad)).cloned() {
                             let frames = self.ed_frames(sel_c.pos_ms);
@@ -1378,13 +1517,28 @@ if self.shot.is_some() && std::env::var_os("CRATE_SHOT_EDITOR_AUDIO").is_some() 
                     } else {
                         self.ed.pad = s;
                         if let Some(c) = cue {
-                            self.ed_seek(c.pos_ms);
+                            if c.is_loop() {
+                                if let Some(end_ms) = c.end_ms.filter(|e| *e > c.pos_ms) {
+                                    self.ed.loop_in = Some(c.pos_ms);
+                                    self.ed.loop_out = Some(end_ms);
+                                    self.pre.set_loop(self.ed.loop_in, self.ed.loop_out);
+                                }
+                            }
+                            let normal_playing = self.pre.uid == Some(uid) && self.pre.playing() && self.ed.cue_hold.is_none();
+                            if normal_playing {
+                                self.ed_seek(c.pos_ms);
+                            } else {
+                                self.ed_cue_hold_start(uid, c.pos_ms);
+                            }
                         } else {
                             let colour = cue_edit::SWATCHES[(s as usize) % 6];
                             let frames = self.ed_frames(self.ed.head_ms);
                             self.ed_write_cue(uid, Edit::Put { slot: Some(s), kind: "cue".into(), name: String::new(), pos_frames: frames, end_frames: None, colour: Some(colour) });
                         }
                     }
+                }
+                if released {
+                    self.ed_cue_hold_stop(uid);
                 }
             }
         });
@@ -3090,5 +3244,30 @@ mod grid_loop_tests {
         assert_eq!(DECK_LOOP_SIZES[4], 16.0);
         let beat_ms = 60_000.0 / 120.0;
         assert_eq!(DECK_LOOP_SIZES[4] * beat_ms, 8000.0);
+    }
+
+    #[test]
+    fn cue_hold_start_and_stop_plays_from_anchor_then_returns_on_release() {
+        let dir = std::env::temp_dir().join(format!("crate-ed-cuehold-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let ctx = egui::Context::default();
+        let mut app = CrateApp::with_ctx(&ctx, dir.clone(), None);
+        let uid = [9u8; 16];
+        app.ed.uid = Some(uid);
+        app.editor_wave = Some(crate::app::editor_page::WaveLoad::synthetic(uid));
+
+        app.ed_cue_hold_start(uid, 12_500.0);
+        assert_eq!(app.ed.cue_hold, Some(12_500.0));
+        assert_eq!(app.ed.head_ms, 12_500.0);
+
+        // Simulate playback advancing before button release
+        app.ed.head_ms = 14_200.0;
+        app.ed_cue_hold_stop(uid);
+        assert_eq!(app.ed.cue_hold, None);
+        assert_eq!(app.ed.head_ms, 12_500.0);
+
+        drop(app);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

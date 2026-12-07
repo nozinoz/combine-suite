@@ -132,6 +132,11 @@ impl Pre {
             p.set_loop(loop_in_ms, loop_out_ms);
         }
     }
+    pub fn set_reverse(&self, rev: bool) {
+        if let Some(p) = &self.player {
+            p.set_reverse(rev);
+        }
+    }
     pub fn set_device(&mut self, device: Option<String>) {
         let vol = self.volume;
         self.configure(device, vol);
@@ -180,7 +185,7 @@ impl Pre {
                 self.loading = None;
                 self.error = Some(e);
             }
-            Err(TryRecvError::Empty) => ctx.request_repaint_after(std::time::Duration::from_millis(80)),
+            Err(TryRecvError::Empty) => ctx.request_repaint_after(std::time::Duration::from_millis(16)),
             Err(TryRecvError::Disconnected) => {
                 self.loading = None;
                 self.error = Some("The song could not be loaded.".into());
