@@ -461,7 +461,7 @@ impl CrateApp {
             self.new_gig = Some(dlg);
         }
         let seg = egui::Rect::from_min_size(egui::pos2(from_t.left() - 16.0 - 120.0, y), egui::vec2(120.0, 32.0));
-        ui.painter().rect_stroke(seg, 6.0, egui::Stroke::new(1.0, theme::LINE2), egui::StrokeKind::Inside);
+        ui.painter().rect_filled(seg, 6.0, theme::BOARD_BAR);
         let cards_half = egui::Rect::from_min_size(seg.min, egui::vec2(60.0, 32.0));
         let list_half = egui::Rect::from_min_size(egui::pos2(seg.left() + 60.0, seg.top()), egui::vec2(60.0, 32.0));
         let on = if self.gigs_list_view { list_half } else { cards_half };
@@ -528,6 +528,7 @@ impl CrateApp {
         };
         let mut pick: Option<i64> = None;
         let mut open_gig: Option<i64> = None;
+        let mut open_menu: Option<(i64, egui::Pos2)> = None;
         let mut dialog = false;
         let mut make: Option<Template> = None;
         let mut edit_tpl: Option<String> = None;
@@ -547,9 +548,13 @@ impl CrateApp {
                             let resp = ui.interact(rect, ui.id().with(("gig-card", g.id)), egui::Sense::click());
                             let picked = self.gig_pick == Some(g.id);
                             let p = ui.painter();
-                            p.rect_filled(rect, 10.0, theme::BOARD_PANEL);
+                            p.rect_filled(rect, 8.0, theme::BOARD_BAR);
                             strip(p, egui::Rect::from_min_size(rect.min + egui::vec2(15.0, 13.0), egui::vec2(rect.width() - 30.0, 8.0)), &g.slots);
-                            p.rect_stroke(rect, 10.0, if picked { egui::Stroke::new(2.0, theme::ACCENT) } else { egui::Stroke::new(1.0, theme::BOARD_LINE) }, egui::StrokeKind::Inside);
+                            if picked {
+                                p.rect_stroke(rect, 8.0, egui::Stroke::new(1.5, theme::ACCENT), egui::StrokeKind::Inside);
+                            } else if resp.hovered() {
+                                p.rect_stroke(rect, 8.0, egui::Stroke::new(1.0, theme::BOARD_LINE), egui::StrokeKind::Inside);
+                            }
                             let mut name = egui::text::LayoutJob::simple_singleline(g.name.clone(), egui::FontId::proportional(15.0), theme::TEXT);
                             name.wrap.max_width = rect.width() - 30.0;
                             name.wrap.max_rows = 1;
@@ -570,7 +575,14 @@ impl CrateApp {
                                 y += 24.0;
                             }
                             let fx = gigs::sample_library().then(|| gigs::sample_card(&g.name)).flatten();
-                            p.text(egui::pos2(rect.left() + 15.0, y), egui::Align2::LEFT_TOP, fx.map(|x| x.0.to_string()).unwrap_or_else(|| facts(g, self.gig_tracks.get(&g.id).copied().unwrap_or(0))), egui::FontId::proportional(12.0), theme::GREY);
+                            let facts_str = fx.map(|x| x.0.to_string()).unwrap_or_else(|| facts(g, self.gig_tracks.get(&g.id).copied().unwrap_or(0)));
+                            let mut fj = egui::text::LayoutJob::simple_singleline(facts_str, egui::FontId::proportional(12.0), theme::GREY);
+                            fj.wrap.max_width = (rect.width() - 30.0).max(20.0);
+                            fj.wrap.max_rows = 1;
+                            fj.wrap.break_anywhere = true;
+                            fj.wrap.overflow_character = Some('\u{2026}');
+                            let fg = p.layout_job(fj);
+                            p.galley(egui::pos2(rect.left() + 15.0, y), fg, theme::GREY);
                             // "Open" opens the gig profile tab; the state pill shows real Gig check data when tracks exist
                             let open = egui::Rect::from_min_size(egui::pos2(rect.right() - 15.0 - 53.0, rect.bottom() - 15.0 - 26.0), egui::vec2(53.0, 26.0));
                             if let (false, Some(n)) = (is_past, pills.get(&g.id)) {
@@ -584,15 +596,26 @@ impl CrateApp {
                                 // GIG-026..029: the green "N songs played" pill; there is no play log yet, so it is drawn dimmed with a dash for N (no source data yet)
                                 let sample_pill = gigs::sample_library().then(|| gigs::sample_card(&g.name)).flatten().and_then(|x| x.1);
                                 let txt = sample_pill.unwrap_or("\u{2013} played");
-                                let tw = ui.painter().layout_no_wrap(txt.to_string(), egui::FontId::proportional(12.0), theme::GREY).size().x;
-                                let pr = egui::Rect::from_min_size(egui::pos2(rect.left() + 15.0, rect.bottom() - 15.0 - 24.0), egui::vec2(tw + 18.0, 22.0));
+                                let max_pw = (open.left() - (rect.left() + 15.0) - 6.0).max(40.0);
+                                let col = theme::OK_TEXT.gamma_multiply(if sample_pill.is_some() { 1.0 } else { 0.5 });
+                                let mut pj = egui::text::LayoutJob::simple_singleline(txt.to_string(), egui::FontId::proportional(11.5), col);
+                                pj.wrap.max_width = (max_pw - 14.0).max(20.0);
+                                pj.wrap.max_rows = 1;
+                                pj.wrap.break_anywhere = true;
+                                pj.wrap.overflow_character = Some('\u{2026}');
+                                let pg = ui.painter().layout_job(pj);
+                                let pw = (pg.size().x + 14.0).min(max_pw);
+                                let pr = egui::Rect::from_min_size(egui::pos2(rect.left() + 15.0, rect.bottom() - 15.0 - 24.0), egui::vec2(pw, 22.0));
                                 ui.painter().rect_filled(pr, 11.0, theme::OK_TEXT.gamma_multiply(if sample_pill.is_some() { 0.18 } else { 0.08 }));
-                                ui.painter().text(pr.center(), egui::Align2::CENTER_CENTER, txt, egui::FontId::proportional(12.0), theme::OK_TEXT.gamma_multiply(if sample_pill.is_some() { 1.0 } else { 0.5 }));
+                                ui.painter().galley(egui::pos2(pr.left() + 7.0, pr.center().y - pg.size().y / 2.0), pg, col);
                             }
                             if btn(ui, open, "Open", false, true) {
                                 open_gig = Some(g.id);
                             }
-                            if resp.clicked() {
+                            if resp.secondary_clicked() {
+                                pick = Some(g.id);
+                                open_menu = Some((g.id, resp.interact_pointer_pos().unwrap_or(rect.center())));
+                            } else if resp.clicked() {
                                 pick = Some(g.id);
                             }
                         }
@@ -654,17 +677,17 @@ impl CrateApp {
                     let widths: Vec<f32> = cols.iter().map(|c| w * c.1 / total).collect();
                     ui.add_space(8.0);
                     let (hr, _) = ui.allocate_exact_size(egui::vec2(w, 32.0), egui::Sense::hover());
-                    ui.painter().rect_filled(hr, 0.0, Color32::from_rgb(0x15, 0x17, 0x1B));
+                    ui.painter().rect_filled(hr, 0.0, theme::BOARD_BAR);
                     let mut x = hr.left();
                     for ((name, _), cw) in cols.iter().zip(&widths) {
                         ui.painter().text(egui::pos2(x + 8.0, hr.center().y), egui::Align2::LEFT_CENTER, name, egui::FontId::proportional(12.0), Color32::from_rgb(0xA4, 0xA8, 0xB0));
                         x += cw;
                     }
-                    ui.painter().hline(hr.x_range(), hr.bottom(), egui::Stroke::new(1.0, Color32::from_rgb(0x26, 0x29, 0x30)));
+                    ui.painter().hline(hr.x_range(), hr.bottom(), egui::Stroke::new(1.0, theme::BOARD_LINE));
                     for g in all {
                         let (rr, resp) = ui.allocate_exact_size(egui::vec2(w, 33.0), egui::Sense::click());
                         if self.gig_pick == Some(g.id) {
-                            ui.painter().rect_filled(rr, 0.0, Color32::from_rgb(0x1D, 0x2A, 0x3D));
+                            ui.painter().rect_filled(rr, 0.0, theme::SEL);
                         }
                         let mut dv: Vec<String> = Vec::new();
                         if let Some(d) = &g.date {
@@ -698,12 +721,10 @@ impl CrateApp {
                                 let cell = egui::Rect::from_min_size(egui::pos2(x, rr.top()), egui::vec2(*cw, 33.0));
                                 if let Some(n) = fixes.get(&g.id) {
                                     if *n > 0 {
-                                        // the board's "to fix" pill: fill #2A2113, border #5A4520, text #F1D3A0
-                                        let text = Color32::from_rgb(0xF1, 0xD3, 0xA0);
+                                        let text = theme::WARN_TEXT;
                                         let gl = ui.painter().layout_no_wrap(format!("{n} to fix"), egui::FontId::proportional(11.0), text);
                                         let pill = egui::Rect::from_min_size(egui::pos2(cell.left() + 8.0, cell.center().y - 10.0), egui::vec2(gl.size().x + 16.0, 20.0));
-                                        ui.painter().rect_filled(pill, 10.0, Color32::from_rgb(0x2A, 0x21, 0x13));
-                                        ui.painter().rect_stroke(pill, 10.0, egui::Stroke::new(1.0, Color32::from_rgb(0x5A, 0x45, 0x20)), egui::StrokeKind::Inside);
+                                        ui.painter().rect_filled(pill, 10.0, theme::WARN_FILL);
                                         ui.painter().galley(egui::pos2(pill.left() + 8.0, pill.center().y - gl.size().y / 2.0), gl, text);
                                     } else {
                                         ui.painter().text(egui::pos2(cell.left() + 12.0, cell.center().y), egui::Align2::LEFT_CENTER, "\u{2713}", egui::FontId::proportional(13.0), theme::OK_TEXT);
@@ -726,7 +747,10 @@ impl CrateApp {
                             x += cw;
                         }
                         ui.painter().hline(rr.x_range(), rr.bottom(), egui::Stroke::new(1.0, Color32::from_rgb(0x1C, 0x1F, 0x24)));
-                        if resp.double_clicked() || (self.gig_pick == Some(g.id) && ui.input(|i| i.key_pressed(egui::Key::Enter))) {
+                        if resp.secondary_clicked() {
+                            pick = Some(g.id);
+                            open_menu = Some((g.id, resp.interact_pointer_pos().unwrap_or(rr.center())));
+                        } else if resp.double_clicked() || (self.gig_pick == Some(g.id) && ui.input(|i| i.key_pressed(egui::Key::Enter))) {
                             open_gig = Some(g.id);
                         } else if resp.clicked() {
                             pick = Some(g.id);
@@ -746,14 +770,31 @@ impl CrateApp {
                     }
                 }
                 section(ui, "Templates");
+                let t_card_h = {
+                    let mut max_rows = 1usize;
+                    for t in &templates {
+                        let mut x = 17.0_f32;
+                        let mut rows = 1usize;
+                        for s in &t.slots {
+                            let w = ui.painter().layout_no_wrap(s.name.clone(), egui::FontId::proportional(12.0), theme::TEXT_2).size().x + 18.0;
+                            if x > 17.0 && x + w > card_w - 17.0 {
+                                x = 17.0;
+                                rows += 1;
+                            }
+                            x += w + 6.0;
+                        }
+                        max_rows = max_rows.max(rows);
+                    }
+                    (45.0 + max_rows as f32 * 28.0 + 62.0).max(CARD_H)
+                };
                 let t_rows = templates.len().div_ceil(4);
-                let (t_block, _) = ui.allocate_exact_size(egui::vec2(area.width(), (t_rows as f32 * (174.0 + CARD_GAP) - CARD_GAP).max(0.0)), egui::Sense::hover());
+                let (t_block, _) = ui.allocate_exact_size(egui::vec2(area.width(), (t_rows as f32 * (t_card_h + CARD_GAP) - CARD_GAP).max(0.0)), egui::Sense::hover());
                 {
                     for (ti, t) in templates.iter().enumerate() {
-                        let rect = egui::Rect::from_min_size(t_block.min + egui::vec2((ti % 4) as f32 * (card_w + CARD_GAP), (ti / 4) as f32 * (CARD_H + CARD_GAP)), egui::vec2(card_w, CARD_H));
+                        let rect = egui::Rect::from_min_size(t_block.min + egui::vec2((ti % 4) as f32 * (card_w + CARD_GAP), (ti / 4) as f32 * (t_card_h + CARD_GAP)), egui::vec2(card_w, t_card_h));
                         dashed(ui.painter(), rect, theme::LINE2);
                         let p = ui.painter();
-                        // the board's template card: 17 px in, the 15 px name, 22 px slot chips (12 px text, 6 px apart, wrapping), the facts line 6 px under the chips, the buttons 12 px under that
+                        // the board's template card: 17 px in, the 15 px name, 22 px slot chips (12 px text, 6 px apart, wrapping), the facts line 6 px under the chips, the buttons at the bottom
                         p.text(egui::pos2(rect.left() + 17.0, rect.top() + 17.0), egui::Align2::LEFT_TOP, &t.name, egui::FontId::proportional(15.0), theme::TEXT);
                         let mut x = rect.left() + 17.0;
                         let mut cy = rect.top() + 45.0;
@@ -765,7 +806,6 @@ impl CrateApp {
                             }
                             let chip = egui::Rect::from_min_size(egui::pos2(x, cy), egui::vec2(g.size().x + 18.0, 22.0));
                             p.rect_filled(chip, 11.0, theme::BOARD_RAISE);
-                            p.rect_stroke(chip, 11.0, egui::Stroke::new(1.0, theme::LINE2), egui::StrokeKind::Inside);
                             p.galley(egui::pos2(chip.left() + 9.0, chip.center().y - g.size().y / 2.0), g, theme::TEXT_2);
                             x = chip.right() + 6.0;
                         }
@@ -783,9 +823,16 @@ impl CrateApp {
                             v.push(if used == 1 { "used 1 time".to_string() } else { format!("used {used} times") });
                             v.join(" \u{00B7} ")
                         };
-                        ui.painter().text(egui::pos2(rect.left() + 17.0, facts_y), egui::Align2::LEFT_TOP, line, egui::FontId::proportional(12.0), theme::GREY);
-                        let use_b = egui::Rect::from_min_size(egui::pos2(rect.left() + 17.0, facts_y + 16.0 + 12.0), egui::vec2(97.0, 26.0));
-                        let edit_b = egui::Rect::from_min_size(egui::pos2(use_b.right() + 8.0, use_b.top()), egui::vec2(43.0, 26.0));
+                        let mut lj = egui::text::LayoutJob::simple_singleline(line, egui::FontId::proportional(12.0), theme::GREY);
+                        lj.wrap.max_width = (rect.width() - 34.0).max(20.0);
+                        lj.wrap.max_rows = 1;
+                        lj.wrap.break_anywhere = true;
+                        lj.wrap.overflow_character = Some('\u{2026}');
+                        let lg = ui.painter().layout_job(lj);
+                        ui.painter().galley(egui::pos2(rect.left() + 17.0, facts_y), lg, theme::GREY);
+                        let btn_y = rect.bottom() - 15.0 - 26.0;
+                        let use_b = egui::Rect::from_min_size(egui::pos2(rect.left() + 17.0, btn_y), egui::vec2(97.0, 26.0));
+                        let edit_b = egui::Rect::from_min_size(egui::pos2(use_b.right() + 8.0, btn_y), egui::vec2(43.0, 26.0));
                         if btn(ui, use_b, "Use template", true, true) {
                             make = Some(t.clone());
                         }
@@ -796,6 +843,9 @@ impl CrateApp {
                 }
             });
         });
+        if let Some(m) = open_menu {
+            self.gig_menu = Some(m);
+        }
         if let Some(id) = pick {
             self.gig_pick = Some(id);
         }
@@ -805,6 +855,7 @@ impl CrateApp {
         if let Some(id) = open_gig {
             self.open_gig(id);
         }
+        self.gig_menu_ui(ui.ctx());
         self.new_gig_window(ui.ctx(), &today);
         if let Some(name) = edit_tpl {
             // the template is edited through a working copy, in the gig editor; its slots are saved back to the template as they change
@@ -831,6 +882,94 @@ impl CrateApp {
             self.load_gigs();
         }
         let _ = Page::Gigs;
+    }
+
+    fn gig_menu_ui(&mut self, ctx: &egui::Context) {
+        let Some((gid, mpos)) = self.gig_menu else { return };
+        let Some(gig) = self.gig_list.iter().find(|g| g.id == gid).cloned() else {
+            self.gig_menu = None;
+            return;
+        };
+        let mut choice: Option<&str> = None;
+        let menu = egui::Area::new(egui::Id::new("gig-card-menu"))
+            .order(egui::Order::Foreground)
+            .fixed_pos(mpos)
+            .show(ctx, |ui| {
+                egui::Frame::new()
+                    .fill(theme::BOARD_BAR)
+                    .stroke(egui::Stroke::new(1.0, theme::LINE2))
+                    .corner_radius(10.0)
+                    .inner_margin(egui::Margin::symmetric(6, 4))
+                    .show(ui, |ui| {
+                        ui.set_width(176.0);
+                        ui.spacing_mut().item_spacing.y = 0.0;
+                        for (key, label, col) in [
+                            ("open", "Open", theme::TEXT),
+                            ("dup", "Duplicate", theme::TEXT),
+                            ("tpl", "Save as template", theme::TEXT),
+                        ] {
+                            let b = egui::Button::new(RichText::new(label).size(13.0).color(col))
+                                .fill(Color32::TRANSPARENT)
+                                .stroke(egui::Stroke::NONE)
+                                .corner_radius(6.0)
+                                .min_size(egui::vec2(ui.available_width(), 30.0));
+                            if ui.add(b).clicked() {
+                                choice = Some(key);
+                            }
+                        }
+                        let y = ui.cursor().top();
+                        ui.painter().hline(ui.max_rect().x_range(), y, egui::Stroke::new(1.0, theme::BOARD_LINE));
+                        let del = egui::Button::new(RichText::new("Delete").size(13.0).color(theme::DANGER))
+                            .fill(Color32::TRANSPARENT)
+                            .stroke(egui::Stroke::NONE)
+                            .corner_radius(6.0)
+                            .min_size(egui::vec2(ui.available_width(), 30.0));
+                        if ui.add(del).clicked() {
+                            choice = Some("del");
+                        }
+                    });
+            });
+        let click_pos = ctx.input(|i| i.pointer.interact_pos());
+        let outside = ctx.input(|i| i.pointer.any_click())
+            && !click_pos.map_or(false, |p| menu.response.rect.contains(p));
+        let esc = ctx.input(|i| i.key_pressed(egui::Key::Escape));
+        if let Some(act) = choice {
+            self.gig_menu = None;
+            match act {
+                "open" => self.open_gig(gid),
+                "dup" => {
+                    if let Some(s) = self.gigs.as_mut() {
+                        let copy_name = format!("{} (copy)", gig.name);
+                        if let Ok(new_id) = s.create(&copy_name, gig.date.as_deref(), &gig.venue, gig.template.as_deref(), &gig.slots) {
+                            let _ = s.copy_lists(gid, new_id);
+                            self.gig_pick = Some(new_id);
+                        }
+                    }
+                    self.load_gigs();
+                }
+                "tpl" => {
+                    if let Some(s) = self.gigs.as_mut() {
+                        let _ = s.save_template(&gig.name, &gig.slots);
+                    }
+                }
+                "del" => {
+                    if let Some(s) = self.gigs.as_mut() {
+                        let _ = s.delete_gig(gid);
+                    }
+                    if self.gig_pick == Some(gid) {
+                        self.gig_pick = None;
+                    }
+                    self.open_gigs.retain(|&id| id != gid);
+                    if self.gig_view == Some(gid) {
+                        self.gig_view = None;
+                    }
+                    self.load_gigs();
+                }
+                _ => {}
+            }
+        } else if outside || esc {
+            self.gig_menu = None;
+        }
     }
 
     /// The "Change times" dialog (520 px): the slot colour strip with this slot outlined, "Starts" and "Ends" with the length beside them, "Move the later
@@ -1399,7 +1538,6 @@ impl CrateApp {
                     let dr = ui.interact(dots, ui.id().with(("played-menu-btn", i)), egui::Sense::click());
                     dr.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, "Slot menu"));
                     ui.painter().rect_filled(dots, 6.0, theme::BOARD_RAISE);
-                    ui.painter().rect_stroke(dots, 6.0, egui::Stroke::new(1.0, theme::LINE2), egui::StrokeKind::Inside);
                     ui.painter().text(dots.center(), egui::Align2::CENTER_CENTER, "\u{22EF}", egui::FontId::proportional(14.0), theme::TEXT_2);
                     if dr.clicked() {
                         self.slot_menu = Some((i, rect.right_top()));
@@ -1420,8 +1558,8 @@ impl CrateApp {
                         let (ftop, fh) = if has_times { (rect.top() + 12.0, 30.0) } else { (rect.top() + (head_h - 30.0) / 2.0, 30.0) };
                         let field = egui::Rect::from_min_max(egui::pos2(rect.left() + 32.0, ftop), egui::pos2(dots.left() - 8.0, ftop + fh));
                         ui.painter().rect_stroke(field.expand(2.0), 7.0, egui::Stroke::new(2.0, theme::ACCENT_FILL), egui::StrokeKind::Outside);
-                        ui.painter().rect_filled(field, 5.0, Color32::from_rgb(0x0E, 0x0F, 0x12));
-                        ui.painter().rect_stroke(field, 5.0, egui::Stroke::new(1.0, Color32::from_rgb(0x4C, 0x9A, 0xFF)), egui::StrokeKind::Inside);
+                        ui.painter().rect_filled(field, 5.0, theme::BG);
+                        ui.painter().rect_stroke(field, 5.0, egui::Stroke::new(1.0, theme::ACCENT_LINE), egui::StrokeKind::Inside);
                         let te = ui.put(field.shrink2(egui::vec2(6.0, 3.0)), egui::TextEdit::singleline(&mut self.slot_name).font(egui::FontId::proportional(15.0)).frame(egui::Frame::NONE).vertical_align(egui::Align::Center).desired_width(field.width() - 12.0));
                         if self.slot_focus {
                             te.request_focus();
@@ -1881,12 +2019,11 @@ impl CrateApp {
                         }
                     }
                     let p = ui.painter();
-                    // the body in the panel colour; the header in its own band (#15171B) with a 1 px divider (#262930) under it
-                    p.rect_filled(rect, 10.0, theme::BOARD_PANEL);
-                    p.rect_filled(egui::Rect::from_min_size(rect.min, egui::vec2(rect.width(), head_h)), egui::CornerRadius { nw: 10, ne: 10, sw: 0, se: 0 }, Color32::from_rgb(0x15, 0x17, 0x1B));
-                    p.hline(rect.x_range(), rect.top() + head_h, egui::Stroke::new(1.0, Color32::from_rgb(0x26, 0x29, 0x30)));
-                    p.rect_filled(egui::Rect::from_min_size(rect.min, egui::vec2(rect.width(), 3.0)), egui::CornerRadius { nw: 10, ne: 10, sw: 0, se: 0 }, Color32::from_rgb(r, gg, b));
-                    p.rect_stroke(rect, 10.0, egui::Stroke::new(1.0, theme::BOARD_LINE), egui::StrokeKind::Inside);
+                    // Clean surface card with header band and hairline divider
+                    p.rect_filled(rect, 8.0, theme::BOARD_BAR);
+                    p.rect_filled(egui::Rect::from_min_size(rect.min, egui::vec2(rect.width(), head_h)), egui::CornerRadius { nw: 8, ne: 8, sw: 0, se: 0 }, theme::BOARD_BAR);
+                    p.hline(rect.x_range(), rect.top() + head_h, egui::Stroke::new(1.0, theme::BOARD_LINE));
+                    p.rect_filled(egui::Rect::from_min_size(rect.min, egui::vec2(rect.width(), 3.0)), egui::CornerRadius { nw: 8, ne: 8, sw: 0, se: 0 }, Color32::from_rgb(r, gg, b));
                     // the grip: dragging it moves the slot to where it is dropped
                     let grip = egui::Rect::from_min_size(rect.min + egui::vec2(8.0, 27.0 - 12.0), egui::vec2(20.0, 24.0));
                     let gr = ui.interact(grip, ui.id().with(("slot-grip", i)), egui::Sense::drag()).on_hover_text("Drag to reorder");
@@ -1905,7 +2042,6 @@ impl CrateApp {
                     let dr = ui.interact(dots, ui.id().with(("slot-menu-btn", i)), egui::Sense::click());
                     dr.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, "Slot menu"));
                     ui.painter().rect_filled(dots, 6.0, theme::BOARD_RAISE);
-                    ui.painter().rect_stroke(dots, 6.0, egui::Stroke::new(1.0, theme::LINE2), egui::StrokeKind::Inside);
                     ui.painter().text(dots.center(), egui::Align2::CENTER_CENTER, "\u{22EF}", egui::FontId::proportional(14.0), theme::TEXT_2);
                     if dr.clicked() {
                         // the menu hangs from the card: its right edge 8 px in from the card's right, 44 px under the card's top
@@ -1930,8 +2066,8 @@ impl CrateApp {
                         // the name becomes an input: 30 px high, filling the row between the grip and "..."; a #4C9AFF border and a 2 px #1D3A66 glow
                         let field = egui::Rect::from_min_max(egui::pos2(rect.left() + 32.0, rect.top() + 12.0), egui::pos2(dots.left() - 8.0, rect.top() + 12.0 + 30.0));
                         ui.painter().rect_stroke(field.expand(2.0), 7.0, egui::Stroke::new(2.0, theme::ACCENT_FILL), egui::StrokeKind::Outside);
-                        ui.painter().rect_filled(field, 5.0, Color32::from_rgb(0x0E, 0x0F, 0x12));
-                        ui.painter().rect_stroke(field, 5.0, egui::Stroke::new(1.0, Color32::from_rgb(0x4C, 0x9A, 0xFF)), egui::StrokeKind::Inside);
+                        ui.painter().rect_filled(field, 5.0, theme::BG);
+                        ui.painter().rect_stroke(field, 5.0, egui::Stroke::new(1.0, theme::ACCENT_LINE), egui::StrokeKind::Inside);
                         let te = ui.put(field.shrink2(egui::vec2(6.0, 3.0)), egui::TextEdit::singleline(&mut self.slot_name).font(egui::FontId::proportional(15.0)).frame(egui::Frame::NONE).vertical_align(egui::Align::Center).desired_width(field.width() - 12.0));
                         if self.slot_focus {
                             te.request_focus();
@@ -1993,14 +2129,17 @@ impl CrateApp {
                         let row = egui::Rect::from_min_size(egui::pos2(rect.left() + 11.0, y), egui::vec2(rect.width() - 22.0, LIST_H));
                         let is_open = open_now.contains(&l.id);
                         let rr = ui.interact(row, ui.id().with(("tl-row", l.id)), egui::Sense::click());
-                        ui.painter().rect_stroke(row, 8.0, egui::Stroke::new(1.0, theme::LINE2), egui::StrokeKind::Inside);
+                        if is_open || rr.hovered() {
+                            ui.painter().rect_filled(row, 6.0, theme::BOARD_RAISE);
+                        }
+                        ui.painter().hline(row.x_range(), row.bottom(), egui::Stroke::new(1.0, theme::BOARD_ROW_LINE));
                         ui.painter().text(egui::pos2(row.left() + 12.0, row.center().y), egui::Align2::CENTER_CENTER, if is_open { "\u{25BE}" } else { "\u{25B8}" }, egui::FontId::proportional(12.0), theme::GREY);
                         let sum = ui.painter().layout_no_wrap(fixture_list_figs(&l.name).map_or_else(|| l.summary(), |s| s.to_string()), egui::FontId::proportional(11.0), theme::GREY);
                         let sum_w = sum.size().x;
                         ui.painter().galley(egui::pos2(row.right() - 10.0 - sum_w, row.center().y - sum.size().y / 2.0), sum, theme::GREY);
                         let name_box = egui::Rect::from_min_max(egui::pos2(row.left() + 26.0, row.top() + 4.0), egui::pos2(row.right() - sum_w - 18.0, row.bottom() - 4.0));
                         if self.list_rename == Some(l.id) {
-                            ui.painter().rect_stroke(name_box.expand(1.0), 5.0, egui::Stroke::new(1.0, Color32::from_rgb(0x4C, 0x9A, 0xFF)), egui::StrokeKind::Outside);
+                            ui.painter().rect_stroke(name_box.expand(1.0), 5.0, egui::Stroke::new(1.0, theme::ACCENT_LINE), egui::StrokeKind::Outside);
                             let te = ui.put(name_box, egui::TextEdit::singleline(&mut self.list_name).frame(egui::Frame::NONE).vertical_align(egui::Align::Center).desired_width(name_box.width()));
                             if self.list_focus {
                                 te.request_focus();
@@ -2690,7 +2829,10 @@ impl CrateApp {
             kv(ui, "Busiest slot", busiest_val);
             kv(ui, "Most played key", key_val);
         }
-        ui.add_space(12.0);
+        ui.add_space(10.0);
+        let hr = ui.available_rect_before_wrap();
+        ui.painter().hline(hr.x_range(), ui.cursor().top(), egui::Stroke::new(1.0, theme::BOARD_ROW_LINE));
+        ui.add_space(10.0);
         // the three buttons all work
         for (text, primary, live) in [("Open the gig profile", true, true), ("Use as basis for a new gig", false, true), ("Save as template", false, true)] {
             let (r, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 32.0), egui::Sense::hover());

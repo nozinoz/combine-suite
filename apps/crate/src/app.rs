@@ -146,10 +146,13 @@ pub struct CrateApp {
     quick_counts: Option<(std::time::Instant, u64, u64)>,
     /// whether the right-hand track panel is shown
     panel_open: bool,
+    /// whether the Library left playlists/drives sidebar is open
+    tree_open: bool,
     /// the gig library (Crate's own file in the library folder), the gigs as last read, and the one picked on the Gigs page
     gigs: Option<crate::gigs::Store>,
     gig_list: Vec<crate::gigs::Gig>,
     gig_pick: Option<i64>,
+    gig_menu: Option<(i64, egui::Pos2)>,
     /// the gigs open in their own tabs, the one shown (None: the library tab), and the "New gig" dialog while it is open
     open_gigs: Vec<i64>,
     gig_view: Option<i64>,
@@ -358,7 +361,7 @@ impl CrateApp {
             if ["CRATE_SHOT_GIG_OPEN", "CRATE_SHOT_GIG_PLAYED", "CRATE_SHOT_GIG_PASTLIST", "CRATE_SHOT_GIG_TEMPLATE", "CRATE_SHOT_GIG_DIALOG"].iter().any(|k| on(k)) { std::env::set_var("CRATE_SHOT_GIGS", "1"); }
             if on("CRATE_SHOT_GIGS") || on("CRATE_SHOT_PAGE_GIGS") { std::env::set_var("CRATE_SHOT_GIGS", "1"); std::env::set_var("CRATE_SHOT_PAGE_GIGS", "1"); }
         }
-        let mut app = CrateApp { analysis: None, panel_wave: None, panel_spec: None, panel_glide: combine_wave::Glide::default(), vinyl: vinyl_view::VinylCache::default(), panel_source: None, rail: crate::rail::Rail::load(&dir), rail_menu: std::env::var_os("CRATE_SHOT_RAIL_MENU").is_some().then(|| egui::pos2(8.0, 8.0)), rail_dlg: std::env::var_os("CRATE_SHOT_RAIL_DLG").is_some(), smart_ed: organise_page::SmartEd::start(), gm_tab: std::env::var("CRATE_SHOT_GM_TAB").ok().and_then(|t| t.parse().ok()).unwrap_or(0), gm_query: String::new(), editor: None, editor_tab: Default::default(), editor_wave: None, browser: Default::default(), editor_grid: None, editor_run: None, ed: Default::default(), ed_reanalyse: None, tag_dlg: None, link_watcher: crate::sync_bridge::LinkImportWatcher::new(&dir_for_panel), link_notice: None, library, dir, stage: Stage::Idle, table, source, tree: Vec::new(), selected: None, shot, pre: crate::prelisten_ui::Pre::new(), play: None, editing: None, sel_row: picked_at_start.iter().next().copied(), poller, visible: (0, 40), picked: picked_at_start, anchor: None, tags: None, tag_text: String::new(), new_tag: None, tag_note: None, view, all_total: None, track_menu: None, quick: 0, footer: None, quick_counts: None, panel_open: crate::views::load_panel(&dir_for_panel) && std::env::var_os("CRATE_SHOT_PANEL_CLOSED").is_none(), covers: Default::default(), grouped: crate::grouped::Groups::new(), page: if std::env::var_os("CRATE_SHOT_PAGE_RECORDINGS").is_some() { Page::Recordings } else if std::env::var_os("CRATE_SHOT_PAGE_MASHUP").is_some() { Page::Mashup } else if std::env::var_os("CRATE_SHOT_PAGE_GETMUSIC").is_some() { Page::GetMusic } else if std::env::var_os("CRATE_SHOT_PAGE_ORGANISE").is_some() { Page::Organise } else if std::env::var_os("CRATE_SHOT_PAGE_HOME").is_some() { Page::Home } else if std::env::var_os("CRATE_SHOT_PAGE_IMPORT").is_some() { Page::Import } else if std::env::var_os("CRATE_SHOT_PAGE_PREFS").is_some() { Page::Prefs } else if std::env::var_os("CRATE_SHOT_PAGE_GIGS").is_some() { Page::Gigs } else if std::env::var_os("CRATE_SHOT_PAGE_EXPORT").is_some() { Page::Export } else if std::env::var_os("CRATE_SHOT_PAGE_SETUP").is_some() || (shot_is_none && first_run) { Page::Setup } else if shot_is_none { Page::Home } else { Page::Library }, traktor_found: import_page::traktor_found(), import_from: import_page::Src::Usb, mixxx_found: crate::mixxx_import::default_db().is_some(), mixxx_file: None, other_file: None, mixxx_opts: Default::default(), traktor_file: None, import_note: None, keep: Default::default(), gigs: None, gig_list: Vec::new(), gig_pick: None, open_gigs: Vec::new(), gig_view: None, new_gig: None, slot_name: String::new(), slot_focus: false, slot_rename: None, slot_menu: None, gig_lists: Vec::new(), open_lists: Default::default(), list_rename: None, list_name: String::new(), list_focus: false, gigs_list_view: false, add_to_gig: None, add_songs: None, add_request: false, times_dlg: None, export: export_page::ExportState::load(&dir_for_panel), setup: { let mut s = setup_page::SetupState::load(&dir_for_panel); if let Some(n) = std::env::var("CRATE_SHOT_SETUP_STEP").ok().and_then(|n| n.parse::<usize>().ok()) { s.step = n.min(6); } s }, rules_dlg: None, gig_copy: None, gig_tracks: Default::default(), list_sel: None, tick_menu: None, gig_fixes: None, gig_check: None, files: std::collections::HashMap::new(), row_state: Default::default(), panel_cues: None, last_import: std::env::var_os("CRATE_SHOT_FOOTER").map(|_| "Import done: 3,311 of 3,311 tracks, 0 skipped".to_string()) };
+        let mut app = CrateApp { analysis: None, panel_wave: None, panel_spec: None, panel_glide: combine_wave::Glide::default(), vinyl: vinyl_view::VinylCache::default(), panel_source: None, rail: crate::rail::Rail::load(&dir), rail_menu: std::env::var_os("CRATE_SHOT_RAIL_MENU").is_some().then(|| egui::pos2(8.0, 8.0)), rail_dlg: std::env::var_os("CRATE_SHOT_RAIL_DLG").is_some(), smart_ed: organise_page::SmartEd::start(), gm_tab: std::env::var("CRATE_SHOT_GM_TAB").ok().and_then(|t| t.parse().ok()).unwrap_or(0), gm_query: String::new(), editor: None, editor_tab: Default::default(), editor_wave: None, browser: Default::default(), editor_grid: None, editor_run: None, ed: Default::default(), ed_reanalyse: None, tag_dlg: None, link_watcher: crate::sync_bridge::LinkImportWatcher::new(&dir_for_panel), link_notice: None, library, dir, stage: Stage::Idle, table, source, tree: Vec::new(), selected: None, shot, pre: crate::prelisten_ui::Pre::new(), play: None, editing: None, sel_row: picked_at_start.iter().next().copied(), poller, visible: (0, 40), picked: picked_at_start, anchor: None, tags: None, tag_text: String::new(), new_tag: None, tag_note: None, view, all_total: None, track_menu: None, quick: 0, footer: None, quick_counts: None, panel_open: crate::views::load_panel(&dir_for_panel) && std::env::var_os("CRATE_SHOT_PANEL_CLOSED").is_none(), tree_open: crate::views::load_tree(&dir_for_panel), covers: Default::default(), grouped: crate::grouped::Groups::new(), page: if std::env::var_os("CRATE_SHOT_PAGE_RECORDINGS").is_some() { Page::Recordings } else if std::env::var_os("CRATE_SHOT_PAGE_MASHUP").is_some() { Page::Mashup } else if std::env::var_os("CRATE_SHOT_PAGE_GETMUSIC").is_some() { Page::GetMusic } else if std::env::var_os("CRATE_SHOT_PAGE_ORGANISE").is_some() { Page::Organise } else if std::env::var_os("CRATE_SHOT_PAGE_HOME").is_some() { Page::Home } else if std::env::var_os("CRATE_SHOT_PAGE_IMPORT").is_some() { Page::Import } else if std::env::var_os("CRATE_SHOT_PAGE_PREFS").is_some() { Page::Prefs } else if std::env::var_os("CRATE_SHOT_PAGE_GIGS").is_some() { Page::Gigs } else if std::env::var_os("CRATE_SHOT_PAGE_EXPORT").is_some() { Page::Export } else if std::env::var_os("CRATE_SHOT_PAGE_SETUP").is_some() || (shot_is_none && first_run) { Page::Setup } else if shot_is_none { Page::Home } else { Page::Library }, traktor_found: import_page::traktor_found(), import_from: import_page::Src::Usb, mixxx_found: crate::mixxx_import::default_db().is_some(), mixxx_file: None, other_file: None, mixxx_opts: Default::default(), traktor_file: None, import_note: None, keep: Default::default(), gigs: None, gig_list: Vec::new(), gig_pick: None, gig_menu: None, open_gigs: Vec::new(), gig_view: None, new_gig: None, slot_name: String::new(), slot_focus: false, slot_rename: None, slot_menu: None, gig_lists: Vec::new(), open_lists: Default::default(), list_rename: None, list_name: String::new(), list_focus: false, gigs_list_view: false, add_to_gig: None, add_songs: None, add_request: false, times_dlg: None, export: export_page::ExportState::load(&dir_for_panel), setup: { let mut s = setup_page::SetupState::load(&dir_for_panel); if let Some(n) = std::env::var("CRATE_SHOT_SETUP_STEP").ok().and_then(|n| n.parse::<usize>().ok()) { s.step = n.min(6); } s }, rules_dlg: None, gig_copy: None, gig_tracks: Default::default(), list_sel: None, tick_menu: None, gig_fixes: None, gig_check: None, files: std::collections::HashMap::new(), row_state: Default::default(), panel_cues: None, last_import: std::env::var_os("CRATE_SHOT_FOOTER").map(|_| "Import done: 3,311 of 3,311 tracks, 0 skipped".to_string()) };
         // CRATE_SHOT_RAIL_MOVED=1 (RAIL-020): the rail after a drag of the last movable item to the top of the movable ones, shown in the customise dialog
         if app.shot.is_some() && std::env::var_os("CRATE_SHOT_RAIL_MOVED").is_some() {
             app.rail_dlg = true;
@@ -383,9 +386,14 @@ impl CrateApp {
                 // 72 analysed tracks, so its Gig check passes) is the board's second upcoming card
                 let library_shot = std::env::var_os("CRATE_SHOT_PAGE_GIGS").is_some() && std::env::var_os("CRATE_SHOT_GIG_OPEN").is_none();
                 if library_shot { std::env::set_var("CRATE_SHOT_LIBFIX", "1"); }
-                let mut sample_gigs: Vec<(&str, Option<&str>, &str)> = vec![("Sample wedding and party", Some("2099-12-06"), "Sample venue"), ("Martin and Jenna's wedding", Some("2020-11-22"), "Sample venue"), ("Sample venue night", Some("2020-11-08"), "Sample venue")];
-                // GIG-028/029: the board's past cards 3 and 4 (Birthday, Sample hall, 25 Oct; Garden party, 11 Oct) on the Gigs library page
+                let existing_names: std::collections::HashSet<String> = st.list().unwrap_or_default().into_iter().map(|g| g.name).collect();
+                let mut sample_gigs: Vec<(&str, Option<&str>, &str)> = vec![("Sample wedding and party", Some("2099-12-06"), "Sample venue")];
+                if library_shot || std::env::var_os("CRATE_SHOT_GIG_PLAYED").is_some() {
+                    sample_gigs.push(("Martin and Jenna's wedding", Some("2020-11-22"), "Sample venue"));
+                }
                 if library_shot {
+                    sample_gigs.push(("Sample venue night", Some("2020-11-08"), "Sample venue"));
+                    // GIG-028/029: the board's past cards 3 and 4 (Birthday, Sample hall, 25 Oct; Garden party, 11 Oct) on the Gigs library page
                     sample_gigs.push(("Birthday, Sample hall", Some("2020-10-25"), "Sample hall"));
                     sample_gigs.push(("Garden party", Some("2020-10-11"), "Sample garden"));
                 }
@@ -393,8 +401,13 @@ impl CrateApp {
                 if library_shot || tabs || std::env::var_os("CRATE_SHOT_EXPORT_GIG").is_some() {
                     sample_gigs.push(("Club night", Some("2099-12-13"), "Sample club"));
                 }
-                sample_gigs.push(("Blank", None, ""));
+                if library_shot {
+                    sample_gigs.push(("Blank", None, ""));
+                }
                 for (name, date, venue) in sample_gigs {
+                    if existing_names.contains(name) {
+                        continue;
+                    }
                     if let Ok(id) = st.create_from_template(&blank) {
                         let _ = st.set_details(id, name, date, venue);
                         if (library_shot || tabs || std::env::var_os("CRATE_SHOT_EXPORT_GIG").is_some()) && name == "Club night" {
@@ -1196,8 +1209,8 @@ impl CrateApp {
                 self.gigs_tree_ui(ui);
             });
         }
-        if self.page == Page::Library {
-        egui::Panel::left("tree").exact_size(260.0).frame(egui::Frame::new().fill(theme::BOARD_PANEL).inner_margin(8.0)).show(ui, |ui| {
+        if self.page == Page::Library && self.tree_open {
+        egui::Panel::left("tree").exact_size(250.0).frame(egui::Frame::new().fill(theme::BOARD_PANEL).inner_margin(8.0)).show(ui, |ui| {
             let full = ui.max_rect();
             ui.painter().vline(full.right() + 8.0 - 0.5, full.y_range().expand(8.0), egui::Stroke::new(1.0, theme::BOARD_LINE));
             self.library_tabs_ui(ui, false);
@@ -1598,7 +1611,18 @@ impl CrateApp {
         ui.horizontal(|ui| {
             // the board's toolbar controls are 32 px high
             ui.spacing_mut().interact_size.y = 32.0;
-            // LIB-020: a structured search shows as chips with an x inside the 36 px field, before the text input; the table searches chips plus text
+            let tree_lbl = if self.tree_open { "Hide playlists sidebar" } else { "Show playlists sidebar" };
+            let tr_btn = egui::Button::new(RichText::new("\u{25E7}").color(if self.tree_open { theme::ACCENT_TEXT } else { theme::GREY }))
+                .fill(if self.tree_open { theme::SEL } else { egui::Color32::TRANSPARENT })
+                .stroke(egui::Stroke::NONE)
+                .corner_radius(4.0);
+            let tr = ui.add(tr_btn).on_hover_text(tree_lbl);
+            tr.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, tree_lbl));
+            if tr.clicked() {
+                self.tree_open = !self.tree_open;
+                let _ = crate::views::save_tree(&self.dir, self.tree_open);
+            }
+            // LIB-020: a structured search shows as chips with an x inside the field, before the text input; the table searches chips plus text
             let sid = egui::Id::new("search-chips");
             let (mut chips, mut typed, last): (Vec<String>, String, String) = ui.data_mut(|d| d.get_temp(sid)).unwrap_or_default();
             if self.table.search != last {
@@ -1611,13 +1635,18 @@ impl CrateApp {
             let mut drop_chip: Option<usize> = None;
             let mut clear_all_search = false;
             let mut te_resp: Option<egui::Response> = None;
-            let box_r = egui::Frame::new().stroke(egui::Stroke::new(1.0, egui::Color32::from_rgb(0x30, 0x34, 0x3C))).corner_radius(6.0).inner_margin(egui::Margin::symmetric(6, 0)).show(ui, |ui| {
-                ui.set_width(308.0);
-                ui.set_height(34.0);
+            let box_r = egui::Frame::new()
+                .fill(theme::BOARD_RAISE)
+                .stroke(egui::Stroke::new(1.0, theme::BOARD_LINE))
+                .corner_radius(4.0)
+                .inner_margin(egui::Margin::symmetric(8, 0))
+                .show(ui, |ui| {
+                ui.set_width(296.0);
+                ui.set_height(30.0);
                 ui.horizontal_centered(|ui| {
                     ui.spacing_mut().item_spacing.x = 4.0;
                     for (i, c) in chips.iter().enumerate() {
-                        egui::Frame::new().fill(theme::BOARD_RAISE).stroke(egui::Stroke::new(1.0, theme::LINE2)).corner_radius(10.0).inner_margin(egui::Margin::symmetric(6, 1)).show(ui, |ui| {
+                        egui::Frame::new().fill(theme::PANEL).stroke(egui::Stroke::new(1.0, theme::LINE2)).corner_radius(4.0).inner_margin(egui::Margin::symmetric(6, 1)).show(ui, |ui| {
                             ui.spacing_mut().item_spacing.x = 4.0;
                             ui.label(RichText::new(c).size(11.0).color(theme::TEXT));
                             if ui.add(egui::Label::new(RichText::new("\u{00D7}").size(12.0).color(theme::GREY)).sense(egui::Sense::click())).clicked() {
@@ -1667,58 +1696,71 @@ impl CrateApp {
                 let text = format!("{} of {}", thousands(n), thousands(all));
                 ui.painter().text(r.rect.right_center() - egui::vec2(8.0, 0.0), egui::Align2::RIGHT_CENTER, text, egui::FontId::proportional(11.0), theme::GREY);
             }
-            // "Library view": the four views as one segmented control right after the search field: 32 px high, a 1 px rounded outline, 1 px dividers
-            ui.add_space(8.0);
-            let h = ui.spacing().interact_size.y - 2.0;
-            let line = egui::Stroke::new(1.0, egui::Color32::from_rgb(0x30, 0x34, 0x3C));
+            // "Library view": flat underline tabs instead of a boxed segmented frame
+            ui.add_space(10.0);
+            let h = 30.0;
             let gap = ui.spacing().item_spacing.x;
-            egui::Frame::new().stroke(line).corner_radius(6.0).inner_margin(0.0).show(ui, |ui| {
-                ui.spacing_mut().item_spacing.x = 0.0;
-                for (k, v) in crate::views::ALL.iter().enumerate() {
-                    if k > 0 {
-                        let x = ui.cursor().left();
-                        let top = ui.cursor().top();
-                        ui.painter().vline(x, top..=top + h, line);
-                        ui.add_space(1.0);
-                    }
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 2.0;
+                for v in crate::views::ALL.iter() {
                     let on = self.view == *v;
-                    let text = RichText::new(v.title()).color(if on { egui::Color32::WHITE } else { theme::GREY });
-                    let round = egui::CornerRadius { nw: if k == 0 { 5 } else { 0 }, sw: if k == 0 { 5 } else { 0 }, ne: if k == 3 { 5 } else { 0 }, se: if k == 3 { 5 } else { 0 } };
-                    let b = egui::Button::new(text).min_size(egui::vec2(0.0, h)).corner_radius(round).stroke(egui::Stroke::NONE).fill(if on { egui::Color32::from_rgb(0x24, 0x30, 0x3F) } else { egui::Color32::TRANSPARENT });
-                    let pad = ui.spacing().button_padding;
-                    ui.spacing_mut().button_padding = egui::vec2(14.0, pad.y);
-                    let clicked = ui.add(b).clicked();
-                    ui.spacing_mut().button_padding = pad;
-                    if clicked && !on {
+                    let text = RichText::new(v.title())
+                        .size(12.5)
+                        .color(if on { theme::TEXT } else { theme::GREY });
+                    let resp = ui.add(
+                        egui::Button::new(text)
+                            .min_size(egui::vec2(0.0, h))
+                            .frame(false),
+                    );
+                    if on {
+                        ui.painter().hline(
+                            resp.rect.left() + 6.0..=resp.rect.right() - 6.0,
+                            resp.rect.bottom() - 1.0,
+                            egui::Stroke::new(2.0, theme::ACCENT),
+                        );
+                    } else if resp.hovered() {
+                        ui.painter().hline(
+                            resp.rect.left() + 6.0..=resp.rect.right() - 6.0,
+                            resp.rect.bottom() - 1.0,
+                            egui::Stroke::new(1.0, theme::LINE2),
+                        );
+                    }
+                    if resp.clicked() && !on {
                         self.view = *v;
                         let _ = crate::views::save(&self.dir, *v);
                     }
                 }
             });
-            ui.add_space(gap);
-            let picker = ui.menu_button("\u{2261}", |ui| {
-                for c in table::ALL_COLUMNS {
-                    let mut on = self.table.columns.contains(&c);
-                    if ui.checkbox(&mut on, table::title(c)).changed() {
-                        if on {
-                            self.table.columns.push(c);
-                        } else if self.table.columns.len() > 1 {
-                            self.table.columns.retain(|x| *x != c);
-                        }
-                        reset = true;
-                    }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.spacing_mut().item_spacing.x = 4.0;
+                // show or hide the bottom track dock
+                let label = "Show or hide the track dock";
+                let dock_btn = egui::Button::new(RichText::new("\u{2B13}").color(if self.panel_open { theme::ACCENT_TEXT } else { theme::GREY }))
+                    .fill(if self.panel_open { theme::SEL } else { egui::Color32::TRANSPARENT })
+                    .stroke(egui::Stroke::NONE)
+                    .corner_radius(4.0);
+                let r = ui.add(dock_btn).on_hover_text(label);
+                r.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, label));
+                if r.clicked() {
+                    self.panel_open = !self.panel_open;
+                    let _ = crate::views::save_panel(&self.dir, self.panel_open);
                 }
+                let picker = ui.menu_button("\u{2261}", |ui| {
+                    for c in table::ALL_COLUMNS {
+                        let mut on = self.table.columns.contains(&c);
+                        if ui.checkbox(&mut on, table::title(c)).changed() {
+                            if on {
+                                self.table.columns.push(c);
+                            } else if self.table.columns.len() > 1 {
+                                self.table.columns.retain(|x| *x != c);
+                            }
+                            reset = true;
+                        }
+                    }
+                });
+                picker.response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, "Column picker"));
+                let _ = gap;
             });
-            picker.response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, "Column picker"));
-            // show or hide the track panel on the right
-            let label = "Show or hide the track panel";
-            // LIB-024: blue-grey fill while the panel is open
-            let r = ui.add(if self.panel_open { egui::Button::new("\u{25A5}").fill(theme::SEL) } else { egui::Button::new("\u{25A5}") }).on_hover_text(label);
-            r.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, label));
-            if r.clicked() {
-                self.panel_open = !self.panel_open;
-                let _ = crate::views::save_panel(&self.dir, self.panel_open);
-            }
         });
         // path A: the selection bar, while songs are picked
         {
@@ -1738,7 +1780,7 @@ impl CrateApp {
         if self.view == crate::views::View::Grouped {
             prepare_view(self.view, reset, &mut self.table, src);
             ui.add_space(8.0);
-            grouped_ui(ui, &self.library, &mut self.grouped, &mut self.table, &mut self.picked);
+            grouped_ui(ui, &self.library, &mut self.grouped, &mut self.table, &mut self.picked, &mut self.sel_row, &mut self.tags, &mut self.pre, &mut self.play);
             return;
         }
         if self.view == crate::views::View::Columns {
@@ -1784,18 +1826,19 @@ impl CrateApp {
             });
         }
         // the line above the table: what is shown, whether the search narrows it, and the table usage hint
-        {
+        // (hidden while selection_bar is active above so the scope isn't duplicated)
+        if self.picked.is_empty() {
             let scope = self.selected.and_then(|id| self.tree.iter().find(|n| n.id == id)).map(|n| n.name.clone()).unwrap_or_else(|| "All tracks".to_string());
             let filtered = !self.table.search.trim().is_empty();
             ui.add_space(4.0);
             egui::Frame::NONE.inner_margin(egui::Margin::symmetric(12, 0)).show(ui, |ui| {
                 ui.horizontal(|ui| {
                     let total_w = ui.available_width();
-                    let scope_resp = ui.label(RichText::new(&scope).size(15.0).color(theme::TEXT));
+                    let scope_resp = ui.label(RichText::new(&scope).font(theme::semibold(13.5)).color(theme::TEXT));
                     let mut used_w = scope_resp.rect.width();
                     if filtered {
                         ui.add_space(4.0);
-                        let f_resp = ui.label(RichText::new("\u{00B7} filtered by search").size(12.0).color(theme::GREY));
+                        let f_resp = ui.label(RichText::new("\u{00B7} filtered by search").size(11.5).color(theme::GREY));
                         used_w += 4.0 + f_resp.rect.width() + ui.spacing().item_spacing.x;
                     }
 
@@ -1852,8 +1895,8 @@ impl CrateApp {
                 ui.spacing_mut().item_spacing.x = 0.0;
                 ui.add_space(tick_w + play_w);
                 let head = |ui: &mut egui::Ui, w: f32, text: String| -> egui::Response {
-                    let (rect, r) = ui.allocate_exact_size(egui::vec2(w, 20.0), egui::Sense::click());
-                    ui.painter().text(egui::pos2(rect.left() + 6.0, rect.center().y), egui::Align2::LEFT_CENTER, text, egui::FontId::proportional(13.0), theme::GREY);
+                    let (rect, r) = ui.allocate_exact_size(egui::vec2(w, 24.0), egui::Sense::click());
+                    ui.painter().text(egui::pos2(rect.left() + 6.0, rect.center().y), egui::Align2::LEFT_CENTER, text, theme::semibold(11.5), theme::GREY);
                     r
                 };
                 head(ui, num_w, "#".to_string());
@@ -1878,9 +1921,13 @@ impl CrateApp {
                 for i in range {
                     let r = &self.table.rows[i];
                     let (rect, _) = ui.allocate_exact_size(egui::vec2(total_w, row_h), egui::Sense::hover());
+                    let row_hover = ui.rect_contains_pointer(rect);
                     if self.picked.contains(&r.uid) {
                         ui.painter().rect_filled(rect, 0.0, egui::Color32::from_rgb(0x24, 0x30, 0x3F));
+                    } else if row_hover {
+                        ui.painter().rect_filled(rect, 0.0, egui::Color32::from_rgb(0x18, 0x18, 0x1D));
                     }
+                    ui.painter().hline(rect.x_range(), rect.bottom() - 0.5, egui::Stroke::new(1.0, theme::BOARD_ROW_LINE));
                     // the "#" cell: the row number; on a hovered or picked row, or while this song pre-listens, a play triangle (a stop square while it plays)
                     let pr = egui::Rect::from_min_size(rect.min + egui::vec2(tick_w, 0.0), egui::vec2(num_w, row_h));
                     // the colour tick: a 4 x 18 px bar at the left of the row, the song's colour (none: nothing)
@@ -1898,7 +1945,6 @@ impl CrateApp {
                     }
                     let resp = ui.interact(pr, ui.scope_id().with(("play", i)), egui::Sense::click());
                     let on = self.pre.is_on(&r.uid);
-                    let row_hover = ui.rect_contains_pointer(rect);
                     if row_hover {
                         track_menu::mark_under(ui.ctx(), r.uid);
                     }
@@ -2395,7 +2441,17 @@ mod view_tests {
 /// The Grouped view, as on the approved board: a list in groups by genre, the biggest group first. A group header is 34 px high (the bar colour, a
 /// 1 px line above and below): an arrow, the name, "N tracks". A row is 32 px: a colour tick, the number, title, artist, tempo, key (green), length
 /// and stars. The picked row is in the selection colour.
-fn grouped_ui(ui: &mut egui::Ui, library: &Result<Library, String>, groups: &mut crate::grouped::Groups, table: &mut table::Table, picked: &mut std::collections::BTreeSet<[u8; 16]>) {
+fn grouped_ui(
+    ui: &mut egui::Ui,
+    library: &Result<Library, String>,
+    groups: &mut crate::grouped::Groups,
+    table: &mut table::Table,
+    picked: &mut std::collections::BTreeSet<[u8; 16]>,
+    sel_row: &mut Option<[u8; 16]>,
+    tags: &mut Option<crate::mytag::Panel>,
+    pre: &mut crate::prelisten_ui::Pre,
+    play: &mut Option<([u8; 16], String, String)>,
+) {
     let Ok(lib) = library else { return };
     let h = lib.handle.clone();
     if let Err(e) = groups.refresh(&h, table) {
@@ -2405,6 +2461,7 @@ fn grouped_ui(ui: &mut egui::Ui, library: &Result<Library, String>, groups: &mut
     let line = egui::Stroke::new(1.0, theme::BOARD_LINE);
     let mut toggle: Option<usize> = None;
     let mut more: Option<usize> = None;
+    let mut stop_play = false;
     egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
         ui.spacing_mut().item_spacing.y = 0.0;
         for i in 0..groups.groups.len() {
@@ -2439,10 +2496,16 @@ fn grouped_ui(ui: &mut egui::Ui, library: &Result<Library, String>, groups: &mut
             }
             if g.open {
                 for (k, r) in g.rows.iter().enumerate() {
-                    let (rect, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 32.0), egui::Sense::click());
-                    if resp.hovered() {
+                    let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 32.0), egui::Sense::hover());
+                    let row_hover = ui.rect_contains_pointer(rect);
+                    if row_hover {
                         track_menu::mark_under(ui.ctx(), r.uid);
                     }
+                    let play_rect = egui::Rect::from_min_size(egui::pos2(rect.left() + 28.0, rect.top()), egui::vec2(40.0, 32.0));
+                    let play_resp = ui.interact(play_rect, ui.scope_id().with(("grouped_play", i, k)), egui::Sense::click());
+                    let body_rect = egui::Rect::from_min_max(egui::pos2(play_rect.right(), rect.top()), rect.max);
+                    let body_resp = ui.interact(body_rect, ui.scope_id().with(("grouped_row", i, k)), egui::Sense::click());
+
                     let p = ui.painter();
                     if picked.contains(&r.uid) {
                         p.rect_filled(rect, 0.0, theme::SEL);
@@ -2450,24 +2513,51 @@ fn grouped_ui(ui: &mut egui::Ui, library: &Result<Library, String>, groups: &mut
                     p.hline(rect.x_range(), rect.bottom() - 0.5, egui::Stroke::new(1.0, theme::BOARD_ROW_LINE));
                     // the colour tick: 4 by 18, 12 px from the left, in a 28 px cell
                     p.rect_filled(egui::Rect::from_min_size(egui::pos2(rect.left() + 12.0, rect.center().y - 9.0), egui::vec2(4.0, 18.0)), 2.0, colour_of(r.colour));
+
+                    let on = pre.is_on(&r.uid);
+                    if row_hover || picked.contains(&r.uid) || on {
+                        let c0 = egui::pos2(play_rect.left() + 14.0, play_rect.center().y);
+                        if on {
+                            p.rect_filled(egui::Rect::from_center_size(c0, egui::vec2(9.0, 9.0)), 1.0, theme::GREY);
+                        } else {
+                            p.add(egui::Shape::convex_polygon(
+                                vec![c0 + egui::vec2(-4.0, -6.0), c0 + egui::vec2(-4.0, 6.0), c0 + egui::vec2(6.0, 0.0)],
+                                theme::GREY,
+                                egui::Stroke::NONE,
+                            ));
+                        }
+                    } else {
+                        cell_text(p, play_rect, format!("{}", k + 1), 13.0, theme::GREY, false, 0.0, 8.0);
+                    }
+
                     let flex = (rect.width() - (28.0 + 40.0 + 64.0 * 3.0 + 90.0)).max(100.0);
-                    let widths = [40.0, flex * 3.0 / 5.0, flex * 2.0 / 5.0, 64.0, 64.0, 64.0];
-                    let texts: [(String, egui::Color32); 6] = [
-                        (format!("{}", k + 1), theme::GREY),
+                    let widths = [flex * 3.0 / 5.0, flex * 2.0 / 5.0, 64.0, 64.0, 64.0];
+                    let texts: [(String, egui::Color32); 5] = [
                         (r.title.clone().unwrap_or_default(), theme::TEXT),
                         (r.artist.clone().unwrap_or_default(), theme::TEXT_2),
                         (r.bpm.filter(|b| *b > 0.0).map(|b| format!("{b:.0}")).unwrap_or_default(), theme::TEXT_2),
                         (crate::keys::show(r.key.as_deref().unwrap_or("")), theme::OK_TEXT),
                         (crate::grouped::length(r.length_s), theme::TEXT_2),
                     ];
-                    let mut x = rect.left() + 28.0;
+                    let mut x = play_rect.right();
                     for (w, (text, colour)) in widths.iter().zip(texts) {
                         let cell = egui::Rect::from_min_size(egui::pos2(x, rect.top()), egui::vec2(*w, 32.0));
                         cell_text(p, cell, text, 13.0, colour, false, 0.0, 8.0);
                         x += *w;
                     }
                     draw_stars_tone(ui, egui::Rect::from_min_size(egui::pos2(x, rect.top()), egui::vec2(90.0, 32.0)), r.rating.unwrap_or(0), theme::WARN, 0.9);
-                    if resp.clicked() {
+
+                    if play_resp.clicked() {
+                        *sel_row = Some(r.uid);
+                        *tags = None;
+                        if on {
+                            stop_play = true;
+                        } else {
+                            *play = Some((r.uid, r.path.clone().unwrap_or_default(), r.title.clone().unwrap_or_default()));
+                        }
+                    }
+                    if body_resp.clicked() || body_resp.double_clicked() {
+                        *sel_row = Some(r.uid);
                         let ctrl = ui.input(|i| i.modifiers.command);
                         if ctrl {
                             if !picked.remove(&r.uid) {
@@ -2475,6 +2565,14 @@ fn grouped_ui(ui: &mut egui::Ui, library: &Result<Library, String>, groups: &mut
                             }
                         } else {
                             *picked = std::iter::once(r.uid).collect();
+                        }
+                        *tags = None;
+                    }
+                    if body_resp.double_clicked() {
+                        if on {
+                            stop_play = true;
+                        } else {
+                            *play = Some((r.uid, r.path.clone().unwrap_or_default(), r.title.clone().unwrap_or_default()));
                         }
                     }
                 }
@@ -2484,6 +2582,9 @@ fn grouped_ui(ui: &mut egui::Ui, library: &Result<Library, String>, groups: &mut
             }
         }
     });
+    if stop_play {
+        pre.stop();
+    }
     if let Some(i) = toggle {
         groups.toggle(i);
     }

@@ -100,7 +100,7 @@ impl Default for EdState {
             loop_i: 2,
             loop_in: None,
             loop_out: None,
-            metronome: true,
+            metronome: false,
             cues: Vec::new(),
             extras: Extras::default(),
             dirty: true,
@@ -2168,12 +2168,11 @@ if self.shot.is_some() && std::env::var_os("CRATE_SHOT_EDITOR_AUDIO").is_some() 
     pub(super) fn ed_loops_tab(&mut self, ui: &mut egui::Ui, uid: [u8; 16]) {
         self.ed_sync(uid);
         self.ed_shortcuts(ui.ctx(), uid);
-        let half_w = ((ui.available_width() - 16.0) * 0.5).max(260.0);
         let playing = self.pre.uid == Some(uid) && self.pre.playing();
         let gain_val = self.ed.gain_buf.trim().trim_end_matches("dB").trim().parse::<f64>().unwrap_or(self.ed.extras.gain_db.unwrap_or(0.0));
-        let mut gain_edit = gain_val as f32;
+        let mut gain_edit = (gain_val as f32).clamp(-12.0, 12.0);
 
-        // Compute live stereo peak level at playhead (adjusted by Gain slider) for the clipping meter
+        // Compute live stereo peak level at playhead (adjusted by Gain fader) for the LED meter
         let (lvl_l, lvl_r) = {
             let pcm_opt = super::editor_audio::session_pcm()
                 .or_else(|| self.editor_wave.as_ref().and_then(|l| l.pcm.lock().unwrap().clone()));
@@ -2183,8 +2182,8 @@ if self.shot.is_some() && std::env::var_os("CRATE_SHOT_EDITOR_AUDIO").is_some() 
                 (0.45, 0.43)
             };
             let lin = 10f32.powf(gain_edit / 20.0);
-            let scale = if playing || self.shot.is_some() { 1.0 } else { 0.35 };
-            ((raw.0 * lin * scale).min(1.2), (raw.1 * lin * scale).min(1.2))
+            let scale = if playing || self.shot.is_some() { 1.0 } else { 0.55 };
+            ((raw.0 * lin * scale).min(1.58), (raw.1 * lin * scale).min(1.58))
         };
         if lvl_l >= 1.0 {
             self.ed.clip_l = true;
@@ -2192,199 +2191,258 @@ if self.shot.is_some() && std::env::var_os("CRATE_SHOT_EDITOR_AUDIO").is_some() 
         if lvl_r >= 1.0 {
             self.ed.clip_r = true;
         }
+        let raw_peak_db = 20.0 * lvl_l.max(lvl_r).max(0.001).log10();
+        let (peak_db, meter_db) = if self.shot.is_some() {
+            (raw_peak_db, raw_peak_db)
+        } else {
+            let now = std::time::Instant::now();
+            let bid = egui::Id::new(("ed-peak-ballistics", uid));
+            let (mut held_db, mut held_at, mut meter_val, last_at) = ui
+                .ctx()
+                .data(|d| d.get_temp::<(f32, std::time::Instant, f32, std::time::Instant)>(bid))
+                .unwrap_or((raw_peak_db, now, raw_peak_db, now));
+            let dt = now.duration_since(last_at).as_secs_f32().clamp(0.0, 0.25);
+            if raw_peak_db >= held_db {
+                held_db = raw_peak_db;
+                held_at = now;
+            } else if now.duration_since(held_at).as_secs_f32() > 1.2 {
+                held_db = (held_db - 6.0 * dt).max(raw_peak_db);
+            }
+            if raw_peak_db >= meter_val {
+                meter_val = raw_peak_db;
+            } else {
+                meter_val = (meter_val - 18.0 * dt).max(raw_peak_db);
+            }
+            ui.ctx().data_mut(|d| d.insert_temp(bid, (held_db, held_at, meter_val, now)));
+            (held_db, meter_val)
+        };
 
-        ui.horizontal_top(|ui| {
-            // Left: Auto-Gain & Loudness Normalization with live L/R clipping meter
-            ui.vertical(|ui| {
-                ui.set_width(half_w);
-                egui::Frame::new().fill(theme::BOARD_RAISE).stroke(egui::Stroke::new(1.0, theme::LINE2)).corner_radius(6.0).inner_margin(10.0).show(ui, |ui| {
-                    ui.horizontal(|ui| {
-                        ui.label(RichText::new("Auto-Gain & Loudness Normalization").size(12.5).color(theme::TEXT));
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            let clipping = self.ed.clip_l || self.ed.clip_r;
-                            let badge = if clipping { "CLIPPING!" } else { "HEADROOM OK" };
-                            let col = if clipping { RED } else { theme::OK_TEXT };
-                            ui.label(RichText::new(badge).size(10.5).color(col));
-                        });
+        // Compact top utility bar: Peak readout + Presets + Loudness tools + Save/Undo
+        let measured = self.table.rows.iter().find(|r| r.uid == uid).and_then(|_| crate::lib_facts::gain_of(&self.ed_db(), uid));
+        type Slot = std::sync::Arc<std::sync::Mutex<Option<Option<f64>>>>;
+        let sid = egui::Id::new(("ed-autogain", uid));
+        let slot: Option<Slot> = ui.ctx().data(|d| d.get_temp::<Slot>(sid));
+        let path = self.table.rows.iter().find(|r| r.uid == uid).and_then(|r| r.path.clone());
+        let busy = slot.is_some();
+
+        ui.horizontal(|ui| {
+            let clipping = self.ed.clip_l || self.ed.clip_r;
+            let badge = if clipping { "CLIP" } else { "OK" };
+            let bcol = if clipping { RED } else { theme::OK_TEXT };
+            // Fixed-width Peak dBFS readout so toolbar buttons never shift as digits change
+            let (peak_rect, _) = ui.allocate_exact_size(egui::vec2(148.0, 22.0), egui::Sense::hover());
+            let pp = ui.painter();
+            pp.text(
+                egui::pos2(peak_rect.left(), peak_rect.center().y),
+                egui::Align2::LEFT_CENTER,
+                format!("Peak {peak_db:+5.1} dBFS"),
+                egui::FontId::monospace(11.0),
+                theme::TEXT_2,
+            );
+            pp.text(
+                egui::pos2(peak_rect.right(), peak_rect.center().y),
+                egui::Align2::RIGHT_CENTER,
+                badge,
+                egui::FontId::proportional(10.5),
+                bcol,
+            );
+            if self.ed.clip_l || self.ed.clip_r {
+                if tool_btn(ui, "Clear Clip", false, true, 70.0).clicked() {
+                    self.ed.clip_l = false;
+                    self.ed.clip_r = false;
+                }
+            }
+            ui.add_space(6.0);
+            if tool_btn(ui, if busy { "Measuring\u{2026}" } else { "Measure" }, false, !busy && (measured.is_some() || path.is_some()), 68.0).clicked() {
+                if let Some(g) = measured {
+                    let v = (g * 10.0).round() / 10.0;
+                    self.ed.gain_buf = format!("{v:+.1} dB");
+                    gain_edit = v as f32;
+                } else if let Some(p) = path {
+                    let s: Slot = Default::default();
+                    ui.ctx().data_mut(|d| d.insert_temp(sid, s.clone()));
+                    let c2 = ui.ctx().clone();
+                    std::thread::spawn(move || {
+                        let g = crate::prelisten::decode(std::path::Path::new(&p)).ok().and_then(|d| crate::audio_edit::loudness(&d.data, d.sr)).map(|l| -14.0 - l);
+                        *s.lock().unwrap_or_else(|e| e.into_inner()) = Some(g);
+                        c2.request_repaint();
                     });
-                    ui.add_space(4.0);
-                    let peak_db = 20.0 * lvl_l.max(lvl_r).max(0.001).log10();
-                    ui.horizontal(|ui| {
-                        ui.label(RichText::new(format!("Peak: {peak_db:+.1} dBFS")).size(11.0).color(theme::TEXT_2));
-                        ui.add_space(10.0);
-                        ui.label(RichText::new(format!("Gain: {gain_edit:+.1} dB")).size(11.0).color(theme::TEXT));
-                    });
-                    ui.add_space(4.0);
-                    // Live L/R meter bars
-                    for (ch, lvl, clipped) in [("L", lvl_l, self.ed.clip_l), ("R", lvl_r, self.ed.clip_r)] {
-                        ui.horizontal(|ui| {
-                            ui.label(RichText::new(ch).size(10.5).color(theme::GREY));
-                            let mw = (ui.available_width() - 26.0).max(80.0);
-                            let (mr, _) = ui.allocate_exact_size(egui::vec2(mw, 10.0), egui::Sense::hover());
-                            ui.painter().rect_filled(mr, 2.0, Color32::from_rgb(0x0B, 0x0C, 0x0F));
-                            let frac = (lvl / 1.08).clamp(0.0, 1.0);
-                            if frac > 0.0 {
-                                let fill_r = egui::Rect::from_min_size(mr.min, egui::vec2(mr.width() * frac, mr.height()));
-                                let mcol = if lvl >= 1.0 { RED } else if lvl >= 0.72 { theme::WARN_TEXT } else { theme::OK };
-                                ui.painter().rect_filled(fill_r, 2.0, mcol);
-                            }
-                            let (lr, _) = ui.allocate_exact_size(egui::vec2(10.0, 10.0), egui::Sense::hover());
-                            ui.painter().circle_filled(lr.center(), 4.0, if clipped { RED } else { Color32::from_rgb(0x3A, 0x16, 0x16) });
-                        });
+                }
+            }
+            if tool_btn(ui, "0 dB", false, true, 42.0).clicked() {
+                self.ed.gain_buf = "+0.0 dB".into();
+                gain_edit = 0.0;
+            }
+            const PRESETS: [(&str, [f32; 10]); 4] = [
+                ("Flat", [0.0; 10]),
+                ("Warm Club", [2.5, 2.0, 1.0, 0.0, -0.5, -0.5, 0.5, 1.0, 1.5, 1.0]),
+                ("Vocal Clarity", [-2.0, -1.5, -1.0, 0.5, 2.0, 3.0, 2.5, 1.5, 0.5, 0.0]),
+                ("Sub Trim", [-6.0, -3.0, -1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]),
+            ];
+            let cur_p = self.ed.eq_preset.min(PRESETS.len() - 1);
+            egui::ComboBox::from_id_salt("ed-eq-preset").selected_text(PRESETS[cur_p].0).width(96.0).show_ui(ui, |ui| {
+                for (idx, (name, vals)) in PRESETS.iter().enumerate() {
+                    if ui.selectable_label(cur_p == idx, *name).clicked() {
+                        self.ed.eq_preset = idx;
+                        self.ed.eq_bands = *vals;
                     }
-                    ui.add_space(6.0);
-                    ui.horizontal(|ui| {
-                        if ui.add(egui::Slider::new(&mut gain_edit, -12.0..=12.0).step_by(0.1).suffix(" dB")).changed() {
-                            let v = (gain_edit as f64 * 10.0).round() / 10.0;
-                            self.ed.gain_buf = format!("{v:+.1} dB");
-                        }
-                    });
-                    ui.add_space(4.0);
-                    let measured = self.table.rows.iter().find(|r| r.uid == uid).and_then(|_| crate::lib_facts::gain_of(&self.ed_db(), uid));
-                    type Slot = std::sync::Arc<std::sync::Mutex<Option<Option<f64>>>>;
-                    let sid = egui::Id::new(("ed-autogain", uid));
-                    let slot: Option<Slot> = ui.ctx().data(|d| d.get_temp::<Slot>(sid));
-                    let path = self.table.rows.iter().find(|r| r.uid == uid).and_then(|r| r.path.clone());
-                    let busy = slot.is_some();
-                    ui.horizontal_wrapped(|ui| {
-                        if tool_btn(ui, if busy { "Measuring\u{2026}" } else { "Measure Track" }, false, !busy && (measured.is_some() || path.is_some()), 102.0).clicked() {
-                            if let Some(g) = measured {
-                                let v = (g * 10.0).round() / 10.0;
-                                self.ed.gain_buf = format!("{v:+.1} dB");
-                            } else if let Some(p) = path {
-                                let s: Slot = Default::default();
-                                ui.ctx().data_mut(|d| d.insert_temp(sid, s.clone()));
-                                let c2 = ui.ctx().clone();
-                                std::thread::spawn(move || {
-                                    let g = crate::prelisten::decode(std::path::Path::new(&p)).ok().and_then(|d| crate::audio_edit::loudness(&d.data, d.sr)).map(|l| -14.0 - l);
-                                    *s.lock().unwrap_or_else(|e| e.into_inner()) = Some(g);
-                                    c2.request_repaint();
-                                });
-                            }
-                        }
-                        if tool_btn(ui, "Reset 0.0 dB", false, true, 88.0).clicked() {
-                            self.ed.gain_buf = "+0.0 dB".into();
-                        }
-                        if tool_btn(ui, "Clear Clip", false, self.ed.clip_l || self.ed.clip_r, 78.0).clicked() {
-                            self.ed.clip_l = false;
-                            self.ed.clip_r = false;
-                        }
-                    });
-                    if let Some(s) = slot {
-                        if let Some(g) = s.lock().unwrap_or_else(|e| e.into_inner()).take() {
-                            ui.ctx().data_mut(|d| d.remove::<Slot>(sid));
-                            if let Some(g) = g {
-                                let v = (g.clamp(-24.0, 24.0) * 10.0).round() / 10.0;
-                                self.ed.gain_buf = format!("{v:+.1} dB");
-                            }
-                        }
-                    }
-                    ui.add_space(6.0);
-                    ui.separator();
-                    ui.add_space(4.0);
-                    ui.label(RichText::new("Level & Fades (Audio Copy)").size(11.0).color(theme::GREY));
-                    let row_info = self.table.rows.iter().find(|r| r.uid == uid).map(|r| (r.path.clone(), r.title.clone().unwrap_or_default()));
-                    let note_id = egui::Id::new(("ed-level-note", uid));
-                    let mut lvl_act: Option<crate::audio_edit::Effect> = None;
-                    ui.horizontal_wrapped(|ui| {
-                        if tool_btn(ui, "Normalise (-1 dB)", false, row_info.is_some(), 116.0).clicked() {
-                            lvl_act = Some(crate::audio_edit::Effect::Normalise { peak_db: -1.0, lufs: -14.0 });
-                        }
-                        if tool_btn(ui, "Fade In (2s)", false, row_info.is_some(), 86.0).clicked() {
-                            lvl_act = Some(crate::audio_edit::Effect::FadeIn { secs: 2.0, smooth: true });
-                        }
-                        if tool_btn(ui, "Fade Out (4s)", false, row_info.is_some(), 92.0).clicked() {
-                            lvl_act = Some(crate::audio_edit::Effect::FadeOut { secs: 4.0, smooth: true });
-                        }
-                        if tool_btn(ui, "Apply Gain", false, row_info.is_some(), 80.0).clicked() {
-                            lvl_act = Some(crate::audio_edit::Effect::Gain { db: gain_edit });
-                        }
-                    });
-                    if let (Some(eff), Some((path, title))) = (lvl_act, row_info) {
-                        let msg = match self.apply_level_effect(uid, eff, path, title) {
-                            Ok(m) | Err(m) => m,
-                        };
-                        ui.ctx().data_mut(|d| d.insert_temp(note_id, msg));
-                    }
-                    if let Some(msg) = ui.ctx().data(|d| d.get_temp::<String>(note_id)) {
-                        ui.label(RichText::new(msg).size(10.5).color(theme::OK_TEXT));
-                    }
-                });
+                }
             });
-
-            ui.add_space(8.0);
-
-            // Right: 10-Band Equaliser (±12 dB)
-            ui.vertical(|ui| {
-                ui.set_width(half_w);
-                egui::Frame::new().fill(theme::BOARD_RAISE).stroke(egui::Stroke::new(1.0, theme::LINE2)).corner_radius(6.0).inner_margin(10.0).show(ui, |ui| {
-                    ui.horizontal(|ui| {
-                        ui.label(RichText::new("10-Band Equaliser (\u{00B1}12 dB)").size(12.5).color(theme::TEXT));
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if tool_btn(ui, "Flat", false, true, 44.0).clicked() {
-                                self.ed.eq_bands = [0.0; 10];
-                                self.ed.eq_preset = 0;
-                            }
-                            const PRESETS: [(&str, [f32; 10]); 4] = [
-                                ("Flat", [0.0; 10]),
-                                ("Warm Club", [2.5, 2.0, 1.0, 0.0, -0.5, -0.5, 0.5, 1.0, 1.5, 1.0]),
-                                ("Vocal Clarity", [-2.0, -1.5, -1.0, 0.5, 2.0, 3.0, 2.5, 1.5, 0.5, 0.0]),
-                                ("Sub Trim", [-6.0, -3.0, -1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]),
-                            ];
-                            let cur_p = self.ed.eq_preset.min(PRESETS.len() - 1);
-                            egui::ComboBox::from_id_salt("ed-eq-preset").selected_text(PRESETS[cur_p].0).width(105.0).show_ui(ui, |ui| {
-                                for (idx, (name, vals)) in PRESETS.iter().enumerate() {
-                                    if ui.selectable_label(cur_p == idx, *name).clicked() {
-                                        self.ed.eq_preset = idx;
-                                        self.ed.eq_bands = *vals;
-                                    }
-                                }
-                            });
-                        });
-                    });
-                    ui.add_space(6.0);
-                    let band_w = ((ui.available_width() - 18.0) / 10.0).max(20.0);
-                    ui.horizontal(|ui| {
-                        ui.spacing_mut().item_spacing.x = 2.0;
-                        for i in 0..10 {
-                            ui.vertical(|ui| {
-                                ui.set_width(band_w);
-                                ui.label(RichText::new(format!("{:+.0}", self.ed.eq_bands[i])).size(9.5).color(theme::TEXT_2));
-                                ui.add(egui::Slider::new(&mut self.ed.eq_bands[i], -12.0..=12.0).step_by(0.5).vertical().show_value(false));
-                                ui.label(RichText::new(EQ_FREQS[i]).size(9.5).color(theme::GREY));
-                            });
-                        }
-                    });
-                });
+            if tool_btn(ui, "Flat", false, true, 42.0).clicked() {
+                self.ed.eq_bands = [0.0; 10];
+                self.ed.eq_preset = 0;
+            }
+            ui.add_space(6.0);
+            let mode_id = egui::Id::new("ed-gain-eq-visual-mode");
+            let mut visual_mode = ui
+                .ctx()
+                .data(|d| d.get_temp::<bool>(mode_id))
+                .unwrap_or_else(|| std::env::var_os("CRATE_SHOT_GAIN_EQ_CURVE").is_some());
+            if tool_btn(ui, "Faders", !visual_mode, true, 54.0).clicked() {
+                visual_mode = false;
+                ui.ctx().data_mut(|d| d.insert_temp(mode_id, visual_mode));
+            }
+            if tool_btn(ui, "Curve", visual_mode, true, 52.0).clicked() {
+                visual_mode = true;
+                ui.ctx().data_mut(|d| d.insert_temp(mode_id, visual_mode));
+            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if tool_btn(ui, "Save Gain & EQ", true, true, 112.0).clicked() {
+                    self.ed.gain_eq_undo.push((self.ed.extras.gain_db, self.ed.extras.eq_bands));
+                    let v = self.ed.gain_buf.trim().trim_end_matches("dB").trim().parse::<f64>().ok().map(|g| (g * 10.0).round() / 10.0);
+                    let eq = self.ed.eq_bands;
+                    self.ed.extras.gain_db = v;
+                    self.ed.extras.eq_bands = eq;
+                    self.ed_store(uid, Set::GainEq(v, eq));
+                }
+                if tool_btn(ui, "\u{21B6} Undo", false, !self.ed.gain_eq_undo.is_empty(), 62.0).clicked() {
+                    if let Some((pg, peq)) = self.ed.gain_eq_undo.pop() {
+                        self.ed.extras.gain_db = pg;
+                        self.ed.extras.eq_bands = peq;
+                        self.ed.eq_bands = peq;
+                        self.ed.gain_buf = pg.map(|g| format!("{g:+.1} dB")).unwrap_or_default();
+                        self.ed_store(uid, Set::GainEq(pg, peq));
+                    }
+                }
             });
         });
 
-        ui.add_space(8.0);
-        // Single Shared Save Bar for Loudness + 10-Band EQ
-        egui::Frame::new().fill(theme::BOARD_RAISE).stroke(egui::Stroke::new(1.0, theme::LINE2)).corner_radius(6.0).inner_margin(egui::Margin::symmetric(10, 6)).show(ui, |ui| {
-            ui.horizontal(|ui| {
-                ui.label(RichText::new("Saves both Auto-Gain / Loudness and 10-Band EQ curve to Crate library.").size(11.0).color(theme::GREY));
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if tool_btn(ui, "Save Gain & EQ", true, true, 120.0).clicked() {
-                        self.ed.gain_eq_undo.push((self.ed.extras.gain_db, self.ed.extras.eq_bands));
-                        let v = self.ed.gain_buf.trim().trim_end_matches("dB").trim().parse::<f64>().ok().map(|g| (g * 10.0).round() / 10.0);
-                        let eq = self.ed.eq_bands;
-                        self.ed.extras.gain_db = v;
-                        self.ed.extras.eq_bands = eq;
-                        self.ed_store(uid, Set::GainEq(v, eq));
-                    }
-                    if tool_btn(ui, "\u{21B6} Undo", false, !self.ed.gain_eq_undo.is_empty(), 68.0).clicked() {
-                        if let Some((pg, peq)) = self.ed.gain_eq_undo.pop() {
-                            self.ed.extras.gain_db = pg;
-                            self.ed.extras.eq_bands = peq;
-                            self.ed.eq_bands = peq;
-                            self.ed.gain_buf = pg.map(|g| format!("{g:+.1} dB")).unwrap_or_default();
-                            self.ed_store(uid, Set::GainEq(pg, peq));
-                        }
-                    }
-                });
+        if let Some(s) = slot {
+            if let Some(g) = s.lock().unwrap_or_else(|e| e.into_inner()).take() {
+                ui.ctx().data_mut(|d| d.remove::<Slot>(sid));
+                if let Some(g) = g {
+                    let v = (g.clamp(-24.0, 24.0) * 10.0).round() / 10.0;
+                    self.ed.gain_buf = format!("{v:+.1} dB");
+                    gain_edit = v as f32;
+                }
+            }
+        }
+
+        ui.add_space(6.0);
+
+        let visual_mode = ui
+            .ctx()
+            .data(|d| d.get_temp::<bool>(egui::Id::new("ed-gain-eq-visual-mode")))
+            .unwrap_or_else(|| std::env::var_os("CRATE_SHOT_GAIN_EQ_CURVE").is_some());
+        if visual_mode {
+            let pcm_opt = super::editor_audio::session_pcm()
+                .or_else(|| self.editor_wave.as_ref().and_then(|l| l.pcm.lock().unwrap().clone()));
+            draw_visual_eq_panel(ui, &mut self.ed.eq_bands, &mut gain_edit, pcm_opt.as_ref().map(|(sr, p)| (*sr, p.as_slice())), self.ed.head_ms);
+            let v = (gain_edit as f64 * 10.0).round() / 10.0;
+            let formatted = format!("{v:+.1} dB");
+            if self.ed.gain_buf != formatted && (gain_edit - gain_val as f32).abs() > 0.001 {
+                self.ed.gain_buf = formatted;
+            }
+            return;
+        }
+
+        // Console Fader Bank: 10 EQ faders + divider + GAIN fader + segmented dB LED meter (right)
+        egui::Frame::new()
+            .fill(theme::BOARD_PANEL)
+            .stroke(egui::Stroke::new(1.0, theme::BOARD_LINE))
+            .corner_radius(6.0)
+            .inner_margin(egui::Margin::symmetric(14, 10))
+            .show(ui, |ui| {
+                let bank_h = 224.0;
+                let avail_w = ui.available_width();
+                let (bank_rect, _) = ui.allocate_exact_size(egui::vec2(avail_w, bank_h), egui::Sense::hover());
+
+                let meter_w = 56.0;
+                let divider_gap = 14.0;
+                let n_faders = 11usize; // 10 EQ + 1 GAIN
+                let col_w = ((bank_rect.width() - meter_w - divider_gap - 8.0) / n_faders as f32).max(38.0);
+
+                let top_led_y = bank_rect.top() + 8.0;
+                let track_top = bank_rect.top() + 26.0;
+                let track_bot = bank_rect.bottom() - 24.0;
+                let label_y = bank_rect.bottom() - 8.0;
+
+                // 1. 10 EQ Faders + divider + GAIN Fader
+                let mut x = bank_rect.left() + 4.0;
+                for i in 0..10 {
+                    let strip = egui::Rect::from_min_max(
+                        egui::pos2(x, bank_rect.top()),
+                        egui::pos2(x + col_w, bank_rect.bottom()),
+                    );
+                    draw_console_fader(
+                        ui,
+                        egui::Id::new(("ed-eq-fader", i)),
+                        strip,
+                        top_led_y,
+                        track_top,
+                        track_bot,
+                        label_y,
+                        &mut self.ed.eq_bands[i],
+                        0.5,
+                        EQ_FREQS[i],
+                        false,
+                    );
+                    x += col_w;
+                }
+
+                // Thin vertical divider before GAIN strip
+                let div_x = x + 3.0;
+                ui.painter().vline(
+                    div_x,
+                    (bank_rect.top() + 4.0)..=(bank_rect.bottom() - 4.0),
+                    egui::Stroke::new(1.0, theme::BOARD_LINE),
+                );
+                x += divider_gap;
+
+                let gain_strip = egui::Rect::from_min_max(
+                    egui::pos2(x, bank_rect.top()),
+                    egui::pos2(x + col_w, bank_rect.bottom()),
+                );
+                let prev_gain = gain_edit;
+                draw_console_fader(
+                    ui,
+                    egui::Id::new("ed-gain-fader"),
+                    gain_strip,
+                    top_led_y,
+                    track_top,
+                    track_bot,
+                    label_y,
+                    &mut gain_edit,
+                    0.1,
+                    "GAIN",
+                    true,
+                );
+                if (gain_edit - prev_gain).abs() > 0.001 {
+                    let v = (gain_edit as f64 * 10.0).round() / 10.0;
+                    self.ed.gain_buf = format!("{v:+.1} dB");
+                }
+                x += col_w + 4.0;
+
+                // 2. Segmented dB LED Meter (right, next to GAIN)
+                draw_console_led_meter(
+                    ui.painter(),
+                    egui::Rect::from_min_max(egui::pos2(x, bank_rect.top()), egui::pos2(x + meter_w, bank_rect.bottom())),
+                    track_top,
+                    track_bot,
+                    label_y,
+                    meter_db,
+                );
             });
-        });
     }
 
     // ------------------------------------------------------------------ the Format tab (drawn, not built)
@@ -2965,6 +3023,458 @@ pub fn convert_audio_file(src: &std::path::Path, dest: &std::path::Path, fmt: Co
     }
     std::fs::write(dest, bytes).map_err(|e| format!("Could not write converted file: {e}"))?;
     Ok(secs)
+}
+
+fn draw_console_led_meter(
+    p: &egui::Painter,
+    rect: egui::Rect,
+    track_top: f32,
+    track_bot: f32,
+    label_y: f32,
+    peak_db: f32,
+) {
+    // Segmented dB LED column on left + scale labels + fine tick ruler
+    const SEGMENTS: usize = 20;
+    const TOP_DB: f32 = 4.0;
+    const BOT_DB: f32 = -20.0;
+    let seg_x = rect.left() + 4.0;
+    let seg_w = 10.0;
+    let h = (track_bot - track_top).max(40.0);
+    let step = h / SEGMENTS as f32;
+    let seg_h = (step - 2.0).max(2.5);
+
+    for i in 0..SEGMENTS {
+        let frac = 1.0 - (i as f32 / (SEGMENTS - 1) as f32);
+        let seg_db = BOT_DB + frac * (TOP_DB - BOT_DB);
+        let lit = peak_db >= seg_db;
+        let is_red = seg_db > 0.0;
+        let col = if lit {
+            if is_red {
+                RED
+            } else {
+                theme::ACCENT
+            }
+        } else if is_red {
+            Color32::from_rgb(0x30, 0x16, 0x18)
+        } else {
+            Color32::from_rgb(0x28, 0x22, 0x14)
+        };
+        let sy = track_top + i as f32 * step;
+        let sr = egui::Rect::from_min_size(egui::pos2(seg_x, sy), egui::vec2(seg_w, seg_h));
+        if lit && is_red {
+            p.rect_filled(sr.expand(1.5), 2.0, RED.gamma_multiply(0.25));
+        }
+        p.rect_filled(sr, 1.0, col);
+    }
+
+    // Fine vertical tick ruler to the right of the LEDs
+    let ruler_x = seg_x + seg_w + 18.0;
+    let n_ticks = 40usize;
+    for t in 0..=n_ticks {
+        let ty = track_top + (t as f32 / n_ticks as f32) * h;
+        let major = t % 5 == 0;
+        let tw = if major { 6.0 } else { 3.5 };
+        p.line_segment(
+            [egui::pos2(ruler_x, ty), egui::pos2(ruler_x + tw, ty)],
+            egui::Stroke::new(1.0, if major { theme::TEXT_2 } else { theme::GREY.gamma_multiply(0.55) }),
+        );
+    }
+
+    // dB scale labels between LEDs and ruler
+    let label_x = seg_x + seg_w + 15.0;
+    for (db, txt) in [
+        (4.0_f32, "+4"),
+        (2.0, "+2"),
+        (0.0, "0"),
+        (-3.0, "-3"),
+        (-6.0, "-6"),
+        (-10.0, "-10"),
+        (-15.0, "-15"),
+        (-20.0, "-20"),
+    ] {
+        let frac = ((TOP_DB - db) / (TOP_DB - BOT_DB)).clamp(0.0, 1.0);
+        let ly = track_top + frac * h;
+        p.text(
+            egui::pos2(label_x, ly),
+            egui::Align2::RIGHT_CENTER,
+            txt,
+            egui::FontId::proportional(9.0),
+            theme::TEXT_2,
+        );
+    }
+
+    // Bottom "dB" label
+    p.text(
+        egui::pos2(seg_x + seg_w * 0.5 + 4.0, label_y),
+        egui::Align2::CENTER_CENTER,
+        "dB",
+        egui::FontId::proportional(10.5),
+        theme::TEXT_2,
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_console_fader(
+    ui: &mut egui::Ui,
+    id: egui::Id,
+    strip: egui::Rect,
+    top_led_y: f32,
+    track_top: f32,
+    track_bot: f32,
+    label_y: f32,
+    val: &mut f32,
+    step: f32,
+    label: &str,
+    accent_cap: bool,
+) {
+    let slot_x = (strip.center().x - 9.0).round();
+    let h = (track_bot - track_top).max(40.0);
+
+    // Hit-test area covering the slot and cap
+    let hit = egui::Rect::from_min_max(
+        egui::pos2(slot_x - 12.0, track_top - 10.0),
+        egui::pos2(slot_x + 12.0, track_bot + 10.0),
+    );
+    let resp = ui.interact(hit, id, egui::Sense::click_and_drag());
+    if resp.double_clicked() {
+        *val = 0.0;
+    } else if resp.dragged() || resp.clicked() {
+        if let Some(pos) = resp.interact_pointer_pos() {
+            let norm = (1.0 - (pos.y - track_top) / h).clamp(0.0, 1.0);
+            let raw = -12.0 + norm * 24.0;
+            *val = ((raw / step).round() * step).clamp(-12.0, 12.0);
+        }
+    }
+
+    let p = ui.painter();
+
+    // 1. Top LED indicator dot
+    let active = val.abs() > 0.05 || accent_cap;
+    let led_pos = egui::pos2(slot_x, top_led_y);
+    if active {
+        p.circle_filled(led_pos, 5.0, theme::ACCENT.gamma_multiply(0.22));
+        p.circle_filled(led_pos, 3.2, theme::ACCENT);
+    } else {
+        p.circle_filled(led_pos, 3.2, Color32::from_rgb(0x34, 0x2F, 0x1C));
+    }
+
+    // 2. Recessed vertical fader slot
+    let slot_rect = egui::Rect::from_min_max(
+        egui::pos2(slot_x - 3.0, track_top),
+        egui::pos2(slot_x + 3.0, track_bot),
+    );
+    p.rect_filled(slot_rect, 2.0, Color32::from_rgb(0x07, 0x08, 0x0B));
+    p.rect_stroke(slot_rect, 2.0, egui::Stroke::new(1.0, Color32::from_rgb(0x1E, 0x21, 0x29)), egui::StrokeKind::Inside);
+
+    // 3. Tick marks & scale numbers to the right of the slot
+    let tick_x = slot_x + 7.0;
+    for db in [-12.0_f32, -9.0, -6.0, -3.0, 0.0, 3.0, 6.0, 9.0, 12.0] {
+        let frac = (12.0 - db) / 24.0;
+        let ty = track_top + frac * h;
+        let major = (db as i32) % 6 == 0;
+        let tw = if major { 6.0 } else { 3.5 };
+        p.line_segment(
+            [egui::pos2(tick_x, ty), egui::pos2(tick_x + tw, ty)],
+            egui::Stroke::new(1.0, if major { theme::TEXT_2 } else { theme::GREY.gamma_multiply(0.6) }),
+        );
+        if major {
+            let txt = if db > 0.0 {
+                format!("+{}", db as i32)
+            } else {
+                format!("{}", db as i32)
+            };
+            p.text(
+                egui::pos2(tick_x + 8.0, ty),
+                egui::Align2::LEFT_CENTER,
+                txt,
+                egui::FontId::proportional(8.5),
+                theme::GREY,
+            );
+        }
+    }
+
+    // 4. 3D beveled console fader cap
+    let cap_norm = ((*val + 12.0) / 24.0).clamp(0.0, 1.0);
+    let cap_y = track_bot - cap_norm * h;
+    let cap = egui::Rect::from_center_size(egui::pos2(slot_x, cap_y), egui::vec2(18.0, 26.0));
+    let (cap_outer, cap_inner, cap_hi, cap_lo) = if accent_cap {
+        (
+            Color32::from_rgb(0x28, 0x3C, 0x52),
+            Color32::from_rgb(0x1F, 0x4E, 0x78),
+            Color32::from_rgb(0x52, 0x8A, 0xBF),
+            Color32::from_rgb(0x10, 0x1A, 0x26),
+        )
+    } else {
+        (
+            Color32::from_rgb(0x6E, 0x72, 0x7B),
+            Color32::from_rgb(0x50, 0x54, 0x5D),
+            Color32::from_rgb(0x9A, 0x9E, 0xA8),
+            Color32::from_rgb(0x22, 0x24, 0x2A),
+        )
+    };
+    p.rect_filled(cap.translate(egui::vec2(0.0, 2.0)), 2.5, Color32::from_rgba_unmultiplied(0, 0, 0, 120));
+    p.rect_filled(cap, 2.5, cap_outer);
+    p.rect_filled(cap.shrink(2.0), 1.5, cap_inner);
+    p.hline(cap.left() + 1.5..=cap.right() - 1.5, cap.top() + 1.0, egui::Stroke::new(1.0, cap_hi));
+    p.hline(cap.left() + 1.5..=cap.right() - 1.5, cap.bottom() - 1.0, egui::Stroke::new(1.0, cap_lo));
+    // Crisp center hairline groove
+    p.hline(cap.left() + 2.0..=cap.right() - 2.0, cap.center().y, egui::Stroke::new(1.5, Color32::from_rgb(0x12, 0x13, 0x17)));
+    p.hline(cap.left() + 2.0..=cap.right() - 2.0, cap.center().y + 1.2, egui::Stroke::new(1.0, cap_hi.gamma_multiply(0.55)));
+
+    // 5. Bottom channel label
+    p.text(
+        egui::pos2(slot_x, label_y),
+        egui::Align2::CENTER_CENTER,
+        label,
+        egui::FontId::proportional(10.5),
+        theme::TEXT_2,
+    );
+
+    resp.on_hover_text(format!("{label}: {:+.1} dB (double-click to reset)", *val));
+}
+
+fn draw_visual_eq_panel(
+    ui: &mut egui::Ui,
+    eq_bands: &mut [f32; 10],
+    gain_edit: &mut f32,
+    pcm: Option<(u32, &[f32])>,
+    head_ms: f64,
+) {
+    const BAND_HZ: [f32; 10] = [31.5, 63.0, 125.0, 250.0, 500.0, 1000.0, 2000.0, 4000.0, 8000.0, 16000.0];
+    const MIN_HZ: f32 = 20.0;
+    const MAX_HZ: f32 = 20000.0;
+
+    let sel_id = egui::Id::new("ed-visual-eq-sel");
+    let mut sel_band = ui.ctx().data(|d| d.get_temp::<usize>(sel_id)).unwrap_or(4).min(9);
+
+    egui::Frame::new()
+        .fill(theme::BOARD_PANEL)
+        .stroke(egui::Stroke::new(1.0, theme::BOARD_LINE))
+        .corner_radius(6.0)
+        .inner_margin(egui::Margin::symmetric(12, 8))
+        .show(ui, |ui| {
+            let graph_h = 176.0;
+            let (graph_rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), graph_h), egui::Sense::hover());
+            let plot = egui::Rect::from_min_max(
+                egui::pos2(graph_rect.left() + 36.0, graph_rect.top() + 6.0),
+                egui::pos2(graph_rect.right() - 8.0, graph_rect.bottom() - 18.0),
+            );
+            let p = ui.painter();
+            p.rect_filled(plot, 4.0, Color32::from_rgb(0x0B, 0x0C, 0x10));
+
+            let x_of_hz = |hz: f32| -> f32 {
+                let t = (hz.clamp(MIN_HZ, MAX_HZ).log10() - MIN_HZ.log10()) / (MAX_HZ.log10() - MIN_HZ.log10());
+                plot.left() + t * plot.width()
+            };
+            let y_of_db = |db: f32| -> f32 {
+                let t = (18.0 - db.clamp(-18.0, 18.0)) / 36.0;
+                plot.top() + t * plot.height()
+            };
+
+            // Grid: dB horizontal lines
+            for db in [-18.0_f32, -12.0, -6.0, 0.0, 6.0, 12.0, 18.0] {
+                let y = y_of_db(db);
+                let col = if db == 0.0 {
+                    theme::LINE2
+                } else {
+                    theme::BOARD_LINE.gamma_multiply(0.6)
+                };
+                p.hline(plot.x_range(), y, egui::Stroke::new(1.0, col));
+                let lbl = if db > 0.0 {
+                    format!("+{} dB", db as i32)
+                } else {
+                    format!("{} dB", db as i32)
+                };
+                p.text(egui::pos2(plot.left() - 6.0, y), egui::Align2::RIGHT_CENTER, lbl, egui::FontId::proportional(8.5), theme::GREY);
+            }
+
+            // Grid: log-frequency vertical lines
+            for (hz, lbl) in [
+                (20.0_f32, "20"),
+                (40.0, "40"),
+                (80.0, "80"),
+                (160.0, "160"),
+                (320.0, "320"),
+                (640.0, "640"),
+                (1250.0, "1.2k"),
+                (2500.0, "2.5k"),
+                (5000.0, "5.0k"),
+                (10000.0, "10k"),
+                (20000.0, "20k"),
+            ] {
+                let x = x_of_hz(hz);
+                p.vline(x, plot.y_range(), egui::Stroke::new(1.0, theme::BOARD_LINE.gamma_multiply(0.55)));
+                p.text(egui::pos2(x, plot.bottom() + 9.0), egui::Align2::CENTER_CENTER, lbl, egui::FontId::proportional(8.5), theme::GREY);
+            }
+
+            let clipped = p.with_clip_rect(plot);
+
+            // Spectrum trace behind EQ curve (with fast attack / slow exponential decay ballistics)
+            let n_spec = 96usize;
+            let mut raw_bins = Vec::with_capacity(n_spec);
+            for s in 0..n_spec {
+                let t = s as f32 / (n_spec - 1) as f32;
+                let hz = MIN_HZ * (MAX_HZ / MIN_HZ).powf(t);
+                let db = if let Some((sr, samples)) = pcm {
+                    let center = ((head_ms / 1000.0) * sr as f64) as usize * 2;
+                    let win = 2048usize;
+                    let start = center.saturating_sub(win).min(samples.len().saturating_sub(64));
+                    let end = (start + win * 2).min(samples.len());
+                    if end > start + 8 {
+                        // Goertzel-like energy probe at normalized frequency
+                        let w = 2.0 * std::f32::consts::PI * (hz / sr.max(1) as f32).min(0.49);
+                        let (mut re, mut im) = (0.0f32, 0.0f32);
+                        let mut k = 0usize;
+                        for idx in (start..end).step_by(2) {
+                            let x = samples[idx];
+                            let ang = w * k as f32;
+                            re += x * ang.cos();
+                            im -= x * ang.sin();
+                            k += 1;
+                            if k >= 256 {
+                                break;
+                            }
+                        }
+                        let mag = ((re * re + im * im).sqrt() / k.max(1) as f32).max(1e-5);
+                        (20.0 * mag.log10() + 26.0).clamp(-17.5, 14.0)
+                    } else {
+                        -12.0
+                    }
+                } else {
+                    // Typical falling music spectrum when no PCM is loaded
+                    (4.5 - 15.0 * t + 1.8 * (t * 21.0).sin() + 0.9 * (t * 47.0).cos()).clamp(-17.0, 10.0)
+                };
+                raw_bins.push(db);
+            }
+            let spec_id = egui::Id::new("ed-spectrum-ballistics");
+            let hold_id = egui::Id::new("ed-spectrum-peak-hold");
+            let now = std::time::Instant::now();
+            let (smoothed_bins, hold_bins): (Vec<f32>, Vec<f32>) = if pcm.is_some() {
+                let (mut prev, last_at) = ui
+                    .ctx()
+                    .data(|d| d.get_temp::<(Vec<f32>, std::time::Instant)>(spec_id))
+                    .unwrap_or_else(|| (raw_bins.clone(), now));
+                if prev.len() != n_spec {
+                    prev = raw_bins.clone();
+                }
+                let dt = now.duration_since(last_at).as_secs_f32().clamp(0.001, 0.25);
+                let alpha_up = 1.0 - (-dt / 0.045).exp();
+                let alpha_down = 1.0 - (-dt / 0.32).exp();
+                for (p_val, &r_val) in prev.iter_mut().zip(&raw_bins) {
+                    let a = if r_val >= *p_val { alpha_up } else { alpha_down };
+                    *p_val += (r_val - *p_val) * a;
+                }
+                ui.ctx().data_mut(|d| d.insert_temp(spec_id, (prev.clone(), now)));
+
+                // Peak-hold ghost envelope: instant attack, 1.2 s hold per bin, then slow 4 dB/s decay
+                let mut holds: Vec<(f32, std::time::Instant)> = ui
+                    .ctx()
+                    .data(|d| d.get_temp::<Vec<(f32, std::time::Instant)>>(hold_id))
+                    .unwrap_or_else(|| prev.iter().map(|&v| (v, now)).collect());
+                if holds.len() != n_spec {
+                    holds = prev.iter().map(|&v| (v, now)).collect();
+                }
+                for ((h_val, h_at), &s_val) in holds.iter_mut().zip(&prev) {
+                    if s_val >= *h_val {
+                        *h_val = s_val;
+                        *h_at = now;
+                    } else if now.duration_since(*h_at).as_secs_f32() > 1.2 {
+                        *h_val = (*h_val - 4.0 * dt).max(s_val);
+                    }
+                }
+                let hold_vals: Vec<f32> = holds.iter().map(|(v, _)| *v).collect();
+                ui.ctx().data_mut(|d| d.insert_temp(hold_id, holds));
+                (prev, hold_vals)
+            } else {
+                (raw_bins.clone(), raw_bins)
+            };
+            let hold_pts: Vec<egui::Pos2> = (0..n_spec)
+                .map(|s| {
+                    let t = s as f32 / (n_spec - 1) as f32;
+                    let hz = MIN_HZ * (MAX_HZ / MIN_HZ).powf(t);
+                    egui::pos2(x_of_hz(hz), y_of_db(hold_bins[s]))
+                })
+                .collect();
+            let spec_pts: Vec<egui::Pos2> = (0..n_spec)
+                .map(|s| {
+                    let t = s as f32 / (n_spec - 1) as f32;
+                    let hz = MIN_HZ * (MAX_HZ / MIN_HZ).powf(t);
+                    egui::pos2(x_of_hz(hz), y_of_db(smoothed_bins[s]))
+                })
+                .collect();
+            let mut fill_pts = spec_pts.clone();
+            fill_pts.push(egui::pos2(plot.right(), plot.bottom()));
+            fill_pts.push(egui::pos2(plot.left(), plot.bottom()));
+            clipped.add(egui::Shape::convex_polygon(fill_pts, Color32::from_rgba_unmultiplied(0x5A, 0x8A, 0xA8, 28), egui::Stroke::NONE));
+            clipped.add(egui::Shape::line(hold_pts, egui::Stroke::new(1.0, Color32::from_rgba_unmultiplied(0x88, 0xB8, 0xD8, 90))));
+            clipped.add(egui::Shape::line(spec_pts, egui::Stroke::new(1.1, Color32::from_rgb(0x52, 0x7A, 0x94))));
+
+            // Composite 10-band EQ response curve
+            let eval_eq_db = |hz: f32, bands: &[f32; 10]| -> f32 {
+                let log_f = hz.log2();
+                let mut sum = 0.0_f32;
+                for (i, &g) in bands.iter().enumerate() {
+                    let dist = (log_f - BAND_HZ[i].log2()) / 0.68;
+                    sum += g * (-dist * dist).exp();
+                }
+                sum.clamp(-17.5, 17.5)
+            };
+            let curve_pts: Vec<egui::Pos2> = (0..120)
+                .map(|k| {
+                    let t = k as f32 / 119.0;
+                    let hz = MIN_HZ * (MAX_HZ / MIN_HZ).powf(t);
+                    egui::pos2(x_of_hz(hz), y_of_db(eval_eq_db(hz, eq_bands)))
+                })
+                .collect();
+            clipped.add(egui::Shape::line(curve_pts.clone(), egui::Stroke::new(4.0, theme::ACCENT.gamma_multiply(0.18))));
+            clipped.add(egui::Shape::line(curve_pts, egui::Stroke::new(2.0, theme::ACCENT_TEXT)));
+
+            // Draggable glowing band nodes
+            for i in 0..10 {
+                let nx = x_of_hz(BAND_HZ[i]);
+                let ny = y_of_db(eq_bands[i]);
+                let node_pos = egui::pos2(nx, ny);
+                let hit = egui::Rect::from_center_size(node_pos, egui::vec2(22.0, 22.0));
+                let resp = ui.interact(hit, egui::Id::new(("ed-veq-node", i)), egui::Sense::click_and_drag());
+                if resp.clicked() || resp.dragged() {
+                    sel_band = i;
+                    ui.ctx().data_mut(|d| d.insert_temp(sel_id, sel_band));
+                }
+                if resp.double_clicked() {
+                    eq_bands[i] = 0.0;
+                } else if resp.dragged() {
+                    if let Some(pos) = resp.interact_pointer_pos() {
+                        let db = 18.0 - ((pos.y - plot.top()) / plot.height()).clamp(0.0, 1.0) * 36.0;
+                        eq_bands[i] = ((db * 2.0).round() / 2.0).clamp(-12.0, 12.0);
+                    }
+                }
+                let active = sel_band == i || eq_bands[i].abs() > 0.05;
+                let col = if sel_band == i {
+                    theme::ACCENT
+                } else if active {
+                    theme::OK
+                } else {
+                    theme::TEXT_2
+                };
+                if sel_band == i {
+                    clipped.circle_filled(node_pos, 11.0, col.gamma_multiply(0.22));
+                }
+                clipped.circle_filled(node_pos, 6.0, col);
+                clipped.circle_stroke(node_pos, 6.0, egui::Stroke::new(1.2, Color32::WHITE), );
+                resp.on_hover_text(format!("{} Hz: {:+.1} dB (drag or double-click to reset)", EQ_FREQS[i], eq_bands[i]));
+            }
+
+            ui.add_space(6.0);
+            // Bottom band & gain readout bar
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(format!("Band: {} Hz", EQ_FREQS[sel_band])).size(11.0).color(theme::TEXT));
+                ui.add_space(8.0);
+                ui.label(RichText::new(format!("Gain: {:+.1} dB", eq_bands[sel_band])).size(11.0).color(theme::ACCENT_TEXT));
+                ui.add_space(16.0);
+                ui.label(RichText::new("Track Gain:").size(11.0).color(theme::GREY));
+                ui.add(egui::Slider::new(gain_edit, -12.0..=12.0).step_by(0.1).suffix(" dB"));
+            });
+        });
 }
 
 #[cfg(test)]

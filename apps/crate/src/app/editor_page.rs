@@ -412,8 +412,9 @@ impl CrateApp {
             // EDT-004: the amber dot first, then the words
             put("\u{25CF} edited in Crate only".to_string(), 11.0, theme::WARN_TEXT);
         }
+        let _ = aud_start;
         // buttons: 28 px tall, 6 px corners
-        let button = |ui: &mut egui::Ui, right: f32, w: f32, text: &str, solid: bool, icon: bool| -> (f32, bool) {
+        let button = |ui: &mut egui::Ui, right: f32, w: f32, text: &str, solid: bool| -> (f32, bool) {
             let rect = egui::Rect::from_min_size(egui::pos2(right - w, cy - 14.0), egui::vec2(w, 28.0));
             let resp = ui.interact(rect, ui.id().with(text), egui::Sense::click());
             let (fill, stroke, col) = if solid {
@@ -422,36 +423,52 @@ impl CrateApp {
                 (theme::BOARD_RAISE, egui::Stroke::new(1.0, theme::LINE2), theme::TEXT)
             };
             ui.painter().rect(rect, 6.0, fill, stroke, egui::StrokeKind::Inside);
-            let mut tx = rect.center().x;
-            if icon {
-                if text == "Revert all" {
-                    // a revert/undo icon before the text
-                    ui.painter().text(egui::pos2(rect.left() + 13.0, cy), egui::Align2::CENTER_CENTER, "\u{21BA}", egui::FontId::proportional(14.0), col);
-                    tx = rect.center().x + 7.0;
-                } else {
-                    // a small waveform before the text
-                    let ix = rect.left() + 10.0;
-                    let pts: Vec<egui::Pos2> = [0.0f32, 2.0, 4.0, 6.0, 8.0, 10.0, 12.0].iter().zip([0.0f32, -3.0, 4.0, -5.0, 3.0, -2.0, 0.0]).map(|(dx, dy)| egui::pos2(ix + dx, cy + dy)).collect();
-                    ui.painter().add(egui::Shape::line(pts, egui::Stroke::new(1.4, col)));
-                    tx = rect.center().x + 8.0;
-                }
-            }
-            ui.painter().text(egui::pos2(tx, cy), egui::Align2::CENTER_CENTER, text, egui::FontId::proportional(12.0), col);
+            ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, text, egui::FontId::proportional(12.0), col);
             (rect.left() - 6.0, resp.clicked())
         };
-        let (r1, clicked) = button(ui, hr.right(), 64.0, "Done", true, false);
+        // Small pop-out / dock-back icon button to the right of Done
+        let pop_rect = egui::Rect::from_min_size(egui::pos2(hr.right() - 28.0, cy - 14.0), egui::vec2(28.0, 28.0));
+        let pop_resp = ui.interact(pop_rect, ui.id().with("pop-out-btn"), egui::Sense::click());
+        let p = ui.painter();
+        p.rect(
+            pop_rect,
+            6.0,
+            if pop_resp.hovered() { theme::LINE } else { theme::BOARD_RAISE },
+            egui::Stroke::new(1.0, theme::LINE2),
+            egui::StrokeKind::Inside,
+        );
+        let c = pop_rect.center();
+        let ic = theme::TEXT;
+        let st = egui::Stroke::new(1.4, ic);
+        // Box frame (open at top-right corner)
+        p.line_segment([c + egui::vec2(-5.0, -4.0), c + egui::vec2(-1.0, -4.0)], st);
+        p.line_segment([c + egui::vec2(-5.0, -4.0), c + egui::vec2(-5.0, 5.0)], st);
+        p.line_segment([c + egui::vec2(-5.0, 5.0), c + egui::vec2(4.0, 5.0)], st);
+        p.line_segment([c + egui::vec2(4.0, 5.0), c + egui::vec2(4.0, 1.0)], st);
+        if floating {
+            // Arrow pointing down-left (dock back)
+            p.line_segment([c + egui::vec2(5.5, -5.5), c + egui::vec2(-1.0, 1.0)], st);
+            p.line_segment([c + egui::vec2(-1.0, 1.0), c + egui::vec2(-1.0, -2.5)], st);
+            p.line_segment([c + egui::vec2(-1.0, 1.0), c + egui::vec2(2.5, 1.0)], st);
+        } else {
+            // Arrow pointing up-right (pop out)
+            p.line_segment([c + egui::vec2(-0.5, 0.5), c + egui::vec2(5.5, -5.5)], st);
+            p.line_segment([c + egui::vec2(5.5, -5.5), c + egui::vec2(2.0, -5.5)], st);
+            p.line_segment([c + egui::vec2(5.5, -5.5), c + egui::vec2(5.5, -2.0)], st);
+        }
+        if pop_resp.on_hover_text(if floating { "Dock back" } else { "Pop out" }).clicked() {
+            *dock_toggle = true;
+        }
+        let r0 = pop_rect.left() - 6.0;
+        let (r1, clicked) = button(ui, r0, 64.0, "Done", true);
         if clicked {
             *done = true;
         }
-        let (r2, revert_clicked) = button(ui, r1, 84.0, "Revert all", false, true);
-        if revert_clicked {
-            self.revert_all_edits(uid);
-        }
         // "Open in Audacity" has no external-editor setting behind it yet: drawn, inert
-        let (r3, _) = button(ui, r2, 140.0, "Open in Audacity \u{25BE}", false, false);
+        let (_r2, _) = button(ui, r1, 140.0, "Open in Audacity \u{25BE}", false);
         // EDT-006: the tooltip; CRATE_SHOT_EDITOR_TIP=1 draws it open for a still
         let tip = "Your chosen external editor, set in Preferences";
-        let brect = egui::Rect::from_min_size(egui::pos2(r2 - 140.0, cy - 14.0), egui::vec2(140.0, 28.0));
+        let brect = egui::Rect::from_min_size(egui::pos2(r1 - 140.0, cy - 14.0), egui::vec2(140.0, 28.0));
         ui.interact(brect, ui.id().with("audacity-tip"), egui::Sense::hover()).on_hover_text(tip);
         if std::env::var_os("CRATE_SHOT_EDITOR_TIP").is_some() {
             let g = ui.painter().layout_no_wrap(tip.to_string(), egui::FontId::proportional(12.0), theme::TEXT);
@@ -462,14 +479,6 @@ impl CrateApp {
             let tp = ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Tooltip, ui.id().with("audacity-tip-layer")));
             tp.rect(tr, 4.0, theme::BOARD_RAISE, egui::Stroke::new(1.0, theme::LINE2), egui::StrokeKind::Inside);
             tp.galley(tr.min + egui::vec2(8.0, 5.0), g, theme::TEXT);
-        }
-        let (r4, edit) = button(ui, r3, 106.0, "Edit audio", self.editor_tab == Tab::Audio, true);
-        if edit {
-            *aud_start = true;
-        }
-        let (_, pop_clicked) = button(ui, r4, 82.0, if floating { "Dock back" } else { "Pop out" }, false, false);
-        if pop_clicked {
-            *dock_toggle = true;
         }
         ui.add_space(8.0);
         if self.editor_wave.is_none() {

@@ -48,6 +48,17 @@ pub fn save_panel(library_dir: &Path, open: bool) -> Result<(), String> {
     std::fs::write(library_dir.join(PANEL_FILE), if open { "open" } else { "closed" }).map_err(|e| e.to_string())
 }
 
+/// The Library playlists sidebar state: open unless the library was left with it closed.
+pub const TREE_FILE: &str = "tree.txt";
+
+pub fn load_tree(library_dir: &Path) -> bool {
+    std::fs::read_to_string(library_dir.join(TREE_FILE)).map(|t| t.trim() != "closed").unwrap_or(true)
+}
+
+pub fn save_tree(library_dir: &Path, open: bool) -> Result<(), String> {
+    std::fs::write(library_dir.join(TREE_FILE), if open { "open" } else { "closed" }).map_err(|e| e.to_string())
+}
+
 /// The view a library was left in (List when none was saved, or the file cannot be read).
 pub fn load(library_dir: &Path) -> View {
     let t = std::fs::read_to_string(library_dir.join(FILE)).unwrap_or_default();
@@ -112,6 +123,12 @@ mod tests {
         assert!(!load_panel(&d));
         save_panel(&d, true).unwrap();
         assert!(load_panel(&d));
+
+        assert!(load_tree(&d), "tree open when nothing is saved");
+        save_tree(&d, false).unwrap();
+        assert!(!load_tree(&d));
+        save_tree(&d, true).unwrap();
+        assert!(load_tree(&d));
         let _ = std::fs::remove_dir_all(&d);
     }
 }

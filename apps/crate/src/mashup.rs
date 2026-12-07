@@ -374,7 +374,9 @@ pub fn stems_entry(store: &Path, song: &Path) -> Option<PathBuf> {
     let key = content_key(song)?;
     for mode in ["vocal-model", "standard"] {
         let dir = store.join(format!("{key}-{mode}"));
-        let meta = std::fs::read_to_string(dir.join("stems.txt")).ok()?;
+        let Ok(meta) = std::fs::read_to_string(dir.join("stems.txt")) else {
+            continue;
+        };
         let ok = meta.lines().any(|l| l == format!("key={key}")) && !meta.lines().any(|l| l == "format=masks") && Stem::ALL.iter().all(|s| dir.join(format!("{}.flac", s.file())).is_file());
         if ok {
             return Some(dir);
@@ -943,6 +945,27 @@ mod tests {
         walk(&d.join("out"), &mut files);
         assert!(!files.iter().any(|f| f.extension().is_some_and(|x| x == "mashup")), "no project file in the export folder");
         drop(lib);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn stems_entry_falls_back_to_standard_when_vocal_model_missing() {
+        let d = std::env::temp_dir().join(format!("crate-stems-entry-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        let store = d.join("Stems");
+        std::fs::create_dir_all(&store).unwrap();
+        let song = d.join("song.mp3");
+        std::fs::write(&song, b"dummy-audio-bytes").unwrap();
+        let key = content_key(&song).unwrap();
+
+        let std_dir = store.join(format!("{key}-standard"));
+        std::fs::create_dir_all(&std_dir).unwrap();
+        std::fs::write(std_dir.join("stems.txt"), format!("key={key}\n")).unwrap();
+        for s in Stem::ALL {
+            std::fs::write(std_dir.join(format!("{}.flac", s.file())), b"fLaC").unwrap();
+        }
+
+        assert_eq!(stems_entry(&store, &song), Some(std_dir));
         let _ = std::fs::remove_dir_all(&d);
     }
 }

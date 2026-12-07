@@ -220,12 +220,11 @@ impl Pre {
             });
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.add_space(12.0);
-                ui.label(RichText::new(format!("Pre-listen \u{00B7} nothing playing \u{00B7} {dev}")).size(11.0).color(theme::GREY));
+                ui.label(RichText::new(format!("nothing playing \u{00B7} {dev}")).size(11.0).color(theme::GREY));
             });
             return;
         }
         ui.horizontal_centered(|ui| {
-            ui.label(RichText::new("Pre-listen").color(theme::GREY).size(11.0));
             if locked {
                 ui.label(RichText::new("Off while Harvesta plays a gig").color(egui::Color32::from_rgb(0xE3, 0xA2, 0x4A)).size(12.0));
                 return;
@@ -237,17 +236,58 @@ impl Pre {
             match &self.player {
                 Some(p) if !self.title.is_empty() => {
                     let playing = p.is_playing();
-                    if ui.button(if playing { "Pause" } else { "Play" }).clicked() {
+                    if play_pause_icon_btn(ui, playing) {
                         if playing {
                             p.pause();
                         } else {
                             p.play();
                         }
                     }
-                    ui.label(RichText::new(&self.title).size(12.0));
+                    // Fixed 32-char name field (~210 px); scrolls after a moment when wider.
+                    let name_w = 210.0;
+                    let (name_rect, name_resp) = ui.allocate_exact_size(egui::vec2(name_w, 22.0), egui::Sense::hover());
+                    let font = egui::FontId::proportional(12.0);
+                    let galley = ui.painter().layout_no_wrap(self.title.clone(), font, theme::TEXT);
+                    let overflow = (galley.size().x - name_rect.width()).max(0.0);
+                    let offset = if overflow > 1.0 {
+                        let id = egui::Id::new("prelisten-marquee");
+                        let now = std::time::Instant::now();
+                        let started = ui.ctx().data_mut(|d| {
+                            let prev = d.get_temp::<(String, std::time::Instant)>(id);
+                            match prev {
+                                Some((t, ts)) if t == self.title => ts,
+                                _ => {
+                                    d.insert_temp(id, (self.title.clone(), now));
+                                    now
+                                }
+                            }
+                        });
+                        ui.ctx().request_repaint_after(std::time::Duration::from_millis(33));
+                        marquee_offset(now.duration_since(started).as_secs_f32(), overflow)
+                    } else {
+                        0.0
+                    };
+                    let clipped = ui.painter().with_clip_rect(name_rect);
+                    clipped.galley(
+                        egui::pos2(name_rect.left() - offset, name_rect.center().y - galley.size().y / 2.0),
+                        galley,
+                        theme::TEXT,
+                    );
+                    if overflow > 1.0 {
+                        name_resp.on_hover_text(&self.title);
+                    }
+
                     let mut pos = p.position_seconds() as f32;
                     let len = p.length_seconds().max(1.0) as f32;
-                    ui.label(RichText::new(format!("{}:{:02}", pos as u32 / 60, pos as u32 % 60)).size(11.0).color(theme::GREY));
+                    // Static 8-character time field (~56 px) so sliders stay aligned.
+                    let (time_rect, _) = ui.allocate_exact_size(egui::vec2(56.0, 22.0), egui::Sense::hover());
+                    ui.painter().text(
+                        egui::pos2(time_rect.right(), time_rect.center().y),
+                        egui::Align2::RIGHT_CENTER,
+                        format!("{}:{:02}", pos as u32 / 60, pos as u32 % 60),
+                        egui::FontId::monospace(11.0),
+                        theme::GREY,
+                    );
                     if ui.add(egui::Slider::new(&mut pos, 0.0..=len).show_value(false)).changed() {
                         p.seek_seconds(pos as f64);
                     }
@@ -262,13 +302,65 @@ impl Pre {
                     }
                 }
                 _ => {
-                    ui.label(RichText::new("\u{00B7} nothing playing \u{00B7} Headphones (cue)").size(12.0).color(theme::GREY));
+                    ui.label(RichText::new("nothing playing \u{00B7} Headphones (cue)").size(12.0).color(theme::GREY));
                 }
             }
             if let Some(e) = &self.error {
                 ui.label(RichText::new(e).size(12.0).color(egui::Color32::from_rgb(0xE3, 0xA2, 0x4A)));
             }
         });
+    }
+}
+
+fn play_pause_icon_btn(ui: &mut egui::Ui, playing: bool) -> bool {
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(26.0, 22.0), egui::Sense::click());
+    let hovered = resp.hovered();
+    let p = ui.painter();
+    p.rect_filled(
+        rect,
+        5.0,
+        if hovered { theme::LINE } else { theme::BOARD_RAISE },
+    );
+    p.rect_stroke(
+        rect,
+        5.0,
+        egui::Stroke::new(1.0, if hovered { theme::LINE2 } else { theme::BOARD_LINE }),
+        egui::StrokeKind::Inside,
+    );
+    let c = rect.center();
+    let fg = theme::TEXT;
+    if playing {
+        p.rect_filled(egui::Rect::from_center_size(c + egui::vec2(-2.5, 0.0), egui::vec2(2.6, 10.0)), 0.5, fg);
+        p.rect_filled(egui::Rect::from_center_size(c + egui::vec2(2.5, 0.0), egui::vec2(2.6, 10.0)), 0.5, fg);
+    } else {
+        p.add(egui::Shape::convex_polygon(
+            vec![
+                c + egui::vec2(-3.5, -5.0),
+                c + egui::vec2(-3.5, 5.0),
+                c + egui::vec2(4.5, 0.0),
+            ],
+            fg,
+            egui::Stroke::NONE,
+        ));
+    }
+    resp.on_hover_text(if playing { "Pause" } else { "Play" }).clicked()
+}
+
+fn marquee_offset(elapsed_s: f32, overflow: f32) -> f32 {
+    if overflow <= 0.0 {
+        return 0.0;
+    }
+    const PAUSE_S: f32 = 1.5;
+    const SPEED_PX_S: f32 = 32.0;
+    let scroll_s = overflow / SPEED_PX_S;
+    let cycle = PAUSE_S + scroll_s + PAUSE_S;
+    let t = elapsed_s.max(0.0) % cycle;
+    if t < PAUSE_S {
+        0.0
+    } else if t < PAUSE_S + scroll_s {
+        (t - PAUSE_S) * SPEED_PX_S
+    } else {
+        overflow
     }
 }
 
@@ -286,5 +378,13 @@ mod tests {
         assert_eq!(start_volume(Some("loud")), 0.8, "not a number: the default");
         assert_eq!(start_volume(Some("NaN")), 0.8);
         assert_eq!(Pre::new().volume, start_volume(std::env::var("CRATE_PRELISTEN_VOLUME").ok().as_deref()));
+    }
+
+    #[test]
+    fn marquee_holds_then_scrolls_and_pauses_at_end() {
+        assert_eq!(marquee_offset(0.0, 64.0), 0.0);
+        assert_eq!(marquee_offset(1.0, 64.0), 0.0);
+        assert!((marquee_offset(2.5, 64.0) - 32.0).abs() < 0.01);
+        assert_eq!(marquee_offset(4.0, 64.0), 64.0);
     }
 }
