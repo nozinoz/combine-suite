@@ -234,11 +234,49 @@ impl CrateApp {
         self.ed_beats()
     }
     fn ed_beats(&self) -> Option<Beats> {
-        let gv = self.editor_grid.as_ref().and_then(|(_, g)| g.clone())?;
         let sr = self.ed_sr();
-        let first_ms = gv.first_ms.or_else(|| gv.first_frame.map(|f| f as f64 * 1000.0 / sr.max(1) as f64))?;
-        let bpm = gv.bpm.filter(|b| *b > 0.0)?;
-        Some(Beats { bpm, first_ms, downbeat: self.ed.extras.downbeat, markers: self.ed.extras.markers })
+        let gv = self.editor_grid.as_ref().and_then(|(u, g)| (*u == self.ed.uid?).then_some(g.as_ref())).flatten();
+        if let Some(gv) = gv {
+            if let Some(bpm) = gv.bpm.filter(|b| *b > 0.0) {
+                let first_ms = gv
+                    .first_ms
+                    .or_else(|| gv.first_frame.map(|f| f as f64 * 1000.0 / sr.max(1) as f64))
+                    .unwrap_or(0.0);
+                return Some(Beats {
+                    bpm,
+                    first_ms,
+                    downbeat: self.ed.extras.downbeat,
+                    markers: self.ed.extras.markers,
+                });
+            }
+        }
+        // Fallback: analysed or tagged songs have `record.bpm` even without a `grid` row yet
+        let uid = self.ed.uid?;
+        let bpm = self.table.rows.iter().find(|r| r.uid == uid).and_then(|r| r.bpm).filter(|b| *b > 0.0)?;
+        Some(Beats {
+            bpm,
+            first_ms: 0.0,
+            downbeat: self.ed.extras.downbeat,
+            markers: self.ed.extras.markers,
+        })
+    }
+
+    fn ed_editable_grid(&self, uid: [u8; 16]) -> Option<crate::grid_edit::NewGrid> {
+        let gv = self.editor_grid.as_ref().and_then(|(u, g)| (*u == uid).then_some(g.as_ref())).flatten();
+        if let Some(g) = gv {
+            if g.kind != "constant" {
+                return None;
+            }
+            let sr = self.ed_sr();
+            let bpm = g.bpm.filter(|b| *b > 0.0)?;
+            let first_ms = g
+                .first_ms
+                .or_else(|| g.first_frame.map(|f| f as f64 * 1000.0 / sr.max(1) as f64))
+                .unwrap_or(0.0);
+            return Some(crate::grid_edit::NewGrid { bpm, first_ms });
+        }
+        let bpm = self.table.rows.iter().find(|r| r.uid == uid).and_then(|r| r.bpm).filter(|b| *b > 0.0)?;
+        Some(crate::grid_edit::NewGrid { bpm, first_ms: 0.0 })
     }
 
     fn ed_sr(&self) -> u32 {
@@ -276,6 +314,18 @@ impl CrateApp {
             }
             // the table's own cue list (panel and overview) follows
             self.panel_cues = None;
+        }
+        // Poll async re-analyse completion regardless of active sub-panel
+        if let Some(slot) = self.ed_reanalyse.clone() {
+            if let Some((bpm, first_ms)) = *slot.lock().unwrap() {
+                self.ed_reanalyse = None;
+                let n = crate::grid_edit::NewGrid {
+                    bpm: (bpm * 100.0).round() / 100.0,
+                    first_ms,
+                };
+                self.ed.bpm_buf = format!("{:.3}", n.bpm);
+                self.ed_apply_grid(uid, n);
+            }
         }
         self.pre.set_click(self.ed.metronome, self.ed_beats().map(|b| (b.first_ms / 1000.0, b.beat_ms() / 1000.0)));
         self.pre.set_loop(self.ed.loop_in, self.ed.loop_out);
@@ -347,11 +397,13 @@ impl CrateApp {
                 self.ed.loop_out = None;
             } else {
                 let beat_ms = self.ed_beats().map_or(500.0, |b| 60_000.0 / b.bpm);
-                let len = LOOPS[self.ed.loop_i] * beat_ms;
+                let sz = DECK_LOOP_SIZES[self.ed.loop_i.min(DECK_LOOP_SIZES.len() - 1)];
+                let len = sz * beat_ms;
                 let snapped = self.ed_snap_beat(head);
                 self.ed.loop_in = Some(snapped);
                 self.ed.loop_out = Some(snapped + len);
             }
+            self.pre.set_loop(self.ed.loop_in, self.ed.loop_out);
         }
         if let Some(slot) = num {
             if let Some(c) = self.ed.cues.iter().find(|c| c.slot == Some(slot)).cloned() {
@@ -479,7 +531,12 @@ impl CrateApp {
             return;
         }
         let sr = self.ed_sr();
-        let Some(gv) = self.editor_grid.as_ref().and_then(|(_, g)| g.clone()) else { return };
+        let grid_locked = self
+            .editor_grid
+            .as_ref()
+            .and_then(|(u, g)| (*u == uid).then_some(g.as_ref()))
+            .flatten()
+            .is_some_and(|g| g.locked);
         let Some(h) = self.library.as_ref().ok().map(|l| l.handle.clone()) else { return };
         let run = match self.editor_run {
             Some(r) => Some(r),
@@ -487,8 +544,11 @@ impl CrateApp {
         };
         self.editor_run = run;
         if let Some(run) = run {
-            if crate::grid_edit::apply(&h, run, uid, gv.locked, n, sr).unwrap_or(false) {
+            if crate::grid_edit::apply(&h, run, uid, grid_locked, n, sr).unwrap_or(false) {
                 self.editor_grid = Some((uid, h.get_grid(uid).ok().flatten()));
+                if let Some(row) = self.table.rows.iter_mut().find(|r| r.uid == uid) {
+                    row.bpm = Some(n.bpm);
+                }
                 self.ed.dirty = true;
                 let revision = self.ed_rev(uid);
                 self.ed_emit_sync(
@@ -809,10 +869,9 @@ if self.shot.is_some() && std::env::var_os("CRATE_SHOT_EDITOR_AUDIO").is_some() 
                     }
                 }
             }
-            // the beat grid over the view: a line per beat, a stronger one per bar
+            // the beat grid over the view: a line per beat, a stronger one per bar (extends before first_ms as well)
             if let Some(b) = beats {
-                let n0 = b.beat_at(win_l.max(b.first_ms));
-                let mut n = n0.max(0);
+                let mut n = b.beat_at(win_l.max(0.0));
                 let rz = ui.painter().with_clip_rect(ru);
                 loop {
                     let ms = b.beat_time(n);
@@ -820,9 +879,9 @@ if self.shot.is_some() && std::env::var_os("CRATE_SHOT_EDITOR_AUDIO").is_some() 
                         break;
                     }
                     let is_bar = (n - b.downbeat).rem_euclid(4) == 0;
-                    if ms >= win_l && (is_bar || span < 28_000.0) {
+                    if ms >= win_l && ms >= 0.0 && (is_bar || span < 28_000.0) {
                         let x = x_at(ms);
-                        p.vline(x, zr.y_range(), if is_bar { egui::Stroke::new(1.0, Color32::from_white_alpha(110)) } else { egui::Stroke::new(1.0, Color32::from_white_alpha(28)) });
+                        p.vline(x, zr.y_range(), if is_bar { egui::Stroke::new(1.0, Color32::from_white_alpha(120)) } else { egui::Stroke::new(1.0, Color32::from_white_alpha(38)) });
                         let every = if span >= 16_000.0 { 16 } else { 4 };
                         if (n - b.downbeat).rem_euclid(every) == 0 {
                             let (bar, bib) = b.bar_beat(ms + 1.0);
@@ -1147,23 +1206,32 @@ if self.shot.is_some() && std::env::var_os("CRATE_SHOT_EDITOR_AUDIO").is_some() 
         ui.add_space(6.0);
         // DECKS beat/loop size strip: < | 1 | 2 | 4 | 8 | 16 | 32 | 64 | >
         let cur_sz = self.ed.loop_i.min(DECK_LOOP_SIZES.len() - 1);
+        let loop_on = self.ed.loop_in.zip(self.ed.loop_out).is_some_and(|(a, z)| z > a);
         if tool_btn(ui, "<", false, true, 22.0).on_hover_text("Beat jump back by selected size").clicked() {
             let jump_ms = DECK_LOOP_SIZES[cur_sz] * beat_ms;
             let h = (self.ed.head_ms - jump_ms).max(0.0);
             self.ed_seek(h);
         }
         for (i, sz) in DECK_LOOP_SIZES.iter().enumerate() {
-            if tool_btn(ui, &format!("{}", *sz as u32), cur_sz == i, true, 26.0)
-                .on_hover_text(format!("Loop / Jump size: {} beat{}", *sz as u32, if *sz == 1.0 { "" } else { "s" }))
+            let active_sz = cur_sz == i && loop_on;
+            if tool_btn(ui, &format!("{}", *sz as u32), active_sz, true, 26.0)
+                .on_hover_text(format!("Start / toggle {}-beat loop", *sz as u32))
                 .clicked()
             {
-                self.ed.loop_i = i;
-                if self.ed.loop_in.zip(self.ed.loop_out).is_some_and(|(a, z)| z > a) {
-                    if let Some(a) = self.ed.loop_in {
-                        self.ed.loop_out = Some(a + sz * beat_ms);
-                        self.pre.set_loop(self.ed.loop_in, self.ed.loop_out);
-                    }
+                if cur_sz == i && loop_on {
+                    self.ed.loop_in = None;
+                    self.ed.loop_out = None;
+                } else {
+                    self.ed.loop_i = i;
+                    let a = if loop_on {
+                        self.ed.loop_in.unwrap_or_else(|| self.ed_snap_beat(self.ed.head_ms))
+                    } else {
+                        self.ed_snap_beat(self.ed.head_ms)
+                    };
+                    self.ed.loop_in = Some(a);
+                    self.ed.loop_out = Some(a + sz * beat_ms);
                 }
+                self.pre.set_loop(self.ed.loop_in, self.ed.loop_out);
             }
         }
         if tool_btn(ui, ">", false, true, 22.0).on_hover_text("Beat jump forward by selected size").clicked() {
@@ -1405,8 +1473,8 @@ if self.shot.is_some() && std::env::var_os("CRATE_SHOT_EDITOR_AUDIO").is_some() 
 
     /// DECKS GRID sub-panel: Left 2x3 icon cluster | Wide BPM bar | Right downbeat/markers/reset/TAP.
     fn ed_adv_grid(&mut self, ui: &mut egui::Ui, uid: [u8; 16], beats: Option<Beats>, _width: f32) {
-        let gv = self.editor_grid.as_ref().and_then(|(_, g)| g.clone());
-        let cur0 = gv.as_ref().and_then(crate::grid_edit::editable);
+        let gv = self.editor_grid.as_ref().and_then(|(u, g)| (*u == uid).then_some(g.as_ref())).flatten().cloned();
+        let cur0 = self.ed_editable_grid(uid);
         let seg = beats.map_or(0, |b| b.segment_at(self.ed.head_ms));
         let cur = match (beats, seg) {
             (Some(b), s) if s >= 1 => {
@@ -1415,15 +1483,17 @@ if self.shot.is_some() && std::env::var_os("CRATE_SHOT_EDITOR_AUDIO").is_some() 
             }
             _ => cur0,
         };
-        let sr = self.editor_wave.as_ref().and_then(|l| l.result.lock().unwrap().as_ref().map(|r| r.2));
         let locked = self.ed.extras.locked;
-        let live = cur.is_some() && sr.is_some() && !locked;
+        let is_variable = gv.as_ref().is_some_and(|g| g.kind == "variable");
+        let has_file = self.table.rows.iter().find(|r| r.uid == uid).and_then(|r| r.path.as_ref()).is_some_and(|p| !p.is_empty());
+        let can_init = !locked && !is_variable;
+        let live = cur.is_some() && can_init;
         let mut next: Option<crate::grid_edit::NewGrid> = None;
         let head = self.ed.head_ms;
         let mut reanalyse = false;
 
         ui.horizontal_top(|ui| {
-            // Left 2-row cluster
+            // Left 2-row cluster (~146 px)
             ui.vertical(|ui| {
                 ui.spacing_mut().item_spacing = egui::vec2(2.0, 2.0);
                 ui.horizontal(|ui| {
@@ -1433,7 +1503,7 @@ if self.shot.is_some() && std::env::var_os("CRATE_SHOT_EDITOR_AUDIO").is_some() 
                     if tool_btn(ui, "\u{25BC}\u{25B6}", false, live, 28.0).on_hover_text("Move marker / grid forward").clicked() {
                         next = cur.map(|c| crate::grid_edit::shift(c, crate::grid_edit::MOVE_LITTLE_MS));
                     }
-                    if tool_btn(ui, "\u{1F512}", locked, gv.is_some(), 24.0).on_hover_text("Analysis Lock").clicked() {
+                    if tool_btn(ui, "\u{1F512}", locked, true, 24.0).on_hover_text("Analysis Lock").clicked() {
                         self.ed_store(uid, Set::Locked(!locked));
                     }
                     if tool_btn(ui, "\u{2190}||", false, live, 28.0).on_hover_text("Move grid left 1 beat").clicked() {
@@ -1448,7 +1518,7 @@ if self.shot.is_some() && std::env::var_os("CRATE_SHOT_EDITOR_AUDIO").is_some() 
                     }
                 });
                 ui.horizontal(|ui| {
-                    let b_dn = tool_btn(ui, "|||\u{25C0}", false, live, 28.0).on_hover_text("BPM −0.01 (right-click: −0.04)");
+                    let b_dn = tool_btn(ui, "|||\u{25C0}", false, live, 28.0).on_hover_text("BPM \u{2212}0.01 (right-click: \u{2212}0.04)");
                     if b_dn.clicked() {
                         next = cur.map(|c| crate::grid_edit::nudge_bpm(c, -crate::grid_edit::BPM_STEP));
                     }
@@ -1468,24 +1538,35 @@ if self.shot.is_some() && std::env::var_os("CRATE_SHOT_EDITOR_AUDIO").is_some() 
                 });
             });
 
-            // Center Wide BPM Readout Bar
-            let bpm_w = (ui.available_width() - 250.0).max(90.0);
+            // Center Wide BPM Readout Bar (leaves ~224 px for right cluster + TAP so nothing clips)
+            let bpm_w = (ui.available_width() - 224.0).max(78.0);
             ui.allocate_ui_with_layout(egui::vec2(bpm_w, 54.0), egui::Layout::centered_and_justified(egui::Direction::LeftToRight), |ui| {
-                let te = ui.add_enabled(live, egui::TextEdit::singleline(&mut self.ed.bpm_buf).font(egui::FontId::monospace(14.0)).horizontal_align(egui::Align::Center));
-                if te.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
-                    if let (Some(c), Ok(v)) = (cur, self.ed.bpm_buf.trim().parse::<f64>()) {
-                        next = Some(crate::grid_edit::NewGrid { bpm: ((v * 1000.0).round() / 1000.0).clamp(20.0, 400.0), ..c });
+                let te = ui.add_enabled(can_init, egui::TextEdit::singleline(&mut self.ed.bpm_buf).font(egui::FontId::monospace(14.0)).horizontal_align(egui::Align::Center));
+                if !te.has_focus() && self.ed.bpm_buf.trim().is_empty() {
+                    if let Some(c) = cur {
+                        self.ed.bpm_buf = format!("{:.3}", c.bpm);
+                    }
+                }
+                if te.lost_focus() {
+                    if let Ok(v) = self.ed.bpm_buf.trim().parse::<f64>() {
+                        let clamped = ((v * 1000.0).round() / 1000.0).clamp(20.0, 400.0);
+                        let base = cur.unwrap_or(crate::grid_edit::NewGrid { bpm: clamped, first_ms: head });
+                        if ui.input(|i| i.key_pressed(egui::Key::Enter)) || (clamped - base.bpm).abs() > 1e-4 {
+                            next = Some(crate::grid_edit::NewGrid { bpm: clamped, ..base });
+                        }
                     }
                 }
             });
 
-            // Right Controls + TAP
+            // Right Controls + TAP (~214 px)
             ui.vertical(|ui| {
                 ui.spacing_mut().item_spacing = egui::vec2(2.0, 2.0);
                 ui.horizontal(|ui| {
-                    if tool_btn(ui, "\u{25BC}1", false, !locked && gv.is_some(), 34.0).on_hover_text("Set Downbeat here").clicked() {
+                    if tool_btn(ui, "\u{25BC}1", false, can_init, 34.0).on_hover_text("Set Downbeat here").clicked() {
                         if let Some(b) = beats {
                             self.ed_store(uid, Set::Downbeat(b.beat_at(head)));
+                        } else {
+                            next = Some(crate::grid_edit::NewGrid { bpm: cur.map_or(120.0, |c| c.bpm), first_ms: head });
                         }
                     }
                     if tool_btn(ui, "<", false, !locked && beats.is_some(), 22.0).on_hover_text("Jump to previous grid marker").clicked() {
@@ -1512,7 +1593,7 @@ if self.shot.is_some() && std::env::var_os("CRATE_SHOT_EDITOR_AUDIO").is_some() 
                             }
                         }
                     }
-                    if tool_btn(ui, "\u{21BA} GRID", false, live, 56.0).on_hover_text("Reset / Re-analyse grid").clicked() {
+                    if tool_btn(ui, "\u{21BA} GRID", false, can_init && has_file, 56.0).on_hover_text("Reset / Re-analyse grid").clicked() {
                         reanalyse = true;
                     }
                 });
@@ -1536,19 +1617,20 @@ if self.shot.is_some() && std::env::var_os("CRATE_SHOT_EDITOR_AUDIO").is_some() 
                     if tool_btn(ui, "\u{00D7}2", false, live, 24.0).on_hover_text("Double BPM").clicked() {
                         next = cur.map(|c| crate::grid_edit::scale_bpm(c, 2.0));
                     }
-                    if tool_btn(ui, "\u{21BA} BPM", false, live, 52.0).on_hover_text("Re-analyse BPM").clicked() {
+                    if tool_btn(ui, "\u{21BA} BPM", false, can_init && has_file, 52.0).on_hover_text("Re-analyse BPM").clicked() {
                         reanalyse = true;
                     }
                 });
             });
-            if ui.add_enabled(live, egui::Button::new(RichText::new("TAP").size(12.0)).fill(theme::BOARD_RAISE).stroke(egui::Stroke::new(1.0, theme::LINE2)).corner_radius(5.0).min_size(egui::vec2(44.0, 54.0))).clicked() {
+            if ui.add_enabled(can_init, egui::Button::new(RichText::new("TAP").size(12.0)).fill(theme::BOARD_RAISE).stroke(egui::Stroke::new(1.0, theme::LINE2)).corner_radius(5.0).min_size(egui::vec2(44.0, 54.0))).clicked() {
                 let t = self.ed.started.elapsed().as_secs_f64();
                 if self.ed.taps.last().is_some_and(|l| t - l > 2.0) {
                     self.ed.taps.clear();
                 }
                 self.ed.taps.push(t);
-                if let (Some(c), Some(b)) = (cur, cue_edit::tap_bpm(&self.ed.taps)) {
-                    next = Some(crate::grid_edit::NewGrid { bpm: b, ..c });
+                if let Some(b) = cue_edit::tap_bpm(&self.ed.taps) {
+                    let base = cur.unwrap_or(crate::grid_edit::NewGrid { bpm: b, first_ms: head });
+                    next = Some(crate::grid_edit::NewGrid { bpm: b, ..base });
                 }
             }
         });
@@ -1566,15 +1648,8 @@ if self.shot.is_some() && std::env::var_os("CRATE_SHOT_EDITOR_AUDIO").is_some() 
                 self.ed_reanalyse = Some(slot);
             }
         }
-        if let Some(slot) = self.ed_reanalyse.clone() {
-            let got = *slot.lock().unwrap();
-            match got {
-                Some((bpm, first_ms)) => {
-                    self.ed_reanalyse = None;
-                    next = Some(crate::grid_edit::NewGrid { bpm: (bpm * 100.0).round() / 100.0, first_ms });
-                }
-                None => ui.ctx().request_repaint_after(std::time::Duration::from_millis(200)),
-            }
+        if self.ed_reanalyse.is_some() {
+            ui.ctx().request_repaint_after(std::time::Duration::from_millis(120));
         }
         if let Some(n) = next {
             self.ed.bpm_buf = format!("{:.3}", n.bpm);
@@ -1649,8 +1724,8 @@ if self.shot.is_some() && std::env::var_os("CRATE_SHOT_EDITOR_AUDIO").is_some() 
     pub(super) fn ed_grid_tab(&mut self, ui: &mut egui::Ui, uid: [u8; 16]) {
         self.ed_sync(uid);
         self.ed_shortcuts(ui.ctx(), uid);
-        let gv = self.editor_grid.as_ref().and_then(|(_, g)| g.clone());
-        let cur0 = gv.as_ref().and_then(crate::grid_edit::editable);
+        let gv = self.editor_grid.as_ref().and_then(|(u, g)| (*u == uid).then_some(g.as_ref())).flatten().cloned();
+        let cur0 = self.ed_editable_grid(uid);
         // with markers the tempo and move controls edit the part of the grid under the playhead (segment 0 is the library's own grid, the others are markers)
         let bs = self.ed_beats();
         let seg = bs.map_or(0, |b| b.segment_at(self.ed.head_ms));
@@ -1661,9 +1736,9 @@ if self.shot.is_some() && std::env::var_os("CRATE_SHOT_EDITOR_AUDIO").is_some() 
             }
             _ => cur0,
         };
-        let sr = self.editor_wave.as_ref().and_then(|l| l.result.lock().unwrap().as_ref().map(|r| r.2));
         let locked = self.ed.extras.locked;
-        let live = cur.is_some() && sr.is_some() && !locked;
+        let is_variable = gv.as_ref().is_some_and(|g| g.kind == "variable");
+        let live = cur.is_some() && !locked && !is_variable;
         let mut next: Option<crate::grid_edit::NewGrid> = None;
         let head = self.ed.head_ms;
         ui.horizontal(|ui| {
@@ -2964,4 +3039,56 @@ fn apply_trim_to_copy(src: &std::path::Path, start_ms: Option<f64>, end_ms: Opti
     }
     std::fs::rename(&tmp_path, &out_path).map_err(|e| e.to_string())?;
     Ok(out_path)
+}
+
+#[cfg(test)]
+mod grid_loop_tests {
+    use super::*;
+
+    #[test]
+    fn ed_beats_and_ed_editable_grid_fall_back_to_record_bpm_without_grid_row() {
+        let dir = std::env::temp_dir().join(format!("crate-ed-fallback-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let ctx = egui::Context::default();
+        let mut app = CrateApp::with_ctx(&ctx, dir.clone(), None);
+        let uid = [7u8; 16];
+        app.ed.uid = Some(uid);
+        app.editor_grid = Some((uid, None));
+        let mut row = combine_library::api::Row::default();
+        row.uid = uid;
+        row.bpm = Some(125.0);
+        app.table.rows.push(row);
+
+        let b = app.ed_beats().expect("analysed BPM gives beatgrid even without grid table row");
+        assert!((b.bpm - 125.0).abs() < 1e-9);
+        assert_eq!(b.first_ms, 0.0);
+        assert_eq!(app.ed_editable_grid(uid), Some(crate::grid_edit::NewGrid { bpm: 125.0, first_ms: 0.0 }));
+
+        // Variable grids stay non-editable in constant grid controls
+        app.editor_grid = Some((
+            uid,
+            Some(combine_library::api::GridView {
+                kind: "variable".into(),
+                bpm: Some(128.0),
+                first_frame: None,
+                first_ms: Some(100.0),
+                pending: false,
+                unverified: false,
+                locked: false,
+                anchor_count: 2,
+            }),
+        ));
+        assert!(app.ed_beats().is_some());
+        assert_eq!(app.ed_editable_grid(uid), None);
+        drop(app);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn loop_16_index_matches_16_beats_in_deck_loop_sizes() {
+        assert_eq!(DECK_LOOP_SIZES[4], 16.0);
+        let beat_ms = 60_000.0 / 120.0;
+        assert_eq!(DECK_LOOP_SIZES[4] * beat_ms, 8000.0);
+    }
 }
