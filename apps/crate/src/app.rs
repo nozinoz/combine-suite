@@ -1782,39 +1782,42 @@ impl CrateApp {
                 }
             });
         }
-        // the line above the table: what is shown, whether the search narrows it, and the selected song
+        // the line above the table: what is shown, whether the search narrows it, and the table usage hint
         {
             let scope = self.selected.and_then(|id| self.tree.iter().find(|n| n.id == id)).map(|n| n.name.clone()).unwrap_or_else(|| "All tracks".to_string());
             let filtered = !self.table.search.trim().is_empty();
-            let pill = self.sel_row.and_then(|u| self.table.rows.iter().find(|r| r.uid == u)).map(|r| {
-                let mut s = vec![r.title.clone().unwrap_or_default()];
-                if let Some(b) = r.bpm.filter(|b| *b > 0.0) {
-                    s.push(format!("{b:.0} BPM"));
-                }
-                if let Some(k) = r.key.as_ref().filter(|k| !k.trim().is_empty()) {
-                    s.push(crate::keys::show(k));
-                }
-                if let Some(l) = r.length_s {
-                    s.push(format!("{}:{:02}", l as u64 / 60, l as u64 % 60));
-                }
-                s.join(" \u{00B7} ")
-            });
             ui.add_space(4.0);
             egui::Frame::NONE.inner_margin(egui::Margin::symmetric(12, 0)).show(ui, |ui| {
-            ui.horizontal(|ui| {
-                ui.label(RichText::new(scope).size(15.0).color(theme::TEXT));
-                if filtered {
-                    ui.label(RichText::new("\u{00B7} filtered by search").size(12.0).color(theme::GREY));
-                }
-                if let Some(t) = pill {
-                    egui::Frame::new().fill(theme::SEL).stroke(egui::Stroke::new(1.0, theme::ACCENT_LINE)).corner_radius(10.0).inner_margin(egui::Margin::symmetric(8, 2)).show(ui, |ui| {
-                        ui.label(RichText::new(t).size(11.5).color(theme::ACCENT_TEXT));
-                    });
-                }
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.label(RichText::new("Click a header to sort \u{00B7} double-click a cell to edit \u{00B7} \u{25B6} to pre-listen").size(11.0).color(theme::GREY));
+                ui.horizontal(|ui| {
+                    let total_w = ui.available_width();
+                    let scope_resp = ui.label(RichText::new(&scope).size(15.0).color(theme::TEXT));
+                    let mut used_w = scope_resp.rect.width();
+                    if filtered {
+                        ui.add_space(4.0);
+                        let f_resp = ui.label(RichText::new("\u{00B7} filtered by search").size(12.0).color(theme::GREY));
+                        used_w += 4.0 + f_resp.rect.width() + ui.spacing().item_spacing.x;
+                    }
+
+                    const FULL_HINT: &str = "Click a header to sort \u{00B7} double-click a cell to edit \u{00B7} \u{25B6} to pre-listen";
+                    const SHORT_HINT: &str = "Click header to sort \u{00B7} \u{25B6} to pre-listen";
+                    let hint_font = egui::FontId::proportional(11.0);
+                    let full_hint_w = ui.painter().layout_no_wrap(FULL_HINT.to_string(), hint_font.clone(), theme::GREY).size().x;
+                    let short_hint_w = ui.painter().layout_no_wrap(SHORT_HINT.to_string(), hint_font, theme::GREY).size().x;
+                    let gap = 20.0_f32;
+                    let hint_to_draw = if used_w + gap + full_hint_w <= total_w {
+                        Some(FULL_HINT)
+                    } else if used_w + gap + short_hint_w <= total_w {
+                        Some(SHORT_HINT)
+                    } else {
+                        None
+                    };
+
+                    if let Some(hint) = hint_to_draw {
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            ui.label(RichText::new(hint).size(11.0).color(theme::GREY));
+                        });
+                    }
                 });
-            });
             });
         }
         ui.add_space(4.0);
