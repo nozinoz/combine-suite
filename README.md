@@ -1,4 +1,4 @@
-<div align="center">
+<div align="left">
   <img src="brand/combine-mark.svg" alt="Combine Suite" width="96" height="96" />
  
 # Combine Suite
