@@ -1406,6 +1406,7 @@ impl CrateApp {
             self.editor = self.table.rows.iter().find(|r| sample && r.title.as_deref() == Some("Sample track 03")).or(self.table.rows.first()).map(|r| r.uid);
             if std::env::var_os("CRATE_SHOT_EDITOR_AUDIO").is_some() {
                 if let Some(r) = self.table.rows.first().cloned() {
+                    self.editor_tab = editor_page::Tab::Audio;
                     self.aud_enter(r.uid, r.path.clone(), r.title.clone().unwrap_or_default());
                 }
             }

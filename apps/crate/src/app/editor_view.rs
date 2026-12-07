@@ -2279,6 +2279,36 @@ if self.shot.is_some() && std::env::var_os("CRATE_SHOT_EDITOR_AUDIO").is_some() 
                             }
                         }
                     }
+                    ui.add_space(6.0);
+                    ui.separator();
+                    ui.add_space(4.0);
+                    ui.label(RichText::new("Level & Fades (Audio Copy)").size(11.0).color(theme::GREY));
+                    let row_info = self.table.rows.iter().find(|r| r.uid == uid).map(|r| (r.path.clone(), r.title.clone().unwrap_or_default()));
+                    let note_id = egui::Id::new(("ed-level-note", uid));
+                    let mut lvl_act: Option<crate::audio_edit::Effect> = None;
+                    ui.horizontal_wrapped(|ui| {
+                        if tool_btn(ui, "Normalise (-1 dB)", false, row_info.is_some(), 116.0).clicked() {
+                            lvl_act = Some(crate::audio_edit::Effect::Normalise { peak_db: -1.0, lufs: -14.0 });
+                        }
+                        if tool_btn(ui, "Fade In (2s)", false, row_info.is_some(), 86.0).clicked() {
+                            lvl_act = Some(crate::audio_edit::Effect::FadeIn { secs: 2.0, smooth: true });
+                        }
+                        if tool_btn(ui, "Fade Out (4s)", false, row_info.is_some(), 92.0).clicked() {
+                            lvl_act = Some(crate::audio_edit::Effect::FadeOut { secs: 4.0, smooth: true });
+                        }
+                        if tool_btn(ui, "Apply Gain", false, row_info.is_some(), 80.0).clicked() {
+                            lvl_act = Some(crate::audio_edit::Effect::Gain { db: gain_edit });
+                        }
+                    });
+                    if let (Some(eff), Some((path, title))) = (lvl_act, row_info) {
+                        let msg = match self.apply_level_effect(uid, eff, path, title) {
+                            Ok(m) | Err(m) => m,
+                        };
+                        ui.ctx().data_mut(|d| d.insert_temp(note_id, msg));
+                    }
+                    if let Some(msg) = ui.ctx().data(|d| d.get_temp::<String>(note_id)) {
+                        ui.label(RichText::new(msg).size(10.5).color(theme::OK_TEXT));
+                    }
                 });
             });
 

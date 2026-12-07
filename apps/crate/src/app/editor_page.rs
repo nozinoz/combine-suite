@@ -165,6 +165,7 @@ pub enum Tab {
     Grid,
     Cues,
     Loops,
+    Audio,
     Stems,
     Format,
 }
@@ -346,6 +347,7 @@ impl CrateApp {
         }
 
         if aud_start {
+            self.editor_tab = Tab::Audio;
             self.aud_enter(uid, r.path.clone(), r.title.clone().unwrap_or_default());
         }
         if let Some(a) = aud_act {
@@ -437,42 +439,37 @@ impl CrateApp {
             ui.painter().text(egui::pos2(tx, cy), egui::Align2::CENTER_CENTER, text, egui::FontId::proportional(12.0), col);
             (rect.left() - 6.0, resp.clicked())
         };
-        if super::editor_audio::active() {
-            // EDT-008/010: in audio mode the title bar holds the chip, Discard, Back to grid and cues, Save as new file
-            *aud_act = self.aud_header(ui, hr.right(), cy, &button);
-        } else {
-            let (r1, clicked) = button(ui, hr.right(), 64.0, "Done", true, false);
-            if clicked {
-                *done = true;
-            }
-            let (r2, revert_clicked) = button(ui, r1, 84.0, "Revert all", false, true);
-            if revert_clicked {
-                self.revert_all_edits(uid);
-            }
-            // "Open in Audacity" has no external-editor setting behind it yet: drawn, inert
-            let (r3, _) = button(ui, r2, 140.0, "Open in Audacity \u{25BE}", false, false);
-            // EDT-006: the tooltip; CRATE_SHOT_EDITOR_TIP=1 draws it open for a still
-            let tip = "Your chosen external editor, set in Preferences";
-            let brect = egui::Rect::from_min_size(egui::pos2(r2 - 140.0, cy - 14.0), egui::vec2(140.0, 28.0));
-            ui.interact(brect, ui.id().with("audacity-tip"), egui::Sense::hover()).on_hover_text(tip);
-            if std::env::var_os("CRATE_SHOT_EDITOR_TIP").is_some() {
-                let g = ui.painter().layout_no_wrap(tip.to_string(), egui::FontId::proportional(12.0), theme::TEXT);
-                let tw = g.size().x + 16.0;
-                let th = g.size().y + 10.0;
-                let x = brect.left().min(ui.ctx().content_rect().right() - tw - 8.0);
-                let tr = egui::Rect::from_min_size(egui::pos2(x, brect.bottom() + 6.0), egui::vec2(tw, th));
-                let tp = ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Tooltip, ui.id().with("audacity-tip-layer")));
-                tp.rect(tr, 4.0, theme::BOARD_RAISE, egui::Stroke::new(1.0, theme::LINE2), egui::StrokeKind::Inside);
-                tp.galley(tr.min + egui::vec2(8.0, 5.0), g, theme::TEXT);
-            }
-            let (r4, edit) = button(ui, r3, 106.0, "Edit audio", false, true);
-            if edit {
-                *aud_start = true;
-            }
-            let (_, pop_clicked) = button(ui, r4, 82.0, if floating { "Dock back" } else { "Pop out" }, false, false);
-            if pop_clicked {
-                *dock_toggle = true;
-            }
+        let (r1, clicked) = button(ui, hr.right(), 64.0, "Done", true, false);
+        if clicked {
+            *done = true;
+        }
+        let (r2, revert_clicked) = button(ui, r1, 84.0, "Revert all", false, true);
+        if revert_clicked {
+            self.revert_all_edits(uid);
+        }
+        // "Open in Audacity" has no external-editor setting behind it yet: drawn, inert
+        let (r3, _) = button(ui, r2, 140.0, "Open in Audacity \u{25BE}", false, false);
+        // EDT-006: the tooltip; CRATE_SHOT_EDITOR_TIP=1 draws it open for a still
+        let tip = "Your chosen external editor, set in Preferences";
+        let brect = egui::Rect::from_min_size(egui::pos2(r2 - 140.0, cy - 14.0), egui::vec2(140.0, 28.0));
+        ui.interact(brect, ui.id().with("audacity-tip"), egui::Sense::hover()).on_hover_text(tip);
+        if std::env::var_os("CRATE_SHOT_EDITOR_TIP").is_some() {
+            let g = ui.painter().layout_no_wrap(tip.to_string(), egui::FontId::proportional(12.0), theme::TEXT);
+            let tw = g.size().x + 16.0;
+            let th = g.size().y + 10.0;
+            let x = brect.left().min(ui.ctx().content_rect().right() - tw - 8.0);
+            let tr = egui::Rect::from_min_size(egui::pos2(x, brect.bottom() + 6.0), egui::vec2(tw, th));
+            let tp = ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Tooltip, ui.id().with("audacity-tip-layer")));
+            tp.rect(tr, 4.0, theme::BOARD_RAISE, egui::Stroke::new(1.0, theme::LINE2), egui::StrokeKind::Inside);
+            tp.galley(tr.min + egui::vec2(8.0, 5.0), g, theme::TEXT);
+        }
+        let (r4, edit) = button(ui, r3, 106.0, "Edit audio", self.editor_tab == Tab::Audio, true);
+        if edit {
+            *aud_start = true;
+        }
+        let (_, pop_clicked) = button(ui, r4, 82.0, if floating { "Dock back" } else { "Pop out" }, false, false);
+        if pop_clicked {
+            *dock_toggle = true;
         }
         ui.add_space(8.0);
         if self.editor_wave.is_none() {
@@ -487,18 +484,9 @@ impl CrateApp {
                 return;
             }
         }
-        if super::editor_audio::active() {
-            let b = self.ed_beats_pub();
-            self.aud_toolbar(ui, uid, b);
-        }
         self.ed_stage(ui, uid);
         ui.add_space(10.0);
-        if super::editor_audio::active() {
-            let b = self.ed_beats_pub();
-            self.aud_body(ui, uid, b);
-            return;
-        }
-        // the tabs
+        // the bottom tabs
         ui.horizontal(|ui| {
             let has_grid = self.editor_grid.as_ref().map_or(false, |(_, g)| g.is_some());
             let show_stems_tab = self.shot.is_none()
@@ -506,7 +494,15 @@ impl CrateApp {
                 || self.editor_tab == Tab::Stems;
             let cur_tab = self.editor_tab;
             let is_shot = self.shot.is_some();
-            for (t, name) in [(Tab::Info, "Track info"), (Tab::Grid, "Beat grid"), (Tab::Cues, "Cue points"), (Tab::Loops, "Gain & EQ"), (Tab::Stems, "Stems"), (Tab::Format, "Format")]
+            for (t, name) in [
+                (Tab::Info, "Track info"),
+                (Tab::Grid, "Beat grid"),
+                (Tab::Cues, "Cue points"),
+                (Tab::Loops, "Gain & EQ"),
+                (Tab::Audio, "Edit audio"),
+                (Tab::Stems, "Stems"),
+                (Tab::Format, "Format"),
+            ]
                 .into_iter()
                 .filter(|(t, _)| (*t != Tab::Grid || (is_shot && has_grid) || cur_tab == Tab::Grid) && (*t != Tab::Cues || is_shot || cur_tab == Tab::Cues) && (*t != Tab::Stems || show_stems_tab))
             {
@@ -514,6 +510,11 @@ impl CrateApp {
                 let b = egui::Button::new(RichText::new(name).size(12.0).color(if on { theme::TEXT } else { theme::GREY })).fill(if on { theme::BOARD_RAISE } else { egui::Color32::TRANSPARENT }).corner_radius(6.0);
                 if ui.add(b).clicked() {
                     self.editor_tab = t;
+                    if t == Tab::Audio {
+                        *aud_start = true;
+                    } else {
+                        super::editor_audio::set_active(false);
+                    }
                 }
             }
         });
@@ -526,6 +527,19 @@ impl CrateApp {
                 Tab::Grid => self.ed_grid_tab(ui, uid),
                 Tab::Cues => self.ed_cues_tab(ui, uid),
                 Tab::Loops => self.ed_loops_tab(ui, uid),
+                Tab::Audio => {
+                    if !super::editor_audio::active() {
+                        self.aud_enter(uid, r.path.clone(), r.title.clone().unwrap_or_default());
+                    }
+                    let b = self.ed_beats_pub();
+                    if let Some(a) = self.aud_inline_header(ui) {
+                        *aud_act = Some(a);
+                    }
+                    ui.add_space(6.0);
+                    self.aud_toolbar(ui, uid, b);
+                    ui.add_space(6.0);
+                    self.aud_body(ui, uid, b);
+                }
                 Tab::Stems => {
                     let title = r.title.clone().unwrap_or_default();
                     let lib_dir = self.library.as_ref().ok().map(|l| l.dir.clone());

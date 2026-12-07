@@ -17,8 +17,11 @@ pub enum SelTool {
     Bars,
 }
 
-/// The effects of the list, in the board's order (EDT-093).
-const LIST: [(&str, &[&str]); 3] = [("LEVEL", &["Fade in", "Fade out", "Normalise", "Gain"]), ("TIME AND PITCH", &["Tempo", "Pitch", "Reverse"]), ("REPAIR", &["Noise reduction", "De-click", "Spectral repair"])];
+/// The effects remaining in the dedicated bottom Edit audio tab (Level/Fade/Normalise/Gain live in Gain & EQ).
+const LIST: [(&str, &[&str]); 2] = [
+    ("TIME AND PITCH", &["Tempo", "Pitch", "Reverse"]),
+    ("REPAIR", &["Noise reduction", "De-click", "Spectral repair"]),
+];
 
 struct Params {
     fade_in: f32,
@@ -183,7 +186,25 @@ fn sep(ui: &mut egui::Ui) {
     ui.painter().vline(r.center().x, r.y_range().shrink(5.0), egui::Stroke::new(1.0, theme::LINE2));
 }
 
+pub(super) fn set_active(on: bool) {
+    with(|a| a.on = on);
+}
+
 impl CrateApp {
+    pub(super) fn apply_level_effect(&mut self, uid: [u8; 16], effect: Effect, path: Option<String>, title: String) -> Result<String, String> {
+        let was_active = active();
+        self.aud_enter(uid, path, title);
+        with(|a| a.on = was_active);
+        let sel = self.sel_frames();
+        let applied = with(|a| a.ses.as_mut().map(|s| s.apply(&effect, sel)).unwrap_or(false)).unwrap_or(false);
+        if applied {
+            self.aud_changed();
+            Ok(format!("Applied to audio copy ({} unsaved change{}) — Save as new file in Edit audio.", unsaved(), if unsaved() == 1 { "" } else { "s" }))
+        } else {
+            Err("Audio is still loading — try again in a moment.".into())
+        }
+    }
+
     /// "Edit audio": the song is decoded (read only) and the audio mode opens.
     pub(super) fn aud_enter(&mut self, uid: [u8; 16], path: Option<String>, title: String) {
         let keep = AUD.with(|a| a.borrow().as_ref().is_some_and(|a| a.uid == uid));
@@ -192,7 +213,7 @@ impl CrateApp {
             return;
         }
         let decode: Decode = Arc::new(Mutex::new(None));
-        let mut a = Aud { uid, on: true, ses: None, decode: None, sel: None, tool: SelTool::Range, snap: true, follow: true, effect: "Fade out", p: Params::default(), menu: None, note: None, orig_wave: None, rev: 0, played_rev: u64::MAX, play_end: None, looping: false, wave_job: None, save_job: None, pcm_cache: None, text: (String::new(), String::new(), u64::MAX), title };
+        let mut a = Aud { uid, on: true, ses: None, decode: None, sel: None, tool: SelTool::Range, snap: true, follow: true, effect: "Tempo", p: Params::default(), menu: None, note: None, orig_wave: None, rev: 0, played_rev: u64::MAX, play_end: None, looping: false, wave_job: None, save_job: None, pcm_cache: None, text: (String::new(), String::new(), u64::MAX), title };
         if self.shot.is_some() && std::env::var_os("CRATE_SHOT_EDITOR_AUDIO").is_some() {
             // test render only: a song of 365 s kept at 100 frames a second, with the board's four steps done
             let data: Vec<f32> = (0..36_500).flat_map(|i| [((i as f32) * 0.05).sin() * 0.3, ((i as f32) * 0.05).sin() * 0.3]).collect();
@@ -209,6 +230,8 @@ impl CrateApp {
                     a.effect = *n;
                 }
             }
+        } else if let Some((sr, pcm)) = self.editor_wave.as_ref().and_then(|w| w.pcm.lock().unwrap().clone()) {
+            a.ses = Some(Session::new(sr, pcm.as_ref().clone()));
         } else if let Some(p) = path.filter(|p| !p.is_empty()) {
             let out = decode.clone();
             std::thread::spawn(move || {
@@ -220,6 +243,32 @@ impl CrateApp {
             a.note = Some("This song has no file to edit.".into());
         }
         AUD.with(|s| *s.borrow_mut() = Some(a));
+    }
+
+    /// Inline header row inside the bottom Edit audio tab (`Editing audio · N changes | Discard | Save as new file ▾`).
+    pub(super) fn aud_inline_header(&mut self, ui: &mut egui::Ui) -> Option<HeaderAct> {
+        let mut act = None;
+        let n = unsaved();
+        ui.horizontal(|ui| {
+            let text = format!("Editing audio \u{00B7} {n} change{} not saved", if n == 1 { "" } else { "s" });
+            egui::Frame::new().fill(theme::ACCENT_FILL).stroke(egui::Stroke::new(1.0, theme::ACCENT_LINE)).corner_radius(10.0).inner_margin(egui::Margin::symmetric(8, 2)).show(ui, |ui| {
+                ui.label(RichText::new(text).size(11.0).color(theme::ACCENT_TEXT));
+            });
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let save_btn = ui.add(
+                    egui::Button::new(RichText::new("Save as new file \u{25BE}").size(11.5).color(Color32::WHITE))
+                        .fill(BLUE)
+                        .corner_radius(5.0),
+                );
+                if save_btn.clicked() {
+                    act = Some(HeaderAct::SaveMenu(egui::pos2(save_btn.rect.left(), save_btn.rect.bottom() + 4.0)));
+                }
+                if ui.add_enabled(n > 0, egui::Button::new(RichText::new("Discard").size(11.5)).corner_radius(5.0)).clicked() {
+                    act = Some(HeaderAct::Discard);
+                }
+            });
+        });
+        act
     }
 
     /// The right group of the title bar in audio mode (EDT-008): the chip, then the three buttons. Returns what was pressed.
