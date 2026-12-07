@@ -1,47 +1,59 @@
 <div align="center">
   <img src="brand/combine-mark.svg" alt="Combine Suite" width="96" height="96" />
-  <h1>Combine Suite</h1>
-  <p><strong>A lean, low-latency DJ performance, library, and FOH soundbooth suite in native Rust.</strong></p>
+ 
+# Combine Suite
 
-  <p>
-    <a href="https://github.com/nozinoz/combine-suite-releases/releases/tag/package-manager-v0.3.1"><strong>Download Combine Package Manager</strong></a>
-    &nbsp;·&nbsp;
-    <a href="#whats-in-the-suite">Apps</a>
-    &nbsp;·&nbsp;
-    <a href="#quick-start">Quick Start</a>
-    &nbsp;·&nbsp;
-    <a href="CHANGELOG.md">Changelog</a>
-    &nbsp;·&nbsp;
-    <a href="#safety--philosophy">Philosophy</a>
-  </p>
-</div>
+**A lean, low-latency DJ performance, library, and FOH soundbooth suite in native Rust.**
 
----
+[![Latest Release](https://img.shields.io/github/v/release/nozinoz/combine-suite?style=flat-square&label=Package%20Manager&color=f59e0b)](https://github.com/nozinoz/combine-suite/releases)
+[![Platform](https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011%20x64-0284c7?style=flat-square)](#quick-start-windows-10--11-64-bit)
+[![Built with Rust](https://img.shields.io/badge/Built%20with-Native%20Rust-ea580c?style=flat-square&logo=rust&logoColor=white)](#philosophy)
+[![Security](https://img.shields.io/badge/Updates-Ed25519%20%26%20SHA--256-16a34a?style=flat-square)](#combine-package-manager-v035)
 
-## Quick Start (Windows 10 / 11 64-bit)
+[Download Combine Package Manager](https://github.com/nozinoz/combine-suite/releases) · [What's in the Suite](#whats-in-the-suite) · [Quick Start](#quick-start-windows-10--11-64-bit) · [Product Showcase](#product-showcase) · [Philosophy](#philosophy) · [Changelog](CHANGELOG.md)
 
-1. **Download** **Combine Package Manager** from [GitHub Releases](https://github.com/nozinoz/combine-suite-releases/releases/tag/package-manager-v0.3.4).
-2. **Install** **DECKS**, **Crate**, and/or **Combine Console** from the Package Manager dashboard (all downloads are verified with SHA-256).
-3. **Launch** any app directly from Package Manager — updates are handled in-app.
+<br />
+
+![DECKS 4-Deck Mixer](docs/assets/decks-mixer-4deck.png)
+
+## Why Combine?
+
+| **Zero Electron Bloat** | **Lock-Free Rust Audio** | **Non-Destructive Library** | **Modular & Standalone** |
+| :--- | :--- | :--- | :--- |
+| Native GPU-rendered UI with instant startup and minimal memory footprint. | Real-time DSP, Signalsmith keylock, and direct ASIO mixer routing. | Your original audio files are never modified; all edits live in `CrateLibrary`. | Run **DECKS**, **Crate**, or **Combine Console** standalone or synced together. |
 
 ---
 
 ## What's in the Suite
 
-| App | What it does | Latest |
-|---|---|---|
-| **DECKS** | 4-deck DJ performance app with `combine-engine`, real-time stem separation, Signalsmith keylock, external ASIO mixer routing, native Crate SQLite loading, and live telemetry/PCM tap. | `v2.0.0` |
-| **Crate** | Standalone library, prep, gig-planning, export, and Mashup manager. Organizes your collection without ever modifying your original audio files. | `v0.4.1` |
-| **Combine Console** | FOH soundbooth & telemetry companion: live 4–8 deck meters, `LUFS` loudness, 60s overload history, flight dumps, 24-bit WAV + `.cue` recording, TCP broadcast offload, and OSC/Art-Net lighting. | `v0.3.0` |
-| **Combine Package Manager** | Unified installer, Ed25519 manifest signing CLI, updater, and launcher for every app in the Combine Suite. | `v0.3.1` |
-| **Combine Link** | System-tray connectivity app covering audio streams, MIDI, telemetry/clock, LAN library/gig sync, and **Combine Assist**. *(planned)* | — |
+| App | What it does | Latest | Status |
+| :--- | :--- | :---: | :---: |
+| [**DECKS**](#decks-v203--4-deck-live-performance) | 4-deck DJ performance app with `combine-engine`, real-time stem separation, Signalsmith keylock, external ASIO mixer routing, native Crate SQLite loading, and live telemetry/PCM tap. | `v2.0.3` | Stable |
+| [**Crate**](#crate-v048--library-prep--mashup-manager) | Standalone library, prep, gig-planning, export, and multi-lane Stem Mashup manager. Organizes your collection without ever modifying your original audio files. | `v0.4.8` | Active |
+| [**Combine Console**](#combine-console-v030--foh-soundbooth--telemetry) | FOH soundbooth & telemetry companion: live 4–8 deck meters, LUFS loudness, 60s overload history, flight dumps, 24-bit WAV + `.cue` recording, TCP broadcast offload, and OSC/Art-Net lighting. | `v0.3.0` | Active |
+| [**Combine Link**](#combine-link-v010--lan-sync--connectivity-bridge) | Connectivity & sync app carrying live audio streams, MIDI, telemetry/clock, LAN library/gig sync across rigs, and the **Combine Assist** bridge. | `v0.1.0` | Active |
+| [**Combine Package Manager**](#combine-package-manager-v035) | Unified installer, Ed25519 manifest signing CLI, background updater, and launcher for every app in the Combine Suite. | `v0.3.5` | Stable |
+
+> **Coming Soon to the Ecosystem:**
+> * **Combine Assist** — Local MCP assistant for intelligent set prep and library workflows.
+> * **Combine Kit** — Block contract, dev host, and DSP/UI test bench.
+> * **Trellis** — Controller cue and lighting/show automation sequences.
 
 ---
 
+## Quick Start (Windows 10 / 11 64-bit)
+
+1. **Download Combine Package Manager** (`v0.3.5`) from [GitHub Releases](https://github.com/nozinoz/combine-suite/releases).
+2. **Install the apps you need** — **DECKS**, **Crate**, **Combine Console**, and/or **Combine Link** — directly from the Package Manager dashboard *(all downloads are verified via SHA-256 and Ed25519 manifest signatures)*.
+3. **Launch directly from Package Manager** — automatic background updates keep every module in sync.
+
+---
+
+
 ## Product Showcase
 
-### DECKS (`v2.0.0`) — 4-Deck Live Performance
-![DECKS 4-Deck Mixer](docs/assets/decks-mixer-4deck.png)
+### DECKS (`v2.0.3`) — 4-Deck Live Performance
+
 - **Real-time stem separation:** Isolate vocals, drums, bass, and instruments on the fly with chunked stem decoding and thermal/CPU guards.
 - **Signalsmith keylock & 60+ fps waveforms:** Native GPU-rendered waveforms and low-CPU pitch/time-stretching built for lean laptops.
 - **External mixer & controller parity:** 8-channel ASIO routing (e.g., Allen & Heath Xone:DB2) and direct USB support for dual NI Kontrol X1 MK1s, plus generic MIDI and `.tsi` import.
