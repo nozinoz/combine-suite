@@ -16,6 +16,86 @@ use symphonia::core::meta::MetadataOptions;
 /// Frames per waveform column.
 pub const WAVE_HOP: usize = 256;
 
+/// One step of the DECKS waveform zoom buttons (`+` / `-`), matching `ui_deck::ZOOM_STEP`.
+pub const ZOOM_STEP: f32 = 1.0 / 6.0;
+
+/// Default DECKS scrolling zoom (`-0.75`).
+pub const DEFAULT_ZOOM: f32 = -0.75;
+
+/// Pixels per second of the scrolling waveform for a zoom value `-1.0..=+1.0` (DECKS parity).
+pub fn zoom_px_per_sec(zoom: f32) -> f64 {
+    52.7 * 2f64.powf(3.0 * (zoom.clamp(-1.0, 1.0) as f64 + 0.75))
+}
+
+/// Seconds shown across a waveform `width` pixels wide at `zoom`.
+pub fn zoom_span_secs(zoom: f32, width: f32) -> f64 {
+    width.max(1.0) as f64 / zoom_px_per_sec(zoom)
+}
+
+/// Shared Spectrum RGB colouriser (DECKS Spectrum mode: bass red, mids green, highs azure blue).
+pub fn spectrum_rgb(lo: f32, mid: f32, hi: f32) -> [u8; 3] {
+    const SPEC_LOW: [f32; 3] = [255.0, 34.0, 34.0];
+    const SPEC_MID: [f32; 3] = [50.0, 230.0, 70.0];
+    const SPEC_HIGH: [f32; 3] = [30.0, 110.0, 255.0];
+    let (a, b, c) = (lo, mid, hi * 3.4);
+    let m = a.max(b).max(c);
+    if !(m > 1e-4) {
+        return [26, 30, 44];
+    }
+    let (a, b, c) = (a / m, b / m, c / m);
+    let w = a.max(b);
+    let (a, b) = if w > 0.0 { (w * (a / w).powi(3), w * (b / w).powi(3)) } else { (0.0, 0.0) };
+    let (a, b, c) = (a.powf(1.45), b.powf(1.45), c.powf(1.45));
+    let mix = |i: usize| a * SPEC_LOW[i] + b * SPEC_MID[i] + c * SPEC_HIGH[i];
+    let (r, g, bl) = (mix(0), mix(1), mix(2));
+    let k = 245.0 / r.max(g).max(bl).max(1.0);
+    [(r * k) as u8, (g * k) as u8, (bl * k) as u8]
+}
+
+/// Playhead position smoother (`wave::glide` in DECKS): interpolates between audio-callback
+/// position updates at frame rate while snapping immediately on seeks, loops, or stops.
+#[derive(Clone, Copy, Default, Debug)]
+pub struct Glide {
+    pub shown: f64,
+    pub time: f64,
+    pub raw: f64,
+    pub raw_time: f64,
+    pub valid: bool,
+}
+
+impl Glide {
+    const GAIN: f64 = 0.12;
+    const SNAP_UNITS: f64 = 0.08;
+    const STALL_SECS: f64 = 0.1;
+
+    /// Advance smoothed position (in arbitrary linear timeline units, e.g. seconds or ms)
+    /// given `raw` position, playback `rate` (units/sec), UI timestamp `now` (secs), and optional loop `(in, out)`.
+    pub fn step(&mut self, raw: f64, rate: f64, now: f64, lp: Option<(f64, f64)>) -> f64 {
+        if !self.valid || raw != self.raw {
+            self.raw_time = now;
+        }
+        let dt = now - self.time;
+        let still = raw == self.raw && now - self.raw_time > Self::STALL_SECS;
+        self.raw = raw;
+        self.time = now;
+        let snap = Self::SNAP_UNITS * rate.abs();
+        if !self.valid || rate == 0.0 || still || !(dt > 0.0) || dt > 0.25 {
+            self.valid = true;
+            self.shown = raw;
+            return raw;
+        }
+        let mut pred = self.shown + rate * dt;
+        if let Some((a, b)) = lp {
+            if b > a && raw < b && pred >= b {
+                pred -= b - a;
+            }
+        }
+        let err = raw - pred;
+        self.shown = if err.abs() > snap { raw } else { pred + err * Self::GAIN };
+        self.shown
+    }
+}
+
 pub fn open(path: &Path) -> Result<Box<dyn symphonia::core::formats::FormatReader>, String> {
     let file = File::open(path).map_err(|e| e.to_string())?;
     let mss = MediaSourceStream::new(Box::new(file), Default::default());
@@ -293,5 +373,20 @@ mod tests {
         let dec = decode_file(&p, Timeline::Traktor).expect("decodes");
         assert_eq!((dec.sr, dec.data.len()), (44_100, 4410 * 2));
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn spectrum_and_glide_match_decks_expectations() {
+        let bass = spectrum_rgb(0.8, 0.05, 0.02);
+        let hat = spectrum_rgb(0.02, 0.05, 0.5);
+        assert!(bass[0] > bass[2] && hat[2] > hat[0], "bass={bass:?} hat={hat:?}");
+        assert!((zoom_px_per_sec(DEFAULT_ZOOM) - 52.7).abs() < 0.05);
+
+        let mut g = Glide::default();
+        assert_eq!(g.step(1000.0, 1000.0, 1.0, None), 1000.0);
+        let p2 = g.step(1000.0, 1000.0, 1.016, None);
+        assert!(p2 > 1010.0 && p2 < 1020.0, "interpolates smoothly between callbacks: {p2}");
+        // Jump (seek) snaps immediately
+        assert_eq!(g.step(5000.0, 1000.0, 1.032, None), 5000.0);
     }
 }

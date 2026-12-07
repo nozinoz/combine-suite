@@ -944,6 +944,53 @@ pub fn tab(ui: &mut egui::Ui, ctx: &egui::Context, lib_dir: Option<&Path>, song_
         });
 
         ui.add_space(6.0);
+        // Audio fidelity & bleed-removal tuning bar (Vocal Focus / De-bleed / Instrumental Clean + selected stem HP/LP/Gate/Level)
+        egui::Frame::new()
+            .fill(theme::BOARD_RAISE)
+            .stroke(egui::Stroke::new(1.0, theme::BOARD_LINE))
+            .corner_radius(8.0)
+            .inner_margin(egui::Margin::symmetric(10, 6))
+            .show(ui, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(RichText::new("Fidelity & De-bleed:").size(11.5).color(theme::GREY));
+                    if ui.add(egui::Button::new(RichText::new("Vocal Focus (De-bleed)").size(11.0)).corner_radius(5.0)).clicked() {
+                        st.selected_stem = 2;
+                        st.soloed = Some(2);
+                        st.muted = [false; 4];
+                        st.dials[2] = [35, 92, 28, 95]; // Vocals: cut sub-rumble & gate low bleed
+                        st.dials[0] = [15, 85, 40, 50];
+                        st.dials[1] = [5, 45, 35, 55];
+                        st.dials[3] = [20, 78, 45, 45];
+                        st.status = Some("Applied Vocal Focus (De-bleed) tuning.".into());
+                        act = TabAct::PlayMix;
+                    }
+                    if ui.add(egui::Button::new(RichText::new("Balanced 4-Stem").size(11.0)).corner_radius(5.0)).clicked() {
+                        st.soloed = None;
+                        st.muted = [false; 4];
+                        st.dials = [[0, 100, 0, 80]; 4];
+                        st.status = Some("Reset stems to Balanced 4-Stem.".into());
+                    }
+                    if ui.add(egui::Button::new(RichText::new("Instrumental Clean").size(11.0)).corner_radius(5.0)).clicked() {
+                        st.soloed = None;
+                        st.muted = [false, false, true, false];
+                        st.dials[3] = [15, 80, 22, 75];
+                        st.status = Some("Muted Vocals and tuned Other lane for clean instrumental.".into());
+                    }
+                    ui.separator();
+                    let k = st.selected_stem.min(3);
+                    ui.label(RichText::new(format!("{} tune:", NAMES[k])).size(11.0).color(COLOURS[k]));
+                    for (di, dlabel) in [(0usize, "HP"), (1, "LP"), (2, "Gate"), (3, "Level")] {
+                        let mut val = st.dials[k][di] as f32;
+                        ui.label(RichText::new(dlabel).size(10.5).color(theme::GREY));
+                        if ui.add(egui::Slider::new(&mut val, 0.0..=100.0).step_by(1.0).show_value(false)).changed() {
+                            st.dials[k][di] = val as u32;
+                        }
+                        ui.label(RichText::new(format!("{}", st.dials[k][di])).size(10.5).color(theme::TEXT_2));
+                    }
+                });
+            });
+
+        ui.add_space(6.0);
         let cards: [(&str, Color32, &str, [&str; 3]); 5] = [
             ("Clean up", GREEN, "Pick a stem, then isolate or solo it", ["Solo selected", "Mute selected", "Reset mixer"]),
             ("Rebuild", theme::ACCENT_LINE, "Separate again from the source file", ["Re-separate track", "Reload from store", "Check engine"]),

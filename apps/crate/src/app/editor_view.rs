@@ -11,15 +11,29 @@ use eframe::egui::{self, Color32, RichText};
 pub const ZOOMS: [f64; 5] = [4.0, 8.0, 16.0, 32.0, 64.0];
 pub const JUMPS: [f64; 5] = [1.0, 2.0, 4.0, 16.0, 32.0];
 pub const LOOPS: [f64; 7] = [0.5, 1.0, 2.0, 4.0, 8.0, 16.0, 32.0];
+pub const DECK_LOOP_SIZES: [f64; 7] = [1.0, 2.0, 4.0, 8.0, 16.0, 32.0, 64.0];
+pub const EQ_FREQS: [&str; 10] = ["31", "62", "125", "250", "500", "1k", "2k", "4k", "8k", "16k"];
 
 const SEL_FILL: Color32 = Color32::from_rgb(0x24, 0x30, 0x3F);
 const LOOP_FILL: Color32 = Color32::from_rgb(0x3A, 0x2A, 0x55);
 const RED: Color32 = Color32::from_rgb(0xFF, 0x5A, 0x4E);
+const DECK_PLAYHEAD: Color32 = Color32::from_rgb(0xe3, 0x42, 0x3f);
+const DECK_LOOP_GREEN: Color32 = Color32::from_rgb(0xbd, 0xf1, 0x64);
+
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
+pub enum AdvPanel {
+    #[default]
+    Cue,
+    Grid,
+    Trim,
+}
 
 pub struct EdState {
     pub uid: Option<[u8; 16]>,
     pub zoom: usize,
+    pub zoom_f: f32,
     pub head_ms: f64,
+    pub glide: combine_wave::Glide,
     pub pad: i64,
     pub jump: usize,
     pub loop_i: usize,
@@ -49,11 +63,71 @@ pub struct EdState {
     /// cue undo/redo stacks
     pub cue_undo: Vec<Vec<CueRow>>,
     pub cue_redo: Vec<Vec<CueRow>>,
+    /// DECKS-style Advanced Panel tab (`CUE | GRID | TRIM`, no `MOVE`)
+    pub adv_panel: AdvPanel,
+    pub flux: bool,
+    pub reverse: bool,
+    pub map_mode: bool,
+    pub trim_fade_in_ms: f64,
+    pub trim_fade_out_ms: f64,
+    pub trim_zc_snap: bool,
+    pub trim_undo: Vec<(Option<f64>, Option<f64>)>,
+    pub trim_copy_msg: Option<String>,
+    pub eq_bands: [f32; 10],
+    pub eq_preset: usize,
+    pub gain_eq_undo: Vec<(Option<f64>, [f32; 10])>,
+    pub clip_l: bool,
+    pub clip_r: bool,
 }
 
 impl Default for EdState {
     fn default() -> Self {
-        EdState { uid: None, zoom: 2, head_ms: 0.0, pad: 1, jump: 2, loop_i: 3, loop_in: None, loop_out: None, metronome: true, cues: Vec::new(), extras: Extras::default(), dirty: true, taps: Vec::new(), name_for: None, name_buf: String::new(), gain_buf: String::new(), bpm_buf: String::new(), drag: None, cue_point_ms: 0.0, pending_seek: None, preset: 0, note: None, started: std::time::Instant::now(), grid_drag: None, spectral: false, loop_drag: None, cue_undo: Vec::new(), cue_redo: Vec::new() }
+        EdState {
+            uid: None,
+            zoom: 2,
+            zoom_f: combine_wave::DEFAULT_ZOOM,
+            head_ms: 0.0,
+            glide: combine_wave::Glide::default(),
+            pad: 1,
+            jump: 2,
+            loop_i: 2,
+            loop_in: None,
+            loop_out: None,
+            metronome: true,
+            cues: Vec::new(),
+            extras: Extras::default(),
+            dirty: true,
+            taps: Vec::new(),
+            name_for: None,
+            name_buf: String::new(),
+            gain_buf: String::new(),
+            bpm_buf: String::new(),
+            drag: None,
+            cue_point_ms: 0.0,
+            pending_seek: None,
+            preset: 0,
+            note: None,
+            started: std::time::Instant::now(),
+            grid_drag: None,
+            spectral: false,
+            loop_drag: None,
+            cue_undo: Vec::new(),
+            cue_redo: Vec::new(),
+            adv_panel: AdvPanel::Cue,
+            flux: false,
+            reverse: false,
+            map_mode: false,
+            trim_fade_in_ms: 12.0,
+            trim_fade_out_ms: 250.0,
+            trim_zc_snap: true,
+            trim_undo: Vec::new(),
+            trim_copy_msg: None,
+            eq_bands: [0.0; 10],
+            eq_preset: 0,
+            gain_eq_undo: Vec::new(),
+            clip_l: false,
+            clip_r: false,
+        }
     }
 }
 
@@ -195,9 +269,10 @@ impl CrateApp {
             let db = self.ed_db();
             self.ed.cues = cue_edit::read(&db, uid, sr);
             self.ed.extras = ed_store::read(&db, uid);
+            self.ed.eq_bands = self.ed.extras.eq_bands;
             self.ed.gain_buf = self.ed.extras.gain_db.map(|g| format!("{g:+.1} dB")).unwrap_or_default();
             if let Some(b) = self.ed_beats() {
-                self.ed.bpm_buf = format!("{:.2}", b.bpm);
+                self.ed.bpm_buf = format!("{:.3}", b.bpm);
             }
             // the table's own cue list (panel and overview) follows
             self.panel_cues = None;
@@ -473,7 +548,13 @@ if self.shot.is_some() && std::env::var_os("CRATE_SHOT_EDITOR_AUDIO").is_some() 
         egui::Frame::new().fill(Color32::from_rgb(0x0B, 0x0C, 0x0F)).stroke(egui::Stroke::new(1.0, Color32::from_rgb(0x26, 0x29, 0x30))).corner_radius(8.0).show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
             let w = ui.available_width();
-            // ---- overview strip (39 px)
+            // Smooth playhead position via shared `combine_wave::Glide`
+            let playing_now = self.pre.uid == Some(uid) && self.pre.playing();
+            let rate_ms = if playing_now { 1000.0 * if self.ed.reverse { -1.0 } else { 1.0 } } else { 0.0 };
+            let lp = self.ed.loop_in.zip(self.ed.loop_out).filter(|(a, b)| b > a);
+            let now_s = ui.input(|i| i.time);
+            let shown_ms = self.ed.glide.step(self.ed.head_ms, rate_ms, now_s, lp).clamp(0.0, secs_ms.max(self.ed.head_ms));
+            // ---- overview strip (39 px) with DECKS Spectrum colours, played dimming, minute ticks, and white grid triangles
             let (ov, ovr) = ui.allocate_exact_size(egui::vec2(w, 39.0), egui::Sense::click_and_drag());
             let inner = ov.shrink2(egui::vec2(6.0, 4.0));
             let p = ui.painter();
@@ -481,18 +562,49 @@ if self.shot.is_some() && std::env::var_os("CRATE_SHOT_EDITOR_AUDIO").is_some() 
                 let cols = inner.width().max(1.0) as usize;
                 let mid = inner.center().y;
                 let half = inner.height() / 2.0;
-                for (i, (lo, hi)) in combine_wave::peaks(wave, cols).into_iter().enumerate() {
+                let bins = wave.len().max(1);
+                for i in 0..cols {
+                    let b0 = i * bins / cols;
+                    let b1 = (((i + 1) * bins / cols).max(b0 + 1)).min(bins);
+                    let (mut lo_pk, mut hi_pk, mut lo_b, mut mid_b, mut hi_b) = (0.0f32, 0.0f32, 0.0f32, 0.0f32, 0.0f32);
+                    for c in &wave[b0..b1] {
+                        lo_b += c[0] * c[0];
+                        mid_b += c[1] * c[1];
+                        hi_b += c[2] * c[2];
+                        hi_pk = hi_pk.max(c[3]);
+                        lo_pk = lo_pk.min(c[4]);
+                    }
+                    let n = (b1 - b0).max(1) as f32;
+                    let [r, g, b] = combine_wave::spectrum_rgb((lo_b / n).sqrt(), (mid_b / n).sqrt(), (hi_b / n).sqrt());
+                    let col = Color32::from_rgb(r, g, b);
                     let x = inner.left() + i as f32 + 0.5;
-                    let frac = i as f32 / cols as f32;
-                    let col = if (0.5..0.62).contains(&frac) { Color32::from_rgb(0x5B, 0x6B, 0x86) } else { Color32::from_rgb(0x3B, 0x82, 0xF6) };
-                    let top = mid - hi.clamp(-1.0, 1.0) * half;
-                    let bot = mid - lo.clamp(-1.0, 1.0) * half;
+                    let top = mid - hi_pk.clamp(-1.0, 1.0) * half;
+                    let bot = mid - lo_pk.clamp(-1.0, 1.0) * half;
                     p.line_segment([egui::pos2(x, top), egui::pos2(x, bot.max(top + 1.0))], egui::Stroke::new(1.0, col));
                 }
             } else {
                 p.text(ov.center(), egui::Align2::CENTER_CENTER, if self.editor_wave.is_some() { "Reading the file\u{2026}" } else { "" }, egui::FontId::proportional(11.0), theme::GREY);
             }
             let x_of = |ms: f64| inner.left() + (ms / secs_ms.max(1.0)).clamp(0.0, 1.0) as f32 * inner.width();
+            // Dim played portion of the overview stripe (DECKS parity)
+            if secs_ms > 0.0 {
+                let hx_ov = x_of(shown_ms);
+                p.rect_filled(egui::Rect::from_min_max(inner.left_top(), egui::pos2(hx_ov, inner.bottom())), 0.0, Color32::from_black_alpha(150));
+                // Minute ticks
+                let mins = (secs_ms / 60_000.0).floor() as usize;
+                for m in 1..=mins {
+                    let mx = x_of(m as f64 * 60_000.0);
+                    p.line_segment([egui::pos2(mx, inner.top()), egui::pos2(mx, inner.top() + 3.5)], egui::Stroke::new(1.0, Color32::from_gray(165)));
+                    p.line_segment([egui::pos2(mx, inner.bottom() - 3.5), egui::pos2(mx, inner.bottom())], egui::Stroke::new(1.0, Color32::from_gray(165)));
+                }
+            }
+            // Active loop fill on overview stripe
+            if let (Some(a), Some(z), true) = (self.ed.loop_in, self.ed.loop_out, secs_ms > 0.0) {
+                if z > a {
+                    let (lx0, lx1) = (x_of(a), x_of(z).max(x_of(a) + 2.0));
+                    p.rect_filled(egui::Rect::from_min_max(egui::pos2(lx0, inner.top()), egui::pos2(lx1, inner.bottom())), 0.0, DECK_LOOP_GREEN.gamma_multiply(0.28));
+                }
+            }
             // trim shades with a red edge and a label
             if let (Some(t0), true) = (self.ed.extras.trim.0, secs_ms > 0.0) {
                 let r = egui::Rect::from_min_max(inner.left_top(), egui::pos2(x_of(t0), inner.bottom()));
@@ -506,6 +618,12 @@ if self.shot.is_some() && std::env::var_os("CRATE_SHOT_EDITOR_AUDIO").is_some() 
                 p.vline(r.left(), r.y_range(), egui::Stroke::new(1.5, RED));
                 p.text(egui::pos2(r.left() - 4.0, inner.top() + 2.0), egui::Align2::RIGHT_TOP, format!("end {}", clock(t1).split('.').next().unwrap_or("")), egui::FontId::proportional(9.0), theme::TEXT_2);
             }
+            // White grid marker triangles on overview stripe
+            if let (Some(b), true) = (beats, secs_ms > 0.0) {
+                for (mms, _) in b.markers.list() {
+                    draw_tri(p, x_of(*mms), inner.bottom(), 6.0, 5.0, true, Color32::WHITE);
+                }
+            }
             for c in &self.ed.cues {
                 if secs_ms > 0.0 {
                     // EDT-020: the board draws cue 3 (3:12.0) at 192 of 752 on the overview; the sample hook follows it, real data always follows the cue
@@ -513,9 +631,13 @@ if self.shot.is_some() && std::env::var_os("CRATE_SHOT_EDITOR_AUDIO").is_some() 
                     p.vline(x, ov.y_range().shrink(2.0), egui::Stroke::new(1.5, colour_of_cue(c)));
                 }
             }
-            // the window of the zoomed section
-            let span = beats.map_or(8000.0, |b| ZOOMS[self.ed.zoom] * b.beat_ms());
-            let win_l = self.ed.head_ms - span * 0.4;
+            // the window of the zoomed section (continuous DECKS zoom scaling in live mode; ZOOMS in shot mode)
+            let span = if self.shot.is_some() {
+                beats.map_or(8000.0, |b| ZOOMS[self.ed.zoom] * b.beat_ms())
+            } else {
+                w.max(1.0) as f64 * 1000.0 / combine_wave::zoom_px_per_sec(self.ed.zoom_f)
+            };
+            let win_l = shown_ms - span * 0.4;
             if secs_ms > 0.0 {
                 let a = x_of(win_l.max(0.0));
                 let z = x_of((win_l + span).min(secs_ms)).max(a + 0.008 * inner.width());
@@ -529,8 +651,8 @@ if self.shot.is_some() && std::env::var_os("CRATE_SHOT_EDITOR_AUDIO").is_some() 
             let (ru, _) = ui.allocate_exact_size(egui::vec2(w, 16.0), egui::Sense::hover());
             let z = ui.painter();
             z.rect_filled(ru, 0.0, Color32::from_rgb(0x11, 0x13, 0x17));
-            // ---- the zoomed section (104 px; 230 px in audio mode, as the board)
-            let (zr, zresp) = ui.allocate_exact_size(egui::vec2(w, if super::editor_audio::active() { 230.0 } else { 104.0 }), egui::Sense::click_and_drag());
+            // ---- the zoomed section (124 px; 230 px in audio mode)
+            let (zr, zresp) = ui.allocate_exact_size(egui::vec2(w, if super::editor_audio::active() { 230.0 } else { 124.0 }), egui::Sense::click_and_drag());
             let p = ui.painter().with_clip_rect(zr);
             let ms_px = span / zr.width().max(1.0) as f64;
             let ms_at = |x: f32| win_l + (x - zr.left()) as f64 * ms_px;
@@ -551,17 +673,22 @@ if self.shot.is_some() && std::env::var_os("CRATE_SHOT_EDITOR_AUDIO").is_some() 
                 // EDT-028: 16 rows of colour cells, 100 Hz at the bottom and 20 kHz at the top
                 let col_ms = crate::audio_edit::SPEC_HOP as f64 * 1000.0 / *sr as f64;
                 let cell_h = zr.height() / 16.0;
-                let mut px = 0.0;
-                while px < zr.width() {
-                    let i = (ms_at(zr.left() + px) / col_ms).floor();
+                let (step_ms, k0, k1) = zoomed_column_range(win_l, span, ms_px);
+                for k in k0..=k1 {
+                    let a = k as f64 * step_ms;
+                    let i = (a / col_ms).floor();
                     if i >= 0.0 && (i as usize) < g.len() {
                         let c = &g[i as usize];
+                        let x0 = x_at(a);
+                        let x1 = x_at(a + step_ms);
                         for (b, v) in c.iter().enumerate() {
-                            let r = egui::Rect::from_min_size(egui::pos2(zr.left() + px, zr.bottom() - (b as f32 + 1.0) * cell_h), egui::vec2(2.0, cell_h + 0.5));
+                            let r = egui::Rect::from_min_max(
+                                egui::pos2(x0, zr.bottom() - (b as f32 + 1.0) * cell_h),
+                                egui::pos2(x1, zr.bottom() - b as f32 * cell_h + 0.5),
+                            );
                             p.rect_filled(r, 0.0, spectral_colour(*v));
                         }
                     }
-                    px += 2.0;
                 }
                 p.text(zr.left_top() + egui::vec2(6.0, 3.0), egui::Align2::LEFT_TOP, "20 kHz", egui::FontId::proportional(9.5), Color32::from_white_alpha(200));
                 p.text(zr.left_bottom() + egui::vec2(6.0, -3.0), egui::Align2::LEFT_BOTTOM, "100 Hz", egui::FontId::proportional(9.5), Color32::from_white_alpha(200));
@@ -583,18 +710,23 @@ if self.shot.is_some() && std::env::var_os("CRATE_SHOT_EDITOR_AUDIO").is_some() 
                 p.hline(zr.x_range(), mid, egui::Stroke::new(1.0, Color32::from_white_alpha(20)));
                 let pcm_opt = super::editor_audio::session_pcm()
                     .or_else(|| self.editor_wave.as_ref().and_then(|l| l.pcm.lock().unwrap().clone()));
-                let mut px = 0.0;
-                while px < zr.width() {
-                    let (a, bm) = (ms_at(zr.left() + px), ms_at(zr.left() + px + 2.0));
+                // Lock columns to track time (`k * step_ms`) rather than screen `px` so bars never shimmer/flicker while scrolling.
+                let (step_ms, k0, k1) = zoomed_column_range(win_l, span, ms_px);
+                for k in k0..=k1 {
+                    let a = k as f64 * step_ms;
+                    let bm = a + step_ms;
                     let (i0, i1) = (((a / col_ms).floor().max(0.0)) as usize, ((bm / col_ms).ceil().max(0.0)) as usize);
                     if bm > 0.0 && i0 < wave.len() {
-                        let (mut hi, mut lo, mut low_b, mut high_b) = (0.0f32, 0.0f32, 0.0f32, 0.0f32);
-                        for c in &wave[i0..i1.max(i0 + 1).min(wave.len())] {
+                        let (mut hi, mut lo, mut low_b, mut mid_b, mut high_b) = (0.0f32, 0.0f32, 0.0f32, 0.0f32, 0.0f32);
+                        let slice = &wave[i0..i1.max(i0 + 1).min(wave.len())];
+                        for c in slice {
                             hi = hi.max(c[3]);
                             lo = lo.min(c[4]);
-                            low_b = low_b.max(c[0]);
-                            high_b = high_b.max(c[2]);
+                            low_b += c[0] * c[0];
+                            mid_b += c[1] * c[1];
+                            high_b += c[2] * c[2];
                         }
+                        let n = slice.len().max(1) as f32;
                         if bm - a < col_ms {
                             if let Some((pcm_sr, ref pcm)) = pcm_opt {
                                 if pcm_sr == *sr {
@@ -605,20 +737,56 @@ if self.shot.is_some() && std::env::var_os("CRATE_SHOT_EDITOR_AUDIO").is_some() 
                                 }
                             }
                         }
-                        // kick blue, hats light, the rest slate-blue (EDT-023)
-                        let col = if high_b > low_b * 0.7 && high_b > 0.05 { Color32::from_rgb(0x9C, 0xC1, 0xF5) } else if low_b > 0.12 { Color32::from_rgb(0x3B, 0x82, 0xF6) } else { Color32::from_rgb(0x5B, 0x6B, 0x86) };
-                        let y_top = mid - hi.clamp(-1.0, 1.0) * half;
-                        let y_bot = (mid - lo.clamp(-1.0, 1.0) * half).max(y_top + 1.0);
-                        p.rect_filled(egui::Rect::from_min_max(egui::pos2(zr.left() + px, y_top), egui::pos2(zr.left() + px + 2.0, y_bot)), 0.0, col);
+                        let [r, g, b] = combine_wave::spectrum_rgb((low_b / n).sqrt(), (mid_b / n).sqrt(), (high_b / n).sqrt());
+                        let col = Color32::from_rgb(r, g, b);
+                        let y_top = mid - hi.clamp(-1.0, 1.0) * half * 0.92;
+                        let y_bot = (mid - lo.clamp(-1.0, 1.0) * half * 0.92).max(y_top + 1.0);
+                        p.rect_filled(egui::Rect::from_min_max(egui::pos2(x_at(a), y_top), egui::pos2(x_at(bm), y_bot)), 0.0, col);
                     }
-                    px += 2.0;
+                }
+            }
+            // Trim start/end region shading on the zoomed waveform
+            if let Some(t0) = self.ed.extras.trim.0 {
+                let tx = x_at(t0);
+                if tx > zr.left() {
+                    p.rect_filled(egui::Rect::from_min_max(zr.left_top(), egui::pos2(tx.min(zr.right()), zr.bottom())), 0.0, Color32::from_black_alpha(135));
+                    if tx >= zr.left() && tx <= zr.right() {
+                        p.vline(tx, zr.y_range(), egui::Stroke::new(2.0, Color32::from_rgb(0xA8, 0x55, 0xF7)));
+                    }
+                }
+            }
+            if let Some(t1) = self.ed.extras.trim.1 {
+                let tx = x_at(t1);
+                if tx < zr.right() {
+                    p.rect_filled(egui::Rect::from_min_max(egui::pos2(tx.max(zr.left()), zr.top()), zr.right_bottom()), 0.0, Color32::from_black_alpha(135));
+                    if tx >= zr.left() && tx <= zr.right() {
+                        p.vline(tx, zr.y_range(), egui::Stroke::new(2.0, Color32::from_rgb(0xA8, 0x55, 0xF7)));
+                    }
+                }
+            }
+            // GRID mode: Grid Edit Contrast dims outside the active tempo zone (DECKS parity)
+            if self.ed.adv_panel == AdvPanel::Grid {
+                if let Some(b) = beats {
+                    let (segs, n) = b.segments();
+                    let s_idx = b.segment_at(shown_ms);
+                    let zs = segs[s_idx].0;
+                    let ze = if s_idx + 1 < n { segs[s_idx + 1].0 } else { secs_ms.max(zs + 1.0) };
+                    let dark = Color32::from_black_alpha(120);
+                    let xs = x_at(zs).max(zr.left());
+                    let xe = x_at(ze).min(zr.right());
+                    if xs > zr.left() {
+                        p.rect_filled(egui::Rect::from_min_max(zr.min, egui::pos2(xs, zr.bottom())), 0.0, dark);
+                    }
+                    if xe < zr.right() {
+                        p.rect_filled(egui::Rect::from_min_max(egui::pos2(xe, zr.top()), zr.max), 0.0, dark);
+                    }
                 }
             }
             // EDT-029: with stems on, the zoomed section shows the four stem lanes
             if super::editor_stems::mode() == super::editor_stems::Mode::On && !super::editor_audio::active() {
                 super::editor_stems::lanes(&p, zr, win_l, span);
             }
-            // the loop region: all saved loop cues plus any active in/out loop
+            // the loop region: all saved loop cues plus any active in/out loop (DECKS green fill)
             for c in self.ed.cues.iter().filter(|c| c.is_loop() && c.end_ms.is_some()) {
                 let (a, z) = (c.pos_ms, c.end_ms.unwrap());
                 if z > a {
@@ -634,13 +802,14 @@ if self.shot.is_some() && std::env::var_os("CRATE_SHOT_EDITOR_AUDIO").is_some() 
                 if z > a {
                     let r = egui::Rect::from_min_max(egui::pos2(x_at(a).max(zr.left()), zr.top()), egui::pos2(x_at(z).min(zr.right()), zr.bottom()));
                     if r.width() > 0.0 {
-                        p.rect_filled(r, 0.0, LOOP_FILL.gamma_multiply(0.7));
-                        p.vline(x_at(a), zr.y_range(), egui::Stroke::new(1.5, Color32::from_rgb(0xB9, 0x8C, 0xF5)));
-                        p.vline(x_at(z), zr.y_range(), egui::Stroke::new(1.5, Color32::from_rgb(0xB9, 0x8C, 0xF5)));
+                        p.rect_filled(r, 0.0, Color32::from_rgba_unmultiplied(0xbd, 0xf1, 0x64, 42));
+                        p.line_segment([egui::pos2(r.left(), zr.top() + 1.0), egui::pos2(r.right(), zr.top() + 1.0)], egui::Stroke::new(2.0, DECK_LOOP_GREEN));
+                        p.vline(x_at(a), zr.y_range(), egui::Stroke::new(1.5, DECK_LOOP_GREEN));
+                        p.vline(x_at(z), zr.y_range(), egui::Stroke::new(1.5, DECK_LOOP_GREEN));
                     }
                 }
             }
-            // the beat grid over the view: a line per beat, a stronger one per bar (only bars at 64 beats)
+            // the beat grid over the view: a line per beat, a stronger one per bar
             if let Some(b) = beats {
                 let n0 = b.beat_at(win_l.max(b.first_ms));
                 let mut n = n0.max(0);
@@ -651,11 +820,10 @@ if self.shot.is_some() && std::env::var_os("CRATE_SHOT_EDITOR_AUDIO").is_some() 
                         break;
                     }
                     let is_bar = (n - b.downbeat).rem_euclid(4) == 0;
-                    if ms >= win_l && (is_bar || ZOOMS[self.ed.zoom] < 64.0) {
+                    if ms >= win_l && (is_bar || span < 28_000.0) {
                         let x = x_at(ms);
                         p.vline(x, zr.y_range(), if is_bar { egui::Stroke::new(1.0, Color32::from_white_alpha(110)) } else { egui::Stroke::new(1.0, Color32::from_white_alpha(28)) });
-                        // a ruler label: "bar 33", then every 4 beats (16 beats from 32 beats of zoom): "bar 33 + b/4"
-                        let every = if ZOOMS[self.ed.zoom] >= 32.0 { 16 } else { 4 };
+                        let every = if span >= 16_000.0 { 16 } else { 4 };
                         if (n - b.downbeat).rem_euclid(every) == 0 {
                             let (bar, bib) = b.bar_beat(ms + 1.0);
                             rz.text(egui::pos2(x + 3.0, ru.center().y), egui::Align2::LEFT_CENTER, if bib == 1 { format!("bar {bar}") } else { format!("bar {bar} + {}/4", bib - 1) }, egui::FontId::proportional(9.5), theme::GREY);
@@ -664,57 +832,134 @@ if self.shot.is_some() && std::env::var_os("CRATE_SHOT_EDITOR_AUDIO").is_some() 
                     n += 1;
                 }
             }
-            // the grid markers: an amber line with the tempo that starts there
+            // the grid markers: white bottom triangles matching DECKS
             if let Some(b) = beats {
                 for (mms, mbpm) in b.markers.list() {
-                    if *mms >= win_l && *mms <= win_l + span {
+                    if *mms >= win_l - 200.0 && *mms <= win_l + span + 200.0 {
                         let x = x_at(*mms);
-                        p.vline(x, zr.y_range(), egui::Stroke::new(2.0, theme::WARN_TEXT));
-                        p.text(egui::pos2(x + 4.0, zr.top() + 16.0), egui::Align2::LEFT_TOP, format!("{mbpm:.2}"), egui::FontId::proportional(9.5), theme::WARN_TEXT);
+                        draw_tri(&p, x, zr.bottom(), 10.0, 9.0, true, Color32::WHITE);
+                        p.text(egui::pos2(x + 6.0, zr.bottom() - 12.0), egui::Align2::LEFT_BOTTOM, format!("{mbpm:.2}"), egui::FontId::proportional(9.5), Color32::from_white_alpha(190));
                     }
                 }
             }
-            // cue and loop flags: a line and a tag at the bottom "n Label"
+            // stored cue points: coloured vertical line + numbered top pentagon flag (DECKS parity)
             let mut flag_hits: Vec<(i64, egui::Rect)> = Vec::new();
             for c in self.ed.cues.iter() {
                 let ms = match self.ed.drag {
                     Some((id, d)) if id == c.id => d,
                     _ => c.pos_ms,
                 };
-                if ms < win_l || ms > win_l + span {
+                if ms < win_l - 200.0 || ms > win_l + span + 200.0 {
                     continue;
                 }
                 let x = x_at(ms);
                 let col = colour_of_cue(c);
                 p.vline(x, zr.y_range(), egui::Stroke::new(1.0, col));
-                p.add(egui::Shape::convex_polygon(
-                    vec![egui::pos2(x - 4.0, zr.top()), egui::pos2(x + 4.0, zr.top()), egui::pos2(x, zr.top() + 5.0)],
-                    col,
-                    egui::Stroke::NONE,
-                ));
-                let label = format!("{} {}", c.slot.map(|s| (s + 1).to_string()).unwrap_or_default(), c.name);
-                let g = p.layout_no_wrap(label.trim().to_string(), egui::FontId::proportional(10.0), Color32::from_rgb(0x10, 0x12, 0x16));
-                let tag = egui::Rect::from_min_size(egui::pos2(x, zr.bottom() - g.size().y - 6.0), g.size() + egui::vec2(8.0, 4.0));
-                p.rect_filled(tag, 2.0, col);
-                p.galley(tag.min + egui::vec2(4.0, 2.0), g, Color32::BLACK);
-                flag_hits.push((c.id, tag.union(egui::Rect::from_min_max(egui::pos2(x - 3.0, zr.top()), egui::pos2(x + 3.0, zr.bottom())))));
+                let slot_txt = c.slot.map(|s| format!("{}", s + 1)).unwrap_or_default();
+                let fw = if slot_txt.is_empty() { 10.0 } else { 16.0 };
+                draw_flag(&p, x, zr.top() + 1.0, fw, 12.0, col, &slot_txt);
+                let flag_rect = egui::Rect::from_min_size(egui::pos2(x, zr.top() + 1.0), egui::vec2(fw, 12.0));
+                flag_hits.push((c.id, flag_rect.union(egui::Rect::from_min_max(egui::pos2(x - 4.0, zr.top()), egui::pos2(x + 4.0, zr.bottom())))));
             }
-            // the playhead: 2 px red at 40 % of the section
-            let hx = x_at(self.ed.head_ms);
-            p.vline(hx, zr.y_range(), egui::Stroke::new(2.0, RED));
+            // Floating Cue Point: white vertical line + top white triangle (DECKS parity)
+            if self.ed.cue_point_ms >= win_l - 200.0 && self.ed.cue_point_ms <= win_l + span + 200.0 {
+                let cx = x_at(self.ed.cue_point_ms);
+                p.vline(cx, zr.y_range(), egui::Stroke::new(1.0, Color32::WHITE));
+                draw_tri(&p, cx, zr.top() + 1.0, 9.0, 7.0, false, Color32::WHITE);
+            }
+            // DECKS Playhead: 1.5 px orange-red line with pentagon cap
+            let hx = x_at(shown_ms);
+            p.vline(hx, zr.y_range(), egui::Stroke::new(1.5, DECK_PLAYHEAD));
+            p.add(egui::Shape::convex_polygon(
+                vec![
+                    egui::pos2(hx - 3.5, zr.top()),
+                    egui::pos2(hx + 3.5, zr.top()),
+                    egui::pos2(hx + 3.5, zr.top() + 3.0),
+                    egui::pos2(hx, zr.top() + 6.5),
+                    egui::pos2(hx - 3.5, zr.top() + 3.0),
+                ],
+                DECK_PLAYHEAD,
+                egui::Stroke::NONE,
+            ));
             let head_label = if let Some(b) = beats {
-                let (bar, bib) = b.bar_beat(self.ed.head_ms);
-                format!("{}   bar {bar}.{bib}", clock(self.ed.head_ms))
+                let (bar, bib) = b.bar_beat(shown_ms);
+                format!("{}   bar {bar}.{bib}", clock(shown_ms))
             } else {
-                clock(self.ed.head_ms)
+                clock(shown_ms)
             };
             let lg = p.layout_no_wrap(head_label, egui::FontId::proportional(10.0), theme::TEXT_2);
-            let lx = if hx + 10.0 + lg.size().x <= zr.right() - 4.0 {
+            let lx = if hx + 10.0 + lg.size().x <= zr.right() - 24.0 {
                 hx + 10.0
             } else {
                 (hx - 8.0 - lg.size().x).max(zr.left() + 4.0)
             };
             p.galley(egui::pos2(lx, zr.top() + 3.0), lg, theme::TEXT_2);
+
+            // Hover-revealed right-edge `+ / = / -` zoom column (DECKS parity)
+            let zoom_col = egui::Rect::from_min_max(egui::pos2(zr.right() - 18.0, zr.top()), zr.max);
+            let z_hits: Vec<_> = (0..3)
+                .map(|idx| {
+                    let h = zoom_col.height() / 3.0;
+                    let r = egui::Rect::from_min_size(egui::pos2(zoom_col.left(), zoom_col.top() + idx as f32 * h), egui::vec2(zoom_col.width(), h));
+                    (idx, ui.interact(r, ui.id().with(("ed-zoom-col", idx)), egui::Sense::click()))
+                })
+                .collect();
+            let show_zoom = ui.rect_contains_pointer(zr) || z_hits.iter().any(|(_, resp)| resp.hovered());
+            for (idx, resp) in z_hits {
+                let cy = match idx {
+                    0 => zr.top() + 11.0,
+                    1 => zr.center().y,
+                    _ => zr.bottom() - 11.0,
+                };
+                if resp.clicked() {
+                    match idx {
+                        0 => {
+                            self.ed.zoom_f = (self.ed.zoom_f + combine_wave::ZOOM_STEP).min(1.0);
+                            if self.ed.zoom + 1 < ZOOMS.len() {
+                                self.ed.zoom += 1;
+                            }
+                        }
+                        1 => {
+                            self.ed.zoom_f = combine_wave::DEFAULT_ZOOM;
+                            self.ed.zoom = 2;
+                        }
+                        _ => {
+                            self.ed.zoom_f = (self.ed.zoom_f - combine_wave::ZOOM_STEP).max(-1.0);
+                            if self.ed.zoom > 0 {
+                                self.ed.zoom -= 1;
+                            }
+                        }
+                    }
+                }
+                if !show_zoom {
+                    continue;
+                }
+                let tip = match idx {
+                    0 => "Zoom in",
+                    1 => "Reset zoom (=)",
+                    _ => "Zoom out",
+                };
+                let resp = resp.on_hover_text(tip);
+                if idx == 1 {
+                    p.rect_filled(egui::Rect::from_min_max(egui::pos2(zr.right() - 14.0, cy - 7.5), egui::pos2(zr.right(), cy + 7.5)), 0.0, Color32::from_rgb(0x0B, 0x0C, 0x0F));
+                }
+                let gx = zr.right() - 7.0;
+                let c = if resp.hovered() { Color32::WHITE } else { Color32::from_rgb(0xA0, 0xA0, 0xA0) };
+                let st = egui::Stroke::new(1.0, c);
+                match idx {
+                    0 => {
+                        p.line_segment([egui::pos2(gx - 2.5, cy), egui::pos2(gx + 2.5, cy)], st);
+                        p.line_segment([egui::pos2(gx, cy - 2.5), egui::pos2(gx, cy + 2.5)], st);
+                    }
+                    1 => {
+                        p.line_segment([egui::pos2(gx - 2.5, cy - 1.0), egui::pos2(gx + 2.5, cy - 1.0)], st);
+                        p.line_segment([egui::pos2(gx - 2.5, cy + 1.0), egui::pos2(gx + 2.5, cy + 1.0)], st);
+                    }
+                    _ => {
+                        p.line_segment([egui::pos2(gx - 2.5, cy), egui::pos2(gx + 2.5, cy)], st);
+                    }
+                }
+            }
             // a flag is dragged sideways (saved on release); anywhere else a click or a drag moves the playhead
             let mut over_flag = false;
             for (id, r) in &flag_hits {
@@ -770,7 +1015,7 @@ if self.shot.is_some() && std::env::var_os("CRATE_SHOT_EDITOR_AUDIO").is_some() 
                 }
             }
             // EDT-OP-008: on the Beat grid tab (grid not locked) a sideways drag on the waveform moves every beat together; saved on release
-            let grid_tab_drag = self.editor_tab == super::editor_page::Tab::Grid && !self.ed.extras.locked && beats.is_some();
+            let grid_tab_drag = (self.editor_tab == super::editor_page::Tab::Grid || self.ed.adv_panel == AdvPanel::Grid) && !self.ed.extras.locked && beats.is_some();
             if !over_flag && self.ed.drag.is_none() && grid_tab_drag {
                 if zresp.dragged() {
                     let total = self.ed.grid_drag.unwrap_or(0.0) + zresp.drag_delta().x as f64 * ms_px;
@@ -801,12 +1046,19 @@ if self.shot.is_some() && std::env::var_os("CRATE_SHOT_EDITOR_AUDIO").is_some() 
                 }
             }
             ui.add_space(0.0);
-            // ---- transport row (36 px)
+            // ---- DECKS transport row (36 px)
             let (tr, _) = ui.allocate_exact_size(egui::vec2(w, 36.0), egui::Sense::hover());
             ui.painter().rect_filled(tr, 0.0, theme::BOARD_BAR);
             ui.scope_builder(egui::UiBuilder::new().max_rect(tr.shrink2(egui::vec2(8.0, 4.0))).layout(egui::Layout::left_to_right(egui::Align::Center)), |ui| {
                 self.ed_transport(ui, uid, beats);
             });
+            // ---- DECKS Advanced Panel: CUE | GRID | TRIM (NO MOVE)
+            if !super::editor_audio::active() {
+                ui.add_space(2.0);
+                egui::Frame::new().fill(Color32::from_rgb(0x13, 0x15, 0x1A)).stroke(egui::Stroke::new(1.0, Color32::from_rgb(0x26, 0x29, 0x30))).inner_margin(egui::Margin::symmetric(8, 6)).show(ui, |ui| {
+                    self.ed_adv_panel(ui, uid, beats);
+                });
+            }
             // EDT-040..043: the stem strips (interactive in live mode; fixture in shot mode)
             if super::editor_stems::mode() == super::editor_stems::Mode::On && !super::editor_audio::active() {
                 ui.add_space(6.0);
@@ -833,35 +1085,18 @@ if self.shot.is_some() && std::env::var_os("CRATE_SHOT_EDITOR_AUDIO").is_some() 
         }
     }
 
-    fn ed_transport(&mut self, ui: &mut egui::Ui, uid: [u8; 16], beats: Option<Beats>) {
-        let beat_ms = beats.map_or(500.0, |b| b.beat_ms());
-        let jump_ms = JUMPS[self.ed.jump] * beat_ms;
-        let playing = self.pre.uid == Some(uid) && self.pre.playing();
-        if tool_btn(ui, "\u{23EE}", false, true, 30.0).on_hover_text("Back to start").clicked() {
-            self.ed_seek(0.0);
+    fn ed_play_from(&mut self, uid: [u8; 16], ms: Option<f64>) {
+        if let Some(m) = ms {
+            self.ed.head_ms = m.max(0.0);
         }
-        if tool_btn(ui, "\u{25C0}\u{25C0}", false, true, 30.0).on_hover_text("Beat jump back").clicked() {
-            let h = self.ed.head_ms - jump_ms;
-            self.ed_seek(h);
-        }
-        if tool_btn(ui, if playing { "\u{23F8}" } else { "\u{25B6}" }, playing, true, 44.0).on_hover_text("Play").clicked() {
-            if playing {
-                self.pre.stop();
-            } else if super::editor_audio::has_session() {
-                let h = self.ed.head_ms;
-                self.aud_play(uid, h, None, false);
-            } else if super::editor_stems::mode() == super::editor_stems::Mode::On {
-                if let Some((sr, data)) = super::editor_stems::mixed_audio() {
-                    let title = self.table.rows.iter().find(|r| r.uid == uid).and_then(|r| r.title.clone()).unwrap_or_default();
-                    self.pre.play_decoded(uid, format!("{title} (stems)"), crate::prelisten::Decoded { sr, truncated: false, data });
-                    self.ed.pending_seek = Some(self.ed.head_ms);
-                } else if self.pre.uid == Some(uid) && self.pre.position().is_some() {
-                    self.pre.seek(self.ed.head_ms / 1000.0);
-                    self.pre.resume();
-                } else if let (Some(r), Ok(l)) = (self.table.rows.iter().find(|r| r.uid == uid).cloned(), &self.library) {
-                    self.pre.play(&l.handle, uid, r.path.clone().unwrap_or_default(), r.title.clone().unwrap_or_default());
-                    self.ed.pending_seek = Some(self.ed.head_ms);
-                }
+        if super::editor_audio::has_session() {
+            let h = self.ed.head_ms;
+            self.aud_play(uid, h, None, false);
+        } else if super::editor_stems::mode() == super::editor_stems::Mode::On {
+            if let Some((sr, data)) = super::editor_stems::mixed_audio() {
+                let title = self.table.rows.iter().find(|r| r.uid == uid).and_then(|r| r.title.clone()).unwrap_or_default();
+                self.pre.play_decoded(uid, format!("{title} (stems)"), crate::prelisten::Decoded { sr, truncated: false, data });
+                self.ed.pending_seek = Some(self.ed.head_ms);
             } else if self.pre.uid == Some(uid) && self.pre.position().is_some() {
                 self.pre.seek(self.ed.head_ms / 1000.0);
                 self.pre.resume();
@@ -869,13 +1104,27 @@ if self.shot.is_some() && std::env::var_os("CRATE_SHOT_EDITOR_AUDIO").is_some() 
                 self.pre.play(&l.handle, uid, r.path.clone().unwrap_or_default(), r.title.clone().unwrap_or_default());
                 self.ed.pending_seek = Some(self.ed.head_ms);
             }
+        } else if self.pre.uid == Some(uid) && self.pre.position().is_some() {
+            self.pre.seek(self.ed.head_ms / 1000.0);
+            self.pre.resume();
+        } else if let (Some(r), Ok(l)) = (self.table.rows.iter().find(|r| r.uid == uid).cloned(), &self.library) {
+            self.pre.play(&l.handle, uid, r.path.clone().unwrap_or_default(), r.title.clone().unwrap_or_default());
+            self.ed.pending_seek = Some(self.ed.head_ms);
         }
-        if tool_btn(ui, "\u{25B6}\u{25B6}", false, true, 30.0).on_hover_text("Beat jump forward").clicked() {
-            let h = self.ed.head_ms + jump_ms;
-            self.ed_seek(h);
+    }
+
+    fn ed_transport(&mut self, ui: &mut egui::Ui, uid: [u8; 16], beats: Option<Beats>) {
+        let beat_ms = beats.map_or(500.0, |b| b.beat_ms());
+        let playing = self.pre.uid == Some(uid) && self.pre.playing();
+        if tool_btn(ui, if playing { "\u{23F8}" } else { "\u{25B6}" }, playing, true, 46.0).on_hover_text("Play / Pause (Space)").clicked() {
+            if playing {
+                self.pre.stop();
+            } else {
+                self.ed_play_from(uid, None);
+            }
         }
-        // "Cue": sets the cue point at the playhead, or from play jumps back to it and stops (as a player does)
-        if tool_btn(ui, "Cue", false, true, 40.0).clicked() {
+        // CUE: sets Floating Cue when stopped; jumps to Floating Cue and stops when playing
+        if tool_btn(ui, "CUE", false, true, 42.0).on_hover_text("CUE: Set Floating Cue (stopped) / Jump to Cue & stop (playing)").clicked() {
             if playing {
                 self.pre.stop();
                 let c = self.ed.cue_point_ms;
@@ -884,30 +1133,74 @@ if self.shot.is_some() && std::env::var_os("CRATE_SHOT_EDITOR_AUDIO").is_some() 
                 self.ed.cue_point_ms = self.ed.head_ms;
             }
         }
-        ui.add_space(8.0);
-        ui.label(RichText::new("Jump").size(11.0).color(theme::GREY));
-        for (i, j) in JUMPS.iter().enumerate() {
-            if tool_btn(ui, &format!("{}", *j as u32), self.ed.jump == i, true, 26.0).clicked() {
-                self.ed.jump = i;
+        // CUP (Cue Play): jumps to Floating Cue and plays
+        if tool_btn(ui, "CUP", false, true, 42.0).on_hover_text("Cue Play: jump to Floating Cue and play").clicked() {
+            let c = self.ed.cue_point_ms;
+            self.ed_play_from(uid, Some(c));
+        }
+        if tool_btn(ui, "FLX", self.ed.flux, true, 36.0).on_hover_text("Flux mode").clicked() {
+            self.ed.flux = !self.ed.flux;
+        }
+        if tool_btn(ui, "REV", self.ed.reverse, true, 36.0).on_hover_text("Reverse").clicked() {
+            self.ed.reverse = !self.ed.reverse;
+        }
+        ui.add_space(6.0);
+        // DECKS beat/loop size strip: < | 1 | 2 | 4 | 8 | 16 | 32 | 64 | >
+        let cur_sz = self.ed.loop_i.min(DECK_LOOP_SIZES.len() - 1);
+        if tool_btn(ui, "<", false, true, 22.0).on_hover_text("Beat jump back by selected size").clicked() {
+            let jump_ms = DECK_LOOP_SIZES[cur_sz] * beat_ms;
+            let h = (self.ed.head_ms - jump_ms).max(0.0);
+            self.ed_seek(h);
+        }
+        for (i, sz) in DECK_LOOP_SIZES.iter().enumerate() {
+            if tool_btn(ui, &format!("{}", *sz as u32), cur_sz == i, true, 26.0)
+                .on_hover_text(format!("Loop / Jump size: {} beat{}", *sz as u32, if *sz == 1.0 { "" } else { "s" }))
+                .clicked()
+            {
+                self.ed.loop_i = i;
+                if self.ed.loop_in.zip(self.ed.loop_out).is_some_and(|(a, z)| z > a) {
+                    if let Some(a) = self.ed.loop_in {
+                        self.ed.loop_out = Some(a + sz * beat_ms);
+                        self.pre.set_loop(self.ed.loop_in, self.ed.loop_out);
+                    }
+                }
             }
         }
-        ui.add_space(8.0);
-        let rb = beats.map(|b| b.bar_beat(self.ed.head_ms));
-        ui.label(RichText::new(format!("{}  {}", clock(self.ed.head_ms), rb.map(|(a, b)| format!("bar {a}.{b}")).unwrap_or_default())).size(12.0).color(theme::TEXT));
-        // right side: stems, spectral view, and zoom steps
+        if tool_btn(ui, ">", false, true, 22.0).on_hover_text("Beat jump forward by selected size").clicked() {
+            let jump_ms = DECK_LOOP_SIZES[cur_sz] * beat_ms;
+            let h = self.ed.head_ms + jump_ms;
+            self.ed_seek(h);
+        }
+        ui.add_space(6.0);
+        // Loop IN / OUT / Active Loop toggle (DECKS parity)
+        let loop_on = self.ed.loop_in.zip(self.ed.loop_out).is_some_and(|(a, z)| z > a);
+        if tool_btn(ui, "IN", self.ed.loop_in.is_some(), true, 30.0).on_hover_text("Set Loop In (I)").clicked() {
+            let h = self.ed.head_ms;
+            self.ed.loop_in = Some(h);
+            if self.ed.loop_out.is_some_and(|o| o <= h) {
+                self.ed.loop_out = None;
+            }
+        }
+        if tool_btn(ui, "OUT", self.ed.loop_out.is_some(), true, 36.0).on_hover_text("Set Loop Out (O)").clicked() {
+            let h = self.ed.head_ms;
+            self.ed.loop_out = Some(h);
+            self.pre.set_loop(self.ed.loop_in, self.ed.loop_out);
+        }
+        if tool_btn(ui, "\u{27F3}", loop_on, true, 34.0).on_hover_text("Loop Active (L): toggle beat loop").clicked() {
+            if loop_on {
+                self.ed.loop_in = None;
+                self.ed.loop_out = None;
+            } else {
+                let a = self.ed.loop_in.unwrap_or_else(|| self.ed_snap_beat(self.ed.head_ms));
+                self.ed.loop_in = Some(a);
+                self.ed.loop_out = Some(a + DECK_LOOP_SIZES[cur_sz] * beat_ms);
+            }
+            self.pre.set_loop(self.ed.loop_in, self.ed.loop_out);
+        }
+        // Right side: Spectral, STEM
         let mut stem_act = super::editor_stems::ButtonAct::None;
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if tool_btn(ui, "+", false, self.ed.zoom + 1 < ZOOMS.len(), 28.0).on_hover_text("Zoom in").clicked() {
-                self.ed.zoom += 1;
-            }
-            ui.allocate_ui_with_layout(egui::vec2(64.0, 20.0), egui::Layout::centered_and_justified(egui::Direction::LeftToRight), |ui| {
-                ui.label(RichText::new(format!("{} beats", ZOOMS[self.ed.zoom] as u32)).size(12.0).color(theme::TEXT));
-            });
-            if tool_btn(ui, "\u{2212}", false, self.ed.zoom > 0, 28.0).on_hover_text("Zoom out").clicked() {
-                self.ed.zoom -= 1;
-            }
-            ui.add_space(6.0);
-            if tool_btn(ui, "Spectral", self.ed.spectral, true, 60.0).on_hover_text("Spectral view: frequency over time").clicked() {
+            if tool_btn(ui, "Spectral", self.ed.spectral, true, 58.0).on_hover_text("Spectral view: frequency over time").clicked() {
                 self.ed.spectral = !self.ed.spectral;
                 if self.ed.spectral {
                     if let Some(w) = self.editor_wave.as_ref() {
@@ -915,7 +1208,6 @@ if self.shot.is_some() && std::env::var_os("CRATE_SHOT_EDITOR_AUDIO").is_some() 
                     }
                 }
             }
-            // EDT-037: the stems control is not shown in audio mode
             if !super::editor_audio::active() {
                 let ctx = ui.ctx().clone();
                 stem_act = super::editor_stems::transport_button(ui, &ctx);
@@ -940,6 +1232,415 @@ if self.shot.is_some() && std::env::var_os("CRATE_SHOT_EDITOR_AUDIO").is_some() 
                 }
             }
             super::editor_stems::ButtonAct::None => {}
+        }
+    }
+
+    /// DECKS-style Advanced Deck panel (`CUE | GRID | TRIM` — no `MOVE` tab).
+    fn ed_adv_panel(&mut self, ui: &mut egui::Ui, uid: [u8; 16], beats: Option<Beats>) {
+        let total_w = ui.available_width();
+        let sw_w = 54.0;
+        let body_w = (total_w - sw_w - 10.0).max(200.0);
+        ui.horizontal_top(|ui| {
+            ui.vertical(|ui| {
+                ui.set_width(body_w);
+                match self.ed.adv_panel {
+                    AdvPanel::Cue => self.ed_adv_cue(ui, uid, body_w),
+                    AdvPanel::Grid => self.ed_adv_grid(ui, uid, beats, body_w),
+                    AdvPanel::Trim => self.ed_adv_trim(ui, uid),
+                }
+            });
+            ui.add_space(4.0);
+            ui.vertical(|ui| {
+                ui.set_width(sw_w);
+                ui.spacing_mut().item_spacing.y = 2.0;
+                for (tab, label) in [(AdvPanel::Cue, "CUE"), (AdvPanel::Grid, "GRID"), (AdvPanel::Trim, "TRIM")] {
+                    let on = self.ed.adv_panel == tab;
+                    let b = egui::Button::new(RichText::new(label).size(10.5).color(if on { theme::TEXT } else { theme::GREY }))
+                        .fill(if on { SEL_FILL } else { theme::BOARD_RAISE })
+                        .stroke(egui::Stroke::new(1.0, if on { theme::ACCENT_LINE } else { theme::LINE2 }))
+                        .corner_radius(3.0)
+                        .min_size(egui::vec2(sw_w, 16.0));
+                    if ui.add(b).clicked() {
+                        self.ed.adv_panel = tab;
+                    }
+                }
+            });
+        });
+    }
+
+    /// DECKS CUE sub-panel: 8-cell hotcue bar + cue management row (`◀| |▶ ▾ pos name | ▾ Type ‹ ▼ › 🗑 MAP`).
+    fn ed_adv_cue(&mut self, ui: &mut egui::Ui, uid: [u8; 16], width: f32) {
+        let cues = self.ed.cues.clone();
+        let cell_w = ((width - 14.0) / 8.0).max(24.0);
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 2.0;
+            for s in 0..8i64 {
+                let cue = cues.iter().find(|c| c.slot == Some(s));
+                let (r, resp) = ui.allocate_exact_size(egui::vec2(cell_w, 20.0), egui::Sense::click());
+                let is_sel = self.ed.pad == s;
+                match cue {
+                    Some(c) => {
+                        ui.painter().rect_filled(r, 2.0, colour_of_cue(c));
+                        ui.painter().text(r.left_center() + egui::vec2(6.0, 0.0), egui::Align2::LEFT_CENTER, format!("{}", s + 1), egui::FontId::proportional(11.0), Color32::from_rgb(0x10, 0x12, 0x16));
+                        if !c.name.is_empty() {
+                            ui.painter().with_clip_rect(r.shrink2(egui::vec2(18.0, 0.0))).text(r.left_center() + egui::vec2(18.0, 0.0), egui::Align2::LEFT_CENTER, &c.name, egui::FontId::proportional(10.5), Color32::from_rgb(0x10, 0x12, 0x16));
+                        }
+                    }
+                    None => {
+                        ui.painter().rect_filled(r, 2.0, Color32::from_rgb(0x20, 0x23, 0x2A));
+                        ui.painter().text(r.left_center() + egui::vec2(6.0, 0.0), egui::Align2::LEFT_CENTER, format!("{}", s + 1), egui::FontId::proportional(11.0), theme::GREY);
+                    }
+                }
+                if is_sel {
+                    ui.painter().rect_stroke(r, 2.0, egui::Stroke::new(1.0, Color32::WHITE), egui::StrokeKind::Inside);
+                }
+                let resp = resp.on_hover_text(match cue {
+                    Some(c) => format!("Hotcue {}: {} (click to jump)", s + 1, c.name),
+                    None => format!("Hotcue {}: empty (click to store at playhead)", s + 1),
+                });
+                if resp.clicked() {
+                    if self.ed.map_mode {
+                        if let Some(sel_c) = cues.iter().find(|c| c.slot == Some(self.ed.pad)).cloned() {
+                            let frames = self.ed_frames(sel_c.pos_ms);
+                            let end = sel_c.end_ms.map(|e| self.ed_frames(e));
+                            self.ed.pad = s;
+                            self.ed_write_cue(uid, Edit::Put { slot: Some(s), kind: sel_c.kind.clone(), name: sel_c.name.clone(), pos_frames: frames, end_frames: end, colour: sel_c.colour });
+                        }
+                        self.ed.map_mode = false;
+                    } else {
+                        self.ed.pad = s;
+                        if let Some(c) = cue {
+                            self.ed_seek(c.pos_ms);
+                        } else {
+                            let colour = cue_edit::SWATCHES[(s as usize) % 6];
+                            let frames = self.ed_frames(self.ed.head_ms);
+                            self.ed_write_cue(uid, Edit::Put { slot: Some(s), kind: "cue".into(), name: String::new(), pos_frames: frames, end_frames: None, colour: Some(colour) });
+                        }
+                    }
+                }
+            }
+        });
+        ui.add_space(4.0);
+        // Cue management row
+        let mut sorted = cues.clone();
+        sorted.sort_by(|a, b| a.pos_ms.total_cmp(&b.pos_ms));
+        let sel = cues.iter().find(|c| c.slot == Some(self.ed.pad)).cloned();
+        if self.ed.name_for != sel.as_ref().map(|c| c.id) {
+            self.ed.name_for = sel.as_ref().map(|c| c.id);
+            self.ed.name_buf = sel.as_ref().map(|c| c.name.clone()).unwrap_or_default();
+        }
+        ui.horizontal(|ui| {
+            if tool_btn(ui, "\u{25C0}\u{25BC}", false, !sorted.is_empty(), 32.0).on_hover_text("Previous stored cue").clicked() {
+                let target = sorted.iter().rev().find(|c| c.pos_ms < self.ed.head_ms - 50.0).or_else(|| sorted.last());
+                if let Some(c) = target {
+                    self.ed.pad = c.slot.unwrap_or(self.ed.pad);
+                    self.ed_seek(c.pos_ms);
+                }
+            }
+            if tool_btn(ui, "\u{25BC}\u{25B6}", false, !sorted.is_empty(), 32.0).on_hover_text("Next stored cue").clicked() {
+                let target = sorted.iter().find(|c| c.pos_ms > self.ed.head_ms + 50.0).or_else(|| sorted.first());
+                if let Some(c) = target {
+                    self.ed.pad = c.slot.unwrap_or(self.ed.pad);
+                    self.ed_seek(c.pos_ms);
+                }
+            }
+            let pos_txt = sel.as_ref().map(|c| fmt_msms(c.pos_ms / 1000.0)).unwrap_or_else(|| "---".into());
+            ui.label(RichText::new(format!("{} {pos_txt}", self.ed.pad + 1)).size(11.5).color(theme::TEXT));
+            let te = ui.add_enabled(sel.is_some(), egui::TextEdit::singleline(&mut self.ed.name_buf).hint_text("Cue name").desired_width(110.0));
+            if te.lost_focus() {
+                if let Some(c) = &sel {
+                    if self.ed.name_buf != c.name {
+                        let name = self.ed.name_buf.clone();
+                        self.ed_write_cue(uid, Edit::Rename { id: c.id, name });
+                    }
+                }
+            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if tool_btn(ui, "MAP", self.ed.map_mode, sel.is_some(), 40.0).on_hover_text("Map selected cue to next hotcue clicked").clicked() {
+                    self.ed.map_mode = !self.ed.map_mode;
+                }
+                if tool_btn(ui, "\u{1F5D1}", false, sel.is_some(), 26.0).on_hover_text("Delete selected cue").clicked() {
+                    if let Some(c) = &sel {
+                        self.ed_write_cue(uid, Edit::Delete { id: c.id });
+                    }
+                }
+                if tool_btn(ui, ">", false, sel.is_some(), 24.0).on_hover_text("Nudge cue forward 10 ms").clicked() {
+                    if let Some(c) = &sel {
+                        let frames = self.ed_frames(c.pos_ms + 10.0);
+                        let end = c.end_ms.map(|e| self.ed_frames(e + 10.0));
+                        self.ed_write_cue(uid, Edit::Move { id: c.id, pos_frames: frames, end_frames: end });
+                    }
+                }
+                if tool_btn(ui, "\u{25BC}", false, true, 26.0).on_hover_text("Store cue at playhead").clicked() {
+                    if let Some(slot) = cue_edit::free_slot(&cues, Some(self.ed.pad).filter(|p| !cues.iter().any(|c| c.slot == Some(*p)))) {
+                        let colour = cue_edit::SWATCHES[(slot as usize) % 6];
+                        let frames = self.ed_frames(self.ed.head_ms);
+                        self.ed.pad = slot;
+                        self.ed_write_cue(uid, Edit::Put { slot: Some(slot), kind: "cue".into(), name: String::new(), pos_frames: frames, end_frames: None, colour: Some(colour) });
+                    }
+                }
+                if tool_btn(ui, "<", false, sel.is_some(), 24.0).on_hover_text("Nudge cue backward 10 ms").clicked() {
+                    if let Some(c) = &sel {
+                        let nms = (c.pos_ms - 10.0).max(0.0);
+                        let frames = self.ed_frames(nms);
+                        let end = c.end_ms.map(|e| self.ed_frames((e - 10.0).max(0.0)));
+                        self.ed_write_cue(uid, Edit::Move { id: c.id, pos_frames: frames, end_frames: end });
+                    }
+                }
+                let cur_t = sel.as_ref().map(|c| cue_edit::type_name(&c.kind)).unwrap_or("Cue");
+                ui.add_enabled_ui(sel.is_some(), |ui| {
+                    egui::ComboBox::from_id_salt("adv-cue-type").selected_text(cur_t).width(72.0).show_ui(ui, |ui| {
+                        for (n, k) in cue_edit::TYPES {
+                            if ui.selectable_label(n == cur_t, n).clicked() {
+                                if let Some(c) = &sel {
+                                    self.ed_write_cue(uid, Edit::Kind { id: c.id, kind: k.to_string() });
+                                }
+                            }
+                        }
+                    });
+                });
+            });
+        });
+    }
+
+    /// DECKS GRID sub-panel: Left 2x3 icon cluster | Wide BPM bar | Right downbeat/markers/reset/TAP.
+    fn ed_adv_grid(&mut self, ui: &mut egui::Ui, uid: [u8; 16], beats: Option<Beats>, _width: f32) {
+        let gv = self.editor_grid.as_ref().and_then(|(_, g)| g.clone());
+        let cur0 = gv.as_ref().and_then(crate::grid_edit::editable);
+        let seg = beats.map_or(0, |b| b.segment_at(self.ed.head_ms));
+        let cur = match (beats, seg) {
+            (Some(b), s) if s >= 1 => {
+                let t = b.segments().0[s];
+                Some(crate::grid_edit::NewGrid { bpm: t.1, first_ms: t.0 })
+            }
+            _ => cur0,
+        };
+        let sr = self.editor_wave.as_ref().and_then(|l| l.result.lock().unwrap().as_ref().map(|r| r.2));
+        let locked = self.ed.extras.locked;
+        let live = cur.is_some() && sr.is_some() && !locked;
+        let mut next: Option<crate::grid_edit::NewGrid> = None;
+        let head = self.ed.head_ms;
+        let mut reanalyse = false;
+
+        ui.horizontal_top(|ui| {
+            // Left 2-row cluster
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing = egui::vec2(2.0, 2.0);
+                ui.horizontal(|ui| {
+                    if tool_btn(ui, "\u{25BC}\u{25C0}", false, live, 28.0).on_hover_text("Move marker / grid backward").clicked() {
+                        next = cur.map(|c| crate::grid_edit::shift(c, -crate::grid_edit::MOVE_LITTLE_MS));
+                    }
+                    if tool_btn(ui, "\u{25BC}\u{25B6}", false, live, 28.0).on_hover_text("Move marker / grid forward").clicked() {
+                        next = cur.map(|c| crate::grid_edit::shift(c, crate::grid_edit::MOVE_LITTLE_MS));
+                    }
+                    if tool_btn(ui, "\u{1F512}", locked, gv.is_some(), 24.0).on_hover_text("Analysis Lock").clicked() {
+                        self.ed_store(uid, Set::Locked(!locked));
+                    }
+                    if tool_btn(ui, "\u{2190}||", false, live, 28.0).on_hover_text("Move grid left 1 beat").clicked() {
+                        if let Some(c) = cur {
+                            next = Some(crate::grid_edit::shift(c, -(60_000.0 / c.bpm)));
+                        }
+                    }
+                    if tool_btn(ui, "||\u{2192}", false, live, 28.0).on_hover_text("Move grid right 1 beat").clicked() {
+                        if let Some(c) = cur {
+                            next = Some(crate::grid_edit::shift(c, 60_000.0 / c.bpm));
+                        }
+                    }
+                });
+                ui.horizontal(|ui| {
+                    let b_dn = tool_btn(ui, "|||\u{25C0}", false, live, 28.0).on_hover_text("BPM −0.01 (right-click: −0.04)");
+                    if b_dn.clicked() {
+                        next = cur.map(|c| crate::grid_edit::nudge_bpm(c, -crate::grid_edit::BPM_STEP));
+                    }
+                    if b_dn.secondary_clicked() {
+                        next = cur.map(|c| crate::grid_edit::nudge_bpm(c, -4.0 * crate::grid_edit::BPM_STEP));
+                    }
+                    let b_up = tool_btn(ui, "|||\u{25B6}", false, live, 28.0).on_hover_text("BPM +0.01 (right-click: +0.04)");
+                    if b_up.clicked() {
+                        next = cur.map(|c| crate::grid_edit::nudge_bpm(c, crate::grid_edit::BPM_STEP));
+                    }
+                    if b_up.secondary_clicked() {
+                        next = cur.map(|c| crate::grid_edit::nudge_bpm(c, 4.0 * crate::grid_edit::BPM_STEP));
+                    }
+                    if tool_btn(ui, "\u{1F3A7}", self.ed.metronome, true, 24.0).on_hover_text("Beat Tick in headphones").clicked() {
+                        self.ed.metronome = !self.ed.metronome;
+                    }
+                });
+            });
+
+            // Center Wide BPM Readout Bar
+            let bpm_w = (ui.available_width() - 250.0).max(90.0);
+            ui.allocate_ui_with_layout(egui::vec2(bpm_w, 54.0), egui::Layout::centered_and_justified(egui::Direction::LeftToRight), |ui| {
+                let te = ui.add_enabled(live, egui::TextEdit::singleline(&mut self.ed.bpm_buf).font(egui::FontId::monospace(14.0)).horizontal_align(egui::Align::Center));
+                if te.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                    if let (Some(c), Ok(v)) = (cur, self.ed.bpm_buf.trim().parse::<f64>()) {
+                        next = Some(crate::grid_edit::NewGrid { bpm: ((v * 1000.0).round() / 1000.0).clamp(20.0, 400.0), ..c });
+                    }
+                }
+            });
+
+            // Right Controls + TAP
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing = egui::vec2(2.0, 2.0);
+                ui.horizontal(|ui| {
+                    if tool_btn(ui, "\u{25BC}1", false, !locked && gv.is_some(), 34.0).on_hover_text("Set Downbeat here").clicked() {
+                        if let Some(b) = beats {
+                            self.ed_store(uid, Set::Downbeat(b.beat_at(head)));
+                        }
+                    }
+                    if tool_btn(ui, "<", false, !locked && beats.is_some(), 22.0).on_hover_text("Jump to previous grid marker").clicked() {
+                        if let Some(b) = beats {
+                            if let Some((mms, _)) = b.markers.list().iter().rev().find(|(m, _)| *m < head - 50.0) {
+                                self.ed_seek(*mms);
+                            }
+                        }
+                    }
+                    if tool_btn(ui, "\u{25BC}", false, !locked && beats.is_some(), 24.0).on_hover_text("Set grid marker at playhead").clicked() {
+                        if let Some(b) = beats {
+                            let ms = b.snap(head);
+                            let mut v = self.ed.extras.markers.list().to_vec();
+                            if v.len() < crate::ed_store::MAX_MARKERS && !v.iter().any(|(m, _)| (m - ms).abs() < 1.0) {
+                                v.push((ms, b.bpm_at(head)));
+                                self.ed_store(uid, Set::Markers(crate::ed_store::Markers::from_vec(v)));
+                            }
+                        }
+                    }
+                    if tool_btn(ui, ">", false, !locked && beats.is_some(), 22.0).on_hover_text("Jump to next grid marker").clicked() {
+                        if let Some(b) = beats {
+                            if let Some((mms, _)) = b.markers.list().iter().find(|(m, _)| *m > head + 50.0) {
+                                self.ed_seek(*mms);
+                            }
+                        }
+                    }
+                    if tool_btn(ui, "\u{21BA} GRID", false, live, 56.0).on_hover_text("Reset / Re-analyse grid").clicked() {
+                        reanalyse = true;
+                    }
+                });
+                ui.horizontal(|ui| {
+                    if tool_btn(ui, "\u{00D7}2/3", false, live, 34.0).on_hover_text("Scale BPM by 2/3").clicked() {
+                        next = cur.map(|c| crate::grid_edit::scale_bpm(c, 2.0 / 3.0));
+                    }
+                    if tool_btn(ui, "\u{1F5D1}", false, !locked && self.ed.markers_len() > 0, 24.0).on_hover_text("Delete marker at playhead").clicked() {
+                        if let Some(b) = beats {
+                            let mut v = self.ed.extras.markers.list().to_vec();
+                            let k = b.segment_at(head);
+                            if k >= 1 && k - 1 < v.len() {
+                                v.remove(k - 1);
+                                self.ed_store(uid, Set::Markers(crate::ed_store::Markers::from_vec(v)));
+                            }
+                        }
+                    }
+                    if tool_btn(ui, "/2", false, live, 24.0).on_hover_text("Halve BPM").clicked() {
+                        next = cur.map(|c| crate::grid_edit::scale_bpm(c, 0.5));
+                    }
+                    if tool_btn(ui, "\u{00D7}2", false, live, 24.0).on_hover_text("Double BPM").clicked() {
+                        next = cur.map(|c| crate::grid_edit::scale_bpm(c, 2.0));
+                    }
+                    if tool_btn(ui, "\u{21BA} BPM", false, live, 52.0).on_hover_text("Re-analyse BPM").clicked() {
+                        reanalyse = true;
+                    }
+                });
+            });
+            if ui.add_enabled(live, egui::Button::new(RichText::new("TAP").size(12.0)).fill(theme::BOARD_RAISE).stroke(egui::Stroke::new(1.0, theme::LINE2)).corner_radius(5.0).min_size(egui::vec2(44.0, 54.0))).clicked() {
+                let t = self.ed.started.elapsed().as_secs_f64();
+                if self.ed.taps.last().is_some_and(|l| t - l > 2.0) {
+                    self.ed.taps.clear();
+                }
+                self.ed.taps.push(t);
+                if let (Some(c), Some(b)) = (cur, cue_edit::tap_bpm(&self.ed.taps)) {
+                    next = Some(crate::grid_edit::NewGrid { bpm: b, ..c });
+                }
+            }
+        });
+
+        if reanalyse {
+            if let Some(path) = self.table.rows.iter().find(|r| r.uid == uid).and_then(|r| r.path.clone()) {
+                let slot = std::sync::Arc::new(std::sync::Mutex::new(None));
+                let out = slot.clone();
+                std::thread::spawn(move || {
+                    if let Ok(d) = combine_wave::decode_file(std::path::Path::new(&path), combine_wave::Timeline::Traktor) {
+                        let (bpm, first, _) = crate::analysis::detect(&d.data, d.sr);
+                        *out.lock().unwrap() = Some((bpm, first * 1000.0 / d.sr as f64));
+                    }
+                });
+                self.ed_reanalyse = Some(slot);
+            }
+        }
+        if let Some(slot) = self.ed_reanalyse.clone() {
+            let got = *slot.lock().unwrap();
+            match got {
+                Some((bpm, first_ms)) => {
+                    self.ed_reanalyse = None;
+                    next = Some(crate::grid_edit::NewGrid { bpm: (bpm * 100.0).round() / 100.0, first_ms });
+                }
+                None => ui.ctx().request_repaint_after(std::time::Duration::from_millis(200)),
+            }
+        }
+        if let Some(n) = next {
+            self.ed.bpm_buf = format!("{:.3}", n.bpm);
+            if seg >= 1 {
+                let mut v = self.ed.extras.markers.list().to_vec();
+                if seg - 1 < v.len() {
+                    v[seg - 1] = (n.first_ms.max(0.0), n.bpm);
+                    self.ed_store(uid, Set::Markers(crate::ed_store::Markers::from_vec(v)));
+                }
+            } else {
+                self.ed_apply_grid(uid, n);
+            }
+        }
+    }
+
+    /// DECKS-format TRIM sub-panel: Start/End markers, Fade In/Out, ZC Snap, Quick Save, Apply Trim to Copy, Undo, Clear.
+    fn ed_adv_trim(&mut self, ui: &mut egui::Ui, uid: [u8; 16]) {
+        let head = self.ed.head_ms;
+        let (t0, t1) = self.ed.extras.trim;
+        ui.horizontal_wrapped(|ui| {
+            if tool_btn(ui, "Set Start @ Head", false, true, 114.0).clicked() {
+                self.ed.trim_undo.push((t0, t1));
+                let nt0 = Some(head);
+                let nt1 = t1.filter(|e| *e > head);
+                self.ed.extras.trim = (nt0, nt1);
+                self.ed_store(uid, Set::Trim(nt0, nt1));
+            }
+            ui.label(RichText::new(t0.map(|m| fmt_msms(m / 1000.0)).unwrap_or_else(|| "00:00:000".into())).size(11.5).color(theme::TEXT));
+            if tool_btn(ui, "Set End @ Head", false, true, 110.0).clicked() {
+                self.ed.trim_undo.push((t0, t1));
+                let nt0 = t0.filter(|s| *s < head);
+                let nt1 = Some(head);
+                self.ed.extras.trim = (nt0, nt1);
+                self.ed_store(uid, Set::Trim(nt0, nt1));
+            }
+            ui.label(RichText::new(t1.map(|m| fmt_msms(m / 1000.0)).unwrap_or_else(|| "End".into())).size(11.5).color(theme::TEXT));
+            ui.checkbox(&mut self.ed.trim_zc_snap, RichText::new("ZC Snap").size(11.0).color(theme::GREY));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if tool_btn(ui, "Clear", false, t0.is_some() || t1.is_some(), 50.0).clicked() {
+                    self.ed.trim_undo.push((t0, t1));
+                    self.ed.extras.trim = (None, None);
+                    self.ed_store(uid, Set::Trim(None, None));
+                }
+                if tool_btn(ui, "\u{21B6} Undo", false, !self.ed.trim_undo.is_empty(), 62.0).clicked() {
+                    if let Some((pt0, pt1)) = self.ed.trim_undo.pop() {
+                        self.ed.extras.trim = (pt0, pt1);
+                        self.ed_store(uid, Set::Trim(pt0, pt1));
+                    }
+                }
+                let has_file = self.table.rows.iter().find(|r| r.uid == uid).and_then(|r| r.path.as_ref()).is_some();
+                if tool_btn(ui, "Apply Trim to Copy\u{2026}", false, has_file && (t0.is_some() || t1.is_some()), 138.0).clicked() {
+                    if let Some(src_path) = self.table.rows.iter().find(|r| r.uid == uid).and_then(|r| r.path.clone()) {
+                        match apply_trim_to_copy(std::path::Path::new(&src_path), t0, t1, self.ed.trim_fade_in_ms, self.ed.trim_fade_out_ms) {
+                            Ok(out_p) => self.ed.trim_copy_msg = Some(format!("Saved trimmed copy: {}", out_p.display())),
+                            Err(e) => self.ed.trim_copy_msg = Some(format!("Trim copy failed: {e}")),
+                        }
+                    }
+                }
+                if tool_btn(ui, "Quick Save", true, true, 82.0).on_hover_text("Save start/end trim to Crate DB").clicked() {
+                    self.ed_store(uid, Set::Trim(t0, t1));
+                    self.ed.trim_copy_msg = Some("Trim saved to library.".into());
+                }
+            });
+        });
+        if let Some(msg) = &self.ed.trim_copy_msg {
+            ui.label(RichText::new(msg).size(10.5).color(theme::OK_TEXT));
         }
     }
 
@@ -1233,116 +1934,197 @@ if self.shot.is_some() && std::env::var_os("CRATE_SHOT_EDITOR_AUDIO").is_some() 
         });
     }
 
-    // ------------------------------------------------------------------ the Loops, trim and gain tab
+    // ------------------------------------------------------------------ the Gain & 10-Band EQ tab
 
     pub(super) fn ed_loops_tab(&mut self, ui: &mut egui::Ui, uid: [u8; 16]) {
         self.ed_sync(uid);
         self.ed_shortcuts(ui.ctx(), uid);
-        let beats = self.ed_beats();
-        let head = self.ed.head_ms;
-        let beat_ms = beats.map_or(500.0, |b| b.beat_ms());
-        ui.horizontal(|ui| {
-            ui.label(RichText::new("Loop").size(12.0).color(theme::GREY));
-            for (i, l) in LOOPS.iter().enumerate() {
-                let t = if *l < 1.0 { "1/2".to_string() } else { format!("{}", *l as u32) };
-                let active_loop = self.ed.loop_in.zip(self.ed.loop_out).is_some_and(|(a, z)| z > a);
-                let on = active_loop && self.ed.loop_i == i;
-                let b = egui::Button::new(RichText::new(t).size(12.0)).fill(if on { LOOP_FILL } else { theme::BOARD_RAISE }).stroke(egui::Stroke::new(1.0, if on { Color32::from_rgb(0xB9, 0x8C, 0xF5) } else { theme::LINE2 })).corner_radius(5.0).min_size(egui::vec2(30.0, 26.0));
-                if ui.add(b).clicked() {
-                    if on {
-                        self.ed.loop_in = None;
-                        self.ed.loop_out = None;
-                    } else {
-                        self.ed.loop_i = i;
-                        let beat_ms = self.ed_beats().map_or(beat_ms, |b| 60_000.0 / b.bpm);
-                        let a = self.ed.loop_in.unwrap_or_else(|| self.ed_snap_beat(head));
-                        self.ed.loop_in = Some(a);
-                        self.ed.loop_out = Some(a + l * beat_ms);
-                    }
-                }
-            }
-            if tool_btn(ui, "In", false, true, 36.0).clicked() {
-                self.ed.loop_in = Some(head);
-                if self.ed.loop_out.is_some_and(|o| o <= head) {
-                    self.ed.loop_out = None;
-                }
-            }
-            if tool_btn(ui, "Out", false, true, 40.0).clicked() {
-                self.ed.loop_out = Some(head);
-            }
-            let ready = self.ed.loop_in.zip(self.ed.loop_out).is_some_and(|(a, z)| z > a);
-            if tool_btn(ui, "Exit loop", false, ready, 74.0).clicked() {
-                self.ed.loop_in = None;
-                self.ed.loop_out = None;
-            }
-            if tool_btn(ui, "Save as cue", false, ready, 100.0).clicked() {
-                if let (Some(a), Some(z)) = (self.ed.loop_in, self.ed.loop_out) {
-                    let cues_now = self.ed.cues.clone();
-                    if let Some(slot) = cue_edit::free_slot(&cues_now, Some(self.ed.pad).filter(|p| !cues_now.iter().any(|c| c.slot == Some(*p)))) {
-                        let (fa, fz) = (self.ed_frames(a), self.ed_frames(z));
-                        let beats_n = ((z - a) / beat_ms * 2.0).round() / 2.0;
-                        let name = format!("Loop {}", if beats_n.fract() == 0.0 { format!("{}", beats_n as u32) } else { "1/2".into() });
-                        self.ed.pad = slot;
-                        self.ed_write_cue(uid, Edit::Put { slot: Some(slot), kind: "loop".into(), name, pos_frames: fa, end_frames: Some(fz), colour: Some(cue_edit::SWATCHES[3]) });
-                    }
-                }
-            }
-        });
-        ui.add_space(8.0);
-        ui.horizontal(|ui| {
-            ui.label(RichText::new("Trim").size(12.0).color(theme::GREY));
-            let (t0, t1) = self.ed.extras.trim;
-            if tool_btn(ui, "Set start here", false, true, 110.0).clicked() {
-                self.ed_store(uid, Set::Trim(Some(head), t1.filter(|e| *e > head)));
-            }
-            if tool_btn(ui, "Set end here", false, true, 100.0).clicked() {
-                self.ed_store(uid, Set::Trim(t0.filter(|s| *s < head), Some(head)));
-            }
-            if tool_btn(ui, "Clear trim", false, t0.is_some() || t1.is_some(), 90.0).clicked() {
-                self.ed_store(uid, Set::Trim(None, None));
-            }
-        });
-        ui.add_space(8.0);
-        ui.horizontal(|ui| {
-            ui.label(RichText::new("Gain").size(12.0).color(theme::GREY));
-            let te = ui.add(egui::TextEdit::singleline(&mut self.ed.gain_buf).hint_text("0.0 dB").desired_width(70.0));
-            if te.lost_focus() {
-                let v = self.ed.gain_buf.trim().trim_end_matches("dB").trim().parse::<f64>().ok().map(|g| (g * 10.0).round() / 10.0);
-                self.ed_store(uid, Set::Gain(v));
-            }
-            // Auto gain: the value measured from the track. The analysis stores the track's gain when it measures loudness; with none measured the box stays as it is.
-            // (EDT-072) with none stored, the song is measured from its file (EBU R128 loudness, on a thread of its own) and brought to -14 LUFS
-            let measured = self.table.rows.iter().find(|r| r.uid == uid).and_then(|_| crate::lib_facts::gain_of(&self.ed_db(), uid));
-            type Slot = std::sync::Arc<std::sync::Mutex<Option<Option<f64>>>>;
-            let sid = egui::Id::new(("ed-autogain", uid));
-            let slot: Option<Slot> = ui.ctx().data(|d| d.get_temp::<Slot>(sid));
-            let path = self.table.rows.iter().find(|r| r.uid == uid).and_then(|r| r.path.clone());
-            let busy = slot.is_some();
-            if tool_btn(ui, if busy { "Measuring\u{2026}" } else { "Auto gain" }, false, !busy && (measured.is_some() || path.is_some()), 90.0).on_disabled_hover_text("Needs the song's file to measure its loudness").clicked() {
-                if let Some(g) = measured {
-                    self.ed_store(uid, Set::Gain(Some((g * 10.0).round() / 10.0)));
-                } else if let Some(p) = path {
-                    let s: Slot = Default::default();
-                    ui.ctx().data_mut(|d| d.insert_temp(sid, s.clone()));
-                    let c2 = ui.ctx().clone();
-                    std::thread::spawn(move || {
-                        let g = crate::prelisten::decode(std::path::Path::new(&p)).ok().and_then(|d| crate::audio_edit::loudness(&d.data, d.sr)).map(|l| -14.0 - l);
-                        *s.lock().unwrap_or_else(|e| e.into_inner()) = Some(g);
-                        c2.request_repaint();
+        let half_w = ((ui.available_width() - 16.0) * 0.5).max(260.0);
+        let playing = self.pre.uid == Some(uid) && self.pre.playing();
+        let gain_val = self.ed.gain_buf.trim().trim_end_matches("dB").trim().parse::<f64>().unwrap_or(self.ed.extras.gain_db.unwrap_or(0.0));
+        let mut gain_edit = gain_val as f32;
+
+        // Compute live stereo peak level at playhead (adjusted by Gain slider) for the clipping meter
+        let (lvl_l, lvl_r) = {
+            let pcm_opt = super::editor_audio::session_pcm()
+                .or_else(|| self.editor_wave.as_ref().and_then(|l| l.pcm.lock().unwrap().clone()));
+            let raw = if let Some((sr, ref pcm)) = pcm_opt {
+                stereo_peak_at_ms(pcm, sr, self.ed.head_ms, 25.0)
+            } else {
+                (0.45, 0.43)
+            };
+            let lin = 10f32.powf(gain_edit / 20.0);
+            let scale = if playing || self.shot.is_some() { 1.0 } else { 0.35 };
+            ((raw.0 * lin * scale).min(1.2), (raw.1 * lin * scale).min(1.2))
+        };
+        if lvl_l >= 1.0 {
+            self.ed.clip_l = true;
+        }
+        if lvl_r >= 1.0 {
+            self.ed.clip_r = true;
+        }
+
+        ui.horizontal_top(|ui| {
+            // Left: Auto-Gain & Loudness Normalization with live L/R clipping meter
+            ui.vertical(|ui| {
+                ui.set_width(half_w);
+                egui::Frame::new().fill(theme::BOARD_RAISE).stroke(egui::Stroke::new(1.0, theme::LINE2)).corner_radius(6.0).inner_margin(10.0).show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new("Auto-Gain & Loudness Normalization").size(12.5).color(theme::TEXT));
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            let clipping = self.ed.clip_l || self.ed.clip_r;
+                            let badge = if clipping { "CLIPPING!" } else { "HEADROOM OK" };
+                            let col = if clipping { RED } else { theme::OK_TEXT };
+                            ui.label(RichText::new(badge).size(10.5).color(col));
+                        });
                     });
-                }
-            }
-            if let Some(s) = slot {
-                let done = s.lock().unwrap_or_else(|e| e.into_inner()).take();
-                if let Some(g) = done {
-                    ui.ctx().data_mut(|d| d.remove::<Slot>(sid));
-                    if let Some(g) = g {
-                        let v = (g.clamp(-24.0, 24.0) * 10.0).round() / 10.0;
-                        self.ed.gain_buf = format!("{v:+.1} dB");
-                        self.ed_store(uid, Set::Gain(Some(v)));
+                    ui.add_space(4.0);
+                    let peak_db = 20.0 * lvl_l.max(lvl_r).max(0.001).log10();
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new(format!("Peak: {peak_db:+.1} dBFS")).size(11.0).color(theme::TEXT_2));
+                        ui.add_space(10.0);
+                        ui.label(RichText::new(format!("Gain: {gain_edit:+.1} dB")).size(11.0).color(theme::TEXT));
+                    });
+                    ui.add_space(4.0);
+                    // Live L/R meter bars
+                    for (ch, lvl, clipped) in [("L", lvl_l, self.ed.clip_l), ("R", lvl_r, self.ed.clip_r)] {
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new(ch).size(10.5).color(theme::GREY));
+                            let mw = (ui.available_width() - 26.0).max(80.0);
+                            let (mr, _) = ui.allocate_exact_size(egui::vec2(mw, 10.0), egui::Sense::hover());
+                            ui.painter().rect_filled(mr, 2.0, Color32::from_rgb(0x0B, 0x0C, 0x0F));
+                            let frac = (lvl / 1.08).clamp(0.0, 1.0);
+                            if frac > 0.0 {
+                                let fill_r = egui::Rect::from_min_size(mr.min, egui::vec2(mr.width() * frac, mr.height()));
+                                let mcol = if lvl >= 1.0 { RED } else if lvl >= 0.72 { theme::WARN_TEXT } else { theme::OK };
+                                ui.painter().rect_filled(fill_r, 2.0, mcol);
+                            }
+                            let (lr, _) = ui.allocate_exact_size(egui::vec2(10.0, 10.0), egui::Sense::hover());
+                            ui.painter().circle_filled(lr.center(), 4.0, if clipped { RED } else { Color32::from_rgb(0x3A, 0x16, 0x16) });
+                        });
                     }
-                }
-            }
+                    ui.add_space(6.0);
+                    ui.horizontal(|ui| {
+                        if ui.add(egui::Slider::new(&mut gain_edit, -12.0..=12.0).step_by(0.1).suffix(" dB")).changed() {
+                            let v = (gain_edit as f64 * 10.0).round() / 10.0;
+                            self.ed.gain_buf = format!("{v:+.1} dB");
+                        }
+                    });
+                    ui.add_space(4.0);
+                    let measured = self.table.rows.iter().find(|r| r.uid == uid).and_then(|_| crate::lib_facts::gain_of(&self.ed_db(), uid));
+                    type Slot = std::sync::Arc<std::sync::Mutex<Option<Option<f64>>>>;
+                    let sid = egui::Id::new(("ed-autogain", uid));
+                    let slot: Option<Slot> = ui.ctx().data(|d| d.get_temp::<Slot>(sid));
+                    let path = self.table.rows.iter().find(|r| r.uid == uid).and_then(|r| r.path.clone());
+                    let busy = slot.is_some();
+                    ui.horizontal_wrapped(|ui| {
+                        if tool_btn(ui, if busy { "Measuring\u{2026}" } else { "Measure Track" }, false, !busy && (measured.is_some() || path.is_some()), 102.0).clicked() {
+                            if let Some(g) = measured {
+                                let v = (g * 10.0).round() / 10.0;
+                                self.ed.gain_buf = format!("{v:+.1} dB");
+                            } else if let Some(p) = path {
+                                let s: Slot = Default::default();
+                                ui.ctx().data_mut(|d| d.insert_temp(sid, s.clone()));
+                                let c2 = ui.ctx().clone();
+                                std::thread::spawn(move || {
+                                    let g = crate::prelisten::decode(std::path::Path::new(&p)).ok().and_then(|d| crate::audio_edit::loudness(&d.data, d.sr)).map(|l| -14.0 - l);
+                                    *s.lock().unwrap_or_else(|e| e.into_inner()) = Some(g);
+                                    c2.request_repaint();
+                                });
+                            }
+                        }
+                        if tool_btn(ui, "Reset 0.0 dB", false, true, 88.0).clicked() {
+                            self.ed.gain_buf = "+0.0 dB".into();
+                        }
+                        if tool_btn(ui, "Clear Clip", false, self.ed.clip_l || self.ed.clip_r, 78.0).clicked() {
+                            self.ed.clip_l = false;
+                            self.ed.clip_r = false;
+                        }
+                    });
+                    if let Some(s) = slot {
+                        if let Some(g) = s.lock().unwrap_or_else(|e| e.into_inner()).take() {
+                            ui.ctx().data_mut(|d| d.remove::<Slot>(sid));
+                            if let Some(g) = g {
+                                let v = (g.clamp(-24.0, 24.0) * 10.0).round() / 10.0;
+                                self.ed.gain_buf = format!("{v:+.1} dB");
+                            }
+                        }
+                    }
+                });
+            });
+
+            ui.add_space(8.0);
+
+            // Right: 10-Band Equaliser (±12 dB)
+            ui.vertical(|ui| {
+                ui.set_width(half_w);
+                egui::Frame::new().fill(theme::BOARD_RAISE).stroke(egui::Stroke::new(1.0, theme::LINE2)).corner_radius(6.0).inner_margin(10.0).show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new("10-Band Equaliser (\u{00B1}12 dB)").size(12.5).color(theme::TEXT));
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if tool_btn(ui, "Flat", false, true, 44.0).clicked() {
+                                self.ed.eq_bands = [0.0; 10];
+                                self.ed.eq_preset = 0;
+                            }
+                            const PRESETS: [(&str, [f32; 10]); 4] = [
+                                ("Flat", [0.0; 10]),
+                                ("Warm Club", [2.5, 2.0, 1.0, 0.0, -0.5, -0.5, 0.5, 1.0, 1.5, 1.0]),
+                                ("Vocal Clarity", [-2.0, -1.5, -1.0, 0.5, 2.0, 3.0, 2.5, 1.5, 0.5, 0.0]),
+                                ("Sub Trim", [-6.0, -3.0, -1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]),
+                            ];
+                            let cur_p = self.ed.eq_preset.min(PRESETS.len() - 1);
+                            egui::ComboBox::from_id_salt("ed-eq-preset").selected_text(PRESETS[cur_p].0).width(105.0).show_ui(ui, |ui| {
+                                for (idx, (name, vals)) in PRESETS.iter().enumerate() {
+                                    if ui.selectable_label(cur_p == idx, *name).clicked() {
+                                        self.ed.eq_preset = idx;
+                                        self.ed.eq_bands = *vals;
+                                    }
+                                }
+                            });
+                        });
+                    });
+                    ui.add_space(6.0);
+                    let band_w = ((ui.available_width() - 18.0) / 10.0).max(20.0);
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 2.0;
+                        for i in 0..10 {
+                            ui.vertical(|ui| {
+                                ui.set_width(band_w);
+                                ui.label(RichText::new(format!("{:+.0}", self.ed.eq_bands[i])).size(9.5).color(theme::TEXT_2));
+                                ui.add(egui::Slider::new(&mut self.ed.eq_bands[i], -12.0..=12.0).step_by(0.5).vertical().show_value(false));
+                                ui.label(RichText::new(EQ_FREQS[i]).size(9.5).color(theme::GREY));
+                            });
+                        }
+                    });
+                });
+            });
+        });
+
+        ui.add_space(8.0);
+        // Single Shared Save Bar for Loudness + 10-Band EQ
+        egui::Frame::new().fill(theme::BOARD_RAISE).stroke(egui::Stroke::new(1.0, theme::LINE2)).corner_radius(6.0).inner_margin(egui::Margin::symmetric(10, 6)).show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("Saves both Auto-Gain / Loudness and 10-Band EQ curve to Crate library.").size(11.0).color(theme::GREY));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if tool_btn(ui, "Save Gain & EQ", true, true, 120.0).clicked() {
+                        self.ed.gain_eq_undo.push((self.ed.extras.gain_db, self.ed.extras.eq_bands));
+                        let v = self.ed.gain_buf.trim().trim_end_matches("dB").trim().parse::<f64>().ok().map(|g| (g * 10.0).round() / 10.0);
+                        let eq = self.ed.eq_bands;
+                        self.ed.extras.gain_db = v;
+                        self.ed.extras.eq_bands = eq;
+                        self.ed_store(uid, Set::GainEq(v, eq));
+                    }
+                    if tool_btn(ui, "\u{21B6} Undo", false, !self.ed.gain_eq_undo.is_empty(), 68.0).clicked() {
+                        if let Some((pg, peq)) = self.ed.gain_eq_undo.pop() {
+                            self.ed.extras.gain_db = pg;
+                            self.ed.extras.eq_bands = peq;
+                            self.ed.eq_bands = peq;
+                            self.ed.gain_buf = pg.map(|g| format!("{g:+.1} dB")).unwrap_or_default();
+                            self.ed_store(uid, Set::GainEq(pg, peq));
+                        }
+                    }
+                });
+            });
         });
     }
 
@@ -2019,6 +2801,27 @@ mod tests {
         assert!(pcm_peaks(&pcm, 1000, 10.0, 12.0).is_none());
         assert!(pcm_peaks(&[], 1000, 0.0, 2.0).is_none());
     }
+
+    #[test]
+    fn zoomed_columns_stay_locked_to_track_time_when_scrolling() {
+        let span = 2000.0;
+        let ms_px = span / 1000.0; // 2 ms per logical px -> 4 ms per 2 px column
+        let (step_a, a0, a1) = zoomed_column_range(1000.0, span, ms_px);
+        let (step_b, b0, b1) = zoomed_column_range(1001.3, span, ms_px); // fractional sub-column scroll
+        assert_eq!(step_a, step_b);
+        let shared_k = a0.max(b0);
+        assert!(shared_k <= a1.min(b1));
+        // Column `shared_k` maps to the exact same track-time window [k*step .. (k+1)*step] regardless of scroll offset
+        assert_eq!(shared_k as f64 * step_a, shared_k as f64 * step_b);
+    }
+}
+
+/// Track-time-locked column step and inclusive `[k0..=k1]` column range covering `[win_l .. win_l + span]`.
+fn zoomed_column_range(win_l: f64, span: f64, ms_px: f64) -> (f64, i64, i64) {
+    let step_ms = (2.0 * ms_px).max(0.01);
+    let k0 = (win_l / step_ms).floor() as i64;
+    let k1 = ((win_l + span) / step_ms).ceil() as i64;
+    (step_ms, k0, k1)
 }
 
 /// Min and max mono-summed PCM peaks across `[a_ms .. bm_ms]` in interleaved stereo `pcm`.
@@ -2055,4 +2858,110 @@ fn dashed_round(p: &egui::Painter, rect: egui::Rect, r: f32, stroke: egui::Strok
     path.extend(corner(egui::pos2(inner.left() + r, inner.bottom() - r), 90.0));
     path.push(path[0]);
     p.extend(egui::Shape::dashed_line(&path, stroke, 4.0, 3.0));
+}
+
+fn fmt_msms(s: f64) -> String {
+    let s = s.max(0.0);
+    let m = (s / 60.0).floor() as u64;
+    let sec = (s - m as f64 * 60.0).floor() as u64;
+    let ms = ((s - s.floor()) * 1000.0).floor() as u64;
+    format!("{m:02}:{sec:02}:{ms:03}")
+}
+
+fn draw_tri(p: &egui::Painter, x: f32, y: f32, w: f32, h: f32, up: bool, col: Color32) {
+    let pts = if up {
+        vec![egui::pos2(x - w * 0.5, y), egui::pos2(x + w * 0.5, y), egui::pos2(x, y - h)]
+    } else {
+        vec![egui::pos2(x - w * 0.5, y), egui::pos2(x + w * 0.5, y), egui::pos2(x, y + h)]
+    };
+    p.add(egui::Shape::convex_polygon(pts, col, egui::Stroke::NONE));
+}
+
+fn draw_flag(p: &egui::Painter, x: f32, top: f32, w: f32, h: f32, col: Color32, label: &str) {
+    let tip = (h * 0.4).min(w * 0.4);
+    let pts = vec![
+        egui::pos2(x, top),
+        egui::pos2(x + w - tip, top),
+        egui::pos2(x + w, top + h * 0.5),
+        egui::pos2(x + w - tip, top + h),
+        egui::pos2(x, top + h),
+    ];
+    p.add(egui::Shape::convex_polygon(pts, col, egui::Stroke::NONE));
+    if !label.is_empty() {
+        p.text(
+            egui::pos2(x + (w - tip) * 0.5 + 0.5, top + h * 0.5 + 0.5),
+            egui::Align2::CENTER_CENTER,
+            label,
+            egui::FontId::proportional(9.0),
+            Color32::from_rgb(0x10, 0x10, 0x10),
+        );
+    }
+}
+
+fn stereo_peak_at_ms(pcm: &[f32], sr: u32, ms: f64, win_ms: f64) -> (f32, f32) {
+    let frames = pcm.len() / 2;
+    if frames == 0 || sr == 0 {
+        return (0.0, 0.0);
+    }
+    let f0 = ((ms * sr as f64 / 1000.0).floor().max(0.0) as usize).min(frames.saturating_sub(1));
+    let f1 = (((ms + win_ms) * sr as f64 / 1000.0).ceil().max(0.0) as usize).min(frames).max(f0 + 1);
+    let (mut ml, mut mr) = (0.0f32, 0.0f32);
+    for f in f0..f1 {
+        ml = ml.max(pcm[f * 2].abs());
+        mr = mr.max(pcm[f * 2 + 1].abs());
+    }
+    (ml, mr)
+}
+
+/// Write a trimmed 16-bit WAV copy next to `src` atomically (temp-file write + verify), leaving the original untouched.
+fn apply_trim_to_copy(src: &std::path::Path, start_ms: Option<f64>, end_ms: Option<f64>, fade_in_ms: f64, fade_out_ms: f64) -> Result<std::path::PathBuf, String> {
+    let dec = combine_wave::decode_file(src, combine_wave::Timeline::Traktor)?;
+    let frames = dec.data.len() / 2;
+    let f0 = start_ms.map(|m| ((m * dec.sr as f64 / 1000.0).round().max(0.0) as usize).min(frames)).unwrap_or(0);
+    let f1 = end_ms.map(|m| ((m * dec.sr as f64 / 1000.0).round().max(0.0) as usize).min(frames)).unwrap_or(frames);
+    if f1 <= f0 {
+        return Err("Trim end must be after trim start".into());
+    }
+    let slice_frames = f1 - f0;
+    let fi = ((fade_in_ms * dec.sr as f64 / 1000.0).round().max(0.0) as usize).min(slice_frames / 2);
+    let fo = ((fade_out_ms * dec.sr as f64 / 1000.0).round().max(0.0) as usize).min(slice_frames / 2);
+    let stem = src.file_stem().and_then(|s| s.to_str()).unwrap_or("track");
+    let dir = src.parent().unwrap_or_else(|| std::path::Path::new("."));
+    let out_path = dir.join(format!("{stem} (trimmed).wav"));
+    let tmp_path = dir.join(format!("{stem} (trimmed).wav.tmp"));
+    let data_bytes = (slice_frames * 4) as u32;
+    let mut bytes = Vec::with_capacity(44 + data_bytes as usize);
+    bytes.extend_from_slice(b"RIFF");
+    bytes.extend_from_slice(&(36 + data_bytes).to_le_bytes());
+    bytes.extend_from_slice(b"WAVEfmt ");
+    bytes.extend_from_slice(&16u32.to_le_bytes());
+    bytes.extend_from_slice(&1u16.to_le_bytes());
+    bytes.extend_from_slice(&2u16.to_le_bytes());
+    bytes.extend_from_slice(&dec.sr.to_le_bytes());
+    bytes.extend_from_slice(&(dec.sr * 4).to_le_bytes());
+    bytes.extend_from_slice(&4u16.to_le_bytes());
+    bytes.extend_from_slice(&16u16.to_le_bytes());
+    bytes.extend_from_slice(b"data");
+    bytes.extend_from_slice(&data_bytes.to_le_bytes());
+    for i in 0..slice_frames {
+        let mut gain = 1.0f32;
+        if fi > 0 && i < fi {
+            gain *= i as f32 / fi as f32;
+        }
+        if fo > 0 && i >= slice_frames - fo {
+            gain *= (slice_frames - 1 - i) as f32 / fo as f32;
+        }
+        let l = (dec.data[(f0 + i) * 2] * gain).clamp(-1.0, 1.0);
+        let r = (dec.data[(f0 + i) * 2 + 1] * gain).clamp(-1.0, 1.0);
+        bytes.extend_from_slice(&((l * 32767.0) as i16).to_le_bytes());
+        bytes.extend_from_slice(&((r * 32767.0) as i16).to_le_bytes());
+    }
+    std::fs::write(&tmp_path, &bytes).map_err(|e| e.to_string())?;
+    let meta = std::fs::metadata(&tmp_path).map_err(|e| e.to_string())?;
+    if meta.len() != bytes.len() as u64 {
+        let _ = std::fs::remove_file(&tmp_path);
+        return Err("Trimmed copy verification failed".into());
+    }
+    std::fs::rename(&tmp_path, &out_path).map_err(|e| e.to_string())?;
+    Ok(out_path)
 }

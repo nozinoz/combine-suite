@@ -68,6 +68,18 @@ pub fn keep_image(dir: &Path, uid: &[u8; 16], src: &Path) -> Result<PathBuf, Str
     Ok(dest)
 }
 
+/// Persist downloaded cover-art bytes into `<dir>/song-images/<uid>.<ext>` atomically.
+pub fn keep_image_bytes(dir: &Path, uid: &[u8; 16], ext: &str, bytes: &[u8]) -> Result<PathBuf, String> {
+    let clean_ext = if ext.eq_ignore_ascii_case("png") { "png" } else { "jpg" };
+    let folder = dir.join("song-images");
+    std::fs::create_dir_all(&folder).map_err(|e| format!("could not make the image folder: {e}"))?;
+    let dest = folder.join(format!("{}.{clean_ext}", hex(uid)));
+    let tmp = folder.join(format!("{}.{clean_ext}.tmp", hex(uid)));
+    std::fs::write(&tmp, bytes).map_err(|e| format!("could not write the image: {e}"))?;
+    std::fs::rename(&tmp, &dest).map_err(|e| format!("could not save the image: {e}"))?;
+    Ok(dest)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

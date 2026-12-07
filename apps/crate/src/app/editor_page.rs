@@ -504,9 +504,11 @@ impl CrateApp {
             let show_stems_tab = self.shot.is_none()
                 || matches!(super::editor_stems::mode(), super::editor_stems::Mode::On | super::editor_stems::Mode::Off)
                 || self.editor_tab == Tab::Stems;
-            for (t, name) in [(Tab::Info, "Track info"), (Tab::Grid, "Beat grid"), (Tab::Cues, "Cue points"), (Tab::Loops, "Loops, trim and gain"), (Tab::Stems, "Stems"), (Tab::Format, "Format")]
+            let cur_tab = self.editor_tab;
+            let is_shot = self.shot.is_some();
+            for (t, name) in [(Tab::Info, "Track info"), (Tab::Grid, "Beat grid"), (Tab::Cues, "Cue points"), (Tab::Loops, "Gain & EQ"), (Tab::Stems, "Stems"), (Tab::Format, "Format")]
                 .into_iter()
-                .filter(|(t, _)| (*t != Tab::Grid || has_grid) && (*t != Tab::Stems || show_stems_tab))
+                .filter(|(t, _)| (*t != Tab::Grid || (is_shot && has_grid) || cur_tab == Tab::Grid) && (*t != Tab::Cues || is_shot || cur_tab == Tab::Cues) && (*t != Tab::Stems || show_stems_tab))
             {
                 let on = self.editor_tab == t;
                 let b = egui::Button::new(RichText::new(name).size(12.0).color(if on { theme::TEXT } else { theme::GREY })).fill(if on { theme::BOARD_RAISE } else { egui::Color32::TRANSPARENT }).corner_radius(6.0);
@@ -705,11 +707,33 @@ impl CrateApp {
                         if shot_lookup {
                             lookup_row(ui);
                         } else {
-                            let (retry, acc_empty, _act) = mb_lookup_row(ui, &mb_arc);
+                            let (retry, acc_empty, acc_art, _act) = mb_lookup_row(ui, &mb_arc);
                             if retry {
                                 start_lookup = true;
                             }
                             accept_all_empty = acc_empty;
+                            if acc_art {
+                                if let Some(d) = xdir.as_ref() {
+                                    let art_bytes = {
+                                        let g = mb_arc.lock().unwrap_or_else(|e| e.into_inner());
+                                        g.candidates.get(g.selected).and_then(|c| c.cover_bytes.clone())
+                                    };
+                                    if let Some(bytes) = art_bytes {
+                                        let ext = if bytes.starts_with(&[0x89, b'P', b'N', b'G']) { "png" } else { "jpg" };
+                                        match crate::extras::keep_image_bytes(d, &r.uid, ext, &bytes) {
+                                            Ok(dest) => {
+                                                let p = dest.to_string_lossy().to_string();
+                                                if let Err(e) = crate::extras::set(d, &r.uid, "image", &p) {
+                                                    self.table.error = Some(e);
+                                                } else {
+                                                    ui.ctx().data_mut(|data| data.remove::<Option<egui::TextureHandle>>(egui::Id::new(("song-image", p))));
+                                                }
+                                            }
+                                            Err(e) => self.table.error = Some(e),
+                                        }
+                                    }
+                                }
+                            }
                         }
                     });
                     if start_lookup {
@@ -1363,6 +1387,8 @@ fn earliest_grid_before(db: &std::path::Path, uid: combine_library::api::Uid) ->
 struct MbCandidate {
     score: u32,
     fields: std::collections::BTreeMap<String, String>,
+    cover_url: Option<String>,
+    cover_bytes: Option<Vec<u8>>,
 }
 
 #[derive(Default)]
@@ -1454,6 +1480,20 @@ fn spawn_musicbrainz_lookup(
             }
             Err(e) => Err(format!("Online lookup failed: {e}")),
         };
+        let res = res.map(|mut cands| {
+            // Fetch album art for the top candidate(s) in the same lookup pass
+            for c in cands.iter_mut().take(2) {
+                if let Some(ref curl) = c.cover_url {
+                    if let Ok(resp) = agent.get(curl).set("User-Agent", "CombineCrate/0.2.0 (https://combine.audio)").call() {
+                        let mut buf = Vec::new();
+                        if std::io::Read::read_to_end(&mut resp.into_reader(), &mut buf).is_ok() && !buf.is_empty() && buf.len() <= 8 * 1024 * 1024 {
+                            c.cover_bytes = Some(buf);
+                        }
+                    }
+                }
+            }
+            cands
+        });
         let mut g = st.lock().unwrap_or_else(|e| e.into_inner());
         g.loading = false;
         match res {
@@ -1493,8 +1533,13 @@ fn parse_itunes_response(body: &str) -> Result<Vec<MbCandidate>, String> {
         if let Some(al) = obj.get("collectionName").and_then(|v| v.as_str()).filter(|s| !s.is_empty()) {
             fields.insert("Album".to_string(), al.to_string());
         }
+        let cover_url = obj
+            .get("artworkUrl100")
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.is_empty())
+            .map(|u| u.replace("100x100bb", "600x600bb"));
         if !fields.is_empty() {
-            out.push(MbCandidate { score: 85, fields });
+            out.push(MbCandidate { score: 85, fields, cover_url, cover_bytes: None });
         }
     }
     Ok(out)
@@ -1543,8 +1588,12 @@ fn parse_musicbrainz_response(body: &str) -> Result<Vec<MbCandidate>, String> {
                 fields.insert("Artist".to_string(), artist.trim().to_string());
             }
         }
+        let mut cover_url = None;
         if let Some(rels) = obj.get("releases").and_then(|v| v.as_arr()) {
             if let Some(rel) = rels.first().and_then(|r| r.as_obj()) {
+                if let Some(rid) = rel.get("id").and_then(|v| v.as_str()).filter(|s| !s.is_empty()) {
+                    cover_url = Some(format!("https://coverartarchive.org/release/{rid}/front-500"));
+                }
                 if let Some(alb) = rel.get("title").and_then(|v| v.as_str()).filter(|s| !s.is_empty()) {
                     fields.insert("Album".to_string(), alb.to_string());
                 }
@@ -1585,30 +1634,31 @@ fn parse_musicbrainz_response(body: &str) -> Result<Vec<MbCandidate>, String> {
             }
         }
         if !fields.is_empty() {
-            out.push(MbCandidate { score, fields });
+            out.push(MbCandidate { score, fields, cover_url, cover_bytes: None });
         }
     }
     Ok(out)
 }
 
-/// Live MusicBrainz lookup bar under "Look up online". Returns `(retry, accept_empty, active)`.
-fn mb_lookup_row(ui: &mut egui::Ui, state: &std::sync::Arc<std::sync::Mutex<MbLookupState>>) -> (bool, bool, bool) {
+/// Live MusicBrainz + Cover Art lookup bar under "Look up online". Returns `(retry, accept_empty, accept_art, active)`.
+fn mb_lookup_row(ui: &mut egui::Ui, state: &std::sync::Arc<std::sync::Mutex<MbLookupState>>) -> (bool, bool, bool, bool) {
     let mut retry = false;
     let mut accept_empty = false;
+    let mut accept_art = false;
     let (active, loading, candidates, selected, error) = {
         let g = state.lock().unwrap_or_else(|e| e.into_inner());
         (g.active, g.loading, g.candidates.clone(), g.selected, g.error.clone())
     };
     if !active {
-        return (false, false, false);
+        return (false, false, false, false);
     }
     if loading {
         ui.horizontal(|ui| {
             ui.spinner();
-            ui.label(RichText::new("Looking up on MusicBrainz\u{2026}").size(11.5).color(theme::TEXT_2));
+            ui.label(RichText::new("Looking up tags & album art\u{2026}").size(11.5).color(theme::TEXT_2));
         });
         ui.ctx().request_repaint_after(std::time::Duration::from_millis(80));
-        return (false, false, true);
+        return (false, false, false, true);
     }
     if let Some(err) = error {
         ui.horizontal_wrapped(|ui| {
@@ -1617,17 +1667,18 @@ fn mb_lookup_row(ui: &mut egui::Ui, state: &std::sync::Arc<std::sync::Mutex<MbLo
                 retry = true;
             }
         });
-        return (retry, false, true);
+        return (retry, false, false, true);
     }
     if !candidates.is_empty() {
         let mut next_sel = selected;
+        let has_art = candidates.get(selected).is_some_and(|c| c.cover_bytes.is_some());
         ui.horizontal_wrapped(|ui| {
             for (i, c) in candidates.iter().enumerate() {
                 let col = if c.score >= 80 { theme::OK_TEXT } else { theme::WARN_TEXT };
                 let label = if i == 0 {
-                    format!("MusicBrainz {}%", c.score)
+                    format!("Match {}%", c.score)
                 } else {
-                    format!("MusicBrainz #{} {}%", i + 1, c.score)
+                    format!("Match #{} {}%", i + 1, c.score)
                 };
                 if ui
                     .add(
@@ -1640,8 +1691,14 @@ fn mb_lookup_row(ui: &mut egui::Ui, state: &std::sync::Arc<std::sync::Mutex<MbLo
                     next_sel = i;
                 }
             }
-            if ui.add(egui::Button::new(RichText::new("Accept all empty fields").size(11.0)).corner_radius(6.0)).clicked() {
+            if ui.add(egui::Button::new(RichText::new("Accept tags & art").size(11.0)).corner_radius(6.0)).clicked() {
                 accept_empty = true;
+                if has_art {
+                    accept_art = true;
+                }
+            }
+            if has_art && ui.add(egui::Button::new(RichText::new("Art only").size(11.0)).corner_radius(6.0)).clicked() {
+                accept_art = true;
             }
             if ui.add(egui::Button::new(RichText::new("Refresh").size(11.0)).corner_radius(6.0)).clicked() {
                 retry = true;
@@ -1650,15 +1707,14 @@ fn mb_lookup_row(ui: &mut egui::Ui, state: &std::sync::Arc<std::sync::Mutex<MbLo
         if next_sel != selected {
             state.lock().unwrap_or_else(|e| e.into_inner()).selected = next_sel;
         }
-        if accept_empty {
-            // Flag is picked up on the same frame by the fields grid below via context temp data?
-            // We also return `accept_empty` and store it in ctx data keyed by row uid in the caller,
-            // wait: caller already owns `r.uid`, so let's pass it via ctx data right in caller? No, wait:
-            // `mb_lookup_row` runs right before the grid in `editor_info`!
-        }
-        ui.label(RichText::new("Suggestions show beside each field; click \u{2713} to apply one").size(10.5).color(theme::GREY));
+        let hint = if has_art {
+            "Tags + album art ready; click Accept tags & art or individual \u{2713} fields"
+        } else {
+            "Suggestions show beside each field; click \u{2713} to apply one"
+        };
+        ui.label(RichText::new(hint).size(10.5).color(theme::GREY));
     }
-    (retry, accept_empty, true)
+    (retry, accept_empty, accept_art, true)
 }
 
 /// Live clickable suggestion button beside a field in Track info.

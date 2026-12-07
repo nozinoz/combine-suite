@@ -45,7 +45,26 @@ pub struct Extras {
     pub downbeat: i64,
     pub trim: (Option<f64>, Option<f64>),
     pub gain_db: Option<f64>,
+    pub eq_bands: [f32; 10],
     pub locked: bool,
+}
+
+fn eq_to_text(eq: &[f32; 10]) -> Option<String> {
+    if eq.iter().all(|v| v.abs() < 1e-4) {
+        None
+    } else {
+        Some(eq.iter().map(|v| format!("{v:.1}")).collect::<Vec<_>>().join(","))
+    }
+}
+
+fn eq_from_text(s: &str) -> [f32; 10] {
+    let mut out = [0.0f32; 10];
+    for (i, part) in s.split(',').take(10).enumerate() {
+        if let Ok(v) = part.trim().parse::<f32>() {
+            out[i] = v.clamp(-12.0, 12.0);
+        }
+    }
+    out
 }
 
 pub fn read(db: &Path, uid: [u8; 16]) -> Extras {
@@ -59,10 +78,11 @@ pub fn read(db: &Path, uid: [u8; 16]) -> Extras {
             (p.next().flatten(), p.next().flatten())
         })
         .unwrap_or((None, None));
+    let eq_bands = an("eq").map(|s| eq_from_text(&s)).unwrap_or([0.0; 10]);
     let gain_db = c.query_row("SELECT gain_trim_db FROM record WHERE uid = ?1", [uid.to_vec()], |r| r.get::<_, Option<f64>>(0)).ok().flatten();
     let locked = c.query_row("SELECT g.locked FROM grid g JOIN record r ON r.id = g.record WHERE r.uid = ?1", [uid.to_vec()], |r| r.get::<_, i64>(0)).map(|v| v != 0).unwrap_or(false);
     let markers = an("markers").map(|s| Markers::from_text(&s)).unwrap_or_default();
-    Extras { markers, downbeat, trim, gain_db, locked }
+    Extras { markers, downbeat, trim, gain_db, eq_bands, locked }
 }
 
 fn now_ms() -> i64 {
@@ -73,6 +93,7 @@ pub enum Set {
     Downbeat(i64),
     Trim(Option<f64>, Option<f64>),
     Gain(Option<f64>),
+    GainEq(Option<f64>, [f32; 10]),
     Locked(bool),
     Markers(Markers),
 }
@@ -100,6 +121,10 @@ pub fn write(h: &LibraryHandle, uid: [u8; 16], s: Set) -> Result<(), String> {
             Set::Markers(m) => put("markers", m.to_text()),
             Set::Gain(g) => {
                 let _ = tx.execute("UPDATE record SET gain_trim_db = ?2, modified_at = ?3, rev = ?4 WHERE id = ?1", params![rec, g, t, rev]);
+            }
+            Set::GainEq(g, eq) => {
+                let _ = tx.execute("UPDATE record SET gain_trim_db = ?2, modified_at = ?3, rev = ?4 WHERE id = ?1", params![rec, g, t, rev]);
+                put("eq", eq_to_text(&eq));
             }
             Set::Locked(l) => {
                 let _ = tx.execute("UPDATE grid SET locked = ?2, modified_at = ?3, rev = ?4 WHERE record = ?1", params![rec, l as i64, t, rev]);
