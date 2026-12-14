@@ -2,6 +2,9 @@
 //!
 //! Boundary rule: zero `egui` or `eframe`.
 
+pub mod msgpack;
+pub mod photon_ipc;
+pub mod stems_runtime;
 pub mod testtone;
 
 pub use combine_engine::API_VERSION;

@@ -16,6 +16,7 @@ pub mod master_bus;
 pub mod mixer;
 pub mod orig_dsp;
 pub mod pattern_deck;
+pub mod stems;
 pub mod trellis;
 pub mod truepeak;
 

@@ -181,6 +181,147 @@ pub fn detect_engine() -> EngineStatus {
     }
 }
 
+struct PhotonRuntimeExt {
+    backend: combine_io::stems_runtime::BackendDetection,
+    algorithm: combine_engine::stems::StemAlgorithm,
+    cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl Default for PhotonRuntimeExt {
+    fn default() -> Self {
+        Self {
+            backend: combine_io::stems_runtime::detect_backends(None, None),
+            algorithm: combine_engine::stems::StemAlgorithm::Music4Stems,
+            cancel: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        }
+    }
+}
+
+thread_local! {
+    static PHOTON_EXT: std::cell::RefCell<PhotonRuntimeExt> =
+        std::cell::RefCell::new(PhotonRuntimeExt::default());
+}
+
+fn refresh_photon_backend() {
+    let detected = combine_io::stems_runtime::detect_backends(None, None);
+    PHOTON_EXT.with(|cell| {
+        cell.borrow_mut().backend = detected;
+    });
+}
+
+fn photon_ready() -> bool {
+    PHOTON_EXT.with(|cell| cell.borrow().backend.has_photon())
+}
+
+fn runtime_summary(engine: &EngineStatus) -> String {
+    if engine.ready() {
+        return engine.summary();
+    }
+    PHOTON_EXT.with(|cell| {
+        let b = &cell.borrow().backend;
+        if b.has_photon() {
+            b.summary()
+        } else {
+            engine.summary()
+        }
+    })
+}
+
+fn crate_stem_cache_path() -> PathBuf {
+    if let Ok(local) = std::env::var("LOCALAPPDATA") {
+        return PathBuf::from(local)
+            .join("Combine")
+            .join("Crate")
+            .join("stem_cache.sqlite3");
+    }
+    mashup::stems_store().join("stem_cache.sqlite3")
+}
+
+fn cancel_active_separation(j: &mut SepJob) {
+    PHOTON_EXT.with(|cell| {
+        cell.borrow()
+            .cancel
+            .store(true, std::sync::atomic::Ordering::Release);
+    });
+    if let Some(mut c) = j.child.take() {
+        let _ = c.kill();
+    }
+}
+
+fn start_separation_smart(st: &mut StemsState, ctx: &egui::Context) {
+    let algo = PHOTON_EXT.with(|cell| cell.borrow().algorithm);
+    let photon = PHOTON_EXT.with(|cell| cell.borrow().backend.photon.clone());
+    if let (Some(install), Some(_)) = (photon.filter(|p| p.has_models()), algo.photon_id()) {
+        let Some(song_str) = st.song_path.clone() else {
+            st.status = Some("No audio file loaded to separate.".to_string());
+            return;
+        };
+        let song_path = PathBuf::from(&song_str);
+        let Some(key) = mashup::content_key(&song_path) else {
+            st.status = Some("Could not fingerprint audio file.".to_string());
+            return;
+        };
+        let mode_dir = if matches!(algo, combine_engine::stems::StemAlgorithm::Voice2Stems) {
+            "vocal-model"
+        } else {
+            "standard"
+        };
+        let dest_dir = mashup::stems_store().join(format!("{key}-{mode_dir}"));
+        let cache_db = crate_stem_cache_path();
+
+        let state = Arc::new(Mutex::new((0.0f32, None)));
+        let state_bg = Arc::clone(&state);
+        let cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let cancel_bg = Arc::clone(&cancel);
+        PHOTON_EXT.with(|cell| {
+            cell.borrow_mut().cancel = cancel;
+        });
+        let ctx_bg = ctx.clone();
+
+        std::thread::spawn(move || {
+            let res = (|| -> Result<(), String> {
+                let decoded = crate::prelisten::decode(&song_path)?;
+                combine_io::stems_runtime::separate_to_four_stem_flac_store(
+                    &install,
+                    &cache_db,
+                    &dest_dir,
+                    &key,
+                    algo,
+                    &decoded.data,
+                    decoded.sr,
+                    0,
+                    &cancel_bg,
+                    |p| {
+                        let frac = if p.total_chunks > 0 {
+                            (p.completed_chunks as f32 + p.chunk_fraction as f32)
+                                / (p.total_chunks as f32)
+                        } else {
+                            0.0
+                        };
+                        if let Ok(mut guard) = state_bg.lock() {
+                            guard.0 = frac.clamp(0.0, 0.99);
+                        }
+                        ctx_bg.request_repaint();
+                    },
+                )
+            })();
+            if let Ok(mut guard) = state_bg.lock() {
+                if res.is_ok() {
+                    guard.0 = 1.0;
+                }
+                guard.1 = Some(res);
+            }
+            ctx_bg.request_repaint();
+        });
+
+        st.job = Some(SepJob { state, child: None });
+        st.status = Some(format!("Separating stems via Photon ({})\u{2026}", algo.label()));
+        return;
+    }
+
+    start_separation(st, ctx);
+}
+
 struct LoadedStems {
     sr: u32,
     /// Ordered as NAMES: [Drums, Bass, Vocals, Other], interleaved stereo f32.
@@ -528,9 +669,7 @@ pub fn transport_button(ui: &mut egui::Ui, ctx: &egui::Context) -> ButtonAct {
             if ui.add(egui::Button::new(RichText::new("Cancel").size(11.0).color(COLOURS[0])).corner_radius(5.0)).clicked() {
                 with(|st| {
                     if let Some(mut j) = st.job.take() {
-                        if let Some(mut c) = j.child.take() {
-                            let _ = c.kill();
-                        }
+                        cancel_active_separation(&mut j);
                     }
                     st.status = Some("Stem separation cancelled.".to_string());
                 });
@@ -562,11 +701,11 @@ pub fn transport_button(ui: &mut egui::Ui, ctx: &egui::Context) -> ButtonAct {
             }
         }
         Mode::None => {
-            let ready = engine_ready();
+            let ready = engine_ready() || photon_ready();
             let tip = if ready {
-                "Separate into 4 stems (Drums, Bass, Vocals, Other) using HT-Demucs".to_string()
+                "Separate into 4 stems (Drums, Bass, Vocals, Other)".to_string()
             } else {
-                with(|st| st.engine.summary()).unwrap_or_else(|| "Open Stems tab to view engine and ONNX model status".into())
+                with(|st| runtime_summary(&st.engine)).unwrap_or_else(|| "Open Stems tab to view engine and ONNX model status".into())
             };
             let btn = egui::Button::new(RichText::new("Stems").size(12.0).color(theme::TEXT))
                 .fill(theme::BOARD_RAISE)
@@ -575,11 +714,13 @@ pub fn transport_button(ui: &mut egui::Ui, ctx: &egui::Context) -> ButtonAct {
                 .min_size(egui::vec2(58.0, 26.0));
             if ui.add(btn).on_hover_text(tip).clicked() {
                 with(|st| {
-                    if st.engine.ready() && st.song_path.as_deref().is_some_and(|p| !p.is_empty()) {
-                        start_separation(st, ctx);
+                    let can_sep = st.engine.ready() || photon_ready();
+                    if can_sep && st.song_path.as_deref().is_some_and(|p| !p.is_empty()) {
+                        start_separation_smart(st, ctx);
                     } else {
                         st.engine = detect_engine();
-                        st.status = Some(st.engine.summary());
+                        refresh_photon_backend();
+                        st.status = Some(runtime_summary(&st.engine));
                     }
                 });
                 act = ButtonAct::OpenTab;
@@ -876,7 +1017,7 @@ pub fn tab(ui: &mut egui::Ui, ctx: &egui::Context, lib_dir: Option<&Path>, song_
 
     let mut act = TabAct::None;
     with(|st| {
-        let ready = st.engine.ready();
+        let ready = st.engine.ready() || photon_ready();
         let has_entry = st.entry.is_some();
         let has_loaded = st.loaded.is_some();
         let running = st.job.is_some();
@@ -887,15 +1028,34 @@ pub fn tab(ui: &mut egui::Ui, ctx: &egui::Context, lib_dir: Option<&Path>, song_
             let dot_col = if has_entry { GREEN } else if ready { theme::ACCENT_LINE } else { AMBER };
             let (dr, _) = ui.allocate_exact_size(egui::vec2(10.0, 18.0), egui::Sense::hover());
             ui.painter().circle_filled(dr.center(), 4.0, dot_col);
-            ui.label(RichText::new(st.engine.summary()).size(12.0).color(theme::TEXT));
+            ui.label(RichText::new(runtime_summary(&st.engine)).size(12.0).color(theme::TEXT));
 
             if ui.add(egui::Button::new(RichText::new("Re-scan").size(11.0)).corner_radius(5.0)).clicked() {
                 st.engine = detect_engine();
+                refresh_photon_backend();
                 st.entry = st
                     .song_path
                     .as_deref()
                     .and_then(|p| mashup::stems_entry(&mashup::stems_store(), Path::new(p)));
-                st.status = Some(st.engine.summary());
+                st.status = Some(runtime_summary(&st.engine));
+            }
+
+            if photon_ready() && !running {
+                let mut cur_algo = PHOTON_EXT.with(|cell| cell.borrow().algorithm);
+                egui::ComboBox::from_id_salt("crate_stem_algo")
+                    .selected_text(cur_algo.label())
+                    .show_ui(ui, |ui| {
+                        for &algo in &[
+                            combine_engine::stems::StemAlgorithm::Music4Stems,
+                            combine_engine::stems::StemAlgorithm::Music6Stems,
+                            combine_engine::stems::StemAlgorithm::Voice2Stems,
+                            combine_engine::stems::StemAlgorithm::Cinema4Stems,
+                            combine_engine::stems::StemAlgorithm::HtDemucs4,
+                        ] {
+                            ui.selectable_value(&mut cur_algo, algo, algo.label());
+                        }
+                    });
+                PHOTON_EXT.with(|cell| cell.borrow_mut().algorithm = cur_algo);
             }
 
             if running {
@@ -903,27 +1063,30 @@ pub fn tab(ui: &mut egui::Ui, ctx: &egui::Context, lib_dir: Option<&Path>, song_
                 ui.label(RichText::new(format!("Separating\u{2026} {:.0}%", pct * 100.0)).size(12.0).color(theme::ACCENT_TEXT));
                 if ui.add(egui::Button::new(RichText::new("Cancel").size(11.5).color(COLOURS[0])).corner_radius(5.0)).clicked() {
                     if let Some(mut j) = st.job.take() {
-                        if let Some(mut c) = j.child.take() {
-                            let _ = c.kill();
-                        }
+                        cancel_active_separation(&mut j);
                     }
                     st.status = Some("Stem separation cancelled.".to_string());
                 }
             } else if !has_entry {
                 let can_run = ready && has_song;
-                let btn = egui::Button::new(RichText::new("Separate 4 stems (HT-Demucs)").size(12.0).color(if can_run { Color32::WHITE } else { theme::GREY }))
+                let sep_label = if photon_ready() {
+                    "Separate 4 stems (Photon BS-Roformer)"
+                } else {
+                    "Separate 4 stems (HT-Demucs)"
+                };
+                let btn = egui::Button::new(RichText::new(sep_label).size(12.0).color(if can_run { Color32::WHITE } else { theme::GREY }))
                     .fill(if can_run { Color32::from_rgb(0x2F, 0x6F, 0xDB) } else { theme::BOARD_RAISE })
                     .corner_radius(6.0);
                 let resp = ui.add_enabled(can_run, btn).on_disabled_hover_text(if !has_song {
                     "This track has no file to separate.".to_string()
                 } else {
                     format!(
-                        "Install DECKS/Harvesta and place onnxruntime.dll + htdemucs.onnx in {}",
+                        "Install Photon or DECKS/Harvesta and place onnxruntime.dll + htdemucs.onnx in {}",
                         st.engine.checked_models_dir.display()
                     )
                 });
                 if resp.clicked() {
-                    start_separation(st, ctx);
+                    start_separation_smart(st, ctx);
                 }
             } else {
                 if ui.add(egui::Button::new(RichText::new(if st.view_on { "Hide stem lanes" } else { "Show stem lanes" }).size(11.5)).corner_radius(5.0)).clicked() {
@@ -1068,7 +1231,7 @@ pub fn tab(ui: &mut egui::Ui, ctx: &egui::Context, lib_dir: Option<&Path>, song_
                                     }
                                     "Re-separate track" => {
                                         st.loaded = None;
-                                        start_separation(st, ctx);
+                                        start_separation_smart(st, ctx);
                                     }
                                     "Reload from store" => {
                                         st.loaded = None;
@@ -1080,7 +1243,8 @@ pub fn tab(ui: &mut egui::Ui, ctx: &egui::Context, lib_dir: Option<&Path>, song_
                                     }
                                     "Check engine" => {
                                         st.engine = detect_engine();
-                                        st.status = Some(st.engine.summary());
+                                        refresh_photon_backend();
+                                        st.status = Some(runtime_summary(&st.engine));
                                     }
                                     "Solo vocals" => {
                                         st.soloed = if st.soloed == Some(2) { None } else { Some(2) };

@@ -329,6 +329,25 @@ impl StemJobs {
         !(dj_on && self.queue.front().is_some_and(|j| j.list))
     }
 
+    /// Discover available stem backends (`Photon`, `DecksCli`, `OpenVinoOrt`) in priority order.
+    pub fn detect_stem_backends() -> combine_io::stems_runtime::BackendDetection {
+        let exe = std::env::current_exe().ok();
+        let models = crate::stems::models_dir();
+        combine_io::stems_runtime::detect_backends(exe.as_deref(), Some(&models))
+    }
+
+    /// Preferred stem runtime backend installed on this machine, if any.
+    pub fn preferred_stem_backend() -> Option<combine_io::stems_runtime::StemBackendKind> {
+        Self::detect_stem_backends().preferred_backend()
+    }
+
+    /// Map a DECKS separation `Mode` to the corresponding shared `StemAlgorithm`.
+    pub fn algorithm_for_mode(mode: Mode) -> combine_engine::stems::StemAlgorithm {
+        match mode {
+            Mode::Standard | Mode::VocalModel => combine_engine::stems::StemAlgorithm::Music4Stems,
+        }
+    }
+
     /// The last failure, once (the user interface shows it).
     pub fn take_error(&mut self) -> Option<String> {
         self.last_error.take()
@@ -1032,5 +1051,20 @@ mod tests {
         assert_eq!(slow_line(true, false, false, true), Some("full"), "the decks stopped");
         assert_eq!(slow_line(true, true, false, false), Some("slow"), "three Stem Decks");
         assert_eq!(slow_line(false, false, true, false), None, "a library song is never told: it waits for the decks");
+    }
+
+    #[test]
+    fn shared_stem_backend_detection_and_mode_mapping_work() {
+        let detected = StemJobs::detect_stem_backends();
+        let summary = detected.summary();
+        assert!(!summary.is_empty());
+        assert_eq!(
+            StemJobs::algorithm_for_mode(Mode::Standard),
+            combine_engine::stems::StemAlgorithm::Music4Stems
+        );
+        assert_eq!(
+            StemJobs::algorithm_for_mode(Mode::VocalModel),
+            combine_engine::stems::StemAlgorithm::Music4Stems
+        );
     }
 }

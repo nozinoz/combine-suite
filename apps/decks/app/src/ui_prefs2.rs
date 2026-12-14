@@ -1656,7 +1656,7 @@ mod io_tests {
         assert_eq!(back, "D:\\Samples");
         p.load_global_kv("g_sample_dir", "");
         assert_eq!(sample_dir(&p), default_sample_dir());
-        assert!(default_sample_dir().ends_with("Documents\\Harvesta\\Samples"));
+        assert!(default_sample_dir().ends_with("Documents\\DECKS\\Samples"));
     }
 
     #[test]
