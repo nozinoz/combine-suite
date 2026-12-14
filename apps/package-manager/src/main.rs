@@ -4,14 +4,15 @@ use combine_package_manager::manifest::{
     archive_for_rollback, build_component_views, build_component_views_from_manifest,
     component_exe_name, config_path, default_suite_manifest, download_release_asset,
     ensure_start_menu_shortcut, export_offline_bundle as write_offline_bundle,
-    fetch_github_releases_manifest, fetch_manifest_url,
+    fetch_github_releases_manifest, fetch_manifest_url, get_stems_engine_status,
     import_offline_bundle as read_offline_bundle, install_dir_for, install_downloaded_asset,
     installed_state_path, is_component_process_running, keygen_ed25519,
     list_component_releases as fetch_component_releases, load_config, load_installed_versions,
     load_manifest_file, manifest_cache_path, record_installed_version, remove_start_menu_shortcut,
     resolve_install_root, restore_rollback, save_config as write_config, save_manifest_file,
-    sign_manifest_ed25519, sync_windows_startup, verify_manifest_ed25519, ComponentView,
-    PackageManagerConfig, ReleaseEntry, DEFAULT_GITHUB_REPO, RELEASE_PUBLIC_KEY_ED25519,
+    sign_manifest_ed25519, stems_models_dir, sync_stems_models, sync_windows_startup,
+    verify_manifest_ed25519, ComponentView, PackageManagerConfig, ReleaseEntry, StemsStatus,
+    DEFAULT_GITHUB_REPO, RELEASE_PUBLIC_KEY_ED25519, STEMS_MODEL_MANIFEST_URL,
 };
 use combine_package_manager::{ComponentId, SemVer, UpdateStatus};
 use std::collections::HashSet;
@@ -397,12 +398,38 @@ fn uninstall_component(slug: String) -> Result<String, String> {
 }
 
 #[tauri::command]
+fn get_stems_status() -> StemsStatus {
+    get_stems_engine_status()
+}
+
+#[tauri::command]
+async fn install_stems_engine(app: tauri::AppHandle) -> Result<String, String> {
+    if load_config(&config_path()).gig_lock {
+        return Err("Gig Lock is enabled — installs and updates are frozen.".to_string());
+    }
+    let _lock = InstallLockGuard::acquire("stems-engine")?;
+
+    tauri::async_runtime::spawn_blocking(move || {
+        let dir = stems_models_dir();
+        sync_stems_models(STEMS_MODEL_MANIFEST_URL, &dir, |prog| {
+            let _ = app.emit("stems-install-progress", prog);
+        })
+    })
+    .await
+    .map_err(|e| format!("Stems Engine install task failed: {e}"))?
+}
+
+#[tauri::command]
 fn open_install_folder(slug: String) -> Result<String, String> {
     let target = if slug == "root" {
         let cfg = load_config(&config_path());
         let root_bin = resolve_install_root(&cfg.install_dir).join("bin");
         let _ = std::fs::create_dir_all(&root_bin);
         root_bin
+    } else if slug == "stems-engine" {
+        let dir = stems_models_dir();
+        let _ = std::fs::create_dir_all(&dir);
+        dir
     } else {
         let dir = install_dir_for(&slug);
         if dir.is_dir() {
@@ -776,7 +803,9 @@ fn main() {
             rollback_component,
             export_offline_bundle,
             import_offline_bundle,
-            open_install_folder
+            open_install_folder,
+            get_stems_status,
+            install_stems_engine
         ])
         .run(tauri::generate_context!())
         .expect("error while running Combine Package Manager");

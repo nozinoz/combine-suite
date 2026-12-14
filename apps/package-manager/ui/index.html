@@ -375,7 +375,7 @@
   </div>
 
   <script>
-    const APP_VERSION = "0.3.5";
+    const APP_VERSION = "0.3.6";
 
     const codeMap = {
       "decks": "DK",
@@ -1049,28 +1049,121 @@
     const tableEl = document.getElementById("apps-table");
     if (tabApps && tabPacks && tableEl) {
       let packsNotice = null;
-      tabPacks.onclick = () => {
+      let stemsBusy = false;
+      let stemsStatus = { installed: false, models_dir: "AppData\\Roaming\\Harvesta\\models", file_count: 0, disk_bytes: 0 };
+
+      const renderPacksCard = () => {
+        if (!packsNotice) return;
+        const installed = Boolean(stemsStatus?.installed);
+        const dirText = stemsStatus?.models_dir || "AppData\\Roaming\\Harvesta\\models";
+        const sizeText = installed && stemsStatus.disk_bytes > 0
+          ? ` · ${formatBytes(stemsStatus.disk_bytes)} (${stemsStatus.file_count} files)`
+          : "";
+        const pillClass = installed ? "installed" : "ready";
+        const pillText = stemsBusy ? "INSTALLING…" : installed ? "INSTALLED" : "READY TO INSTALL";
+        const btnClass = stemsBusy ? "btn-install btn-busy" : installed ? "btn-open" : "btn-install";
+        const btnText = stemsBusy ? "INSTALLING…" : installed ? "VERIFY / REPAIR" : "INSTALL";
+
+        packsNotice.innerHTML = `
+          <div style="border:1px solid var(--border-subtle);background:var(--bg-surface);border-radius:8px;padding:16px 20px;display:flex;justify-content:space-between;align-items:center;gap:16px;">
+            <div>
+              <div style="display:flex;align-items:center;gap:10px;">
+                <div style="font-size:14px;font-weight:700;color:var(--text-primary);">Stems Engine (HT-Demucs + ONNX Runtime)</div>
+                <span class="status-pill ${pillClass}">${pillText}</span>
+              </div>
+              <div style="font-size:12px;color:var(--text-muted);margin-top:4px;">Enables 4-stem separation (Vocals, Drums, Bass, Other) in <strong>DECKS</strong> and <strong>Crate</strong>. Installs <span class="mono">onnxruntime.dll</span>, <span class="mono">htdemucs.onnx</span>, and OpenVINO runtime into <span class="mono">${escapeHtml(dirText)}</span>${escapeHtml(sizeText)}.</div>
+              <div id="stems-progress-line" style="font-size:11px;color:var(--accent);margin-top:6px;display:none;"></div>
+            </div>
+            <div style="display:flex;align-items:center;gap:8px;flex-shrink:0;">
+              ${installed ? `<button id="btn-open-stems-folder" class="btn-open" style="min-width:108px;" ${stemsBusy ? "disabled" : ""}>OPEN FOLDER</button>` : ""}
+              <button id="btn-install-stems" class="${btnClass}" style="min-width:128px;" ${stemsBusy ? "disabled" : ""}>${btnText}</button>
+            </div>
+          </div>`;
+
+        const openBtn = document.getElementById("btn-open-stems-folder");
+        if (openBtn) {
+          openBtn.onclick = async () => {
+            try {
+              const msg = await invokeTauri("open_install_folder", { slug: "stems-engine" });
+              if (msg) setStatus(msg);
+            } catch (err) {
+              setStatus(`Failed to open stems folder: ${err}`);
+            }
+          };
+        }
+
+        document.getElementById("btn-install-stems").onclick = async () => {
+          if (stemsBusy) return;
+          if (currentConfig.gig_lock) {
+            setStatus("Gig Lock is enabled — Stems Engine install is frozen.");
+            return;
+          }
+          stemsBusy = true;
+          renderPacksCard();
+          const progLine = document.getElementById("stems-progress-line");
+          if (progLine) {
+            progLine.style.display = "block";
+            progLine.textContent = "Checking Stems Engine manifest…";
+          }
+          setStatus("Installing Stems Engine…");
+          try {
+            const p = invokeTauri("install_stems_engine");
+            if (!p) throw new Error("Tauri backend unavailable");
+            const msg = await p;
+            setStatus(msg);
+            logActivity(msg);
+          } catch (err) {
+            const msg = `Stems Engine install failed: ${err}`;
+            setStatus(msg);
+            logActivity(msg);
+          } finally {
+            stemsBusy = false;
+            await refreshStemsStatus();
+          }
+        };
+      };
+
+      const refreshStemsStatus = async () => {
+        const p = invokeTauri("get_stems_status");
+        if (p) {
+          try {
+            stemsStatus = await p;
+          } catch {}
+        }
+        renderPacksCard();
+      };
+
+      if (window.__TAURI__?.event?.listen) {
+        window.__TAURI__.event.listen("stems-install-progress", (ev) => {
+          const d = ev?.payload;
+          if (!d) return;
+          const progLine = document.getElementById("stems-progress-line");
+          let msg = "Checking Stems Engine manifest…";
+          if (d.stage === "downloading" && d.file) {
+            const pct = d.total_bytes > 0 ? Math.min(100, Math.round((d.done_bytes * 100) / d.total_bytes)) : 0;
+            const mbDone = (d.done_bytes / (1024 * 1024)).toFixed(1);
+            const mbTotal = (d.total_bytes / (1024 * 1024)).toFixed(1);
+            msg = `Downloading ${d.file} (${d.index + 1}/${d.count}) · ${mbDone} / ${mbTotal} MB (${pct}%)`;
+          }
+          setStatus(msg);
+          if (progLine) {
+            progLine.style.display = "block";
+            progLine.textContent = msg;
+          }
+        });
+      }
+
+      tabPacks.onclick = async () => {
         tabApps.classList.remove("active");
         tabPacks.classList.add("active");
         tableEl.style.display = "none";
         if (!packsNotice) {
           packsNotice = document.createElement("div");
           packsNotice.style.cssText = "padding:24px 0;color:var(--text-secondary);";
-          packsNotice.innerHTML = `
-            <div style="border:1px solid var(--border-subtle);background:var(--bg-surface);border-radius:8px;padding:16px 20px;display:flex;justify-content:space-between;align-items:center;gap:16px;">
-              <div>
-                <div style="font-size:14px;font-weight:700;color:var(--text-primary);">Stems Engine (HT-Demucs + ONNX Runtime)</div>
-                <div style="font-size:12px;color:var(--text-muted);margin-top:4px;">Enables 4-stem separation (Vocals, Drums, Bass, Other) in <strong>DECKS</strong> and <strong>Crate</strong>. Installs <span class="mono">onnxruntime.dll</span> + <span class="mono">htdemucs.onnx</span> into <span class="mono">AppData\\Local\\Combine\\models</span>.</div>
-              </div>
-              <button id="btn-install-stems" class="btn-install" style="min-width:120px;">INSTALL</button>
-            </div>`;
           tableEl.parentElement.appendChild(packsNotice);
-          document.getElementById("btn-install-stems").onclick = () => {
-            setStatus("Stems Engine pack: place onnxruntime.dll + htdemucs.onnx in %LOCALAPPDATA%\\Combine\\models");
-            logActivity("Opened Stems Engine pack info");
-          };
         }
         packsNotice.style.display = "block";
+        await refreshStemsStatus();
       };
       tabApps.onclick = () => {
         tabPacks.classList.remove("active");

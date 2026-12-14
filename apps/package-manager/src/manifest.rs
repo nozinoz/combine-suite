@@ -139,9 +139,9 @@ pub fn default_suite_manifest() -> Vec<ComponentRelease> {
                     "https://github.com/nozinoz/combine-suite-releases/releases/download/link-v0.1.0/link-v0.1.0-win64.zip".to_string(),
                 ),
                 ComponentId::PackageManager => (
-                    SemVer { major: 0, minor: 3, patch: 5 },
+                    SemVer { major: 0, minor: 3, patch: 6 },
                     String::new(),
-                    "https://github.com/nozinoz/combine-suite-releases/releases/download/package-manager-v0.3.5/combine-package-manager-v0.3.5-windows-x64.zip".to_string(),
+                    "https://github.com/nozinoz/combine-suite-releases/releases/download/package-manager-v0.3.6/combine-package-manager-v0.3.6-windows-x64.zip".to_string(),
                 ),
                 _ => (
                     SemVer { major: 0, minor: 0, patch: 0 },
@@ -1132,6 +1132,400 @@ pub fn build_component_views(releases: &[ComponentRelease]) -> Vec<ComponentView
     build_component_views_from_manifest(&manifest)
 }
 
+/// Build the `ComponentView` list from a `SuiteManifest`. (Moved to `build_component_views_from_manifest` above.)
+
+/// Canonical URL for the Stems Engine model manifest (`harvesta-model.txt`).
+pub const STEMS_MODEL_MANIFEST_URL: &str =
+    "https://github.com/nozinoz/harvesta-releases/releases/download/models/harvesta-model.txt";
+
+/// Canonical models directory shared by DECKS and Crate (`%APPDATA%\Harvesta\models`).
+pub fn stems_models_dir() -> PathBuf {
+    if let Some(appdata) = std::env::var_os("APPDATA") {
+        if !appdata.is_empty() {
+            return PathBuf::from(appdata).join("Harvesta").join("models");
+        }
+    }
+    default_install_root().join("models")
+}
+
+/// UI-facing status of the Stems Engine (`onnxruntime.dll` + `htdemucs.onnx` + OpenVINO runtime).
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct StemsStatus {
+    pub installed: bool,
+    pub models_dir: String,
+    pub file_count: usize,
+    pub disk_bytes: u64,
+}
+
+fn count_files_and_bytes(dir: &Path) -> (usize, u64) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return (0, 0);
+    };
+    let mut count = 0usize;
+    let mut bytes = 0u64;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if let Ok(meta) = entry.metadata() {
+            if meta.is_file() {
+                count += 1;
+                bytes = bytes.saturating_add(meta.len());
+            } else if meta.is_dir() {
+                let (c, b) = count_files_and_bytes(&path);
+                count += c;
+                bytes = bytes.saturating_add(b);
+            }
+        }
+    }
+    (count, bytes)
+}
+
+/// Inspect a models directory and report whether the core Stems Engine files are present.
+pub fn get_stems_engine_status_in(dir: &Path) -> StemsStatus {
+    let installed = ["onnxruntime.dll", "htdemucs.onnx"]
+        .iter()
+        .all(|f| dir.join(f).is_file());
+    let (file_count, disk_bytes) = if dir.is_dir() {
+        count_files_and_bytes(dir)
+    } else {
+        (0, 0)
+    };
+    StemsStatus {
+        installed,
+        models_dir: dir.to_string_lossy().to_string(),
+        file_count,
+        disk_bytes,
+    }
+}
+
+/// Inspect the default Stems Engine models directory.
+pub fn get_stems_engine_status() -> StemsStatus {
+    get_stems_engine_status_in(&stems_models_dir())
+}
+
+/// Optional status of the authorized BorisFX / iZotope Photon inference runtime if installed locally.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct PhotonRuntimeStatus {
+    pub installed: bool,
+    pub exe_path: String,
+    pub models_dir: String,
+    pub model_count: usize,
+    pub backends: Vec<String>,
+}
+
+/// Non-intrusive probe checking an explicit Photon install/models root pair.
+pub fn get_photon_runtime_status_in(app_dir: &Path, models_dir: &Path) -> PhotonRuntimeStatus {
+    let exe = app_dir.join("photon_inference.exe");
+    let has_exe = exe.is_file();
+    let mut backends = Vec::new();
+    for (dll, label) in [
+        ("ggml-vulkan.dll", "GGML Vulkan"),
+        ("onnxruntime_providers_tensorrt_rtx.dll", "TensorRT-RTX"),
+        ("onnxruntime_providers_cuda.dll", "CUDA"),
+        ("onnxruntime.dll", "ONNX Runtime"),
+    ] {
+        if app_dir.join(dll).is_file() {
+            backends.push(label.to_string());
+        }
+    }
+    let model_count = count_model4_files_in(models_dir);
+    PhotonRuntimeStatus {
+        installed: has_exe && model_count > 0,
+        exe_path: if has_exe {
+            exe.to_string_lossy().to_string()
+        } else {
+            String::new()
+        },
+        models_dir: models_dir.to_string_lossy().to_string(),
+        model_count,
+        backends,
+    }
+}
+
+/// Inspect default Photon app and model locations without mutating host files.
+pub fn get_photon_runtime_status() -> PhotonRuntimeStatus {
+    let app_dir = std::env::var_os("COMBINE_PHOTON_DIR")
+        .or_else(|| std::env::var_os("PHOTON_DIR"))
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(r"C:\Program Files\BorisFX\iZotope\Photon"));
+    let models_dir = std::env::var_os("PHOTON_MODELS_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(r"C:\ProgramData\iZotope\Photon\models"));
+    get_photon_runtime_status_in(&app_dir, &models_dir)
+}
+
+fn count_model4_files_in(dir: &Path) -> usize {
+    let Ok(rd) = fs::read_dir(dir) else {
+        return 0;
+    };
+    let mut count = 0usize;
+    for entry in rd.flatten() {
+        let p = entry.path();
+        if p.is_dir() {
+            count += count_model4_files_in(&p);
+        } else if p.extension().and_then(|e| e.to_str()) == Some("model4") {
+            count += 1;
+        }
+    }
+    count
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ModelManifestEntry {
+    pub path: String,
+    pub sha256: String,
+    pub size: u64,
+    pub asset: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ModelManifest {
+    pub label: String,
+    pub base: Option<String>,
+    pub files: Vec<ModelManifestEntry>,
+}
+
+fn is_safe_model_rel_path(p: &str) -> bool {
+    let lower = p.to_ascii_lowercase();
+    !p.is_empty()
+        && !p.starts_with('/')
+        && !p.contains(['\\', ':'])
+        && p.split('/').all(|c| !c.is_empty() && c != "." && c != "..")
+        && (lower.ends_with(".onnx") || lower.ends_with(".dll") || lower.ends_with(".json"))
+}
+
+impl ModelManifest {
+    /// Parse `harvesta-model.txt` manifest text into a validated `ModelManifest`.
+    pub fn parse(text: &str) -> Result<Self, String> {
+        let mut m = Self::default();
+        for line in text.lines() {
+            let Some((k, v)) = line.trim_end_matches('\r').split_once('=') else {
+                continue;
+            };
+            match k.trim() {
+                "models" => m.label = v.trim().to_string(),
+                "base" => m.base = Some(v.trim().to_string()).filter(|b| !b.is_empty()),
+                "file" => {
+                    let parts: Vec<&str> = v.split('|').collect();
+                    if parts.len() != 4 {
+                        return Err(format!("Malformed model manifest line: '{v}'"));
+                    }
+                    let size = parts[2]
+                        .trim()
+                        .parse::<u64>()
+                        .map_err(|_| format!("Invalid size for {}", parts[0]))?;
+                    let entry = ModelManifestEntry {
+                        path: parts[0].trim().to_string(),
+                        sha256: parts[1].trim().to_ascii_lowercase(),
+                        size,
+                        asset: parts[3].trim().to_string(),
+                    };
+                    if !is_safe_model_rel_path(&entry.path) {
+                        return Err(format!("Disallowed model path: '{}'", entry.path));
+                    }
+                    if entry.sha256.len() != 64
+                        || !entry.sha256.chars().all(|c| c.is_ascii_hexdigit())
+                        || entry.size == 0
+                        || entry.asset.is_empty()
+                        || entry.asset.contains(['/', '\\'])
+                    {
+                        return Err(format!("Incomplete model entry for {}", entry.path));
+                    }
+                    m.files.push(entry);
+                }
+                _ => {}
+            }
+        }
+        if m.files.is_empty() {
+            return Err("Model manifest contains no files".to_string());
+        }
+        Ok(m)
+    }
+}
+
+/// Progress update emitted while installing or repairing the Stems Engine.
+#[derive(Debug, Clone, Serialize)]
+pub struct StemsProgress {
+    pub stage: String,
+    pub file: String,
+    pub index: usize,
+    pub count: usize,
+    pub done_bytes: u64,
+    pub total_bytes: u64,
+}
+
+fn file_sha256_hex(path: &Path) -> Option<String> {
+    let mut f = fs::File::open(path).ok()?;
+    let mut hasher = Sha256::new();
+    let mut buf = vec![0u8; 256 * 1024];
+    loop {
+        let n = f.read(&mut buf).ok()?;
+        if n == 0 {
+            let digest = hasher.finalize();
+            return Some(digest.iter().map(|b| format!("{b:02x}")).collect());
+        }
+        hasher.update(&buf[..n]);
+    }
+}
+
+/// Download and SHA-256 verify all Stems Engine files listed in `manifest_url` into `dir`.
+pub fn sync_stems_models<F: FnMut(StemsProgress)>(
+    manifest_url: &str,
+    dir: &Path,
+    mut on_progress: F,
+) -> Result<String, String> {
+    use std::io::Write;
+
+    on_progress(StemsProgress {
+        stage: "checking".to_string(),
+        file: String::new(),
+        index: 0,
+        count: 0,
+        done_bytes: 0,
+        total_bytes: 0,
+    });
+
+    let resp = ureq::get(manifest_url)
+        .set("User-Agent", "combine-package-manager/0.3.5")
+        .call()
+        .map_err(|e| format!("Failed to fetch stems manifest: {e}"))?;
+    let text = resp
+        .into_string()
+        .map_err(|e| format!("Failed to read stems manifest: {e}"))?;
+    let manifest = ModelManifest::parse(&text)?;
+
+    let base = manifest.base.clone().unwrap_or_else(|| {
+        manifest_url
+            .rsplit_once('/')
+            .map(|(b, _)| format!("{b}/"))
+            .unwrap_or_default()
+    });
+    let base = if base.ends_with('/') {
+        base
+    } else {
+        format!("{base}/")
+    };
+
+    fs::create_dir_all(dir)
+        .map_err(|e| format!("Failed to create models folder {}: {e}", dir.display()))?;
+
+    let count = manifest.files.len();
+    let mut downloaded = 0usize;
+    let mut kept = 0usize;
+    let mut total_downloaded_bytes = 0u64;
+
+    for (idx, entry) in manifest.files.iter().enumerate() {
+        let dest = dir.join(&entry.path);
+        let already_valid = fs::metadata(&dest)
+            .map(|m| m.len() == entry.size)
+            .unwrap_or(false)
+            && file_sha256_hex(&dest).as_deref() == Some(entry.sha256.as_str());
+        if already_valid {
+            kept += 1;
+            continue;
+        }
+
+        if let Some(parent) = dest.parent() {
+            fs::create_dir_all(parent)
+                .map_err(|e| format!("Failed to create dir for {}: {e}", entry.path))?;
+        }
+        let part = dest.with_file_name(format!(
+            "{}.part",
+            dest.file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_else(|| "model".to_string())
+        ));
+
+        let url = format!("{base}{}", entry.asset);
+        on_progress(StemsProgress {
+            stage: "downloading".to_string(),
+            file: entry.path.clone(),
+            index: idx,
+            count,
+            done_bytes: 0,
+            total_bytes: entry.size,
+        });
+
+        let dl_res: Result<(), String> = (|| {
+            let asset_resp = ureq::get(&url)
+                .set("User-Agent", "combine-package-manager/0.3.5")
+                .call()
+                .map_err(|e| format!("Download failed for {}: {e}", entry.path))?;
+            let mut reader = asset_resp.into_reader();
+            let mut out = fs::File::create(&part)
+                .map_err(|e| format!("Failed to create {}: {e}", part.display()))?;
+            let mut hasher = Sha256::new();
+            let mut buf = vec![0u8; 256 * 1024];
+            let mut got = 0u64;
+            let mut last_emit = 0u64;
+            loop {
+                let n = reader
+                    .read(&mut buf)
+                    .map_err(|e| format!("Download interrupted for {}: {e}", entry.path))?;
+                if n == 0 {
+                    break;
+                }
+                got = got.saturating_add(n as u64);
+                if got > entry.size {
+                    return Err(format!("{} exceeded expected size ({} bytes)", entry.path, entry.size));
+                }
+                out.write_all(&buf[..n])
+                    .map_err(|e| format!("Write failed for {}: {e}", entry.path))?;
+                hasher.update(&buf[..n]);
+                if got.saturating_sub(last_emit) >= 512 * 1024 || got == entry.size {
+                    last_emit = got;
+                    on_progress(StemsProgress {
+                        stage: "downloading".to_string(),
+                        file: entry.path.clone(),
+                        index: idx,
+                        count,
+                        done_bytes: got,
+                        total_bytes: entry.size,
+                    });
+                }
+            }
+            out.sync_all()
+                .map_err(|e| format!("Flush failed for {}: {e}", entry.path))?;
+            drop(out);
+
+            if got != entry.size {
+                return Err(format!(
+                    "Size mismatch for {}: expected {} bytes, got {}",
+                    entry.path, entry.size, got
+                ));
+            }
+            let actual_hex: String = hasher.finalize().iter().map(|b| format!("{b:02x}")).collect();
+            if actual_hex != entry.sha256 {
+                return Err(format!("SHA-256 mismatch for {}", entry.path));
+            }
+            Ok(())
+        })();
+
+        if let Err(err) = dl_res {
+            let _ = fs::remove_file(&part);
+            return Err(err);
+        }
+
+        let _ = fs::remove_file(&dest);
+        fs::rename(&part, &dest)
+            .map_err(|e| format!("Failed placing {}: {e}", entry.path))?;
+        downloaded += 1;
+        total_downloaded_bytes = total_downloaded_bytes.saturating_add(entry.size);
+    }
+
+    if downloaded == 0 {
+        Ok(format!(
+            "Stems Engine is already up to date ({kept} files verified) in {}",
+            dir.display()
+        ))
+    } else {
+        let mb = (total_downloaded_bytes as f64) / (1024.0 * 1024.0);
+        Ok(format!(
+            "Installed Stems Engine ({downloaded} downloaded, {kept} kept · {mb:.1} MB) to {}",
+            dir.display()
+        ))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1410,5 +1804,78 @@ mod tests {
         install_downloaded_asset(&zip_path, &target).unwrap();
         assert!(target.join("combine-link.exe").is_file());
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn model_manifest_parses_and_validates_paths() {
+        let sha = "2fb97e3996f6f002c31937f326b1061dad0f146f8462c3fe5205d8b1eb7fb773";
+        let raw = format!(
+            "models=20261119\n\
+             file=htdemucs.onnx|{sha}|174264717|htdemucs.onnx\n\
+             file=openvino/onnxruntime.dll|{sha}|16161648|openvino__onnxruntime.dll\n"
+        );
+        let parsed = ModelManifest::parse(&raw).unwrap();
+        assert_eq!(parsed.label, "20261119");
+        assert_eq!(parsed.files.len(), 2);
+        assert_eq!(parsed.files[1].path, "openvino/onnxruntime.dll");
+        assert_eq!(parsed.files[1].asset, "openvino__onnxruntime.dll");
+
+        let traversal = format!("file=../evil.dll|{sha}|100|evil.dll\n");
+        assert!(ModelManifest::parse(&traversal).is_err());
+
+        let bad_ext = format!("file=script.exe|{sha}|100|script.exe\n");
+        assert!(ModelManifest::parse(&bad_ext).is_err());
+
+        let bad_sha = "file=htdemucs.onnx|deadbeef|100|htdemucs.onnx\n";
+        assert!(ModelManifest::parse(bad_sha).is_err());
+    }
+
+    #[test]
+    fn stems_status_checks_required_core_files() {
+        let dir = std::env::temp_dir().join("combine_pkg_mgr_stems_status_test");
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+
+        let s0 = get_stems_engine_status_in(&dir);
+        assert!(!s0.installed);
+        assert_eq!(s0.file_count, 0);
+
+        fs::write(dir.join("onnxruntime.dll"), b"ort").unwrap();
+        let s1 = get_stems_engine_status_in(&dir);
+        assert!(!s1.installed);
+        assert_eq!(s1.file_count, 1);
+
+        fs::write(dir.join("htdemucs.onnx"), b"model").unwrap();
+        let s2 = get_stems_engine_status_in(&dir);
+        assert!(s2.installed);
+        assert_eq!(s2.file_count, 2);
+        assert_eq!(s2.disk_bytes, 8);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn photon_runtime_status_detects_exe_and_model4_files() {
+        let root = std::env::temp_dir().join("combine_pkg_mgr_photon_probe_test");
+        let _ = fs::remove_dir_all(&root);
+        let app = root.join("app");
+        let models = root.join("models");
+        fs::create_dir_all(&app).unwrap();
+        fs::create_dir_all(models.join("stem1")).unwrap();
+
+        let empty = get_photon_runtime_status_in(&app, &models);
+        assert!(!empty.installed);
+        assert_eq!(empty.model_count, 0);
+
+        fs::write(app.join("photon_inference.exe"), b"exe").unwrap();
+        fs::write(app.join("ggml-vulkan.dll"), b"vk").unwrap();
+        fs::write(models.join("stem1").join("bs_roformer.model4"), b"m4").unwrap();
+
+        let ready = get_photon_runtime_status_in(&app, &models);
+        assert!(ready.installed);
+        assert_eq!(ready.model_count, 1);
+        assert!(ready.backends.contains(&"GGML Vulkan".to_string()));
+
+        let _ = fs::remove_dir_all(&root);
     }
 }
