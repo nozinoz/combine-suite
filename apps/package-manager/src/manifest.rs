@@ -1219,11 +1219,13 @@ pub fn get_photon_runtime_status_in(app_dir: &Path, models_dir: &Path) -> Photon
     let mut backends = Vec::new();
     for (dll, label) in [
         ("ggml-vulkan.dll", "GGML Vulkan"),
+        ("onnxruntime_providers_nv_tensorrt_rtx.dll", "TensorRT-RTX"),
         ("onnxruntime_providers_tensorrt_rtx.dll", "TensorRT-RTX"),
+        ("cudart64_12.dll", "CUDA"),
         ("onnxruntime_providers_cuda.dll", "CUDA"),
         ("onnxruntime.dll", "ONNX Runtime"),
     ] {
-        if app_dir.join(dll).is_file() {
+        if app_dir.join(dll).is_file() && !backends.iter().any(|b| b == label) {
             backends.push(label.to_string());
         }
     }
@@ -1243,13 +1245,29 @@ pub fn get_photon_runtime_status_in(app_dir: &Path, models_dir: &Path) -> Photon
 
 /// Inspect default Photon app and model locations without mutating host files.
 pub fn get_photon_runtime_status() -> PhotonRuntimeStatus {
-    let app_dir = std::env::var_os("COMBINE_PHOTON_DIR")
-        .or_else(|| std::env::var_os("PHOTON_DIR"))
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from(r"C:\Program Files\BorisFX\iZotope\Photon"));
-    let models_dir = std::env::var_os("PHOTON_MODELS_DIR")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from(r"C:\ProgramData\iZotope\Photon\models"));
+    let app_candidates = [
+        std::env::var_os("COMBINE_PHOTON_DIR").map(PathBuf::from),
+        std::env::var_os("PHOTON_DIR").map(PathBuf::from),
+        Some(PathBuf::from(r"C:\Program Files\Common Files\BorisFX\iZotope\Photon")),
+        Some(PathBuf::from(r"C:\Program Files\BorisFX\iZotope\Photon")),
+    ];
+    let app_dir = app_candidates
+        .into_iter()
+        .flatten()
+        .find(|d| d.join("photon_inference.exe").is_file())
+        .unwrap_or_else(|| PathBuf::from(r"C:\Program Files\Common Files\BorisFX\iZotope\Photon"));
+
+    let model_candidates = [
+        std::env::var_os("PHOTON_MODELS_DIR").map(PathBuf::from),
+        Some(PathBuf::from(r"C:\Users\Public\Documents\BorisFX\iZotope\models")),
+        Some(PathBuf::from(r"C:\ProgramData\iZotope\Photon\models")),
+    ];
+    let models_dir = model_candidates
+        .into_iter()
+        .flatten()
+        .find(|d| d.is_dir())
+        .unwrap_or_else(|| PathBuf::from(r"C:\Users\Public\Documents\BorisFX\iZotope\models"));
+
     get_photon_runtime_status_in(&app_dir, &models_dir)
 }
 

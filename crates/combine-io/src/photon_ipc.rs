@@ -14,6 +14,8 @@ use crate::msgpack::Value;
 
 /// Photon shared-memory protocol version verified against `iZotope Photon 2027.exe`.
 pub const PHOTON_PROTOCOL_VERSION: u64 = 2;
+/// Photon v2 wire envelope version string (`["v2", {"generation", "operation", "message"}]`).
+pub const PHOTON_PROTOCOL_VERSION_TAG: &str = "v2";
 /// Win32 shared-memory section name for the Photon inference server registry.
 pub const PHOTON_REGISTRY_SHM_NAME: &str = "Local\\photon-inference-v2-339739968-2";
 pub const PHOTON_LOCK_PREFIX: &str = "photon-inference-v2-339739968-2";
@@ -28,8 +30,18 @@ pub const PHOTON_REGISTRY_TOTAL_BYTES: usize =
 pub const PHOTON_REGISTRY_MAX_NAME_U16: usize = 0x80;
 
 /// Channel shared-memory layout constants (`0x1440_0540` bytes = ~340 MiB virtual).
+pub const PHOTON_CLIENT_HEARTBEAT_OFFSET: usize = 0x00;
+pub const PHOTON_SERVER_HEARTBEAT_OFFSET: usize = 0x04;
 pub const PHOTON_CLIENT_STATE_OFFSET: usize = 0x410;
 pub const PHOTON_HEARTBEAT_OFFSET: usize = 0x418;
+pub const PHOTON_DOORBELL_OP_OFFSET: usize = 0x418;
+pub const PHOTON_DOORBELL_SUBMIT_LEN_OFFSET: usize = 0x420;
+pub const PHOTON_DOORBELL_PRIORITY_OFFSET: usize = 0x424;
+pub const PHOTON_DOORBELL_RESERVED_OFFSET: usize = 0x428;
+pub const PHOTON_DOORBELL_RESULT_LEN_OFFSET: usize = 0x42C;
+pub const PHOTON_DOORBELL_IDLE: u32 = 0;
+pub const PHOTON_DOORBELL_SUBMIT_PENDING: u32 = 1;
+pub const PHOTON_DOORBELL_RESULT_READY: u32 = 3;
 pub const PHOTON_C2S_RING_OFFSET: usize = 0x440;
 pub const PHOTON_S2C_RING_OFFSET: usize = 0x20_04c0;
 pub const PHOTON_SUBMIT_BULK_OFFSET: usize = 0x40_0540;
@@ -52,9 +64,11 @@ pub const REG_SLOT_FREE: u32 = 0;
 pub const REG_SLOT_CLAIMING: u32 = 1;
 pub const REG_SLOT_PENDING: u32 = 2;
 
-/// Default authorized install directories on Windows.
-pub const DEFAULT_PHOTON_APP_DIR: &str = r"C:\Program Files\BorisFX\iZotope\Photon";
-pub const DEFAULT_PHOTON_DATA_DIR: &str = r"C:\ProgramData\iZotope\Photon";
+/// Default authorized install & model store directories on Windows.
+pub const DEFAULT_PHOTON_APP_DIR: &str = r"C:\Program Files\Common Files\BorisFX\iZotope\Photon";
+pub const LEGACY_PHOTON_APP_DIR: &str = r"C:\Program Files\BorisFX\iZotope\Photon";
+pub const DEFAULT_PHOTON_DATA_DIR: &str = r"C:\Users\Public\Documents\BorisFX\iZotope";
+pub const LEGACY_PHOTON_DATA_DIR: &str = r"C:\ProgramData\iZotope\Photon";
 
 /// Metadata parsed from `photon-models.json` when available.
 #[derive(Debug, Clone, Deserialize)]
@@ -92,6 +106,7 @@ impl PhotonInstall {
             }
         }
         app_candidates.push(PathBuf::from(DEFAULT_PHOTON_APP_DIR));
+        app_candidates.push(PathBuf::from(LEGACY_PHOTON_APP_DIR));
 
         let inference_exe = app_candidates
             .iter()
@@ -107,6 +122,7 @@ impl PhotonInstall {
             data_candidates.push(PathBuf::from(val));
         }
         data_candidates.push(PathBuf::from(DEFAULT_PHOTON_DATA_DIR).join("models"));
+        data_candidates.push(PathBuf::from(LEGACY_PHOTON_DATA_DIR).join("models"));
         data_candidates.push(app_dir.join("models"));
 
         let models_dir = data_candidates
@@ -173,16 +189,17 @@ fn count_model4_files(dir: &Path) -> usize {
 }
 
 fn detect_photon_runtime_dlls(app_dir: &Path) -> Vec<String> {
-    let mut out = Vec::new();
+    let mut out = vec!["GGML Vulkan (built-in)".to_string()];
     let probes = [
-        ("ggml-vulkan.dll", "GGML Vulkan"),
-        ("ggml-cpu.dll", "GGML CPU"),
-        ("onnxruntime.dll", "ONNX Runtime"),
+        ("onnxruntime_providers_nv_tensorrt_rtx.dll", "TensorRT-RTX"),
         ("onnxruntime_providers_tensorrt_rtx.dll", "TensorRT-RTX"),
+        ("cudart64_12.dll", "CUDA"),
         ("onnxruntime_providers_cuda.dll", "CUDA"),
+        ("DirectML.dll", "DirectML"),
+        ("onnxruntime.dll", "ONNX Runtime"),
     ];
     for (dll, label) in probes {
-        if app_dir.join(dll).is_file() {
+        if app_dir.join(dll).is_file() && !out.iter().any(|x| x == label) {
             out.push(label.to_string());
         }
     }
@@ -263,10 +280,10 @@ fn write_str_map(out: &mut Vec<u8>, entries: &BTreeMap<String, &str>) {
 }
 
 /// Encode Photon v2 outer envelope:
-/// `[2, {"generation": generation, "operation": operation, "message": [tag, payload]}]`.
+/// `["v2", {"generation": generation, "operation": operation, "message": [tag, payload]}]`.
 pub fn encode_wire_envelope(generation: u64, operation: u64, tag: &str, payload: Value) -> Vec<u8> {
     Value::Array(vec![
-        Value::UInt(PHOTON_PROTOCOL_VERSION),
+        Value::Str(PHOTON_PROTOCOL_VERSION_TAG.to_string()),
         Value::map(vec![
             ("generation", Value::UInt(generation)),
             ("operation", Value::UInt(operation)),
@@ -295,12 +312,12 @@ impl WireEnvelope {
         if arr.len() != 2 {
             return Err(format!("expected 2-element outer envelope, got {}", arr.len()));
         }
-        let version = arr[0]
-            .as_u64()
-            .ok_or_else(|| "expected integer protocol version".to_string())?;
-        if version != PHOTON_PROTOCOL_VERSION {
+        let version_ok = arr[0].as_str() == Some(PHOTON_PROTOCOL_VERSION_TAG)
+            || arr[0].as_u64() == Some(PHOTON_PROTOCOL_VERSION);
+        if !version_ok {
             return Err(format!(
-                "protocol version mismatch: expected {PHOTON_PROTOCOL_VERSION}, got {version}"
+                "protocol version mismatch: expected '{PHOTON_PROTOCOL_VERSION_TAG}', got {:?}",
+                arr[0]
             ));
         }
         let generation = arr[1]
@@ -324,32 +341,131 @@ impl WireEnvelope {
     }
 }
 
+/// Return the exact interleaved host window `(frames, channels)` required by `photon_inference.exe` (`0x14005ebd0`).
+pub fn photon_host_window(algorithm: StemAlgorithm, sample_rate: u32) -> Result<(usize, usize), String> {
+    if sample_rate == 0 {
+        return Err("sample_rate must be positive".to_string());
+    }
+    let sr = sample_rate as u64;
+    match algorithm {
+        StemAlgorithm::Music4Stems => Ok((((sr * 486_400) / 44_100) as usize, 2)),
+        StemAlgorithm::Voice2Stems
+        | StemAlgorithm::Cinema4Stems
+        | StemAlgorithm::DrumSep
+        | StemAlgorithm::Music6Stems
+        | StemAlgorithm::VoiceSeparator
+        | StemAlgorithm::VoiceRestore
+        | StemAlgorithm::VoiceEnhanceDesign => Ok(((sr * 8) as usize, 2)),
+        StemAlgorithm::HtDemucs4 => {
+            Err("HT-Demucs fallback does not use Photon host windowing".to_string())
+        }
+    }
+}
+
+/// Default `major.minor` package version expected in `dsp-settings-v1:` when omitted from catalog JSON.
+pub const fn default_photon_model_version(algorithm: StemAlgorithm) -> &'static str {
+    match algorithm {
+        StemAlgorithm::DrumSep => "1.3",
+        StemAlgorithm::VoiceSeparator | StemAlgorithm::VoiceRestore => "1.2",
+        StemAlgorithm::Music4Stems
+        | StemAlgorithm::Voice2Stems
+        | StemAlgorithm::Cinema4Stems
+        | StemAlgorithm::Music6Stems
+        | StemAlgorithm::VoiceEnhanceDesign
+        | StemAlgorithm::HtDemucs4 => "1.1",
+    }
+}
+
+/// Ordered stereo stem names per output channel pair from `photon-models.json`.
+fn photon_stem_names_for_channels(algorithm: StemAlgorithm, out_channels: usize) -> Vec<String> {
+    let pairs = (out_channels / 2).max(1);
+    let fixed: &[&str] = match (algorithm, pairs) {
+        (StemAlgorithm::Music4Stems, 4) | (StemAlgorithm::Music6Stems, 4) => {
+            &["drums", "bass", "vocals", "other"]
+        }
+        (StemAlgorithm::Music6Stems, 6) => &["vocals", "drums", "bass", "guitar", "piano", "other"],
+        (StemAlgorithm::Voice2Stems, 2) => &["voice", "instrumental"],
+        (StemAlgorithm::Cinema4Stems, 4) => &["dialogue", "music", "effects", "other"],
+        (StemAlgorithm::DrumSep, 5) => &["kick", "snare", "toms", "hihat", "cymbals"],
+        (StemAlgorithm::VoiceSeparator, 3) => &["voice", "speaker2", "background"],
+        (StemAlgorithm::VoiceSeparator, 2) => &["voice", "background"],
+        (StemAlgorithm::VoiceRestore, _) => &["voice", "reverb", "room", "ambience", "residual", "noise"],
+        (StemAlgorithm::VoiceEnhanceDesign, _) => {
+            &["voice", "reverb", "room", "ambience", "residual", "design", "noise"]
+        }
+        _ => algorithm.stem_names(),
+    };
+    (0..pairs)
+        .map(|i| {
+            fixed
+                .get(i)
+                .map(|s| (*s).to_string())
+                .unwrap_or_else(|| format!("stem_{i}"))
+        })
+        .collect()
+}
+
+fn load_catalog_versions(catalog_json: Option<&Path>) -> BTreeMap<String, String> {
+    let mut versions = BTreeMap::new();
+    let Some(path) = catalog_json else {
+        return versions;
+    };
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return versions;
+    };
+    #[derive(Deserialize)]
+    struct PkgVer {
+        algorithm: String,
+        major: u32,
+        minor: u32,
+    }
+    #[derive(Deserialize)]
+    struct Catalog {
+        #[serde(default)]
+        packages: Vec<PkgVer>,
+    }
+    if let Ok(parsed) = serde_json::from_str::<Catalog>(&text) {
+        for pkg in parsed.packages {
+            versions
+                .entry(pkg.algorithm)
+                .or_insert_with(|| format!("{}.{}", pkg.major, pkg.minor));
+        }
+    }
+    versions
+}
+
 /// Build the `Hello` handshake payload sent over the Client -> Server control ring.
 pub fn build_hello_message(
     install: &PhotonInstall,
     generation: u64,
     operation: u64,
-    residency: &str,
+    _residency: &str,
 ) -> Vec<u8> {
-    let budget = Value::map(vec![
-        ("hostBudget", Value::Nil),
-        ("applicationHeadroom", Value::Nil),
-        ("deviceHeadroom", Value::Nil),
-        ("unknownHostPerModel", Value::Nil),
-        ("acquisitionSlackPerModel", Value::Nil),
-        ("retention", Value::Nil),
-        ("cpu", Value::Nil),
-        ("gpu", Value::Nil),
+    let residency_map = Value::map(vec![
+        ("hostBudget", Value::UInt(0x5_0000_0000)),
+        ("applicationHeadroom", Value::UInt(0x8000_0000)),
+        ("deviceHeadroom", Value::UInt(0x2000_0000)),
+        ("unknownHostPerModel", Value::UInt(0x2000_0000)),
+        ("acquisitionSlackPerModel", Value::UInt(0x2000_0000)),
+        (
+            "retention",
+            Value::map(vec![
+                ("cpu", Value::map(vec![("freeFraction", Value::F64(0.25))])),
+                ("gpu", Value::map(vec![("freeFraction", Value::F64(0.25))])),
+            ]),
+        ),
     ]);
+    // `libraryFolder` is the binary directory containing `onnxruntime.dll`.
     let library_folder = install
-        .models_dir
+        .inference_exe
         .parent()
+        .or_else(|| install.models_dir.parent())
         .unwrap_or(&install.models_dir)
         .to_string_lossy()
         .to_string();
     let payload = Value::map(vec![
         ("libraryFolder", Value::Str(library_folder)),
-        ("residency", Value::variant(residency, budget)),
+        ("residency", residency_map),
         (
             "database",
             Value::Str(install.database_path.to_string_lossy().to_string()),
@@ -508,7 +624,11 @@ mod win_transport {
     use std::process::{Child, Command};
     use std::sync::atomic::{AtomicU64, Ordering as AtomicOrdering};
 
-    use windows_sys::Win32::Foundation::{CloseHandle, GetLastError, HANDLE, INVALID_HANDLE_VALUE};
+    use windows_sys::Win32::Foundation::{
+        CloseHandle, GetLastError, HLOCAL, HANDLE, INVALID_HANDLE_VALUE, LocalFree,
+    };
+    use windows_sys::Win32::Security::Authorization::ConvertSidToStringSidW;
+    use windows_sys::Win32::Security::{GetTokenInformation, TOKEN_QUERY, TOKEN_USER, TokenUser};
     use windows_sys::Win32::System::JobObjects::{
         AssignProcessToJobObject, CreateJobObjectW, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
         JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, JobObjectExtendedLimitInformation, SetInformationJobObject,
@@ -518,8 +638,64 @@ mod win_transport {
         UnmapViewOfFile,
     };
     use windows_sys::Win32::System::SystemInformation::GetTickCount64;
-    use windows_sys::Win32::System::Threading::{CREATE_NO_WINDOW, GetCurrentProcessId};
+    use windows_sys::Win32::System::Threading::{
+        CREATE_NO_WINDOW, GetCurrentProcess, GetCurrentProcessId, OpenProcessToken,
+    };
     use std::os::windows::process::CommandExt;
+
+    fn current_user_sid() -> Result<String, String> {
+        let mut token: HANDLE = std::ptr::null_mut();
+        let ok = unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) };
+        if ok == 0 || token.is_null() {
+            return Err(format!("OpenProcessToken failed ({})", unsafe { GetLastError() }));
+        }
+        let mut needed: u32 = 0;
+        unsafe {
+            GetTokenInformation(token, TokenUser, std::ptr::null_mut(), 0, &mut needed);
+        }
+        if needed == 0 {
+            let err = unsafe { GetLastError() };
+            unsafe { CloseHandle(token) };
+            return Err(format!("GetTokenInformation size query failed ({err})"));
+        }
+        let mut buf = vec![0u8; needed as usize];
+        let ok = unsafe {
+            GetTokenInformation(
+                token,
+                TokenUser,
+                buf.as_mut_ptr().cast(),
+                needed,
+                &mut needed,
+            )
+        };
+        unsafe { CloseHandle(token) };
+        if ok == 0 {
+            return Err(format!("GetTokenInformation failed ({})", unsafe { GetLastError() }));
+        }
+        let token_user = unsafe { &*(buf.as_ptr() as *const TOKEN_USER) };
+        let mut sid_w: *mut u16 = std::ptr::null_mut();
+        let ok = unsafe { ConvertSidToStringSidW(token_user.User.Sid, &mut sid_w) };
+        if ok == 0 || sid_w.is_null() {
+            return Err(format!("ConvertSidToStringSidW failed ({})", unsafe {
+                GetLastError()
+            }));
+        }
+        let mut len = 0usize;
+        unsafe {
+            while *sid_w.add(len) != 0 {
+                len += 1;
+            }
+        }
+        let sid = String::from_utf16_lossy(unsafe { std::slice::from_raw_parts(sid_w, len) });
+        unsafe { LocalFree(sid_w as HLOCAL) };
+        Ok(sid)
+    }
+
+    /// Build the user-SID-scoped Win32 registry SHM section name verified in `photon_inference.exe` (`0x14016ecd0`).
+    pub fn photon_registry_shm_name() -> Result<String, String> {
+        let sid = current_user_sid()?;
+        Ok(format!("Local\\photon-inference-{sid}-v2-339739968-2"))
+    }
 
     static CHANNEL_SEQ: AtomicU64 = AtomicU64::new(1);
 
@@ -663,6 +839,8 @@ mod win_transport {
         slot_seq: u64,
         generation: u64,
         next_operation: u64,
+        client_heartbeat: u32,
+        catalog_versions: BTreeMap<String, String>,
         _child: Option<Child>,
         _job: Option<OwnedJob>,
     }
@@ -674,9 +852,10 @@ mod win_transport {
             let deadline = Instant::now() + timeout;
             let mut spawned_child: Option<Child> = None;
             let mut owned_job: Option<OwnedJob> = None;
+            let registry_name = photon_registry_shm_name()?;
 
             let registry = match MappedRegion::open_existing(
-                PHOTON_REGISTRY_SHM_NAME,
+                &registry_name,
                 PHOTON_REGISTRY_TOTAL_BYTES,
             ) {
                 Ok(reg) => reg,
@@ -702,13 +881,15 @@ mod win_transport {
 
                     loop {
                         if let Ok(reg) = MappedRegion::open_existing(
-                            PHOTON_REGISTRY_SHM_NAME,
+                            &registry_name,
                             PHOTON_REGISTRY_TOTAL_BYTES,
                         ) {
                             break reg;
                         }
                         if Instant::now() >= deadline {
-                            return Err("timed out waiting for Photon inference registry SHM".to_string());
+                            return Err(format!(
+                                "timed out waiting for Photon inference registry SHM '{registry_name}'"
+                            ));
                         }
                         std::thread::sleep(Duration::from_millis(25));
                     }
@@ -724,9 +905,9 @@ mod win_transport {
             let channel = MappedRegion::create_new(&chan_name, PHOTON_CHANNEL_TOTAL_BYTES)?;
             unsafe {
                 std::ptr::write_bytes(channel.ptr, 0, PHOTON_S2C_RING_OFFSET + RING_TOTAL_BYTES);
-                // Active client flag (`1`) + initial tick at +0x410 / +0x418.
-                *(channel.ptr.add(PHOTON_CLIENT_STATE_OFFSET) as *mut u32) = 1;
-                *(channel.ptr.add(PHOTON_HEARTBEAT_OFFSET) as *mut u64) = tick;
+                // Client heartbeat at +0x00 starts at 1; bulk doorbell at +0x410 MUST stay 0 (idle).
+                let hb = &*(channel.ptr.add(PHOTON_CLIENT_HEARTBEAT_OFFSET) as *const AtomicU32);
+                hb.store(1, AtomicOrdering::Release);
             }
 
             let name_wide = to_wide_null(&chan_name);
@@ -789,6 +970,8 @@ mod win_transport {
                 slot_seq,
                 generation: 1,
                 next_operation: 1,
+                client_heartbeat: 1,
+                catalog_versions: load_catalog_versions(install.catalog_json.as_deref()),
                 _child: spawned_child,
                 _job: owned_job,
             };
@@ -798,10 +981,21 @@ mod win_transport {
             let hello = build_hello_message(install, session.generation, op, "Auto");
             session.write_c2s(&hello)?;
             loop {
-                if let Some(env) = session.try_read_s2c()?
-                    && env.tag == "HelloReply"
+                if let Some(env) = session.try_read_s2c()? {
+                    match env.tag.as_str() {
+                        "HelloReply" => break,
+                        "Terminal" => {
+                            return Err(format!("Photon Hello failed: {:?}", env.payload));
+                        }
+                        other => {
+                            eprintln!("[photon_ipc] Hello S2C message ({other}): {:?}", env.payload);
+                        }
+                    }
+                }
+                if let Some(child) = session._child.as_mut()
+                    && let Ok(Some(status)) = child.try_wait()
                 {
-                    break;
+                    return Err(format!("Photon daemon exited during Hello with {status}"));
                 }
                 if Instant::now() >= deadline {
                     return Err("timed out waiting for Photon HelloReply".to_string());
@@ -840,6 +1034,14 @@ mod win_transport {
             WireEnvelope::decode(&bytes).map(Some)
         }
 
+        fn bump_heartbeat(&mut self) {
+            self.client_heartbeat = self.client_heartbeat.wrapping_add(1).max(1);
+            unsafe {
+                let hb = &*(self.channel.ptr.add(PHOTON_CLIENT_HEARTBEAT_OFFSET) as *const AtomicU32);
+                hb.store(self.client_heartbeat, AtomicOrdering::Release);
+            }
+        }
+
         /// Submit an interleaved `f32` audio chunk to Photon for stem separation and await completion.
         pub fn separate_chunk(
             &mut self,
@@ -851,9 +1053,46 @@ mod win_transport {
             forced: ForcedExecution,
             mut on_progress: impl FnMut(PhotonProgress),
         ) -> Result<PhotonSeparationResult, String> {
-            let settings = encode_dsp_settings_v1(algorithm, None, None)?;
+            if channels == 0 || frames == 0 || interleaved.len() < frames * channels {
+                return Err("separate_chunk received empty or truncated interleaved audio".to_string());
+            }
+            let algo_id = algorithm.photon_id().ok_or_else(|| {
+                format!(
+                    "algorithm '{}' is a local ONNX fallback and has no Photon algorithm ID",
+                    algorithm.label()
+                )
+            })?;
+            let model_ver = self
+                .catalog_versions
+                .get(algo_id)
+                .map(String::as_str)
+                .unwrap_or_else(|| default_photon_model_version(algorithm));
+            let settings = encode_dsp_settings_v1(algorithm, None, Some(model_ver))?;
+
+            let (win_frames, win_channels) = photon_host_window(algorithm, sample_rate)?;
+            if frames > win_frames {
+                return Err(format!(
+                    "separate_chunk frames ({frames}) exceeds Photon host window ({win_frames}) for {}",
+                    algorithm.label()
+                ));
+            }
+            let mut padded = vec![0.0f32; win_frames * win_channels];
+            for f in 0..frames {
+                let src_base = f * channels;
+                let dst_base = f * win_channels;
+                if win_channels == 2 && channels == 1 {
+                    let mono = interleaved[src_base];
+                    padded[dst_base] = mono;
+                    padded[dst_base + 1] = mono;
+                } else {
+                    for c in 0..win_channels.min(channels) {
+                        padded[dst_base + c] = interleaved[src_base + c];
+                    }
+                }
+            }
+
             let op = self.alloc_op();
-            let audio_val = encode_audio_variant(frames, channels, sample_rate, interleaved);
+            let audio_val = encode_audio_variant(win_frames, win_channels, sample_rate, &padded);
             let submit_payload = Value::map(vec![
                 ("settings", Value::Bin(settings)),
                 ("input", audio_val),
@@ -872,21 +1111,27 @@ mod win_transport {
                     .channel
                     .as_mut_slice(PHOTON_SUBMIT_BULK_OFFSET, PHOTON_SUBMIT_BULK_BYTES);
                 bulk[..submit_frame.len()].copy_from_slice(&submit_frame);
-            }
 
-            let ctrl_submit = encode_wire_envelope(
-                self.generation,
-                op,
-                "Submit",
-                Value::map(vec![("size", Value::UInt(submit_frame.len() as u64))]),
-            );
-            self.write_c2s(&ctrl_submit)?;
+                *(self.channel.ptr.add(PHOTON_DOORBELL_OP_OFFSET) as *mut u64) = op;
+                *(self.channel.ptr.add(PHOTON_DOORBELL_SUBMIT_LEN_OFFSET) as *mut u32) =
+                    submit_frame.len() as u32;
+                *(self.channel.ptr.add(PHOTON_DOORBELL_PRIORITY_OFFSET) as *mut i32) = 0;
+                *(self.channel.ptr.add(PHOTON_DOORBELL_RESERVED_OFFSET) as *mut u64) = 0;
+                *(self.channel.ptr.add(PHOTON_DOORBELL_RESULT_LEN_OFFSET) as *mut u32) = 0;
+
+                let doorbell =
+                    &*(self.channel.ptr.add(PHOTON_CLIENT_STATE_OFFSET) as *const AtomicU32);
+                doorbell.store(PHOTON_DOORBELL_SUBMIT_PENDING, AtomicOrdering::Release);
+            }
+            self.bump_heartbeat();
 
             let deadline = Instant::now() + Duration::from_secs(120);
             loop {
-                if let Some(env) = self.try_read_s2c()?
-                    && env.operation == op
-                {
+                self.bump_heartbeat();
+                while let Some(env) = self.try_read_s2c()? {
+                    if env.operation != op {
+                        continue;
+                    }
                     match env.tag.as_str() {
                         "Progress" => {
                             let stage = env
@@ -903,27 +1148,61 @@ mod win_transport {
                             on_progress(PhotonProgress { stage, fraction });
                         }
                         "Terminal" => {
-                            let Some((t_tag, t_payload)) = env.payload.as_variant() else {
-                                return Err("malformed Terminal payload".to_string());
-                            };
-                            match t_tag {
-                                "Failure" => {
-                                    let reason = t_payload
-                                        .get("reason")
-                                        .and_then(Value::as_str)
-                                        .unwrap_or("unknown inference error");
-                                    return Err(format!("Photon inference failed: {reason}"));
-                                }
-                                "Result" => {
-                                    return parse_terminal_result(&self.channel, t_payload, sample_rate);
-                                }
-                                other => {
-                                    return Err(format!("unexpected Terminal variant '{other}'"));
-                                }
-                            }
+                            return handle_terminal_variant(
+                                &self.channel,
+                                &env.payload,
+                                algorithm,
+                                frames,
+                                channels,
+                                sample_rate,
+                            );
                         }
                         _ => {}
                     }
+                }
+
+                let (doorbell_val, res_op, res_len) = unsafe {
+                    let doorbell =
+                        &*(self.channel.ptr.add(PHOTON_CLIENT_STATE_OFFSET) as *const AtomicU32);
+                    let val = doorbell.load(AtomicOrdering::Acquire);
+                    let rop = *(self.channel.ptr.add(PHOTON_DOORBELL_OP_OFFSET) as *const u64);
+                    let rlen =
+                        *(self.channel.ptr.add(PHOTON_DOORBELL_RESULT_LEN_OFFSET) as *const u32);
+                    (val, rop, rlen)
+                };
+                if doorbell_val == PHOTON_DOORBELL_RESULT_READY && res_op == op && res_len > 0 {
+                    let n = (res_len as usize).min(PHOTON_RESULT_BULK_BYTES);
+                    let slice = unsafe {
+                        std::slice::from_raw_parts(
+                            self.channel.ptr.add(PHOTON_RESULT_BULK_OFFSET),
+                            n,
+                        )
+                    };
+                    let env = WireEnvelope::decode(slice)?;
+                    unsafe {
+                        let doorbell = &*(self.channel.ptr.add(PHOTON_CLIENT_STATE_OFFSET)
+                            as *const AtomicU32);
+                        doorbell.store(PHOTON_DOORBELL_IDLE, AtomicOrdering::Release);
+                    }
+                    if env.tag == "Terminal" {
+                        return handle_terminal_variant(
+                            &self.channel,
+                            &env.payload,
+                            algorithm,
+                            frames,
+                            channels,
+                            sample_rate,
+                        );
+                    }
+                    return Err(format!("unexpected bulk doorbell message tag '{}'", env.tag));
+                }
+
+                if let Some(child) = self._child.as_mut()
+                    && let Ok(Some(status)) = child.try_wait()
+                {
+                    return Err(format!(
+                        "Photon daemon exited unexpectedly during Submit with {status}"
+                    ));
                 }
                 if Instant::now() >= deadline {
                     return Err("timed out waiting for Photon inference Result".to_string());
@@ -936,7 +1215,11 @@ mod win_transport {
     impl Drop for PhotonSession {
         fn drop(&mut self) {
             unsafe {
-                *(self.channel.ptr.add(PHOTON_CLIENT_STATE_OFFSET) as *mut u32) = 0;
+                let hb = &*(self.channel.ptr.add(PHOTON_CLIENT_HEARTBEAT_OFFSET) as *const AtomicU32);
+                hb.store(0, AtomicOrdering::Release);
+                let doorbell =
+                    &*(self.channel.ptr.add(PHOTON_CLIENT_STATE_OFFSET) as *const AtomicU32);
+                doorbell.store(PHOTON_DOORBELL_IDLE, AtomicOrdering::Release);
                 let slot_ptr = self
                     .registry
                     .ptr
@@ -955,9 +1238,78 @@ mod win_transport {
         }
     }
 
+    fn handle_terminal_variant(
+        channel: &MappedRegion,
+        payload: &Value,
+        algorithm: StemAlgorithm,
+        requested_frames: usize,
+        requested_channels: usize,
+        default_sr: u32,
+    ) -> Result<PhotonSeparationResult, String> {
+        let Some((t_tag, t_payload)) = payload.as_variant() else {
+            return Err("malformed Terminal payload".to_string());
+        };
+        match t_tag {
+            "Failure" => {
+                let reason = t_payload
+                    .get("reason")
+                    .and_then(Value::as_str)
+                    .unwrap_or("unknown inference error");
+                Err(format!("Photon inference failed: {reason}"))
+            }
+            "Result" => parse_terminal_result(
+                channel,
+                t_payload,
+                algorithm,
+                requested_frames,
+                requested_channels,
+                default_sr,
+            ),
+            other => Err(format!("unexpected Terminal variant '{other}'")),
+        }
+    }
+
+    fn slice_interleaved_stem_pairs(
+        samples: &[f32],
+        total_frames: usize,
+        out_channels: usize,
+        stem_names: &[String],
+        requested_frames: usize,
+        requested_channels: usize,
+    ) -> BTreeMap<String, Vec<f32>> {
+        let mut stems = BTreeMap::new();
+        let copy_frames = requested_frames.min(total_frames);
+        let pairs = out_channels / 2;
+        if pairs == 0 {
+            return stems;
+        }
+        for (pair_idx, name) in stem_names.iter().enumerate().take(pairs) {
+            let mut buf = Vec::with_capacity(copy_frames * requested_channels);
+            for f in 0..copy_frames {
+                let frame_off = f * out_channels + pair_idx * 2;
+                let l = samples[frame_off];
+                let r = samples[frame_off + 1];
+                if requested_channels == 1 {
+                    buf.push(0.5 * (l + r));
+                } else {
+                    buf.push(l);
+                    buf.push(r);
+                    for _ in 2..requested_channels {
+                        buf.push(0.0);
+                    }
+                }
+            }
+            stems.insert(name.clone(), buf);
+        }
+        stems
+    }
+
     fn parse_terminal_result(
         channel: &MappedRegion,
         payload: &Value,
+        algorithm: StemAlgorithm,
+        requested_frames: usize,
+        requested_channels: usize,
         default_sr: u32,
     ) -> Result<PhotonSeparationResult, String> {
         let result_val = if let Some(bulk_len) = payload.get("size").and_then(Value::as_u64) {
@@ -973,22 +1325,42 @@ mod win_transport {
 
         let mut stems = BTreeMap::new();
         let mut out_frames = 0usize;
-        let mut out_channels = 2usize;
+        let mut out_channels = requested_channels;
         let mut out_sr = default_sr;
 
-        let blocks = result_val
-            .get("blocks")
-            .and_then(Value::as_array)
-            .unwrap_or(&[]);
-        for blk in blocks {
-            if let Some(stem_name) = blk.get("stem").and_then(Value::as_str)
-                && let Some(audio) = blk.get("audio")
-                && let Ok((f, ch, sr, samples)) = decode_audio_variant(audio)
-            {
-                out_frames = out_frames.max(f);
-                out_channels = ch;
-                out_sr = sr;
-                stems.insert(stem_name.to_ascii_lowercase(), samples);
+        if let Some(audio) = result_val.get("audio")
+            && let Ok((f, ch, sr, samples)) = decode_audio_variant(audio)
+        {
+            let stem_names = photon_stem_names_for_channels(algorithm, ch);
+            stems = slice_interleaved_stem_pairs(
+                &samples,
+                f,
+                ch,
+                &stem_names,
+                requested_frames,
+                requested_channels,
+            );
+            out_frames = requested_frames.min(f);
+            out_sr = sr;
+            out_channels = requested_channels;
+        }
+
+        if stems.is_empty() {
+            let blocks = result_val
+                .get("blocks")
+                .and_then(Value::as_array)
+                .unwrap_or(&[]);
+            for blk in blocks {
+                if let Some(stem_name) = blk.get("stem").and_then(Value::as_str)
+                    && let Some(audio) = blk.get("audio")
+                    && let Ok((f, ch, sr, samples)) = decode_audio_variant(audio)
+                {
+                    let keep = requested_frames.min(f) * ch;
+                    out_frames = out_frames.max(requested_frames.min(f));
+                    out_channels = ch;
+                    out_sr = sr;
+                    stems.insert(stem_name.to_ascii_lowercase(), samples[..keep.min(samples.len())].to_vec());
+                }
             }
         }
         if stems.is_empty()
@@ -999,16 +1371,19 @@ mod win_transport {
                     && let Some(audio) = p.get("audio")
                     && let Ok((f, ch, sr, samples)) = decode_audio_variant(audio)
                 {
-                    out_frames = out_frames.max(f);
+                    let keep = requested_frames.min(f) * ch;
+                    out_frames = out_frames.max(requested_frames.min(f));
                     out_channels = ch;
                     out_sr = sr;
-                    stems.insert(stem_name.to_ascii_lowercase(), samples);
+                    stems.insert(stem_name.to_ascii_lowercase(), samples[..keep.min(samples.len())].to_vec());
                 }
             }
         }
 
         if stems.is_empty() {
-            return Err("Photon Result contained no decoded stem audio blocks".to_string());
+            return Err(format!(
+                "Photon Result contained no decoded stem audio blocks (payload={result_val:?})"
+            ));
         }
         Ok(PhotonSeparationResult {
             frames: out_frames,
@@ -1090,5 +1465,63 @@ mod tests {
             assert_eq!(msg, format!("msg-{i}").into_bytes());
         }
         assert!(ring_try_read(&mut backing).unwrap().is_none());
+    }
+
+    #[test]
+    fn discover_probes_without_panicking() {
+        if let Some(inst) = PhotonInstall::discover() {
+            assert!(inst.inference_exe.is_file());
+            assert!(!inst.available_backends.is_empty());
+        }
+    }
+
+    #[test]
+    #[ignore = "Requires installed BorisFX / iZotope Photon runtime and .model4 catalog on Windows"]
+    fn live_photon_inference_daemon_smoke() {
+        let install = PhotonInstall::discover().expect("PhotonInstall not found on host");
+        assert!(install.has_models(), "No .model4 files found in {:?}", install.models_dir);
+        // Copy model_manager.sqlite3 to temp dir so live daemon leases do not touch Public Documents DB.
+        let tmp_db = std::env::temp_dir().join(format!(
+            "combine_photon_smoke_{}.sqlite3",
+            std::process::id()
+        ));
+        if install.database_path.is_file() {
+            std::fs::copy(&install.database_path, &tmp_db).unwrap();
+        }
+        let mut scratch_install = install.clone();
+        scratch_install.database_path = tmp_db.clone();
+
+        let mut session = PhotonSession::connect_or_spawn(&scratch_install, Duration::from_secs(20))
+            .expect("PhotonSession handshake failed");
+
+        let frames = 44_100usize;
+        let mut stereo = Vec::with_capacity(frames * 2);
+        for i in 0..frames {
+            let t = i as f32 / 44_100.0;
+            let v = 0.25 * (std::f32::consts::TAU * 440.0 * t).sin();
+            stereo.push(v);
+            stereo.push(v);
+        }
+        let res = session
+            .separate_chunk(
+                StemAlgorithm::Music4Stems,
+                frames,
+                2,
+                44_100,
+                &stereo,
+                ForcedExecution::Auto,
+                |p| eprintln!("[photon progress] {}: {:.1}%", p.stage, p.fraction * 100.0),
+            )
+            .expect("separate_chunk failed");
+        eprintln!(
+            "[photon result] frames={} ch={} sr={} stems={:?}",
+            res.frames,
+            res.channels,
+            res.sample_rate,
+            res.stems.keys().collect::<Vec<_>>()
+        );
+        assert!(!res.stems.is_empty());
+        drop(session);
+        let _ = std::fs::remove_file(tmp_db);
     }
 }

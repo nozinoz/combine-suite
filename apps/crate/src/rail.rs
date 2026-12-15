@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 
 /// The rail's middle items by default, in the board's order.
-pub const DEFAULT: [&str; 6] = ["Library", "Import", "Get music", "Organise", "Gigs", "Export"];
+pub const DEFAULT: [&str; 7] = ["Library", "Import", "Get music", "Organise", "Mashup", "Gigs", "Export"];
 /// The items that start out of the rail ("Not in the rail"), in the board's order.
 pub const EXTRA: [&str; 4] = ["Recordings", "Sounds", "Want list", "Devices"];
 
@@ -91,11 +91,11 @@ mod tests {
         let mut r = Rail::load(&d);
         assert_eq!(r.on, DEFAULT);
         assert_eq!(r.off(), EXTRA);
-        r.move_item(4, 0);
+        r.move_item(5, 0);
         r.set("Import", false);
         r.set("Recordings", true);
         let again = Rail::load(&d);
-        assert_eq!(again.on, ["Gigs", "Library", "Get music", "Organise", "Export", "Recordings"]);
+        assert_eq!(again.on, ["Gigs", "Library", "Get music", "Organise", "Mashup", "Export", "Recordings"]);
         assert_eq!(again.off(), ["Import", "Sounds", "Want list", "Devices"]);
         // names that are not known and repeats are dropped from a file
         std::fs::write(d.join("rail.txt"), "Gigs\nHome\nGigs\nExport").unwrap();

@@ -56,6 +56,11 @@ struct Picker {
     rows: Vec<combine_library::api::Row>,
 }
 
+struct ProjPicker {
+    items: Vec<(String, std::path::PathBuf)>,
+    error: Option<String>,
+}
+
 pub struct Mashup {
     /// how far the lanes are scrolled up (the wheel over them; CRATE_SHOT_MASHUP_LANES=<px> for a test render)
     lane_scroll: f32,
@@ -71,6 +76,7 @@ pub struct Mashup {
     status: Option<String>,
     panel_open: bool,
     picker: Option<Picker>,
+    proj_picker: Option<ProjPicker>,
     rendered: Option<Rendered>,
     /// the stems of a track are not there and cannot be made (no Harvesta found, or no models)
     no_stems: Vec<usize>,
@@ -85,7 +91,7 @@ thread_local! {
 
 impl Mashup {
     fn new() -> Mashup {
-        Mashup { lane_scroll: std::env::var("CRATE_SHOT_MASHUP_LANES").ok().and_then(|v| v.parse().ok()).unwrap_or(0.0), p: Project::new(), audio: Vec::new(), loading: Vec::new(), jobs: Vec::new(), tool: Tool::Volume, sel: None, player: None, drag: None, dirty: true, status: None, panel_open: true, picker: None, rendered: None, no_stems: Vec::new(), tempo_text: String::new(), last_pos_bar: 0.0 }
+        Mashup { lane_scroll: std::env::var("CRATE_SHOT_MASHUP_LANES").ok().and_then(|v| v.parse().ok()).unwrap_or(0.0), p: Project::new(), audio: Vec::new(), loading: Vec::new(), jobs: Vec::new(), tool: Tool::Volume, sel: None, player: None, drag: None, dirty: true, status: None, panel_open: true, picker: None, proj_picker: None, rendered: None, no_stems: Vec::new(), tempo_text: String::new(), last_pos_bar: 0.0 }
     }
 
     /// A test render: the board's two tracks with synthetic stems (no files), so the page can be seen without Harvesta's stems.
@@ -192,13 +198,67 @@ fn models_dir() -> std::path::PathBuf {
     std::env::var_os("APPDATA").map(|a| std::path::PathBuf::from(a).join("Harvesta").join("models")).unwrap_or_default()
 }
 
-/// Whether Harvesta's separation can run on this computer: its program is found and its models are in place.
+/// Whether stem separation can run on this computer via authorized Photon or Harvesta/DECKS ONNX.
 fn can_make_stems() -> bool {
+    if combine_io::stems_runtime::detect_backends(None, None).has_photon() {
+        return true;
+    }
     harvesta_exe().is_some() && ["onnxruntime.dll", "htdemucs.onnx"].iter().all(|f| models_dir().join(f).exists())
 }
 
-/// Start Harvesta's separation for one song (its `--separate` child: reads the song, writes only into Harvesta's own stems store).
+/// Start stem separation for one song using Photon (preferred when installed) or DECKS/Harvesta `--separate`.
 fn start_stem_job(track: usize, song: &str) -> Result<StemJob, String> {
+    if let Some(install) = combine_io::stems_runtime::detect_backends(None, None)
+        .photon
+        .filter(|p| p.has_models())
+    {
+        let song_path = std::path::PathBuf::from(song);
+        let key = mashup::content_key(&song_path)
+            .ok_or_else(|| format!("Could not fingerprint '{}'", song_path.display()))?;
+        let dest_dir = mashup::stems_store().join(format!("{key}-standard"));
+        let cache_db = std::env::var_os("LOCALAPPDATA")
+            .map(std::path::PathBuf::from)
+            .map(|l| l.join("Combine").join("Crate").join("stem_cache.sqlite3"))
+            .unwrap_or_else(|| mashup::stems_store().join("stem_cache.sqlite3"));
+
+        let state = Arc::new(Mutex::new((0.0f32, None)));
+        let st = state.clone();
+        std::thread::spawn(move || {
+            let cancel = std::sync::atomic::AtomicBool::new(false);
+            let res = (|| -> Result<(), String> {
+                let decoded = crate::prelisten::decode(&song_path)?;
+                combine_io::stems_runtime::separate_to_four_stem_flac_store(
+                    &install,
+                    &cache_db,
+                    &dest_dir,
+                    &key,
+                    combine_engine::stems::StemAlgorithm::Music4Stems,
+                    &decoded.data,
+                    decoded.sr,
+                    0,
+                    &cancel,
+                    |p| {
+                        let frac = if p.total_chunks > 0 {
+                            (p.completed_chunks as f32 + p.chunk_fraction as f32) / (p.total_chunks as f32)
+                        } else {
+                            0.0
+                        };
+                        if let Ok(mut g) = st.lock() {
+                            g.0 = frac.clamp(0.0, 0.99);
+                        }
+                    },
+                )
+            })();
+            if let Ok(mut g) = st.lock() {
+                if res.is_ok() {
+                    g.0 = 1.0;
+                }
+                g.1 = Some(res);
+            }
+        });
+        return Ok(StemJob { track, state, child: None });
+    }
+
     let exe = harvesta_exe().ok_or("Harvesta was not found on this computer")?;
     let store = mashup::stems_store();
     let _ = std::fs::create_dir_all(&store);
@@ -397,6 +457,7 @@ impl CrateApp {
             self.mashup_panel(ui, m, side);
         });
         self.mashup_picker(ui.ctx(), m);
+        self.mashup_project_picker(ui.ctx(), m);
     }
 
     fn mashup_header(&mut self, ui: &mut egui::Ui, m: &mut Mashup) {
@@ -680,13 +741,25 @@ impl CrateApp {
         }
         ui.set_clip_rect(old_clip);
         if m.p.tracks.is_empty() {
-            ui.scope_builder(egui::UiBuilder::new().max_rect(Rect::from_min_size(pos2(body.left() + 24.0, body.top() + 16.0), vec2(body.width() - 48.0, 190.0))), |ui| {
+            ui.scope_builder(egui::UiBuilder::new().max_rect(Rect::from_min_size(pos2(body.left() + 24.0, body.top() + 16.0), vec2(body.width() - 48.0, 260.0))), |ui| {
                 // EMP-022/023: the empty page: a "Tracks" box and a "Lanes" box
                 ui.label(RichText::new("Tracks").size(11.0).color(theme::GREY));
                 super::empty_state::empty_box(ui, "Add a track from the Library to start");
                 ui.add_space(10.0);
                 ui.label(RichText::new("Lanes").size(11.0).color(theme::GREY));
                 super::empty_state::empty_box(ui, "Lanes appear when you add a track");
+                if self.shot.is_none() {
+                    ui.add_space(14.0);
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 8.0;
+                        if ui.add(egui::Button::new(RichText::new("+ Add track from the Library").size(12.0).color(theme::ACCENT_TEXT)).fill(theme::ACCENT_FILL).stroke(egui::Stroke::new(1.0, theme::ACCENT_LINE)).corner_radius(6.0)).clicked() {
+                            m.picker = Some(Picker { text: String::new(), asked: None, rows: Vec::new() });
+                        }
+                        if ui.add(egui::Button::new(RichText::new("Open saved mashup\u{2026}").size(12.0)).corner_radius(6.0)).clicked() {
+                            m.proj_picker = Some(ProjPicker { items: mashup::list_saved(&self.dir), error: None });
+                        }
+                    });
+                }
             });
         }
         // the playhead: a red line across the lanes
@@ -898,12 +971,27 @@ impl CrateApp {
                     ui.painter().circle_filled(pp, 4.5, Color32::WHITE);
                     ui.painter().circle_stroke(pp, 4.5, egui::Stroke::new(1.0, theme::BG));
                     if selected {
-                        // MSH-025: a label at either end of the lane is kept inside it (aligned inward) so it is never cut off
-                        // the first label sits below its point (the block's own name is at the top left), the last one ends at the block's right edge
-                        let (al, dx, dy) = if *fx > 0.9 { (egui::Align2::RIGHT_BOTTOM, -5.0, -9.0) } else if *fx < 0.1 { (egui::Align2::LEFT_TOP, 5.0, 9.0) } else { (egui::Align2::CENTER_BOTTOM, 0.0, -9.0) };
-                        // a label that would run into the block's own name at the top goes below its point instead
-                        let (al, dy) = if pp.y - 20.0 < r.top() + 10.0 && al == egui::Align2::CENTER_BOTTOM { (egui::Align2::CENTER_TOP, 9.0) } else if pp.y - 20.0 < r.top() + 10.0 && al == egui::Align2::RIGHT_BOTTOM { (egui::Align2::RIGHT_TOP, 9.0) } else { (al, dy) };
-                        ui.painter().text(pos2(pp.x + dx, pp.y + dy), al, db_text(*db), egui::FontId::proportional(10.0), theme::TEXT_2);
+                        // MSH-025: keep label inside lane with vertical clearance and opaque backdrop so Volume curve never strikes through "0 dB".
+                        let (al, dx, dy) = if *fx > 0.9 {
+                            (egui::Align2::RIGHT_BOTTOM, -6.0, -10.0)
+                        } else if *fx < 0.1 {
+                            (egui::Align2::LEFT_TOP, 6.0, 10.0)
+                        } else {
+                            (egui::Align2::CENTER_BOTTOM, 0.0, -10.0)
+                        };
+                        let (al, dy) = if pp.y - 24.0 < r.top() + 14.0 && al == egui::Align2::CENTER_BOTTOM {
+                            (egui::Align2::CENTER_TOP, 10.0)
+                        } else if pp.y - 24.0 < r.top() + 14.0 && al == egui::Align2::RIGHT_BOTTOM {
+                            (egui::Align2::RIGHT_TOP, 10.0)
+                        } else {
+                            (al, dy)
+                        };
+                        let label_txt = db_text(*db);
+                        let g = ui.painter().layout_no_wrap(label_txt, egui::FontId::proportional(10.0), theme::TEXT_2);
+                        let anchor = pos2(pp.x + dx, (pp.y + dy).clamp(r.top() + 12.0, r.bottom() - 10.0));
+                        let bg = al.anchor_size(anchor, g.size() + vec2(6.0, 2.0));
+                        ui.painter().rect_filled(bg, 3.0, theme::BG.gamma_multiply(0.88));
+                        ui.painter().galley(pos2(bg.left() + 3.0, bg.top() + 1.0), g, theme::TEXT_2);
                     }
                     let resp = ui.interact(Rect::from_center_size(pp, vec2(14.0, 14.0)), ui.id().with(("pt", ci, pi)), egui::Sense::click_and_drag());
                     if resp.secondary_clicked() {
@@ -1238,12 +1326,21 @@ impl CrateApp {
                 ui.label(RichText::new("FINISH THE MASHUP").size(10.5).color(theme::GREY));
                 ui.add_space(6.0);
                 card(ui, "1. Save mashup", |ui| {
-                    if ui.add(egui::Button::new(RichText::new("Save mashup").size(12.0))).clicked() {
-                        m.status = Some(match mashup::save(&self.dir, &m.p) {
-                            Ok(p) => format!("Saved to {}", p.display()),
-                            Err(e) => format!("Could not save: {e}"),
-                        });
-                    }
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 6.0;
+                        if ui.add(egui::Button::new(RichText::new("Save mashup").size(12.0))).clicked() {
+                            m.status = Some(match mashup::save(&self.dir, &m.p) {
+                                Ok(p) => format!("Saved to {}", p.display()),
+                                Err(e) => format!("Could not save: {e}"),
+                            });
+                        }
+                        if ui.add(egui::Button::new(RichText::new("Open\u{2026}").size(12.0))).clicked() {
+                            m.proj_picker = Some(ProjPicker { items: mashup::list_saved(&self.dir), error: None });
+                        }
+                        if ui.add(egui::Button::new(RichText::new("New").size(12.0))).clicked() {
+                            self.mashup_reset_project(m, Project::new());
+                        }
+                    });
                     ui.add(egui::Label::new(RichText::new("The project file: lanes, clips, loops and settings. Reopen it later to keep working.").size(11.0).color(theme::GREY)).wrap());
                 });
                 ui.add_space(8.0);
@@ -1283,12 +1380,36 @@ impl CrateApp {
             }
             pk.asked = Some(pk.text.clone());
         }
+        let mut suggested: Vec<(u32, combine_library::api::Row)> = Vec::new();
+        if pk.text.trim().is_empty() {
+            if let (Some(seed), Ok(l)) = (m.p.tracks.first(), &self.library) {
+                let all_rows = crate::related::cached_rows(&l.handle);
+                for match_row in crate::related::suggest(&all_rows, &seed.uid, seed.bpm, &seed.key, 5) {
+                    if !m.p.tracks.iter().any(|x| x.uid == match_row.uid) {
+                        if let Some(full_row) = all_rows.iter().find(|r| r.uid == match_row.uid) {
+                            suggested.push((match_row.percent, full_row.clone()));
+                        }
+                    }
+                }
+            }
+        }
         egui::Window::new("mashup-picker").title_bar(false).collapsible(false).resizable(false).order(egui::Order::Foreground).fixed_size([520.0, 0.0]).anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0]).frame(egui::Frame::new().fill(theme::BOARD_PANEL).stroke(egui::Stroke::new(1.0, theme::LINE2)).corner_radius(12.0).inner_margin(16.0)).show(ctx, |ui| {
             ui.label(RichText::new("Add track from the Library").size(15.0).color(theme::TEXT));
             ui.add_space(8.0);
             ui.add(egui::TextEdit::singleline(&mut pk.text).hint_text("Search title or artist").desired_width(f32::INFINITY));
             ui.add_space(6.0);
             egui::ScrollArea::vertical().max_height(320.0).show(ui, |ui| {
+                if !suggested.is_empty() {
+                    ui.label(RichText::new("HARMONIC & TEMPO MATCHES").size(10.5).color(theme::ACCENT));
+                    for (pct, r) in &suggested {
+                        let line = format!("{pct}%  \u{00B7}  {}  \u{00B7}  {}  \u{00B7}  {:.0} BPM  {}", r.title.as_deref().unwrap_or(""), r.artist.as_deref().unwrap_or(""), r.bpm.unwrap_or(0.0), crate::keys::show(r.key.as_deref().unwrap_or("")));
+                        if ui.add(egui::Button::new(RichText::new(line).size(12.5).color(theme::TEXT)).fill(Color32::TRANSPARENT).min_size(vec2(ui.available_width(), 26.0))).clicked() {
+                            pick = Some(r.clone());
+                        }
+                    }
+                    ui.add_space(6.0);
+                    ui.label(RichText::new("ALL LIBRARY TRACKS").size(10.5).color(theme::GREY));
+                }
                 for r in &pk.rows {
                     let line = format!("{}  \u{00B7}  {}  \u{00B7}  {:.0} BPM  {}", r.title.as_deref().unwrap_or(""), r.artist.as_deref().unwrap_or(""), r.bpm.unwrap_or(0.0), crate::keys::show(r.key.as_deref().unwrap_or("")));
                     if ui.add(egui::Button::new(RichText::new(line).size(12.5)).fill(Color32::TRANSPARENT).min_size(vec2(ui.available_width(), 26.0))).clicked() {
@@ -1316,6 +1437,83 @@ impl CrateApp {
         }
         if keep && !ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
             m.picker = Some(pk);
+        }
+    }
+
+    fn mashup_reset_project(&mut self, m: &mut Mashup, proj: Project) {
+        if let Some(p) = &m.player {
+            p.pause();
+        }
+        m.jobs.clear();
+        m.loading.clear();
+        m.audio.clear();
+        m.no_stems.clear();
+        m.sel = None;
+        m.drag = None;
+        m.rendered = None;
+        m.status = None;
+        m.last_pos_bar = 0.0;
+        m.tempo_text = format!("{:.2} BPM", proj.tempo);
+        m.p = proj;
+        m.dirty = true;
+        for (i, t) in m.p.tracks.iter().enumerate() {
+            m.audio.push(None);
+            m.loading.push(start_load(i, t.clone(), m.p.clone()));
+        }
+    }
+
+    fn mashup_project_picker(&mut self, ctx: &egui::Context, m: &mut Mashup) {
+        let Some(mut pp) = m.proj_picker.take() else { return };
+        let mut keep = true;
+        let mut chosen: Option<std::path::PathBuf> = None;
+        let mut new_proj = false;
+        egui::Window::new("mashup-projects").title_bar(false).collapsible(false).resizable(false).order(egui::Order::Foreground).fixed_size([460.0, 0.0]).anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0]).frame(egui::Frame::new().fill(theme::BOARD_PANEL).stroke(egui::Stroke::new(1.0, theme::LINE2)).corner_radius(12.0).inner_margin(16.0)).show(ctx, |ui| {
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("Saved mashups").size(15.0).color(theme::TEXT));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui.add(egui::Button::new(RichText::new("+ New empty").size(12.0))).clicked() {
+                        new_proj = true;
+                        keep = false;
+                    }
+                });
+            });
+            ui.add_space(8.0);
+            if let Some(err) = &pp.error {
+                ui.label(RichText::new(err).size(12.0).color(theme::DANGER_LINE));
+                ui.add_space(4.0);
+            }
+            egui::ScrollArea::vertical().max_height(280.0).show(ui, |ui| {
+                if pp.items.is_empty() {
+                    ui.label(RichText::new("No saved .mashup files yet in Mashups folder.").size(12.0).color(theme::GREY));
+                } else {
+                    for (name, path) in &pp.items {
+                        if ui.add(egui::Button::new(RichText::new(name).size(12.5)).fill(Color32::TRANSPARENT).min_size(vec2(ui.available_width(), 26.0))).clicked() {
+                            chosen = Some(path.clone());
+                        }
+                    }
+                }
+            });
+            ui.add_space(8.0);
+            if ui.button("Cancel").clicked() {
+                keep = false;
+            }
+        });
+        if new_proj {
+            self.mashup_reset_project(m, Project::new());
+            return;
+        }
+        if let Some(path) = chosen {
+            match mashup::load(&path) {
+                Ok(proj) => {
+                    self.mashup_reset_project(m, proj);
+                    m.status = Some(format!("Opened {}", path.display()));
+                    return;
+                }
+                Err(e) => pp.error = Some(format!("Could not open {}: {e}", path.display())),
+            }
+        }
+        if keep && !ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+            m.proj_picker = Some(pp);
         }
     }
 

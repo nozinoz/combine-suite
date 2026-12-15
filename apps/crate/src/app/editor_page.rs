@@ -307,9 +307,12 @@ impl CrateApp {
                     egui::CentralPanel::default()
                         .frame(egui::Frame::new().fill(egui::Color32::from_rgb(0x11, 0x13, 0x17)).inner_margin(14.0))
                         .show(vctx, |ui| {
-                            egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-                                self.editor_body_ui(ui, uid, &r, edited_here, true, &mut done, &mut dock_toggle, &mut aud_act, &mut aud_start);
-                            });
+                            egui::ScrollArea::vertical()
+                                .auto_shrink([false, false])
+                                .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible)
+                                .show(ui, |ui| {
+                                    self.editor_body_ui(ui, uid, &r, edited_here, true, None, &mut done, &mut dock_toggle, &mut aud_act, &mut aud_start);
+                                });
                         });
                     self.tag_dialog(vctx);
                     if super::editor_audio::active() {
@@ -334,10 +337,12 @@ impl CrateApp {
                     ui.label(RichText::new("Opened from Edit grid and cues \u{00B7} floats over the library \u{00B7} Esc or Done closes it").size(12.0).color(theme::TEXT_2));
                 });
             });
+            let lower_max_h = (screen.height() - 150.0 - 44.0 - 28.0 - 265.0).max(160.0);
             egui::Area::new(egui::Id::new("editor-window")).order(egui::Order::Foreground).fixed_pos(egui::pos2(screen.left() + 240.0, screen.top() + 150.0)).show(ctx, |ui| {
                 egui::Frame::new().fill(egui::Color32::from_rgb(0x11, 0x13, 0x17)).stroke(egui::Stroke::new(1.0, egui::Color32::from_rgb(0x3A, 0x3F, 0x48))).corner_radius(12.0).shadow(egui::Shadow { offset: [0, 8], blur: 24, spread: 0, color: egui::Color32::from_black_alpha(160) }).inner_margin(14.0).show(ui, |ui| {
                     ui.set_width(w - 28.0);
-                    self.editor_body_ui(ui, uid, &r, edited_here, false, &mut done, &mut dock_toggle, &mut aud_act, &mut aud_start);
+                    ui.set_max_width(w - 28.0);
+                    self.editor_body_ui(ui, uid, &r, edited_here, false, Some(lower_max_h), &mut done, &mut dock_toggle, &mut aud_act, &mut aud_start);
                 });
             });
             self.tag_dialog(ctx);
@@ -371,6 +376,7 @@ impl CrateApp {
         r: &combine_library::api::Row,
         edited_here: bool,
         floating: bool,
+        lower_max_h: Option<f32>,
         done: &mut bool,
         dock_toggle: &mut bool,
         aud_act: &mut Option<super::editor_audio::HeaderAct>,
@@ -494,7 +500,36 @@ impl CrateApp {
             }
         }
         self.ed_stage(ui, uid);
-        ui.add_space(10.0);
+        ui.add_space(6.0);
+        if let Some(max_h) = lower_max_h {
+            let max_w = ui.available_width();
+            ui.allocate_ui(egui::vec2(max_w, 0.0), |ui| {
+                ui.set_max_width(max_w);
+                egui::ScrollArea::vertical()
+                    .id_salt("editor-lower-scroll")
+                    .max_width((max_w - 18.0).max(200.0))
+                    .max_height(max_h)
+                    .auto_shrink([false, true])
+                    .show(ui, |ui| {
+                        ui.set_max_width(ui.available_width());
+                        self.editor_lower_ui(ui, uid, r, aud_act, aud_start);
+                    });
+            });
+        } else {
+            self.editor_lower_ui(ui, uid, r, aud_act, aud_start);
+        }
+    }
+
+    fn editor_lower_ui(
+        &mut self,
+        ui: &mut egui::Ui,
+        uid: combine_library::api::Uid,
+        r: &combine_library::api::Row,
+        aud_act: &mut Option<super::editor_audio::HeaderAct>,
+        aud_start: &mut bool,
+    ) {
+        self.ed_stage_subpanels(ui, uid);
+        ui.add_space(6.0);
         // the bottom tabs
         ui.horizontal(|ui| {
             let has_grid = self.editor_grid.as_ref().map_or(false, |(_, g)| g.is_some());
@@ -563,15 +598,14 @@ impl CrateApp {
                             }
                         }
                         super::editor_stems::TabAct::PlayMix => {
-                            if super::editor_stems::mode() == super::editor_stems::Mode::On {
-                                if let Some((sr, data)) = super::editor_stems::mixed_audio() {
-                                    self.pre.play_decoded(uid, format!("{title} (stems)"), crate::prelisten::Decoded { sr, truncated: false, data });
-                                    self.ed.pending_seek = Some(self.ed.head_ms);
-                                }
-                            } else if let (Some(path), Ok(l)) = (r.path.clone(), &self.library) {
-                                self.pre.play(&l.handle, uid, path, title);
-                                self.ed.pending_seek = Some(self.ed.head_ms);
+                            if self.pre.uid == Some(uid) && self.pre.playing() {
+                                self.ed_sync_live_stems_mix(uid);
+                            } else {
+                                self.ed_play_from(uid, None);
                             }
+                        }
+                        super::editor_stems::TabAct::MixChanged => {
+                            self.ed_sync_live_stems_mix(uid);
                         }
                         super::editor_stems::TabAct::CloseToInfo => {
                             self.editor_tab = Tab::Info;

@@ -11,6 +11,7 @@ members = [
     "apps/crate",
     "apps/package-manager",
     "crates/combine-api",
+    "crates/combine-deck-ui",
     "crates/combine-engine",
     "crates/combine-io",
     "crates/combine-library",

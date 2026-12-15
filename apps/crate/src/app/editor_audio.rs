@@ -948,7 +948,7 @@ impl CrateApp {
                 });
                 ui.separator();
                 // settings
-                ui.allocate_ui_with_layout(egui::vec2((total_w - 230.0 - 240.0 - 64.0).max(200.0), h), egui::Layout::top_down(egui::Align::Min), |ui| {
+                ui.allocate_ui_with_layout(egui::vec2((total_w - 230.0 - 240.0 - 64.0).max(120.0), h), egui::Layout::top_down(egui::Align::Min), |ui| {
                     self.aud_settings(ui, uid);
                 });
                 ui.separator();

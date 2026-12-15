@@ -125,3 +125,65 @@ fn lib_rc_012_the_track_menu_closes_on_esc_and_on_a_click_outside_it() {
     drop(app);
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[test]
+fn waveform_keeps_exact_size_and_position_across_tabs_and_edit_audio() {
+    let (ctx, mut app, uid, dir) = rig("wave_stable");
+    app.editor = Some(uid);
+    let synth = crate::app::editor_page::WaveLoad::synthetic(uid);
+    *synth.pcm.lock().unwrap() = Some((44_100, std::sync::Arc::new(vec![0.1; 44_100 * 2])));
+    app.editor_wave = Some(synth);
+
+    let run_1440 = |app: &mut CrateApp| {
+        let mut input = RawInput::default();
+        input.screen_rect = Some(egui::Rect::from_min_size(Pos2::ZERO, egui::vec2(1440.0, 800.0)));
+        let mut out = ctx.run_ui(input, |ui| {
+            let c = ui.ctx().clone();
+            app.editor_window(&c);
+        });
+        out.textures_delta.clear();
+        app.ed.last_zoom_rect
+    };
+
+    // Baseline: Track info tab with Cue subpanel
+    app.editor_tab = super::super::editor_page::Tab::Info;
+    super::super::editor_audio::set_active(false);
+    let baseline = run_1440(&mut app);
+    assert!((baseline.height() - 124.0).abs() < 0.5, "zoomed waveform should be 124 px high, got {:?}", baseline);
+
+    // Switch through all subpanel arrangements & bottom tabs including Edit audio (with full PCM session)
+    for (idx, (tab, adv, audio_on)) in [
+        (super::super::editor_page::Tab::Info, super::super::editor_view::AdvPanel::Grid, false),
+        (super::super::editor_page::Tab::Info, super::super::editor_view::AdvPanel::Trim, false),
+        (super::super::editor_page::Tab::Grid, super::super::editor_view::AdvPanel::Cue, false),
+        (super::super::editor_page::Tab::Cues, super::super::editor_view::AdvPanel::Cue, false),
+        (super::super::editor_page::Tab::Loops, super::super::editor_view::AdvPanel::Cue, false),
+        (super::super::editor_page::Tab::Audio, super::super::editor_view::AdvPanel::Cue, true),
+        (super::super::editor_page::Tab::Stems, super::super::editor_view::AdvPanel::Cue, false),
+        (super::super::editor_page::Tab::Format, super::super::editor_view::AdvPanel::Cue, false),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        app.editor_tab = tab;
+        app.ed.adv_panel = adv;
+        if audio_on {
+            app.aud_enter(uid, None, "A".into());
+        } else {
+            super::super::editor_audio::set_active(false);
+        }
+        let rect = run_1440(&mut app);
+        let area = ctx.memory(|m| m.area_rect(egui::Id::new("editor-window")));
+        assert!(
+            (rect.min.x - baseline.min.x).abs() < 0.5
+                && (rect.min.y - baseline.min.y).abs() < 0.5
+                && (rect.width() - baseline.width()).abs() < 0.5
+                && (rect.height() - baseline.height()).abs() < 0.5,
+            "waveform rect drifted at step {idx} (audio_on={audio_on}): baseline={baseline:?} vs rect={rect:?}, area={area:?}"
+        );
+    }
+
+    super::super::editor_audio::forget();
+    drop(app);
+    let _ = std::fs::remove_dir_all(dir);
+}

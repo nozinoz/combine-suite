@@ -258,7 +258,8 @@ impl CrateApp {
                             }
                         });
                         card(ui, card_w, "External audio editor", "Used for \"Open in editor\" when a job is too big for Crate's built-in editing. Crate never bundles these apps.", |ui| {
-                            pick(ui, &mut p, "After editing, bring the result back as", "editor_back", 300.0, &opts(&["A new file, linked \"edited from\"", "A new file, not linked"]));
+                            let ed_w = (ui.available_width() - 216.0).clamp(160.0, 300.0);
+                            pick(ui, &mut p, "After editing, bring the result back as", "editor_back", ed_w, &opts(&["A new file, linked \"edited from\"", "A new file, not linked"]));
                             // the board: a 26 px button, 12 px under the row, 11 px side padding (card 161 px)
                             ui.spacing_mut().button_padding.x = 11.0;
                             ui.spacing_mut().interact_size.y = 26.0;
@@ -366,7 +367,8 @@ impl CrateApp {
                             ui.horizontal(|ui| {
                                 label(ui, "Key notation");
                                 let mut now = keys::current();
-                                egui::ComboBox::from_id_salt("key-notation").selected_text(now.title()).width(300.0).show_ui(ui, |ui| {
+                                let cb_w = (ui.available_width() - 8.0).clamp(160.0, 300.0);
+                                egui::ComboBox::from_id_salt("key-notation").selected_text(now.title()).width(cb_w).show_ui(ui, |ui| {
                                     for n in keys::ALL {
                                         ui.selectable_value(&mut now, n, n.title());
                                     }
@@ -380,6 +382,7 @@ impl CrateApp {
                             ui.add_space(6.0);
                             ui.label(RichText::new("The same key in each: Camelot 8A \u{00B7} Open Key 1m \u{00B7} Musical Am").size(11.0).color(theme::GREY));
                         });
+                        ui.add_space(16.0);
                     });
                 });
             });

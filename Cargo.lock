@@ -1041,6 +1041,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "combine-deck-ui"
+version = "0.1.0"
+dependencies = [
+ "egui",
+]
+
+[[package]]
 name = "combine-engine"
 version = "0.1.0"
 dependencies = [
@@ -1316,6 +1323,7 @@ dependencies = [
  "aes",
  "cbc",
  "combine-api",
+ "combine-deck-ui",
  "combine-engine",
  "combine-io",
  "combine-sync",

@@ -8,6 +8,7 @@ description = "Crate: the library and audio-file tool of the Combine suite (firs
 eframe = "0.37.0"
 combine_library = { path = "../../crates/combine-library" }
 combine-api = { path = "../../crates/combine-api" }
+combine-deck-ui = { path = "../../crates/combine-deck-ui" }
 combine-engine = { path = "../../crates/combine-engine" }
 combine-io = { path = "../../crates/combine-io", features = ["flac"] }
 combine-sync = { path = "../../crates/combine-sync" }

@@ -343,6 +343,34 @@ pub fn load(path: &Path) -> Result<Project, String> {
     from_text(&std::fs::read_to_string(path).map_err(|e| e.to_string())?)
 }
 
+/// List saved `.mashup` project files in Crate's `Mashups` folder, sorted by display name.
+pub fn list_saved(library: &Path) -> Vec<(String, PathBuf)> {
+    let dir = projects_dir(library);
+    let Ok(rd) = std::fs::read_dir(&dir) else {
+        return Vec::new();
+    };
+    let mut out: Vec<(String, PathBuf)> = rd
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.is_file() && p.extension().and_then(|e| e.to_str()) == Some("mashup"))
+        .map(|p| {
+            let fallback = p
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or("Untitled mashup")
+                .to_string();
+            let title = load(&p)
+                .ok()
+                .map(|proj| proj.name.trim().to_string())
+                .filter(|s| !s.is_empty())
+                .unwrap_or(fallback);
+            (title, p)
+        })
+        .collect();
+    out.sort_by(|a, b| a.0.to_lowercase().cmp(&b.0.to_lowercase()));
+    out
+}
+
 // ---- stems: Harvesta's store, read only ---------------------------------------------------------------------------------------------------------------------
 
 /// A song's content key as Harvesta makes it (a 64-bit FNV-1a over its bytes, 8 at a time, and its length): the same song has the same key anywhere.
@@ -928,6 +956,9 @@ mod tests {
         let (p, audio) = one_track_project(8.0);
         let saved = save(&lib.dir, &p).unwrap();
         assert!(saved.is_file());
+        let listed = list_saved(&lib.dir);
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].1, saved);
         render_into_library(&lib.handle, &lib.dir, &p, &audio).unwrap();
         assert!(crate::related::search(&lib.handle, "Night mix", 10).is_empty(), "the project is no track in the Library");
         let done = std::sync::atomic::AtomicU64::new(0);
@@ -961,6 +992,31 @@ mod tests {
         let std_dir = store.join(format!("{key}-standard"));
         std::fs::create_dir_all(&std_dir).unwrap();
         std::fs::write(std_dir.join("stems.txt"), format!("key={key}\n")).unwrap();
+        for s in Stem::ALL {
+            std::fs::write(std_dir.join(format!("{}.flac", s.file())), b"fLaC").unwrap();
+        }
+
+        assert_eq!(stems_entry(&store, &song), Some(std_dir));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn stems_entry_accepts_photon_flac16_store_metadata() {
+        let d = std::env::temp_dir().join(format!("crate-stems-photon-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        let store = d.join("Stems");
+        std::fs::create_dir_all(&store).unwrap();
+        let song = d.join("track.flac");
+        std::fs::write(&song, b"photon-track-bytes").unwrap();
+        let key = content_key(&song).unwrap();
+
+        let std_dir = store.join(format!("{key}-standard"));
+        std::fs::create_dir_all(&std_dir).unwrap();
+        std::fs::write(
+            std_dir.join("stems.txt"),
+            format!("key={key}\nengine=photon\nalgorithm=stem1\nsr=44100\nformat=flac16\n"),
+        )
+        .unwrap();
         for s in Stem::ALL {
             std::fs::write(std_dir.join(format!("{}.flac", s.file())), b"fLaC").unwrap();
         }

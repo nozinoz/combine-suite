@@ -21,6 +21,7 @@ pub(super) enum Pick {
     Color(Option<usize>),
     GenerateStems,
     RemoveStems,
+    StartMashup,
     ResetPlayed,
     ImportCover,
     DeleteCover,
@@ -59,7 +60,7 @@ const COLOR_CHOICES: [(&str, Color32); 7] = [
 
 impl CrateApp {
     /// The Library right-click menu's rows (LIB-RC-005: never carries Gigs-page list actions).
-    pub(super) fn track_menu_rows(one: bool, has_row: bool, has_path: bool, has_gig: bool, has_rows: bool, has_stems: bool, has_targets: bool) -> [MenuRow; 27] {
+    pub(super) fn track_menu_rows(one: bool, has_row: bool, has_path: bool, has_gig: bool, has_rows: bool, has_stems: bool, has_targets: bool) -> [MenuRow; 28] {
         [
             MenuRow::Item { label: "Edit grid and cues", enabled: one && has_row, pick: Pick::Edit, single_only: true },
             MenuRow::Item { label: "Preview", enabled: one && has_path, pick: Pick::PreListen, single_only: true },
@@ -78,6 +79,7 @@ impl CrateApp {
             MenuRow::Sep,
             MenuRow::Item { label: "Generate Stems", enabled: one && has_path && !has_stems, pick: Pick::GenerateStems, single_only: true },
             MenuRow::Item { label: "Remove Stems", enabled: one && has_stems, pick: Pick::RemoveStems, single_only: true },
+            MenuRow::Item { label: "Start a mashup", enabled: one && has_path, pick: Pick::StartMashup, single_only: true },
             MenuRow::Item { label: "Import Cover\u{2026}", enabled: one && has_row, pick: Pick::ImportCover, single_only: true },
             MenuRow::Item { label: "Delete Cover", enabled: has_targets, pick: Pick::DeleteCover, single_only: false },
             MenuRow::Sep,
@@ -250,6 +252,9 @@ impl CrateApp {
                         self.set_menu_status("Removed cached stems for track");
                     }
                 }
+            }
+            Pick::StartMashup => {
+                self.open_mashup(row.cloned());
             }
             Pick::ResetPlayed => {
                 self.set_menu_status(format!("Reset played-state for {} track(s)", targets.len()));

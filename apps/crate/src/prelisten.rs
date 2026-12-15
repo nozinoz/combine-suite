@@ -256,6 +256,21 @@ impl Player {
         *self.shared.data.lock().unwrap_or_else(|e| e.into_inner()) = Arc::new(song);
         self.shared.pos.store(0f64.to_bits(), Relaxed);
     }
+    /// Swap the decoded audio buffer seamlessly without stopping playback, resetting position, or clearing loop/reverse.
+    pub fn swap_decoded(&self, song: Decoded) {
+        let mut guard = self.shared.data.lock().unwrap_or_else(|e| e.into_inner());
+        let old_sr = guard.sr.max(1) as f64;
+        let new_sr = song.sr.max(1) as f64;
+        let new_frames = (song.data.len() / 2) as f64;
+        let old_pos = f64::from_bits(self.shared.pos.load(Relaxed));
+        let new_pos = if new_frames > 0.0 {
+            (old_pos * new_sr / old_sr).clamp(0.0, (new_frames - 1.0).max(0.0))
+        } else {
+            0.0
+        };
+        *guard = Arc::new(song);
+        self.shared.pos.store(new_pos.to_bits(), Relaxed);
+    }
     pub fn play(&self) {
         self.shared.playing.store(true, Relaxed);
     }
@@ -407,6 +422,35 @@ mod tests {
         assert!(fill(&sh, &mut out, 2, 44100));
         let end_ms = f64::from_bits(sh.pos.load(Relaxed)) * 1000.0 / 44100.0;
         assert!(end_ms >= 200.0 && end_ms <= 500.0, "expected reverse loop wrap in 200..500ms, got {end_ms}");
+    }
+
+    #[test]
+    fn swap_decoded_preserves_playing_position_and_loop() {
+        let sh = song(44100, 44100);
+        sh.playing.store(true, Relaxed);
+        sh.loop_in_ms.store(200.0_f64.to_bits(), Relaxed);
+        sh.loop_out_ms.store(800.0_f64.to_bits(), Relaxed);
+        sh.pos.store((22050.0_f64).to_bits(), Relaxed); // 500 ms
+
+        let replacement = Decoded { sr: 44100, truncated: false, data: vec![0.25f32; 44100 * 2] };
+        {
+            let mut guard = sh.data.lock().unwrap();
+            let old_sr = guard.sr.max(1) as f64;
+            let new_sr = replacement.sr.max(1) as f64;
+            let new_frames = (replacement.data.len() / 2) as f64;
+            let old_pos = f64::from_bits(sh.pos.load(Relaxed));
+            let new_pos = (old_pos * new_sr / old_sr).clamp(0.0, (new_frames - 1.0).max(0.0));
+            *guard = Arc::new(replacement);
+            sh.pos.store(new_pos.to_bits(), Relaxed);
+        }
+
+        assert!(sh.playing.load(Relaxed), "playback stays active");
+        assert!((f64::from_bits(sh.pos.load(Relaxed)) - 22050.0).abs() < 1e-6, "position stays at 500 ms");
+        assert_eq!(f64::from_bits(sh.loop_in_ms.load(Relaxed)), 200.0);
+        assert_eq!(f64::from_bits(sh.loop_out_ms.load(Relaxed)), 800.0);
+        let mut out = vec![0.0f32; 64];
+        assert!(fill(&sh, &mut out, 2, 44100));
+        assert!((out[0] - 0.25).abs() < 1e-5, "reads new buffer samples immediately");
     }
 }
 

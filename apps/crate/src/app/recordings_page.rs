@@ -449,7 +449,11 @@ impl CrateApp {
                                 ui.painter().text(wave.center(), egui::Align2::CENTER_CENTER, "Analysing waveform\u{2026}", egui::FontId::proportional(12.0), theme::GREY);
                             }
                         }
+                    } else {
+                        ui.painter().text(wave.center(), egui::Align2::CENTER_CENTER, "Audio file not found on disk for this recording", egui::FontId::proportional(12.0), theme::GREY);
                     }
+                } else {
+                    ui.painter().text(wave.center(), egui::Align2::CENTER_CENTER, "Select a recording to preview its waveform", egui::FontId::proportional(12.0), theme::GREY);
                 }
                 ui.add_space(20.0);
                 // REC-014: the tracklist's columns (Time 100 px, Title, Artist, Key 80 px)

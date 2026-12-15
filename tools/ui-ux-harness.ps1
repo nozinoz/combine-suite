@@ -82,8 +82,12 @@ try {
                 @{ name = "crate-library";  file = "crate-library.png";  env = @{} },
                 @{ name = "crate-getmusic"; file = "crate-getmusic.png"; env = @{ CRATE_SHOT_PAGE_GETMUSIC = "1" } },
                 @{ name = "crate-gigs";     file = "crate-gigs.png";     env = @{ CRATE_SHOT_PAGE_GIGS = "1" } },
-                @{ name = "crate-export";   file = "crate-export.png";   env = @{ CRATE_SHOT_PAGE_EXPORT = "1" } },
-                @{ name = "crate-editor";   file = "crate-editor.png";   env = @{ CRATE_SHOT_EDITOR = "loaded"; CRATE_SHOT_EDITOR_WAVE = "1"; CRATE_SHOT_EDITOR_TAB = "loops" } }
+                @{ name = "crate-export";       file = "crate-export.png";       env = @{ CRATE_SHOT_PAGE_EXPORT = "1" } },
+                @{ name = "crate-editor";       file = "crate-editor.png";       env = @{ CRATE_SHOT_BOARD = "1"; CRATE_SHOT_EDITOR = "1"; CRATE_SHOT_EDITOR_SAMPLE = "1"; CRATE_SHOT_EDITOR_WAVE = "1"; CRATE_SHOT_EDITOR_TAB = "loops" } },
+                @{ name = "crate-editor-stems"; file = "crate-editor-stems.png"; env = @{ CRATE_SHOT_BOARD = "1"; CRATE_SHOT_EDITOR = "1"; CRATE_SHOT_EDITOR_SAMPLE = "1"; CRATE_SHOT_EDITOR_WAVE = "1"; CRATE_SHOT_EDITOR_TAB = "stems" } },
+                @{ name = "crate-mashup";       file = "crate-mashup.png";       env = @{ CRATE_SHOT_PAGE_MASHUP = "1"; CRATE_SHOT_MASHUP_SAMPLE = "1" } },
+                @{ name = "crate-prefs";        file = "crate-prefs.png";        env = @{ CRATE_SHOT_PAGE_PREFS = "1" } },
+                @{ name = "crate-recordings";   file = "crate-recordings.png";   env = @{ CRATE_SHOT_PAGE_RECORDINGS = "1" } }
             )
 
             foreach ($s in $shots) {

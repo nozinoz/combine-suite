@@ -63,6 +63,7 @@ pub enum Icon {
     Down,
     Search,
     Bolt,
+    Mashup,
     Play,
     Up,
     Gear,
@@ -120,6 +121,13 @@ pub(super) fn draw_icon(p: &egui::Painter, c: egui::Pos2, icon: Icon, col: Color
         }
         Icon::Bolt => {
             p.add(egui::Shape::convex_polygon(vec![pt(3.0, -9.0), pt(-5.0, 1.0), pt(0.0, 1.0), pt(-3.0, 9.0), pt(6.0, -2.0), pt(1.0, -2.0)], col, egui::Stroke::NONE));
+        }
+        Icon::Mashup => {
+            // Two overlapping multi-lane stem blocks
+            p.line_segment([pt(-7.5, -3.5), pt(7.5, -3.5)], st);
+            p.line_segment([pt(-7.5, 3.5), pt(7.5, 3.5)], st);
+            p.rect_filled(egui::Rect::from_center_size(pt(-2.0, -3.5), egui::vec2(5.5, 4.0)), 1.5, col);
+            p.rect_filled(egui::Rect::from_center_size(pt(2.5, 3.5), egui::vec2(5.5, 4.0)), 1.5, col);
         }
         Icon::Play => {
             p.add(egui::Shape::convex_polygon(vec![pt(-4.0, -7.0), pt(-4.0, 7.0), pt(7.0, 0.0)], col, egui::Stroke::NONE));
@@ -349,6 +357,7 @@ impl CrateApp {
                 let page = match n.as_str() {
                     "Library" => Some(Page::Library),
                     "Organise" => Some(Page::Organise),
+                    "Mashup" => Some(Page::Mashup),
                     "Get music" => Some(Page::GetMusic),
                     "Recordings" => Some(Page::Recordings),
                     "Import" => Some(Page::Import),

@@ -429,6 +429,7 @@ impl CrateApp {
                 if cues.is_empty() {
                     super::empty_state::empty_box(ui, "No cue points yet");
                 }
+                let mut clicked_ms: Option<f64> = None;
                 for c in cues.iter().take(16) {
                     let tag = match (c.slot, c.kind.to_lowercase().contains("loop")) {
                         (_, true) => "L".to_string(),
@@ -437,19 +438,56 @@ impl CrateApp {
                     };
                     let name = if c.name.trim().is_empty() { c.kind.clone() } else { c.name.clone() };
                     // a cue the user made here has frames only; one imported has the source's milliseconds
-                    let time = c.pos_ms.or(c.pos_frames.map(|f| f as f64 / 44.1)).map(|m| clock(m / 1000.0)).unwrap_or_default();
+                    let pos_ms = c.pos_ms.or(c.pos_frames.map(|f| f as f64 / 44.1));
+                    let time = pos_ms.map(|m| clock(m / 1000.0)).unwrap_or_default();
+                    let can_jump = pos_ms.is_some() && !track_path_str.is_empty();
                     // LIB-070: rows 30 px; chips blue, green, amber, purple by slot (as the Editor's flags), a loop purple
-                    ui.allocate_ui_with_layout(egui::vec2(ui.available_width(), 30.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                        let (sq, _) = ui.allocate_exact_size(egui::vec2(18.0, 18.0), egui::Sense::hover());
-                        let rgb = if tag == "L" { 0xB98CF5 } else { crate::cue_edit::SWATCHES[c.slot.unwrap_or(0).max(0) as usize % 6] };
-                        let fill = Color32::from_rgb((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8);
-                        ui.painter().rect_filled(sq, 4.0, fill);
-                        ui.painter().text(sq.center(), egui::Align2::CENTER_CENTER, &tag, egui::FontId::proportional(11.0), Color32::from_rgb(0x10, 0x12, 0x16));
-                        ui.label(RichText::new(name).size(12.0).color(theme::TEXT));
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            ui.label(RichText::new(time).size(11.0).color(theme::GREY));
-                        });
-                    });
+                    let (row_rect, row_resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 30.0), egui::Sense::click());
+                    let row_resp = if can_jump {
+                        row_resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+                    } else {
+                        row_resp
+                    };
+                    if row_resp.hovered() && can_jump {
+                        ui.painter().rect_filled(row_rect, 4.0, theme::BOARD_RAISE);
+                    }
+                    let row_p = ui.painter();
+                    let sq = egui::Rect::from_center_size(egui::pos2(row_rect.left() + 9.0, row_rect.center().y), egui::vec2(18.0, 18.0));
+                    let rgb = if tag == "L" { 0xB98CF5 } else { crate::cue_edit::SWATCHES[c.slot.unwrap_or(0).max(0) as usize % 6] };
+                    let fill = Color32::from_rgb((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8);
+                    row_p.rect_filled(sq, 4.0, fill);
+                    row_p.text(sq.center(), egui::Align2::CENTER_CENTER, &tag, egui::FontId::proportional(11.0), Color32::from_rgb(0x10, 0x12, 0x16));
+                    let time_g = row_p.layout_no_wrap(time, egui::FontId::proportional(11.0), theme::GREY);
+                    let time_w = time_g.size().x;
+                    row_p.galley(egui::pos2(row_rect.right() - time_w - 4.0, row_rect.center().y - time_g.size().y / 2.0), time_g, theme::GREY);
+                    let name_max_w = (row_rect.width() - 26.0 - time_w - 12.0).max(24.0);
+                    let mut name_job = egui::text::LayoutJob::simple_singleline(name, egui::FontId::proportional(12.0), theme::TEXT);
+                    name_job.wrap.max_width = name_max_w;
+                    name_job.wrap.max_rows = 1;
+                    name_job.wrap.break_anywhere = true;
+                    name_job.wrap.overflow_character = Some('\u{2026}');
+                    let name_g = row_p.layout_job(name_job);
+                    row_p.galley(egui::pos2(sq.right() + 8.0, row_rect.center().y - name_g.size().y / 2.0), name_g, theme::TEXT);
+                    if row_resp.clicked() && can_jump {
+                        clicked_ms = pos_ms;
+                    }
+                }
+                if let Some(ms) = clicked_ms {
+                    let target_secs = (ms / 1000.0).max(0.0);
+                    self.panel_glide.shown = target_secs;
+                    self.panel_glide.raw = target_secs;
+                    if self.editor == Some(uid) {
+                        self.ed.head_ms = ms.max(0.0);
+                    }
+                    if self.pre.uid == Some(uid) {
+                        self.pre.seek_or_queue(target_secs);
+                        if !self.pre.playing() && !self.pre.loading() {
+                            self.pre.resume();
+                        }
+                    } else if let Ok(l) = &self.library {
+                        self.pre.play(&l.handle, uid, track_path_str.clone(), title_str.to_string());
+                        self.pre.seek_or_queue(target_secs);
+                    }
                 }
                 ui.add_space(8.0);
             }
@@ -536,5 +574,78 @@ mod tests {
         assert_eq!(seek_seconds_at(110.0, rect, 200.0), Some(100.0));
         assert_eq!(seek_seconds_at(0.0, rect, 200.0), Some(0.0));
         assert_eq!(seek_seconds_at(300.0, rect, 200.0), Some(200.0));
+    }
+
+    #[test]
+    fn clicking_saved_cue_in_side_panel_jumps_playhead_to_cue_time() {
+        let dir = std::env::temp_dir().join(format!("crate-panel-cue-jump-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let ctx = egui::Context::default();
+        let mut app = CrateApp::with_ctx(&ctx, dir.clone(), None);
+        let h = app.library.as_ref().ok().expect("library").handle.clone();
+        let run = h.begin_import(combine_library::Role::Prep, "t", "synthetic").unwrap();
+        let path = dir.join("song.wav").display().to_string();
+        h.import_records(
+            combine_library::Role::Prep,
+            run,
+            vec![combine_library::api::ImportRecord {
+                title: "Cue Test".into(),
+                artist: "Artist".into(),
+                path: path.clone(),
+                length_s: Some(240.0),
+                cues: vec![combine_library::api::ImportCue {
+                    kind: "cue".into(),
+                    slot: Some(0),
+                    name: "First drop".into(),
+                    pos_ms: 64_000.0,
+                    len_ms: None,
+                }],
+                ..Default::default()
+            }],
+        )
+        .unwrap();
+        let uid = h.find_by_path(&path).unwrap().expect("in");
+        app.table.reload_keep(&crate::table::LibrarySource(h));
+        app.sel_row = Some(uid);
+        app.editor = Some(uid);
+        app.pre.uid = Some(uid);
+
+        let run_frame = |app: &mut CrateApp, events: Vec<egui::Event>| {
+            let mut input = egui::RawInput::default();
+            input.screen_rect = Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(340.0, 800.0)));
+            input.events = events;
+            let mut out = ctx.run_ui(input, |ui| {
+                egui::Panel::right("panel").exact_size(340.0).show_inside(ui, |ui| {
+                    app.track_panel_ui(ui);
+                });
+            });
+            out.textures_delta.clear();
+            out
+        };
+
+        // First frame caches panel_cues and lays out the cue row
+        let out = run_frame(&mut app, vec![]);
+        let mut click_pos = None;
+        for cs in &out.shapes {
+            if let egui::epaint::Shape::Text(t) = &cs.shape {
+                if t.galley.text() == "First drop" {
+                    click_pos = Some(t.pos + egui::vec2(10.0, 6.0));
+                }
+            }
+        }
+        let pos = click_pos.expect("saved cue row rendered in right panel");
+        run_frame(
+            &mut app,
+            vec![
+                egui::Event::PointerMoved(pos),
+                egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed: true, modifiers: egui::Modifiers::NONE },
+                egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed: false, modifiers: egui::Modifiers::NONE },
+            ],
+        );
+
+        assert!((app.panel_glide.shown - 64.0).abs() < 0.01, "side panel playhead jumped to 64s, got {}", app.panel_glide.shown);
+        assert!((app.ed.head_ms - 64_000.0).abs() < 1.0, "editor head jumped to 64000ms, got {}", app.ed.head_ms);
+        drop(app);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

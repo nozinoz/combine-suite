@@ -32,6 +32,8 @@ pub struct Pre {
     /// set from the library's performance flag every frame
     pub gig_lock: Arc<AtomicBool>,
     pending_seek: Option<f64>,
+    /// screenshot-only preview `(pos_s, len_s)` when `CRATE_SHOT_PRELISTEN` is set (never opens audio)
+    pub shot_preview: Option<(f32, f32)>,
 }
 
 impl Pre {
@@ -76,6 +78,19 @@ impl Pre {
         let (tx, rx) = channel();
         let _ = tx.send(Ok((song, 0)));
         self.loading = Some(rx);
+    }
+
+    /// Replace the active track's decoded buffer seamlessly, preserving playback state, position, loop, and reverse.
+    pub fn swap_decoded(&mut self, uid: [u8; 16], title: String, song: Decoded) {
+        self.error = None;
+        if self.uid == Some(uid) && self.loading.is_none() {
+            if let Some(p) = &self.player {
+                self.title = title;
+                p.swap_decoded(song);
+                return;
+            }
+        }
+        self.play_decoded(uid, title, song);
     }
 
     /// Whether this song is the one loading or playing now.
@@ -193,7 +208,8 @@ impl Pre {
         }
     }
 
-    /// The bar above the status line. Always shown (a panel with nothing to show is empty, never hidden).
+    /// The bar above the status line. Always shown (a panel with nothing to show is empty, never hidden),
+    /// right-justified inside `ui` so it never overflows the right edge of the window.
     pub fn bar(&mut self, ui: &mut egui::Ui) {
         self.poll(ui.ctx());
         let locked = self.gig_lock.load(Relaxed);
@@ -202,8 +218,8 @@ impl Pre {
                 p.pause();
             }
         }
-        // idle: one line, flush right, naming the real output ("Pre-listen · nothing playing · <output>")
-        if !locked && self.loading.is_none() && self.error.is_none() && (self.player.is_none() || self.title.is_empty()) {
+        // idle: one line, flush right, naming the real output ("nothing playing · <output>")
+        if !locked && self.loading.is_none() && self.error.is_none() && self.shot_preview.is_none() && (self.player.is_none() || self.title.is_empty()) {
             // test render (CRATE_SHOT_FIXTURE): the boards' output name, not this machine's (GET-006)
             let fixture_dev = std::env::var_os("CRATE_SHOT_FIXTURE").is_some().then(|| "Headphones (cue)".to_string());
             let dev = self.device.clone().or(fixture_dev).unwrap_or_else(|| {
@@ -220,99 +236,157 @@ impl Pre {
             });
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.add_space(12.0);
-                ui.label(RichText::new(format!("nothing playing \u{00B7} {dev}")).size(11.0).color(theme::GREY));
+                ui.add(egui::Label::new(RichText::new(format!("nothing playing \u{00B7} {dev}")).size(11.0).color(theme::GREY)).truncate());
             });
             return;
         }
-        ui.horizontal_centered(|ui| {
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.add_space(12.0);
             if locked {
-                ui.label(RichText::new("Off while Harvesta plays a gig").color(egui::Color32::from_rgb(0xE3, 0xA2, 0x4A)).size(12.0));
+                ui.add(egui::Label::new(RichText::new("Off while Harvesta plays a gig").color(egui::Color32::from_rgb(0xE3, 0xA2, 0x4A)).size(11.0)).truncate());
                 return;
             }
             if self.loading.is_some() {
-                ui.label(RichText::new(format!("Loading {}…", self.title)).size(12.0));
+                ui.add(egui::Label::new(RichText::new(format!("Loading {}\u{2026}", self.title)).size(11.0).color(theme::TEXT_2)).truncate());
                 return;
             }
             match &self.player {
                 Some(p) if !self.title.is_empty() => {
                     let playing = p.is_playing();
-                    if play_pause_icon_btn(ui, playing) {
+                    let mut pos = p.position_seconds() as f32;
+                    let len = p.length_seconds().max(1.0) as f32;
+                    let mut v = self.volume;
+                    let actions = draw_playing_bar(ui, &self.title, &mut pos, len, playing, &mut v);
+                    if actions.toggle_play {
                         if playing {
                             p.pause();
                         } else {
                             p.play();
                         }
                     }
-                    // Fixed 32-char name field (~210 px); scrolls after a moment when wider.
-                    let name_w = 210.0;
-                    let (name_rect, name_resp) = ui.allocate_exact_size(egui::vec2(name_w, 22.0), egui::Sense::hover());
-                    let font = egui::FontId::proportional(12.0);
-                    let galley = ui.painter().layout_no_wrap(self.title.clone(), font, theme::TEXT);
-                    let overflow = (galley.size().x - name_rect.width()).max(0.0);
-                    let offset = if overflow > 1.0 {
-                        let id = egui::Id::new("prelisten-marquee");
-                        let now = std::time::Instant::now();
-                        let started = ui.ctx().data_mut(|d| {
-                            let prev = d.get_temp::<(String, std::time::Instant)>(id);
-                            match prev {
-                                Some((t, ts)) if t == self.title => ts,
-                                _ => {
-                                    d.insert_temp(id, (self.title.clone(), now));
-                                    now
-                                }
-                            }
-                        });
-                        ui.ctx().request_repaint_after(std::time::Duration::from_millis(33));
-                        marquee_offset(now.duration_since(started).as_secs_f32(), overflow)
-                    } else {
-                        0.0
-                    };
-                    let clipped = ui.painter().with_clip_rect(name_rect);
-                    clipped.galley(
-                        egui::pos2(name_rect.left() - offset, name_rect.center().y - galley.size().y / 2.0),
-                        galley,
-                        theme::TEXT,
-                    );
-                    if overflow > 1.0 {
-                        name_resp.on_hover_text(&self.title);
-                    }
-
-                    let mut pos = p.position_seconds() as f32;
-                    let len = p.length_seconds().max(1.0) as f32;
-                    // Static 8-character time field (~56 px) so sliders stay aligned.
-                    let (time_rect, _) = ui.allocate_exact_size(egui::vec2(56.0, 22.0), egui::Sense::hover());
-                    ui.painter().text(
-                        egui::pos2(time_rect.right(), time_rect.center().y),
-                        egui::Align2::RIGHT_CENTER,
-                        format!("{}:{:02}", pos as u32 / 60, pos as u32 % 60),
-                        egui::FontId::monospace(11.0),
-                        theme::GREY,
-                    );
-                    if ui.add(egui::Slider::new(&mut pos, 0.0..=len).show_value(false)).changed() {
+                    if actions.seek_changed {
                         p.seek_seconds(pos as f64);
                     }
-                    let mut v = self.volume;
-                    ui.label(RichText::new("Volume").size(11.0).color(theme::GREY));
-                    if ui.add(egui::Slider::new(&mut v, 0.0..=1.0).show_value(false)).changed() {
+                    if actions.volume_changed {
                         self.volume = v;
                         p.set_volume(v);
                     }
                     if playing {
                         ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));
                     }
+                    if let Some(e) = &self.error {
+                        ui.add_space(6.0);
+                        ui.add(egui::Label::new(RichText::new(e).size(11.0).color(egui::Color32::from_rgb(0xE3, 0xA2, 0x4A))).truncate());
+                    }
                 }
                 _ => {
-                    ui.label(RichText::new("nothing playing \u{00B7} Headphones (cue)").size(12.0).color(theme::GREY));
+                    if let Some((mut pos, len)) = self.shot_preview {
+                        let mut v = self.volume;
+                        let _ = draw_playing_bar(ui, &self.title, &mut pos, len.max(1.0), false, &mut v);
+                    } else if let Some(e) = &self.error {
+                        ui.add(egui::Label::new(RichText::new(e).size(11.0).color(egui::Color32::from_rgb(0xE3, 0xA2, 0x4A))).truncate());
+                    } else {
+                        ui.add(egui::Label::new(RichText::new("nothing playing \u{00B7} Headphones (cue)").size(11.0).color(theme::GREY)).truncate());
+                    }
                 }
-            }
-            if let Some(e) = &self.error {
-                ui.label(RichText::new(e).size(12.0).color(egui::Color32::from_rgb(0xE3, 0xA2, 0x4A)));
             }
         });
     }
 }
 
+struct PlayingBarActions {
+    toggle_play: bool,
+    seek_changed: bool,
+    volume_changed: bool,
+    #[cfg(test)]
+    rects: [egui::Rect; 6],
+}
+
+/// Lay out the active pre-listen transport + seek + volume controls right-to-left so the
+/// volume slider stays flush with the right edge and the title field shrinks if space is tight.
+fn draw_playing_bar(
+    ui: &mut egui::Ui,
+    title: &str,
+    pos: &mut f32,
+    len: f32,
+    playing: bool,
+    volume: &mut f32,
+) -> PlayingBarActions {
+    let prev_slider_w = ui.spacing().slider_width;
+
+    ui.spacing_mut().slider_width = 76.0;
+    let vol_resp = ui.add(egui::Slider::new(volume, 0.0..=1.0).show_value(false));
+    let volume_changed = vol_resp.changed();
+    #[allow(unused_variables)]
+    let vol_lbl_resp = ui.label(RichText::new("Volume").size(11.0).color(theme::GREY));
+    ui.add_space(4.0);
+
+    ui.spacing_mut().slider_width = 110.0;
+    let seek_resp = ui.add(egui::Slider::new(pos, 0.0..=len).show_value(false));
+    let seek_changed = seek_resp.changed();
+    ui.spacing_mut().slider_width = prev_slider_w;
+
+    // Static 5-character time field (~38 px) so sliders stay aligned without leaving a wide gap after the title.
+    let (time_rect, _) = ui.allocate_exact_size(egui::vec2(38.0, 22.0), egui::Sense::hover());
+    ui.painter().text(
+        egui::pos2(time_rect.right(), time_rect.center().y),
+        egui::Align2::RIGHT_CENTER,
+        format!("{}:{:02}", *pos as u32 / 60, *pos as u32 % 60),
+        egui::FontId::monospace(11.0),
+        theme::GREY,
+    );
+
+    // Reserve 34 px for the 26 px play button + 8 px item spacing so the row never overflows left.
+    let name_w = 210.0f32.min((ui.available_width() - 34.0).max(48.0));
+    let (name_rect, name_resp) = ui.allocate_exact_size(egui::vec2(name_w, 22.0), egui::Sense::hover());
+    let font = egui::FontId::proportional(12.0);
+    let galley = ui.painter().layout_no_wrap(title.to_string(), font, theme::TEXT);
+    let overflow = (galley.size().x - name_rect.width()).max(0.0);
+    let offset = if overflow > 1.0 {
+        let id = egui::Id::new("prelisten-marquee");
+        let now = std::time::Instant::now();
+        let started = ui.ctx().data_mut(|d| {
+            let prev = d.get_temp::<(String, std::time::Instant)>(id);
+            match prev {
+                Some((t, ts)) if t == title => ts,
+                _ => {
+                    d.insert_temp(id, (title.to_string(), now));
+                    now
+                }
+            }
+        });
+        ui.ctx().request_repaint_after(std::time::Duration::from_millis(33));
+        marquee_offset(now.duration_since(started).as_secs_f32(), overflow)
+    } else {
+        0.0
+    };
+    let clipped = ui.painter().with_clip_rect(name_rect);
+    clipped.galley(
+        egui::pos2(name_rect.left() - offset, name_rect.center().y - galley.size().y / 2.0),
+        galley,
+        theme::TEXT,
+    );
+    if overflow > 1.0 {
+        name_resp.on_hover_text(title);
+    }
+
+    #[allow(unused_variables)]
+    let (toggle_play, play_rect) = play_pause_icon_btn_with_rect(ui, playing);
+
+    PlayingBarActions {
+        toggle_play,
+        seek_changed,
+        volume_changed,
+        #[cfg(test)]
+        rects: [play_rect, name_rect, time_rect, seek_resp.rect, vol_lbl_resp.rect, vol_resp.rect],
+    }
+}
+
 fn play_pause_icon_btn(ui: &mut egui::Ui, playing: bool) -> bool {
+    play_pause_icon_btn_with_rect(ui, playing).0
+}
+
+fn play_pause_icon_btn_with_rect(ui: &mut egui::Ui, playing: bool) -> (bool, egui::Rect) {
     let (rect, resp) = ui.allocate_exact_size(egui::vec2(26.0, 22.0), egui::Sense::click());
     let hovered = resp.hovered();
     let p = ui.painter();
@@ -343,7 +417,7 @@ fn play_pause_icon_btn(ui: &mut egui::Ui, playing: bool) -> bool {
             egui::Stroke::NONE,
         ));
     }
-    resp.on_hover_text(if playing { "Pause" } else { "Play" }).clicked()
+    (resp.on_hover_text(if playing { "Pause" } else { "Play" }).clicked(), rect)
 }
 
 fn marquee_offset(elapsed_s: f32, overflow: f32) -> f32 {
@@ -386,5 +460,103 @@ mod tests {
         assert_eq!(marquee_offset(1.0, 64.0), 0.0);
         assert!((marquee_offset(2.5, 64.0) - 32.0).abs() < 0.01);
         assert_eq!(marquee_offset(4.0, 64.0), 64.0);
+    }
+
+    #[test]
+    fn playing_bar_stays_inside_right_edge_and_is_right_justified() {
+        for win_w in [1440.0f32, 1100.0, 800.0] {
+            let ctx = egui::Context::default();
+            theme::install(&ctx);
+            let mut raw = egui::RawInput::default();
+            raw.screen_rect = Some(egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(win_w, 800.0)));
+
+            let mut panel_inner = egui::Rect::NOTHING;
+            let mut bar_rect = egui::Rect::NOTHING;
+            let mut left_rect = egui::Rect::NOTHING;
+            let mut widget_rects = [egui::Rect::NOTHING; 6];
+
+            let mut out = ctx.run_ui(raw, |ui| {
+                egui::Panel::bottom("status")
+                    .exact_size(36.0)
+                    .frame(egui::Frame::new().fill(theme::BOARD_BAR).inner_margin(egui::Margin::symmetric(8, 2)))
+                    .show_inside(ui, |ui| {
+                        let full = ui.max_rect();
+                        panel_inner = full;
+                        let right_resp = ui.scope_builder(
+                            egui::UiBuilder::new()
+                                .max_rect(full)
+                                .layout(egui::Layout::right_to_left(egui::Align::Center)),
+                            |ui| {
+                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                    ui.add_space(12.0);
+                                    let mut pos = 530.0;
+                                    let mut vol = 0.8;
+                                    let actions = draw_playing_bar(
+                                        ui,
+                                        "Wish I Didn't Miss You (John Morales M+M Mix)",
+                                        &mut pos,
+                                        600.0,
+                                        true,
+                                        &mut vol,
+                                    );
+                                    widget_rects = actions.rects;
+                                });
+                            },
+                        );
+                        bar_rect = right_resp.response.rect;
+                        let left_right = (bar_rect.left() - 16.0).clamp(full.left(), full.right());
+                        let left = egui::Rect::from_min_max(full.min, egui::pos2(left_right, full.bottom()));
+                        let left_resp = ui.scope_builder(
+                            egui::UiBuilder::new()
+                                .max_rect(left)
+                                .layout(egui::Layout::left_to_right(egui::Align::Center)),
+                            |ui| {
+                                ui.set_clip_rect(left.intersect(ui.clip_rect()));
+                                ui.add(egui::Label::new(RichText::new("Import done: 3,311 of 3,311 tracks, 0 skipped, 14 marked unverified").size(11.0).color(theme::TEXT_2)).truncate());
+                                if ui.available_width() > 24.0 {
+                                    ui.add(egui::Label::new(RichText::new("Backup made before import \u{00B7} 27 Nov 13:02").size(11.0).color(theme::GREY)).truncate());
+                                }
+                            },
+                        );
+                        left_rect = left_resp.response.rect;
+                    });
+            });
+            out.textures_delta.clear();
+
+            let [play_r, name_r, time_r, seek_r, vol_lbl_r, vol_r] = widget_rects;
+            assert!(
+                vol_r.right() <= panel_inner.right() + 0.5,
+                "win_w={win_w}: volume slider fell off right edge: vol_right={} > panel_right={}",
+                vol_r.right(),
+                panel_inner.right()
+            );
+            assert!(
+                (panel_inner.right() - vol_r.right() - 12.0).abs() <= 4.0,
+                "win_w={win_w}: volume slider should be right-justified at 12 px inset: panel_right={} vol_right={} (bar={:?})",
+                panel_inner.right(),
+                vol_r.right(),
+                bar_rect
+            );
+            for w in widget_rects.windows(2) {
+                assert!(w[0].right() <= w[1].left() + 0.5, "win_w={win_w}: widgets out of order/overlapping: {:?} vs {:?}", w[0], w[1]);
+            }
+            assert!(
+                play_r.left() >= panel_inner.left() - 0.5,
+                "win_w={win_w}: play button overflowed left: play_left={} < panel_left={}",
+                play_r.left(),
+                panel_inner.left()
+            );
+            assert!(
+                left_rect.right() <= play_r.left() - 15.0,
+                "win_w={win_w}: left status collided with player bar: left_right={} play_left={} (name={:?}, time={:?}, seek={:?}, vol_lbl={:?}, vol={:?})",
+                left_rect.right(),
+                play_r.left(),
+                name_r,
+                time_r,
+                seek_r,
+                vol_lbl_r,
+                vol_r
+            );
+        }
     }
 }

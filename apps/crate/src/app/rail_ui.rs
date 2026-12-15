@@ -22,6 +22,7 @@ pub(super) fn icon_of(name: &str) -> Icon {
         "Import" => Icon::Down,
         "Get music" => Icon::Search,
         "Organise" => Icon::Bolt,
+        "Mashup" => Icon::Mashup,
         "Gigs" => Icon::Play,
         "Export" => Icon::Up,
         "Recordings" => Icon::Disc,

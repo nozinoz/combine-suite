@@ -211,7 +211,7 @@ pub(crate) enum Page {
     /// the Recordings tab of the Library (Q-54)
     Recordings,
     Library,
-    /// the Mashup page: opens from "Start a mashup" (no rail tile)
+    /// the Mashup page: dedicated rail section, also reachable via Library right-click "Start a mashup"
     Mashup,
     Import,
     Gigs,
@@ -242,8 +242,12 @@ impl CrateApp {
         if let (Ok(lib), Some(nml)) = (&library, std::env::var_os("CRATE_SHOT_IMPORT")) {
             preimport(lib, std::path::Path::new(&nml));
         }
-        // GAD-006..011: the Add to a gig list board is drawn on the Library board's sample songs, so CRATE_SHOT_ADDGIG implies CRATE_SHOT_BOARD
-        if shot.is_some() && std::env::var_os("CRATE_SHOT_ADDGIG").is_some() {
+        // GAD-006..011 / EDT: the Add to a gig list and Editor boards are drawn on the Library board's sample songs.
+        if shot.is_some()
+            && (std::env::var_os("CRATE_SHOT_ADDGIG").is_some()
+                || std::env::var_os("CRATE_SHOT_EDITOR").is_some())
+            && std::env::var_os("CRATE_SHOT_BOARD").is_none()
+        {
             std::env::set_var("CRATE_SHOT_BOARD", "1");
         }
         // test hook: an empty throwaway library gets the repository's sample collection (22 songs of the Traktor fixture) so that the views, colours,
@@ -363,6 +367,10 @@ impl CrateApp {
         }
         let mut app = CrateApp { analysis: None, panel_wave: None, panel_spec: None, panel_glide: combine_wave::Glide::default(), vinyl: vinyl_view::VinylCache::default(), panel_source: None, rail: crate::rail::Rail::load(&dir), rail_menu: std::env::var_os("CRATE_SHOT_RAIL_MENU").is_some().then(|| egui::pos2(8.0, 8.0)), rail_dlg: std::env::var_os("CRATE_SHOT_RAIL_DLG").is_some(), smart_ed: organise_page::SmartEd::start(), gm_tab: std::env::var("CRATE_SHOT_GM_TAB").ok().and_then(|t| t.parse().ok()).unwrap_or(0), gm_query: String::new(), editor: None, editor_tab: Default::default(), editor_wave: None, browser: Default::default(), editor_grid: None, editor_run: None, ed: Default::default(), ed_reanalyse: None, tag_dlg: None, link_watcher: crate::sync_bridge::LinkImportWatcher::new(&dir_for_panel), link_notice: None, library, dir, stage: Stage::Idle, table, source, tree: Vec::new(), selected: None, shot, pre: crate::prelisten_ui::Pre::new(), play: None, editing: None, sel_row: picked_at_start.iter().next().copied(), poller, visible: (0, 40), picked: picked_at_start, anchor: None, tags: None, tag_text: String::new(), new_tag: None, tag_note: None, view, all_total: None, track_menu: None, quick: 0, footer: None, quick_counts: None, panel_open: crate::views::load_panel(&dir_for_panel) && std::env::var_os("CRATE_SHOT_PANEL_CLOSED").is_none(), tree_open: crate::views::load_tree(&dir_for_panel), covers: Default::default(), grouped: crate::grouped::Groups::new(), page: if std::env::var_os("CRATE_SHOT_PAGE_RECORDINGS").is_some() { Page::Recordings } else if std::env::var_os("CRATE_SHOT_PAGE_MASHUP").is_some() { Page::Mashup } else if std::env::var_os("CRATE_SHOT_PAGE_GETMUSIC").is_some() { Page::GetMusic } else if std::env::var_os("CRATE_SHOT_PAGE_ORGANISE").is_some() { Page::Organise } else if std::env::var_os("CRATE_SHOT_PAGE_HOME").is_some() { Page::Home } else if std::env::var_os("CRATE_SHOT_PAGE_IMPORT").is_some() { Page::Import } else if std::env::var_os("CRATE_SHOT_PAGE_PREFS").is_some() { Page::Prefs } else if std::env::var_os("CRATE_SHOT_PAGE_GIGS").is_some() { Page::Gigs } else if std::env::var_os("CRATE_SHOT_PAGE_EXPORT").is_some() { Page::Export } else if std::env::var_os("CRATE_SHOT_PAGE_SETUP").is_some() || (shot_is_none && first_run) { Page::Setup } else if shot_is_none { Page::Home } else { Page::Library }, traktor_found: import_page::traktor_found(), import_from: import_page::Src::Usb, mixxx_found: crate::mixxx_import::default_db().is_some(), mixxx_file: None, other_file: None, mixxx_opts: Default::default(), traktor_file: None, import_note: None, keep: Default::default(), gigs: None, gig_list: Vec::new(), gig_pick: None, gig_menu: None, open_gigs: Vec::new(), gig_view: None, new_gig: None, slot_name: String::new(), slot_focus: false, slot_rename: None, slot_menu: None, gig_lists: Vec::new(), open_lists: Default::default(), list_rename: None, list_name: String::new(), list_focus: false, gigs_list_view: false, add_to_gig: None, add_songs: None, add_request: false, times_dlg: None, export: export_page::ExportState::load(&dir_for_panel), setup: { let mut s = setup_page::SetupState::load(&dir_for_panel); if let Some(n) = std::env::var("CRATE_SHOT_SETUP_STEP").ok().and_then(|n| n.parse::<usize>().ok()) { s.step = n.min(6); } s }, rules_dlg: None, gig_copy: None, gig_tracks: Default::default(), list_sel: None, tick_menu: None, gig_fixes: None, gig_check: None, files: std::collections::HashMap::new(), row_state: Default::default(), panel_cues: None, last_import: std::env::var_os("CRATE_SHOT_FOOTER").map(|_| "Import done: 3,311 of 3,311 tracks, 0 skipped".to_string()) };
         // CRATE_SHOT_RAIL_MOVED=1 (RAIL-020): the rail after a drag of the last movable item to the top of the movable ones, shown in the customise dialog
+        if app.shot.is_some() && std::env::var_os("CRATE_SHOT_PRELISTEN").is_some() {
+            app.pre.title = "Wish I Didn't Miss You (John Morales M+M Mix)".to_string();
+            app.pre.shot_preview = Some((530.0, 620.0));
+        }
         if app.shot.is_some() && std::env::var_os("CRATE_SHOT_RAIL_MOVED").is_some() {
             app.rail_dlg = true;
             let n = app.rail.on.len();
@@ -1177,21 +1185,33 @@ impl CrateApp {
         let (foot1, foot2) = self.footer.as_ref().map(|f| (f.1.clone(), f.2.clone())).unwrap_or_default();
         egui::Panel::bottom("status").exact_size(36.0).frame(egui::Frame::new().fill(theme::BOARD_BAR).inner_margin(egui::Margin::symmetric(8, 2))).show(ui, |ui| {
             let full = ui.max_rect();
-            let left = egui::Rect::from_min_max(full.min, egui::pos2(full.right() - 480.0, full.bottom()));
-            let right = egui::Rect::from_min_max(egui::pos2(full.right() - 470.0, full.top()), full.right_bottom());
-            ui.scope_builder(egui::UiBuilder::new().max_rect(left).layout(egui::Layout::left_to_right(egui::Align::Center)), |ui| {
-                if foot1.starts_with("Import done") {
-                    let (r, _) = ui.allocate_exact_size(egui::vec2(8.0, 8.0), egui::Sense::hover());
-                    ui.painter().circle_filled(r.center(), 4.0, egui::Color32::from_rgb(0x5C, 0xC9, 0x8A));
-                }
-                ui.label(RichText::new(foot1.as_str()).size(11.0).color(theme::TEXT_2));
-                if !foot2.is_empty() {
-                    ui.label(RichText::new(foot2.as_str()).size(11.0).color(theme::GREY));
-                }
-            });
-            ui.scope_builder(egui::UiBuilder::new().max_rect(right).layout(egui::Layout::left_to_right(egui::Align::Center)), |ui| {
-                self.pre.bar(ui);
-            });
+            let right_resp = ui.scope_builder(
+                egui::UiBuilder::new()
+                    .max_rect(full)
+                    .layout(egui::Layout::right_to_left(egui::Align::Center)),
+                |ui| {
+                    self.pre.bar(ui);
+                },
+            );
+            let player_left = right_resp.response.rect.left();
+            let left_right = (player_left - 16.0).clamp(full.left(), full.right());
+            let left = egui::Rect::from_min_max(full.min, egui::pos2(left_right, full.bottom()));
+            ui.scope_builder(
+                egui::UiBuilder::new()
+                    .max_rect(left)
+                    .layout(egui::Layout::left_to_right(egui::Align::Center)),
+                |ui| {
+                    ui.set_clip_rect(left.intersect(ui.clip_rect()));
+                    if foot1.starts_with("Import done") {
+                        let (r, _) = ui.allocate_exact_size(egui::vec2(8.0, 8.0), egui::Sense::hover());
+                        ui.painter().circle_filled(r.center(), 4.0, egui::Color32::from_rgb(0x5C, 0xC9, 0x8A));
+                    }
+                    ui.add(egui::Label::new(RichText::new(foot1.as_str()).size(11.0).color(theme::TEXT_2)).truncate());
+                    if !foot2.is_empty() && ui.available_width() > 24.0 {
+                        ui.add(egui::Label::new(RichText::new(foot2.as_str()).size(11.0).color(theme::GREY)).truncate());
+                    }
+                },
+            );
         });
         self.rail_ui(ui);
         if self.page == Page::Recordings {

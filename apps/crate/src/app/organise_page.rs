@@ -316,7 +316,6 @@ impl CrateApp {
             Some(r) => format!("Related to {}", r.title.as_deref().unwrap_or("")),
             None => "Related".to_string(),
         };
-        let mut start: Option<combine_library::api::Row> = None;
         let mut listen: Option<([u8; 16], String, String)> = None;
         let sub = sel.as_ref().map(|r| [r.bpm.filter(|b| *b > 0.0).map(|b| format!("{b:.0} BPM")), r.key.as_deref().filter(|k| !k.trim().is_empty()).map(crate::keys::show)].into_iter().flatten().collect::<Vec<_>>().join(" \u{00B7} "));
         titled_card(
@@ -324,8 +323,8 @@ impl CrateApp {
             w,
             &title,
             |ui| {
-                if sel.is_some() && ui.add(egui::Button::new(RichText::new("Start a mashup").size(11.5)).corner_radius(6.0)).clicked() {
-                    start = sel.clone();
+                if sel.is_some() {
+                    ui.label(RichText::new("Drag matches to To play").size(11.0).color(theme::GREY));
                 }
             },
             |ui| {
@@ -370,9 +369,6 @@ impl CrateApp {
                 }
             },
         );
-        if let Some(r) = start {
-            self.open_mashup(Some(r));
-        }
         if listen.is_some() {
             self.play = listen;
         }

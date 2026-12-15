@@ -1,0 +1,8 @@
+[package]
+name = "combine-deck-ui"
+version = "0.1.0"
+edition = "2021"
+description = "Shared Advanced Deck egui widgets (grid triangles, cue flags, playhead needle, zoom bar) for Combine Crate and DECKS"
+
+[dependencies]
+egui = "0.37.0"
