@@ -1088,7 +1088,7 @@ dependencies = [
 
 [[package]]
 name = "combine-package-manager"
-version = "0.3.6"
+version = "0.3.7"
 dependencies = [
  "combine-api",
  "ring",
