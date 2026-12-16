@@ -2,23 +2,32 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod audio_io;
+mod broadcast;
 mod foh_io;
 mod lighting;
 mod pipe_client;
+mod show_control;
+mod show_recorder;
 mod telemetry;
 mod ui;
+mod ui_workspaces;
 
+use audio_io::{ConsoleAudioConfig, ConsoleAudioEngine};
+use broadcast::BroadcastWorker;
 use eframe::egui;
 use foh_io::FohWorker;
 use lighting::LightingEngine;
+use show_control::{ShowControlEngine, TimecodeInputSource, TimecodeToolMode};
+use show_recorder::ShowRecorderEngine;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use telemetry::{now_epoch_ms, TelemetryStore};
-use ui::ConsoleUiState;
+use ui::{ConsoleUiState, WorkspaceTab};
 
-const BUILD_INFO: &str = "app=combine-console version=0.3.0 scope=observe+control transport=pipe+file";
+const BUILD_INFO: &str = concat!("app=combine-console version=", env!("CARGO_PKG_VERSION"), " scope=observe+control transport=pipe+file");
 
 struct ShotState {
     path: PathBuf,
@@ -31,15 +40,37 @@ struct ConsoleApp {
     store: TelemetryStore,
     lighting: LightingEngine,
     foh: FohWorker,
+    recorder: ShowRecorderEngine,
+    show_ctrl: ShowControlEngine,
+    broadcast: BroadcastWorker,
+    audio: ConsoleAudioEngine,
     ui_state: ConsoleUiState,
     last_poll: Instant,
     shot: Option<ShotState>,
 }
 
 impl ConsoleApp {
-    fn new(ctx: &egui::Context, demo: bool, shot_path: Option<PathBuf>) -> Self {
+    fn new(
+        ctx: &egui::Context,
+        demo: bool,
+        shot_path: Option<PathBuf>,
+        tab: WorkspaceTab,
+    ) -> Self {
         ui::install_theme(ctx);
         let store = TelemetryStore::new(demo);
+        let mut recorder = ShowRecorderEngine::default();
+        let mut show_ctrl = ShowControlEngine::new();
+        let mut audio = ConsoleAudioEngine::new(ConsoleAudioConfig::default());
+        if demo {
+            recorder.populate_demo_state();
+            show_ctrl.populate_demo_show();
+        } else {
+            audio.rescan_devices();
+        }
+        let broadcast = BroadcastWorker::new(Arc::clone(&recorder.chapters));
+        let mut ui_state = ConsoleUiState::default();
+        ui_state.active_tab = tab;
+
         let shot = shot_path.map(|path| ShotState {
             path,
             frames: 0,
@@ -50,7 +81,11 @@ impl ConsoleApp {
             store,
             lighting: LightingEngine::new(),
             foh: FohWorker::new(),
-            ui_state: ConsoleUiState::default(),
+            recorder,
+            show_ctrl,
+            broadcast,
+            audio,
+            ui_state,
             last_poll: Instant::now(),
             shot,
         }
@@ -93,6 +128,27 @@ impl eframe::App for ConsoleApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
 
+        let audio_running = self.audio.status().running;
+        if audio_running {
+            self.audio.sync_from_recorder(&self.recorder);
+            if let Some(tc) = self.audio.poll_ltc_into(&mut self.show_ctrl.ltc_decoder) {
+                if self.show_ctrl.tc_mode == TimecodeToolMode::Read
+                    && self.show_ctrl.tc_source == TimecodeInputSource::LtcAudio
+                {
+                    self.show_ctrl.step_to_frame(tc.to_total_frames());
+                }
+            }
+            let pt_active = self.audio.poll_pilot_tone();
+            self.show_ctrl.bridge.set_local_ptt_active(pt_active);
+            if self.show_ctrl.tc_mode == TimecodeToolMode::Generate
+                && self.audio.ltc_output_channel().is_some()
+            {
+                let mut ltc_buf = [0.0f32; 1024];
+                self.show_ctrl.ltc_encoder.encode_samples(&mut ltc_buf);
+                self.audio.push_ltc_output_samples(&ltc_buf);
+            }
+        }
+
         if self.last_poll.elapsed() >= Duration::from_millis(200) {
             self.store.poll();
             if let Some(ref snap) = self.store.snapshot {
@@ -102,11 +158,17 @@ impl eframe::App for ConsoleApp {
                         self.foh.record_cue_marker(&format!("Deck {}", deck.id), &deck.title);
                     }
                 }
+                if self.recorder.status().recording {
+                    if let Some(deck) = snap.decks.iter().find(|d| d.playing && !d.title.trim().is_empty()) {
+                        self.recorder.record_deck_track_change(&deck.id, &deck.title);
+                    }
+                }
             }
             self.last_poll = Instant::now();
         }
         if self.shot.is_none() {
-            ctx.request_repaint_after(Duration::from_millis(200));
+            let interval_ms = if audio_running { 40 } else { 200 };
+            ctx.request_repaint_after(Duration::from_millis(interval_ms));
         }
 
         egui::CentralPanel::default()
@@ -117,6 +179,10 @@ impl eframe::App for ConsoleApp {
                     &mut self.store,
                     &mut self.lighting,
                     &mut self.foh,
+                    &mut self.recorder,
+                    &mut self.show_ctrl,
+                    &mut self.broadcast,
+                    &mut self.audio,
                     &mut self.ui_state,
                 );
             });
@@ -130,6 +196,16 @@ struct CliArgs {
     build_info: bool,
     demo: bool,
     screenshot: Option<PathBuf>,
+    tab: WorkspaceTab,
+}
+
+fn parse_tab_arg(s: &str) -> WorkspaceTab {
+    match s.to_ascii_lowercase().as_str() {
+        "control" | "show-control" => WorkspaceTab::ShowControl,
+        "recorder" | "show-recorder" => WorkspaceTab::ShowRecorder,
+        "bridges" | "timecode" | "timecode-bridges" => WorkspaceTab::TimecodeAndBridges,
+        _ => WorkspaceTab::FohMonitor,
+    }
 }
 
 fn parse_args<I, S>(args: I) -> CliArgs
@@ -140,6 +216,7 @@ where
     let mut build_info = false;
     let mut demo = false;
     let mut screenshot = None;
+    let mut tab = WorkspaceTab::FohMonitor;
     let mut it = args.into_iter().skip(1);
     while let Some(arg) = it.next() {
         match arg.as_ref() {
@@ -150,6 +227,11 @@ where
                     screenshot = Some(PathBuf::from(p.as_ref()));
                 }
             }
+            "--tab" => {
+                if let Some(t) = it.next() {
+                    tab = parse_tab_arg(t.as_ref());
+                }
+            }
             _ => {}
         }
     }
@@ -157,6 +239,7 @@ where
         build_info,
         demo,
         screenshot,
+        tab,
     }
 }
 
@@ -170,7 +253,7 @@ fn main() -> eframe::Result<()> {
 
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_title("Combine Console")
+            .with_title("Combine : Console")
             .with_inner_size([1440.0, 860.0])
             .with_min_inner_size([1280.0, 800.0]),
         ..Default::default()
@@ -178,10 +261,11 @@ fn main() -> eframe::Result<()> {
 
     let demo = cli.demo;
     let shot_path = cli.screenshot;
+    let tab = cli.tab;
     eframe::run_native(
-        "Combine Console",
+        "Combine : Console",
         options,
-        Box::new(move |cc| Ok(Box::new(ConsoleApp::new(&cc.egui_ctx, demo, shot_path)))),
+        Box::new(move |cc| Ok(Box::new(ConsoleApp::new(&cc.egui_ctx, demo, shot_path, tab)))),
     )
 }
 
@@ -200,13 +284,25 @@ mod tests {
         assert!(!b.build_info);
         assert!(b.demo);
         assert_eq!(b.screenshot, Some(PathBuf::from("out.png")));
+        assert_eq!(b.tab, WorkspaceTab::FohMonitor);
+
+        let c = parse_args(["console.exe", "--demo", "--tab", "recorder"]);
+        assert_eq!(c.tab, WorkspaceTab::ShowRecorder);
+        assert_eq!(
+            parse_args(["console.exe", "--tab", "control"]).tab,
+            WorkspaceTab::ShowControl
+        );
+        assert_eq!(
+            parse_args(["console.exe", "--tab", "bridges"]).tab,
+            WorkspaceTab::TimecodeAndBridges
+        );
     }
 
     #[test]
     fn build_info_reports_observe_scope_and_version() {
         assert_eq!(
             BUILD_INFO,
-            "app=combine-console version=0.3.0 scope=observe+control transport=pipe+file"
+            "app=combine-console version=0.3.1 scope=observe+control transport=pipe+file"
         );
     }
 }

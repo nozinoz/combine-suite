@@ -6,3 +6,4 @@ description = "Shared Advanced Deck egui widgets (grid triangles, cue flags, pla
 
 [dependencies]
 egui = "0.37.0"
+combine-wave = { path = "../combine-wave" }

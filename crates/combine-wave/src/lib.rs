@@ -32,6 +32,135 @@ pub fn zoom_span_secs(zoom: f32, width: f32) -> f64 {
     width.max(1.0) as f64 / zoom_px_per_sec(zoom)
 }
 
+/// Waveform coloring mode shared across DECKS and Combine Crate.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum WaveColorMode {
+    #[default]
+    Spectrum,
+    Ultraviolet,
+    Infrared,
+    XRay,
+    Monochrome,
+}
+
+/// Colourise a waveform column from its low/mid/high band RMS values according to `mode`.
+pub fn color_for_mode(mode: WaveColorMode, lo: f32, mid: f32, hi: f32) -> [u8; 3] {
+    match mode {
+        WaveColorMode::Spectrum => spectrum_rgb(lo, mid, hi),
+        WaveColorMode::Ultraviolet => mode_rgb(lo, mid, hi, true, false),
+        WaveColorMode::Infrared => mode_rgb(lo, mid, hi, false, false),
+        WaveColorMode::XRay => mode_rgb(lo, mid, hi, false, true),
+        WaveColorMode::Monochrome => monochrome_rgb(lo, mid, hi),
+    }
+}
+
+fn mode_rgb(lo: f32, mid: f32, hi: f32, ultraviolet: bool, xray: bool) -> [u8; 3] {
+    let (a, b, c) = (lo.max(0.0), mid.max(0.0), (hi * 3.4).max(0.0));
+    let m = a.max(b).max(c);
+    if !(m > 1e-4) {
+        return [26, 30, 44];
+    }
+    let (r, g, bl) = ((a / m).clamp(0.01, 1.0), (b / m).clamp(0.01, 1.0), (c / m).clamp(0.01, 1.0));
+    let u = 1.0 / (r + 0.01 + g);
+    let (r1, g1) = (r * u, g * u);
+    if xray {
+        let v = (0.588 * r1 + 0.852 * g1 + 0.66 * bl).clamp(0.15, 1.0);
+        return [
+            (v * 220.0).round() as u8,
+            (v * 232.0).round() as u8,
+            (v * 245.0).round() as u8,
+        ];
+    }
+    let out = if ultraviolet {
+        [
+            0.072 * g1 + 0.324 * bl,
+            1.2 * (0.47 * bl + g1),
+            0.924 * r1 + 1.164 * g1 + 1.152 * bl,
+        ]
+    } else {
+        [
+            1.2 * (r1 + g1 + 0.78 * bl),
+            0.492 * r1 + 0.744 * g1 + 0.792 * bl,
+            0.156 * r1 + 0.624 * bl,
+        ]
+    };
+    let k = 245.0 / out[0].max(out[1]).max(out[2]).max(1e-4);
+    [
+        (out[0] * k).clamp(0.0, 255.0) as u8,
+        (out[1] * k).clamp(0.0, 255.0) as u8,
+        (out[2] * k).clamp(0.0, 255.0) as u8,
+    ]
+}
+
+fn monochrome_rgb(lo: f32, mid: f32, hi: f32) -> [u8; 3] {
+    let m = lo.max(0.0).max(mid.max(0.0)).max((hi * 3.4).max(0.0));
+    if !(m > 1e-4) {
+        return [26, 26, 26];
+    }
+    let rms = (lo * lo + mid * mid + hi * hi).sqrt();
+    let v = (70.0 + rms.clamp(0.0, 1.0) * 175.0).round() as u8;
+    [v, v, v]
+}
+
+/// Compute `(start_s, span_s)` for a scrolling waveform given playhead time `head_s`,
+/// zoom level `-1.0..=1.0`, viewport `width` in points, and `playhead_frac` (`0.0..=1.0`).
+pub fn visible_time_range(head_s: f64, zoom: f32, width: f32, playhead_frac: f32) -> (f64, f64) {
+    let span_s = zoom_span_secs(zoom, width);
+    let frac = playhead_frac.clamp(0.0, 1.0) as f64;
+    (head_s - span_s * frac, span_s)
+}
+
+/// Project a track timestamp `time_s` into horizontal coordinate space `[left_x, left_x + width]`.
+pub fn time_to_x(time_s: f64, start_s: f64, span_s: f64, left_x: f32, width: f32) -> f32 {
+    if !span_s.is_finite() || span_s <= 0.0 || !width.is_finite() || width <= 0.0 {
+        return left_x;
+    }
+    left_x + ((time_s - start_s) / span_s) as f32 * width
+}
+
+/// Inverse-project an x-coordinate back into track time in seconds.
+pub fn x_to_time(x: f32, start_s: f64, span_s: f64, left_x: f32, width: f32) -> f64 {
+    if !width.is_finite() || width <= 0.0 || !span_s.is_finite() {
+        return start_s;
+    }
+    start_s + ((x - left_x) as f64 / width as f64) * span_s
+}
+
+/// Sample `(min_sample, max_sample)` across interleaved `pcm` (`channels` per frame at `sr` Hz)
+/// over the time window `[t0, t1]` in seconds, clamped to valid track bounds.
+pub fn sample_peak_window(pcm: &[f32], channels: usize, sr: u32, t0: f64, t1: f64) -> (f32, f32) {
+    if pcm.is_empty() || channels == 0 || sr == 0 || !t0.is_finite() || !t1.is_finite() {
+        return (0.0, 0.0);
+    }
+    let total_frames = pcm.len() / channels;
+    if total_frames == 0 {
+        return (0.0, 0.0);
+    }
+    let (a, b) = if t0 <= t1 { (t0, t1) } else { (t1, t0) };
+    let max_time = total_frames as f64 / sr as f64;
+    if b <= 0.0 || a >= max_time {
+        return (0.0, 0.0);
+    }
+    let f0 = ((a.max(0.0) * sr as f64).floor() as usize).min(total_frames - 1);
+    let f1 = ((b.max(0.0) * sr as f64).ceil() as usize)
+        .max(f0 + 1)
+        .min(total_frames);
+    let mut lo = f32::MAX;
+    let mut hi = f32::MIN;
+    let inv_ch = 1.0 / channels as f32;
+    let mut found = false;
+    for f in f0..f1 {
+        let base = f * channels;
+        let s = pcm[base..base + channels].iter().sum::<f32>() * inv_ch;
+        if s.is_finite() {
+            lo = lo.min(s);
+            hi = hi.max(s);
+            found = true;
+        }
+    }
+    if found { (lo, hi) } else { (0.0, 0.0) }
+}
+
 /// Shared Spectrum RGB colouriser (DECKS Spectrum mode: bass red, mids green, highs azure blue).
 pub fn spectrum_rgb(lo: f32, mid: f32, hi: f32) -> [u8; 3] {
     const SPEC_LOW: [f32; 3] = [255.0, 34.0, 34.0];
@@ -388,5 +517,83 @@ mod tests {
         assert!(p2 > 1010.0 && p2 < 1020.0, "interpolates smoothly between callbacks: {p2}");
         // Jump (seek) snaps immediately
         assert_eq!(g.step(5000.0, 1000.0, 1.032, None), 5000.0);
+    }
+
+    #[test]
+    fn color_modes_cover_all_variants() {
+        let bass = (0.85, 0.05, 0.02);
+        let mid = (0.05, 0.80, 0.05);
+        let hi = (0.02, 0.05, 0.45);
+
+        assert_eq!(color_for_mode(WaveColorMode::Spectrum, bass.0, bass.1, bass.2), spectrum_rgb(bass.0, bass.1, bass.2));
+
+        let uv_b = color_for_mode(WaveColorMode::Ultraviolet, bass.0, bass.1, bass.2);
+        let uv_h = color_for_mode(WaveColorMode::Ultraviolet, hi.0, hi.1, hi.2);
+        assert!(uv_b[2] > uv_b[0] && uv_h[2] > uv_h[0], "ultraviolet={uv_b:?} {uv_h:?}");
+
+        let ir_b = color_for_mode(WaveColorMode::Infrared, bass.0, bass.1, bass.2);
+        let ir_h = color_for_mode(WaveColorMode::Infrared, hi.0, hi.1, hi.2);
+        assert!(ir_b[0] > ir_b[2] && ir_h[0] > ir_h[2], "infrared={ir_b:?} {ir_h:?}");
+
+        let xr_b = color_for_mode(WaveColorMode::XRay, bass.0, bass.1, bass.2);
+        let xr_m = color_for_mode(WaveColorMode::XRay, mid.0, mid.1, mid.2);
+        assert!(xr_b[2] >= xr_b[0] && xr_m[1] > xr_b[1], "xray={xr_b:?} {xr_m:?}");
+
+        let mono = color_for_mode(WaveColorMode::Monochrome, mid.0, mid.1, mid.2);
+        assert_eq!(mono[0], mono[1]);
+        assert_eq!(mono[1], mono[2]);
+        assert!(mono[0] > 70);
+
+        // Silence produces dark neutral fallback across all modes
+        for mode in [WaveColorMode::Spectrum, WaveColorMode::Ultraviolet, WaveColorMode::Infrared, WaveColorMode::XRay, WaveColorMode::Monochrome] {
+            let s = color_for_mode(mode, 0.0, 0.0, 0.0);
+            assert!(s[0] < 50 && s[1] < 50 && s[2] < 50, "silence {mode:?}={s:?}");
+        }
+    }
+
+    #[test]
+    fn time_projection_round_trips_and_visible_range() {
+        let (start_s, span_s) = visible_time_range(12.5, DEFAULT_ZOOM, 527.0, 0.4);
+        assert!((span_s - 10.0).abs() < 0.05, "span_s={span_s}");
+        let hx = time_to_x(12.5, start_s, span_s, 100.0, 527.0);
+        assert!((hx - (100.0 + 527.0 * 0.4)).abs() < 1e-3, "hx={hx}");
+
+        for t in [-3.0, 0.0, 8.75, 12.5, 22.0] {
+            let x = time_to_x(t, start_s, span_s, 100.0, 527.0);
+            let t_back = x_to_time(x, start_s, span_s, 100.0, 527.0);
+            assert!((t_back - t).abs() < 1e-4, "t={t} t_back={t_back}");
+        }
+
+        // Degenerate zero-width / zero-span guards
+        assert_eq!(time_to_x(5.0, 1.0, 0.0, 42.0, 100.0), 42.0);
+        assert_eq!(x_to_time(50.0, 1.0, 10.0, 42.0, 0.0), 1.0);
+    }
+
+    #[test]
+    fn sample_peak_window_clamps_and_captures_sub_bin_peaks() {
+        let sr = 1000u32;
+        // 100 frames stereo (0.1 s); spike at frame 50 (t=0.050s) to +0.9, frame 51 to -0.8
+        let mut pcm = vec![0.0f32; 200];
+        pcm[50 * 2] = 0.9;
+        pcm[50 * 2 + 1] = 0.9;
+        pcm[51 * 2] = -0.8;
+        pcm[51 * 2 + 1] = -0.8;
+
+        let (lo, hi) = sample_peak_window(&pcm, 2, sr, 0.049, 0.053);
+        assert!((lo + 0.8).abs() < 1e-5 && (hi - 0.9).abs() < 1e-5, "lo={lo} hi={hi}");
+
+        // Clamps negative start and past-end bounds cleanly
+        let (lo_c, hi_c) = sample_peak_window(&pcm, 2, sr, -1.0, 5.0);
+        assert!((lo_c + 0.8).abs() < 1e-5 && (hi_c - 0.9).abs() < 1e-5);
+
+        // Reversed t0 > t1 behaves identically
+        assert_eq!(sample_peak_window(&pcm, 2, sr, 0.053, 0.049), (lo, hi));
+
+        // Completely out-of-range or empty inputs return (0.0, 0.0)
+        assert_eq!(sample_peak_window(&pcm, 2, sr, -0.5, -0.1), (0.0, 0.0));
+        assert_eq!(sample_peak_window(&pcm, 2, sr, 0.2, 0.4), (0.0, 0.0));
+        assert_eq!(sample_peak_window(&[], 2, sr, 0.0, 0.1), (0.0, 0.0));
+        assert_eq!(sample_peak_window(&pcm, 0, sr, 0.0, 0.1), (0.0, 0.0));
+        assert_eq!(sample_peak_window(&pcm, 2, 0, 0.0, 0.1), (0.0, 0.0));
     }
 }

@@ -44,7 +44,7 @@ impl TrayController {
             .map_err(|e| e.to_string())?;
         menu.append(&quit_item).map_err(|e| e.to_string())?;
 
-        let initial_tooltip = format_tray_tooltip(0, 0, None);
+        let initial_tooltip = format_rich_tray_tooltip(0, 0, None, "Bridge: Standby");
         let icon = build_link_icon()?;
         let tray = TrayIconBuilder::new()
             .with_menu(Box::new(menu))
@@ -72,12 +72,30 @@ impl TrayController {
         active_transfer: Option<&str>,
         auto_accept_trusted: bool,
     ) {
+        self.sync_state_with_bridge(
+            online_peers,
+            pending_prompts,
+            active_transfer,
+            auto_accept_trusted,
+            "Bridge: Standby",
+        );
+    }
+
+    pub fn sync_state_with_bridge(
+        &mut self,
+        online_peers: usize,
+        pending_prompts: usize,
+        active_transfer: Option<&str>,
+        auto_accept_trusted: bool,
+        bridge_state: &str,
+    ) {
         if auto_accept_trusted != self.last_auto_accept {
             self.auto_accept_item.set_checked(auto_accept_trusted);
             self.last_auto_accept = auto_accept_trusted;
         }
 
-        let tooltip = format_tray_tooltip(online_peers, pending_prompts, active_transfer);
+        let tooltip =
+            format_rich_tray_tooltip(online_peers, pending_prompts, active_transfer, bridge_state);
 
         if tooltip != self.last_tooltip {
             let _ = self.tray.set_tooltip(Some(&tooltip));
@@ -137,6 +155,42 @@ pub fn format_tray_tooltip(
     }
 }
 
+/// Formats a rich multi-field Windows tray tooltip (`Online peers | Pending prompts | Bridge state`),
+/// bounded safely under Windows' 128-char `NOTIFYICONDATAW` limit.
+pub fn format_rich_tray_tooltip(
+    online_peers: usize,
+    pending_prompts: usize,
+    active_transfer: Option<&str>,
+    bridge_state: &str,
+) -> String {
+    let peers_part = if online_peers == 1 {
+        "1 peer".to_string()
+    } else {
+        format!("{online_peers} peers")
+    };
+    let pending_part = if let Some(active) = active_transfer {
+        active.to_string()
+    } else if pending_prompts == 1 {
+        "1 pending".to_string()
+    } else {
+        format!("{pending_prompts} pending")
+    };
+    let bridge_part = if bridge_state.trim().is_empty() {
+        "Bridge: Standby"
+    } else {
+        bridge_state.trim()
+    };
+    let raw = format!("Combine Link | {peers_part} | {pending_part} | {bridge_part}");
+    const MAX_LEN: usize = 120;
+    if raw.chars().count() <= MAX_LEN {
+        raw
+    } else {
+        let mut out: String = raw.chars().take(MAX_LEN - 3).collect();
+        out.push_str("...");
+        out
+    }
+}
+
 /// Generates a crisp 32x32 RGBA Combine Link badge icon in memory.
 fn build_link_icon() -> Result<Icon, String> {
     let size = 32usize;
@@ -170,7 +224,7 @@ fn build_link_icon() -> Result<Icon, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::format_tray_tooltip;
+    use super::{format_rich_tray_tooltip, format_tray_tooltip};
 
     #[test]
     fn tooltip_formats_peer_count_pending_and_active_transfer_with_truncation() {
@@ -192,6 +246,22 @@ mod tests {
         );
         let long_name = "x".repeat(200);
         let tip = format_tray_tooltip(1, 0, Some(&long_name));
+        assert!(tip.chars().count() <= 120);
+        assert!(tip.ends_with("..."));
+    }
+
+    #[test]
+    fn rich_tooltip_includes_peers_pending_and_bridge_state() {
+        assert_eq!(
+            format_rich_tray_tooltip(2, 1, None, "Bridge: Assist+Engine"),
+            "Combine Link | 2 peers | 1 pending | Bridge: Assist+Engine"
+        );
+        assert_eq!(
+            format_rich_tray_tooltip(1, 0, Some("Receiving 2 / 5"), "Bridge: Ready"),
+            "Combine Link | 1 peer | Receiving 2 / 5 | Bridge: Ready"
+        );
+        let long_bridge = "B".repeat(200);
+        let tip = format_rich_tray_tooltip(0, 0, None, &long_bridge);
         assert!(tip.chars().count() <= 120);
         assert!(tip.ends_with("..."));
     }

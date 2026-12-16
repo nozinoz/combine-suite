@@ -12,12 +12,14 @@ default = []
 asio = ["cpal/asio"]
 # HV-081 stems: HT-Demucs on ONNX Runtime, loaded at run time from the data folder's models\
 # (onnxruntime.dll and the .onnx files never ship: private use, see tools/stems/README.md).
-stems = ["dep:ort", "dep:flacenc"]
+stems = ["dep:ort", "dep:flacenc", "combine-io/flac"]
 
 [dependencies]
 combine-api = { path = "../../../crates/combine-api" }
+combine-deck-ui = { path = "../../../crates/combine-deck-ui" }
 combine-engine = { path = "../../../crates/combine-engine" }
 combine-io = { path = "../../../crates/combine-io" }
+combine-wave = { path = "../../../crates/combine-wave" }
 combine_library = { path = "../../../crates/combine-library" }
 cpal = "0.18.2"
 eframe = "0.37.0"

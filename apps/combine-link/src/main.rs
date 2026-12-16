@@ -1,15 +1,10 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-mod connectivity;
-mod daemon;
-mod tray;
-mod ui;
-
-use daemon::{default_config_path, CombineLinkConfig, CombineLinkDaemon};
+use combine_link::daemon::{default_config_path, CombineLinkConfig, CombineLinkDaemon};
+use combine_link::tray::TrayController;
+use combine_link::ui::CombineLinkApp;
 use eframe::egui;
 use std::path::PathBuf;
-use tray::TrayController;
-use ui::CombineLinkApp;
 
 fn parse_config_arg(args: &[String]) -> Option<PathBuf> {
     args.windows(2)
@@ -31,12 +26,15 @@ fn main() -> eframe::Result<()> {
         let cfg_path = parse_config_arg(&args).unwrap_or_else(default_config_path);
         let cfg = CombineLinkConfig::load_or_default(&cfg_path);
         println!(
-            "combine-link headless check ok: device={} incoming={} config={} discovery_port={} transfer_port={}",
+            "combine-link headless check ok: device={} incoming={} config={} discovery_port={} transfer_port={} dlive={} pipe={} companion_enabled={}",
             cfg.device_name,
             cfg.default_dest_dir.display(),
             cfg_path.display(),
             cfg.discovery_port,
-            cfg.transfer_port
+            cfg.transfer_port,
+            cfg.bridge_bus.dlive_endpoint(),
+            cfg.bridge_bus.effective_pipe_name(),
+            cfg.bridge_bus.companion_enabled
         );
         return Ok(());
     }

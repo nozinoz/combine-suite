@@ -592,7 +592,7 @@ impl Default for DeckUi {
         }
     }
 }
-pub const DEFAULT_ZOOM: f32 = -0.75;
+pub const DEFAULT_ZOOM: f32 = combine_wave::DEFAULT_ZOOM;
 /// Zoom step of the + and - buttons (**estimated**).
 pub const ZOOM_STEP: f32 = 0.25;
 /// The centred transport row of a deck alone across the window: its width and loop sizes.

@@ -24,6 +24,7 @@ mod prefs_page;
 mod setup_page;
 mod track_panel;
 mod track_menu;
+mod library_lookup;
 mod vinyl_view;
 
 use crate::edits;
@@ -144,6 +145,9 @@ pub struct CrateApp {
     footer: Option<(std::time::Instant, String, String)>,
     /// (missing files, recently added) counts for those rows, looked up at most every 5 s
     quick_counts: Option<(std::time::Instant, u64, u64)>,
+    /// non-blocking Library batch metadata & album-art hunt state
+    lookup_batch: Option<library_lookup::LibraryLookupUi>,
+    lookup_ctx: Option<egui::Context>,
     /// whether the right-hand track panel is shown
     panel_open: bool,
     /// whether the Library left playlists/drives sidebar is open
@@ -243,7 +247,9 @@ impl CrateApp {
             preimport(lib, std::path::Path::new(&nml));
         }
         // GAD-006..011 / EDT: the Add to a gig list and Editor boards are drawn on the Library board's sample songs.
+        let shot_empty = shot.is_some() && std::env::var_os("CRATE_SHOT_EMPTY").is_some();
         if shot.is_some()
+            && !shot_empty
             && (std::env::var_os("CRATE_SHOT_ADDGIG").is_some()
                 || std::env::var_os("CRATE_SHOT_EDITOR").is_some())
             && std::env::var_os("CRATE_SHOT_BOARD").is_none()
@@ -252,7 +258,10 @@ impl CrateApp {
         }
         // test hook: an empty throwaway library gets the repository's sample collection (22 songs of the Traktor fixture) so that the views, colours,
         // ticks and the selection bar have songs; CRATE_SHOT_FIXTURE=1 asks for it, and so does every hook that needs songs
-        if std::env::args().any(|a| a == "--screenshot") && ["CRATE_SHOT_FIXTURE", "CRATE_SHOT_COLOURS", "CRATE_SHOT_PICK", "CRATE_SHOT_SELBAR", "CRATE_SHOT_ADDGIG", "CRATE_SHOT_VIEW", "CRATE_SHOT_COLUMNS_PICK", "CRATE_SHOT_BOARD"].iter().any(|k| std::env::var_os(k).is_some()) {
+        if std::env::args().any(|a| a == "--screenshot")
+            && !shot_empty
+            && ["CRATE_SHOT_FIXTURE", "CRATE_SHOT_COLOURS", "CRATE_SHOT_PICK", "CRATE_SHOT_SELBAR", "CRATE_SHOT_ADDGIG", "CRATE_SHOT_VIEW", "CRATE_SHOT_COLUMNS_PICK", "CRATE_SHOT_BOARD", "CRATE_SHOT_LOOKUP_BATCH"].iter().any(|k| std::env::var_os(k).is_some())
+        {
             if let Ok(lib) = &library {
                 if lib.handle.status().map_or(false, |st| st.records == 0) && crate::board_sample::on() {
                     crate::board_sample::make(lib);
@@ -353,6 +362,7 @@ impl CrateApp {
             if on("CRATE_SHOT_GIG_TICKS") { std::env::set_var("CRATE_SHOT_LIBFIX", "1"); if !on("CRATE_SHOT_FIXTURE") { std::env::set_var("CRATE_SHOT_FIXTURE", "gig"); } }
             if on("CRATE_SHOT_GIG_TICKS") { std::env::set_var("CRATE_SHOT_GIG_SLOTRENAME", "1"); std::env::set_var("CRATE_SHOT_GIG_SLOTMENU", "1"); }
             if ["CRATE_SHOT_EXPORT_FORMAT", "CRATE_SHOT_EXPORT_PRESETS", "CRATE_SHOT_EXPORT_FOLDER", "CRATE_SHOT_EXPORT_STEMS", "CRATE_SHOT_EXPORT_TAG", "CRATE_SHOT_EXPORT_COPY"].iter().any(|k| on(k)) { std::env::set_var("CRATE_SHOT_GIGS", "1"); std::env::set_var("CRATE_SHOT_PAGE_EXPORT", "1"); }
+            if on("CRATE_SHOT_EXPORT_LAN") { std::env::set_var("CRATE_SHOT_PAGE_EXPORT", "1"); }
             // the gig page and its dialogs show the GigView board's night (FIXTURE=gig) unless a hook asks for a state of its own
             if !on("CRATE_SHOT_FIXTURE") && !on("CRATE_SHOT_GIG_TICKS") && !on("CRATE_SHOT_GIG_PLAYED") && !on("CRATE_SHOT_EXPORT_GIG") && !on("CRATE_SHOT_ADDGIG")
                 && (on("CRATE_SHOT_GIG_SLOTRENAME") || on("CRATE_SHOT_GIG_SLOTMENU") || on("CRATE_SHOT_GIG_TABS") || on("CRATE_SHOT_GIGCOPY_STATE") || ["times", "rules", "add"].contains(&dlg.as_str()))
@@ -365,11 +375,40 @@ impl CrateApp {
             if ["CRATE_SHOT_GIG_OPEN", "CRATE_SHOT_GIG_PLAYED", "CRATE_SHOT_GIG_PASTLIST", "CRATE_SHOT_GIG_TEMPLATE", "CRATE_SHOT_GIG_DIALOG"].iter().any(|k| on(k)) { std::env::set_var("CRATE_SHOT_GIGS", "1"); }
             if on("CRATE_SHOT_GIGS") || on("CRATE_SHOT_PAGE_GIGS") { std::env::set_var("CRATE_SHOT_GIGS", "1"); std::env::set_var("CRATE_SHOT_PAGE_GIGS", "1"); }
         }
-        let mut app = CrateApp { analysis: None, panel_wave: None, panel_spec: None, panel_glide: combine_wave::Glide::default(), vinyl: vinyl_view::VinylCache::default(), panel_source: None, rail: crate::rail::Rail::load(&dir), rail_menu: std::env::var_os("CRATE_SHOT_RAIL_MENU").is_some().then(|| egui::pos2(8.0, 8.0)), rail_dlg: std::env::var_os("CRATE_SHOT_RAIL_DLG").is_some(), smart_ed: organise_page::SmartEd::start(), gm_tab: std::env::var("CRATE_SHOT_GM_TAB").ok().and_then(|t| t.parse().ok()).unwrap_or(0), gm_query: String::new(), editor: None, editor_tab: Default::default(), editor_wave: None, browser: Default::default(), editor_grid: None, editor_run: None, ed: Default::default(), ed_reanalyse: None, tag_dlg: None, link_watcher: crate::sync_bridge::LinkImportWatcher::new(&dir_for_panel), link_notice: None, library, dir, stage: Stage::Idle, table, source, tree: Vec::new(), selected: None, shot, pre: crate::prelisten_ui::Pre::new(), play: None, editing: None, sel_row: picked_at_start.iter().next().copied(), poller, visible: (0, 40), picked: picked_at_start, anchor: None, tags: None, tag_text: String::new(), new_tag: None, tag_note: None, view, all_total: None, track_menu: None, quick: 0, footer: None, quick_counts: None, panel_open: crate::views::load_panel(&dir_for_panel) && std::env::var_os("CRATE_SHOT_PANEL_CLOSED").is_none(), tree_open: crate::views::load_tree(&dir_for_panel), covers: Default::default(), grouped: crate::grouped::Groups::new(), page: if std::env::var_os("CRATE_SHOT_PAGE_RECORDINGS").is_some() { Page::Recordings } else if std::env::var_os("CRATE_SHOT_PAGE_MASHUP").is_some() { Page::Mashup } else if std::env::var_os("CRATE_SHOT_PAGE_GETMUSIC").is_some() { Page::GetMusic } else if std::env::var_os("CRATE_SHOT_PAGE_ORGANISE").is_some() { Page::Organise } else if std::env::var_os("CRATE_SHOT_PAGE_HOME").is_some() { Page::Home } else if std::env::var_os("CRATE_SHOT_PAGE_IMPORT").is_some() { Page::Import } else if std::env::var_os("CRATE_SHOT_PAGE_PREFS").is_some() { Page::Prefs } else if std::env::var_os("CRATE_SHOT_PAGE_GIGS").is_some() { Page::Gigs } else if std::env::var_os("CRATE_SHOT_PAGE_EXPORT").is_some() { Page::Export } else if std::env::var_os("CRATE_SHOT_PAGE_SETUP").is_some() || (shot_is_none && first_run) { Page::Setup } else if shot_is_none { Page::Home } else { Page::Library }, traktor_found: import_page::traktor_found(), import_from: import_page::Src::Usb, mixxx_found: crate::mixxx_import::default_db().is_some(), mixxx_file: None, other_file: None, mixxx_opts: Default::default(), traktor_file: None, import_note: None, keep: Default::default(), gigs: None, gig_list: Vec::new(), gig_pick: None, gig_menu: None, open_gigs: Vec::new(), gig_view: None, new_gig: None, slot_name: String::new(), slot_focus: false, slot_rename: None, slot_menu: None, gig_lists: Vec::new(), open_lists: Default::default(), list_rename: None, list_name: String::new(), list_focus: false, gigs_list_view: false, add_to_gig: None, add_songs: None, add_request: false, times_dlg: None, export: export_page::ExportState::load(&dir_for_panel), setup: { let mut s = setup_page::SetupState::load(&dir_for_panel); if let Some(n) = std::env::var("CRATE_SHOT_SETUP_STEP").ok().and_then(|n| n.parse::<usize>().ok()) { s.step = n.min(6); } s }, rules_dlg: None, gig_copy: None, gig_tracks: Default::default(), list_sel: None, tick_menu: None, gig_fixes: None, gig_check: None, files: std::collections::HashMap::new(), row_state: Default::default(), panel_cues: None, last_import: std::env::var_os("CRATE_SHOT_FOOTER").map(|_| "Import done: 3,311 of 3,311 tracks, 0 skipped".to_string()) };
+        let mut app = CrateApp { analysis: None, panel_wave: None, panel_spec: None, panel_glide: combine_wave::Glide::default(), vinyl: vinyl_view::VinylCache::default(), panel_source: None, rail: crate::rail::Rail::load(&dir), rail_menu: std::env::var_os("CRATE_SHOT_RAIL_MENU").is_some().then(|| egui::pos2(8.0, 8.0)), rail_dlg: std::env::var_os("CRATE_SHOT_RAIL_DLG").is_some(), smart_ed: organise_page::SmartEd::start(), gm_tab: std::env::var("CRATE_SHOT_GM_TAB").ok().and_then(|t| t.parse().ok()).unwrap_or(0), gm_query: String::new(), editor: None, editor_tab: Default::default(), editor_wave: None, browser: Default::default(), editor_grid: None, editor_run: None, ed: Default::default(), ed_reanalyse: None, tag_dlg: None, link_watcher: crate::sync_bridge::LinkImportWatcher::new(&dir_for_panel), link_notice: None, library, dir, stage: Stage::Idle, table, source, tree: Vec::new(), selected: None, shot, pre: crate::prelisten_ui::Pre::new(), play: None, editing: None, sel_row: picked_at_start.iter().next().copied(), poller, visible: (0, 40), picked: picked_at_start, anchor: None, tags: None, tag_text: String::new(), new_tag: None, tag_note: None, view, all_total: None, track_menu: None, quick: 0, footer: None, quick_counts: None, lookup_batch: None, lookup_ctx: Some(ctx.clone()), panel_open: crate::views::load_panel(&dir_for_panel) && std::env::var_os("CRATE_SHOT_PANEL_CLOSED").is_none(), tree_open: crate::views::load_tree(&dir_for_panel), covers: Default::default(), grouped: crate::grouped::Groups::new(), page: if std::env::var_os("CRATE_SHOT_PAGE_RECORDINGS").is_some() { Page::Recordings } else if std::env::var_os("CRATE_SHOT_PAGE_MASHUP").is_some() { Page::Mashup } else if std::env::var_os("CRATE_SHOT_PAGE_GETMUSIC").is_some() { Page::GetMusic } else if std::env::var_os("CRATE_SHOT_PAGE_ORGANISE").is_some() { Page::Organise } else if std::env::var_os("CRATE_SHOT_PAGE_HOME").is_some() { Page::Home } else if std::env::var_os("CRATE_SHOT_PAGE_IMPORT").is_some() { Page::Import } else if std::env::var_os("CRATE_SHOT_PAGE_PREFS").is_some() { Page::Prefs } else if std::env::var_os("CRATE_SHOT_PAGE_GIGS").is_some() { Page::Gigs } else if std::env::var_os("CRATE_SHOT_PAGE_EXPORT").is_some() { Page::Export } else if std::env::var_os("CRATE_SHOT_PAGE_SETUP").is_some() || (shot_is_none && first_run) { Page::Setup } else if shot_is_none { Page::Home } else { Page::Library }, traktor_found: import_page::traktor_found(), import_from: import_page::Src::Usb, mixxx_found: crate::mixxx_import::default_db().is_some(), mixxx_file: None, other_file: None, mixxx_opts: Default::default(), traktor_file: None, import_note: None, keep: Default::default(), gigs: None, gig_list: Vec::new(), gig_pick: None, gig_menu: None, open_gigs: Vec::new(), gig_view: None, new_gig: None, slot_name: String::new(), slot_focus: false, slot_rename: None, slot_menu: None, gig_lists: Vec::new(), open_lists: Default::default(), list_rename: None, list_name: String::new(), list_focus: false, gigs_list_view: false, add_to_gig: None, add_songs: None, add_request: false, times_dlg: None, export: export_page::ExportState::load(&dir_for_panel), setup: { let mut s = setup_page::SetupState::load(&dir_for_panel); if let Some(n) = std::env::var("CRATE_SHOT_SETUP_STEP").ok().and_then(|n| n.parse::<usize>().ok()) { s.step = n.min(6); } s }, rules_dlg: None, gig_copy: None, gig_tracks: Default::default(), list_sel: None, tick_menu: None, gig_fixes: None, gig_check: None, files: std::collections::HashMap::new(), row_state: Default::default(), panel_cues: None, last_import: std::env::var_os("CRATE_SHOT_FOOTER").map(|_| "Import done: 3,311 of 3,311 tracks, 0 skipped".to_string()) };
         // CRATE_SHOT_RAIL_MOVED=1 (RAIL-020): the rail after a drag of the last movable item to the top of the movable ones, shown in the customise dialog
         if app.shot.is_some() && std::env::var_os("CRATE_SHOT_PRELISTEN").is_some() {
             app.pre.title = "Wish I Didn't Miss You (John Morales M+M Mix)".to_string();
             app.pre.shot_preview = Some((530.0, 620.0));
+        }
+        if app.shot.is_some() {
+            match std::env::var("CRATE_SHOT_PRELISTEN_STATE").ok().as_deref() {
+                Some("playing") => {
+                    app.pre.title = "Wish I Didn't Miss You (John Morales M+M Mix)".to_string();
+                    app.pre.shot_preview = Some((530.0, 620.0));
+                    app.pre.shot_playing = true;
+                }
+                Some("paused") => {
+                    app.pre.title = "Wish I Didn't Miss You (John Morales M+M Mix)".to_string();
+                    app.pre.shot_preview = Some((530.0, 620.0));
+                    app.pre.shot_playing = false;
+                }
+                Some("error") => {
+                    app.pre.error = Some("No sound output: audio device unavailable".into());
+                }
+                Some("locked") => {
+                    app.pre.gig_lock.store(true, std::sync::atomic::Ordering::Relaxed);
+                }
+                _ => {}
+            }
+            if std::env::var_os("CRATE_SHOT_LOOKUP_BATCH").is_some() {
+                app.page = Page::Library;
+                app.lookup_batch = Some(library_lookup::LibraryLookupUi {
+                    queue: Some(crate::online_lookup::BatchLookupQueue::sample_for_shot(&app.table.rows)),
+                    modal_open: true,
+                    note: None,
+                });
+            }
         }
         if app.shot.is_some() && std::env::var_os("CRATE_SHOT_RAIL_MOVED").is_some() {
             app.rail_dlg = true;
@@ -1076,7 +1115,9 @@ impl CrateApp {
         let mut perf = false;
         if let Ok(l) = &self.library {
             perf = l.handle.status().map(|s| s.performance_mode).unwrap_or(false);
-            self.pre.gig_lock.store(perf, std::sync::atomic::Ordering::Relaxed);
+            if self.shot.is_none() || std::env::var("CRATE_SHOT_PRELISTEN_STATE").as_deref() != Ok("locked") {
+                self.pre.gig_lock.store(perf, std::sync::atomic::Ordering::Relaxed);
+            }
         }
         // CRATE_SHOT_LIVE shows the "Harvesta live" pill in a screenshot; in the app it shows only while Harvesta really is live
         let live = perf || std::env::var_os("CRATE_SHOT_LIVE").is_some();
@@ -1427,6 +1468,7 @@ impl CrateApp {
         });
         self.import_window(ui.ctx());
         self.add_to_gig_window(ui.ctx());
+        self.lookup_review_modal_ui(ui.ctx());
         self.track_menu_ui(ui.ctx());
         self.apply_prefs_once(ui.ctx());
         self.add_songs_window(ui.ctx());
@@ -1450,8 +1492,9 @@ impl CrateApp {
                 // test render: a sample preview of a tag write
                 self.tag_dlg = Some(editor_page::TagDlg::sample());
             }
+            let shot_empty = self.shot.is_some() && std::env::var_os("CRATE_SHOT_EMPTY").is_some();
             // test renders: CRATE_SHOT_EDITOR=loaded gives the first song a sample grid and four sample cues; CRATE_SHOT_EDITOR_TAB picks the tab
-            let loaded = std::env::var("CRATE_SHOT_EDITOR").as_deref() != Ok("empty") && (sample || std::env::var("CRATE_SHOT_EDITOR").as_deref() == Ok("loaded") || std::env::var_os("CRATE_SHOT_EDITOR_TAB").is_some());
+            let loaded = !shot_empty && std::env::var("CRATE_SHOT_EDITOR").as_deref() != Ok("empty") && (sample || std::env::var("CRATE_SHOT_EDITOR").as_deref() == Ok("loaded") || std::env::var_os("CRATE_SHOT_EDITOR_TAB").is_some());
             if let Ok(t) = std::env::var("CRATE_SHOT_EDITOR_TAB") {
                 self.editor_tab = match t.to_lowercase().as_str() {
                     "beat grid" | "grid" => editor_page::Tab::Grid,
@@ -1625,9 +1668,11 @@ impl CrateApp {
 impl CrateApp {
     /// Search box, header (click to sort, right-click for the column picker) and the rows, one page at a time.
     fn table_ui(&mut self, ui: &mut egui::Ui) {
-        let Some(src) = self.source.as_ref() else { return };
-        let src = src.as_ref();
+        if self.source.is_none() {
+            return;
+        }
         let mut reset = false;
+        let mut hunt_unmatched = false;
         ui.horizontal(|ui| {
             // the board's toolbar controls are 32 px high
             ui.spacing_mut().interact_size.y = 32.0;
@@ -1662,7 +1707,7 @@ impl CrateApp {
                 .inner_margin(egui::Margin::symmetric(8, 0))
                 .show(ui, |ui| {
                 ui.set_width(296.0);
-                ui.set_height(30.0);
+                ui.set_height(36.0);
                 ui.horizontal_centered(|ui| {
                     ui.spacing_mut().item_spacing.x = 4.0;
                     for (i, c) in chips.iter().enumerate() {
@@ -1676,7 +1721,7 @@ impl CrateApp {
                     }
                     let has_q = !chips.is_empty() || !typed.is_empty();
                     let w = (ui.available_width() - if has_q { 92.0 } else { 70.0 }).max(40.0);
-                    te_resp = Some(ui.add_sized([w, 20.0], egui::TextEdit::singleline(&mut typed).frame(egui::Frame::NONE).hint_text("Search the library").vertical_align(egui::Align::Center)));
+                    te_resp = Some(ui.add_sized([w, 28.0], egui::TextEdit::singleline(&mut typed).frame(egui::Frame::NONE).hint_text("Search the library").vertical_align(egui::Align::Center)));
                     if has_q && ui.add(egui::Button::new(RichText::new("\u{2715}").size(11.0).color(theme::GREY)).frame(false).min_size(egui::vec2(18.0, 18.0))).on_hover_text("Clear search").clicked() {
                         chips.clear();
                         typed.clear();
@@ -1710,7 +1755,9 @@ impl CrateApp {
             if self.table.search.trim().is_empty() {
                 self.all_total = self.table.total;
             } else if self.all_total.is_none() {
-                self.all_total = src.count(&combine_library::api::Filter::default()).ok();
+                if let Some(src) = self.source.as_ref() {
+                    self.all_total = src.count(&combine_library::api::Filter::default()).ok();
+                }
             }
             if let (Some(n), Some(all)) = (self.table.total, self.all_total) {
                 let text = format!("{} of {}", thousands(n), thousands(all));
@@ -1779,16 +1826,34 @@ impl CrateApp {
                     }
                 });
                 picker.response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, "Column picker"));
+                let hunt_btn = egui::Button::new(RichText::new("Hunt All Unmatched").size(11.5).color(theme::TEXT_2))
+                    .fill(theme::BOARD_RAISE)
+                    .stroke(egui::Stroke::new(1.0, theme::LINE2))
+                    .corner_radius(6.0);
+                if ui.add(hunt_btn).on_hover_text("Look up missing tags and album art online (1 req/s background queue)").clicked() {
+                    hunt_unmatched = true;
+                }
                 let _ = gap;
             });
         });
+        if hunt_unmatched {
+            self.start_hunt_all_unmatched();
+        }
         // path A: the selection bar, while songs are picked
         {
             let scope = self.selected.and_then(|id| self.tree.iter().find(|n| n.id == id)).map(|n| n.name.clone()).unwrap_or_else(|| "All tracks".to_string());
-            if add_songs::selection_bar(ui, &mut self.picked, &mut self.anchor, &scope) {
+            let act = add_songs::selection_bar_actions(ui, &mut self.picked, &mut self.anchor, &scope);
+            if act.add_to_gig {
                 self.add_request = true;
             }
+            if act.lookup_metadata {
+                let uids: Vec<[u8; 16]> = self.picked.iter().copied().collect();
+                self.start_batch_lookup(&uids, true);
+            }
         }
+        self.lookup_banner_ui(ui);
+        let Some(src) = self.source.as_ref() else { return };
+        let src = src.as_ref();
         if self.view == crate::views::View::Covers {
             if prepare_view(self.view, reset, &mut self.table, src) {
                 self.covers.clear();
@@ -1990,7 +2055,20 @@ impl CrateApp {
                     for (c, w) in cols.iter().zip(&widths) {
                         let cell = egui::Rect::from_min_size(egui::pos2(x, rect.top()), egui::vec2(*w, row_h));
                         x += *w;
-                        let cell_resp = ui.interact(cell, ui.scope_id().with(("cell", i, *c as u8)), egui::Sense::click());
+                        let cell_resp = ui.interact(cell, ui.scope_id().with(("cell", i, *c as u8)), egui::Sense::click_and_drag());
+                        if cell_resp.drag_started() || (cell_resp.dragged() && egui::DragAndDrop::payload::<combine_library::api::Row>(ui.ctx()).is_none()) {
+                            egui::DragAndDrop::set_payload(ui.ctx(), r.clone());
+                        }
+                        if cell_resp.dragged() {
+                            if let Some(pos) = ui.input(|inp| inp.pointer.interact_pos()) {
+                                let txt = format!("+ Mashup: {}", r.title.as_deref().unwrap_or("Track"));
+                                let tp = ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Tooltip, ui.id().with("lib-dnd-tip")));
+                                let g = tp.layout_no_wrap(txt, egui::FontId::proportional(11.5), theme::TEXT);
+                                let tr = egui::Rect::from_min_size(pos + egui::vec2(12.0, 12.0), g.size() + egui::vec2(14.0, 8.0));
+                                tp.rect(tr, 5.0, theme::BOARD_PANEL, egui::Stroke::new(1.0, theme::ACCENT), egui::StrokeKind::Inside);
+                                tp.galley(tr.min + egui::vec2(7.0, 4.0), g, theme::TEXT);
+                            }
+                        }
                         if cell_resp.clicked() || cell_resp.double_clicked() {
                             self.sel_row = Some(r.uid);
                             let (ctrl, shift) = ui.input(|i| (i.modifiers.command, i.modifiers.shift));
@@ -2777,6 +2855,33 @@ fn split_chips(chips: &mut Vec<String>, typed: &mut String) {
     rest.push_str(&raw[at..]);
     chips.extend(parts);
     *typed = rest.split_whitespace().collect::<Vec<_>>().join(" ");
+}
+
+/// Test renders only (`CRATE_SHOT_HOVER=<id>`): draws a hover tooltip at `Order::Tooltip` over `target`
+/// when `CRATE_SHOT_HOVER` matches `id` or one of `aliases`.
+pub(super) fn shot_hover_tip(ctx: &egui::Context, target: egui::Rect, id: &str, aliases: &[&str], tip: &str) {
+    let Ok(want) = std::env::var("CRATE_SHOT_HOVER") else { return };
+    if want != id && !aliases.contains(&want.as_str()) {
+        return;
+    }
+    let screen = ctx.content_rect();
+    let est_w = (tip.len() as f32 * 6.8 + 20.0).min(screen.width() - 16.0);
+    let x = (target.right() - est_w).clamp(8.0, (screen.right() - est_w - 8.0).max(8.0));
+    let y = (target.bottom() + 6.0).min((screen.bottom() - 32.0).max(8.0));
+    egui::Area::new(egui::Id::new(("shot-hover-tip", id)))
+        .order(egui::Order::Tooltip)
+        .fixed_pos(egui::pos2(x, y))
+        .interactable(false)
+        .show(ctx, |ui| {
+            egui::Frame::new()
+                .fill(theme::BOARD_RAISE)
+                .stroke(egui::Stroke::new(1.0, theme::LINE2))
+                .corner_radius(4.0)
+                .inner_margin(egui::Margin::symmetric(8, 5))
+                .show(ui, |ui| {
+                    ui.label(RichText::new(tip).size(12.0).color(theme::TEXT));
+                });
+        });
 }
 
 #[cfg(test)]

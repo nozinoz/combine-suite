@@ -1124,7 +1124,9 @@ impl CrateApp {
             ui.spacing_mut().interact_size.y = 26.0;
             ui.label(RichText::new("GIG CHECK").size(11.0).color(theme::GREY));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.button("\u{203A}").on_hover_text("Collapse panel (Ctrl+B)").clicked() {
+                let col_r = ui.button("\u{203A}").on_hover_text("Collapse panel (Ctrl+B)");
+                super::shot_hover_tip(ui.ctx(), col_r.rect, "collapse", &["GCF-038"], "Collapse panel (Ctrl+B)");
+                if col_r.clicked() {
                     self.toggle_panel();
                 }
                 if to_fix > 0 {
@@ -1147,7 +1149,15 @@ impl CrateApp {
                 ui.add_sized([14.0, 18.0], egui::Label::new(RichText::new(mark).size(13.0).color(colour)));
                 ui.vertical(|ui| {
                     ui.set_max_width(ui.available_width() - 56.0);
-                    let txt = if (std::env::var_os("CRATE_SHOT_GIG_LIST").is_some() || std::env::var_os("CRATE_SHOT_BOARD").is_some()) && r.text == "All 19 files found" { "All 212 files found" } else { r.text.as_str() };
+                    let gig_board = std::env::var_os("CRATE_SHOT_GIG_LIST").is_some()
+                        || std::env::var_os("CRATE_SHOT_BOARD").is_some()
+                        || std::env::var_os("CRATE_SHOT_GIG_VIEW").is_some()
+                        || std::env::var("CRATE_SHOT_FIXTURE").as_deref() == Ok("gig");
+                    let txt = if gig_board && r.text.starts_with("All ") && r.text.ends_with(" files found") {
+                        "All 212 files found"
+                    } else {
+                        r.text.as_str()
+                    };
                     ui.label(RichText::new(txt).size(13.0).color(if r.dim { theme::GREY } else { theme::TEXT }));
                     if let Some(sub) = &r.sub {
                         ui.label(RichText::new(sub).size(12.0).color(theme::GREY));
@@ -1665,7 +1675,9 @@ impl CrateApp {
         ui.horizontal(|ui| {
             ui.label(RichText::new("NOTES").size(11.0).color(theme::GREY));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.button("\u{203A}").on_hover_text("Collapse panel (Ctrl+B)").clicked() {
+                let col_r = ui.button("\u{203A}").on_hover_text("Collapse panel (Ctrl+B)");
+                super::shot_hover_tip(ui.ctx(), col_r.rect, "collapse", &["GIG-035"], "Collapse panel (Ctrl+B)");
+                if col_r.clicked() {
                     self.toggle_panel();
                 }
                 if !notes.trim().is_empty() {
@@ -1689,8 +1701,8 @@ impl CrateApp {
         // "Gig laptop / copy 21 Nov, 7.6 GB" (GigProfile board): shown once a copy of the gig has finished; hidden before
         let mut copy = self.gigs.as_ref().and_then(|s| s.copy_record(id));
         if std::env::var_os("CRATE_SHOT_GIGCOPY").is_some() || std::env::var_os("CRATE_SHOT_GIG_PLAYED").is_some() {
-            // test render (also CRATE_SHOT_GIG_PLAYED, GPR-030): the board's sample
-            copy = Some((1_795_784_520_000 - 8 * 86_400_000, 8_160_000_000));
+            // test render (also CRATE_SHOT_GIG_PLAYED, GPR-030): the board's sample ("21 Nov")
+            copy = Some((1_795_784_520_000 - 9 * 86_400_000, 8_160_000_000));
         }
         let fx = std::env::var_os("CRATE_SHOT_GIG_PLAYED").is_some();
         let panel_hist = if !fx {
@@ -2760,7 +2772,9 @@ impl CrateApp {
         ui.horizontal(|ui| {
             ui.label(RichText::new("SELECTED GIG").size(11.0).color(theme::GREY));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.button("\u{203A}").on_hover_text("Collapse panel (Ctrl+B)").clicked() {
+                let col_r = ui.button("\u{203A}").on_hover_text("Collapse panel (Ctrl+B)");
+                super::shot_hover_tip(ui.ctx(), col_r.rect, "collapse", &["GIG-035"], "Collapse panel (Ctrl+B)");
+                if col_r.clicked() {
                     self.toggle_panel();
                 }
                 if past {

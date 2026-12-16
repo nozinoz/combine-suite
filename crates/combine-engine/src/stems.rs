@@ -6,22 +6,28 @@
 
 use std::f32::consts::PI;
 
+use crate::clean_dsp::Biquad;
+
 /// Supported stem separation and voice enhancement algorithms across Combine Engine,
 /// Combine Crate, Combine DECKS, and the authorized BorisFX/iZotope Photon runtime.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum StemAlgorithm {
     /// 4-stem music separation (`vocals`, `drums`, `bass`, `other`) — Photon `stem1`.
     Music4Stems,
+    /// High-quality 4-stem music separation (`vocals`, `drums`, `bass`, `other`) — Photon `stem5` / `music4hq`.
+    Music4Ultra,
     /// 2-stem voice separation (`voice`, `instrumental`) — Photon `stem2`.
     Voice2Stems,
     /// 4-stem cinema separation (`dialogue`, `effects`, `music`, `other`) — Photon `stem3`.
     Cinema4Stems,
     /// Drum component separation (`kick`, `snare`, `cymbals`, `toms`, `other`) — Photon `stem4`.
     DrumSep,
-    /// 6-stem music separation (`vocals`, `drums`, `bass`, `guitar`, `piano`, `other`) — Photon `stem5`.
+    /// Legacy 6-stem music separation (`vocals`, `drums`, `bass`, `guitar`, `piano`, `other`).
     Music6Stems,
     /// Speaker-conditional voice isolation (`target_voice`, `background`) — Photon `stem6`.
     VoiceSeparator,
+    /// Voice enhancement / denoise / dereverb (`voice`, `noise`) — Photon `ve`.
+    VoiceEnhance,
     /// Dialogue/voice restoration (`voice`, `noise`) — Photon `vehq`.
     VoiceRestore,
     /// Signed-gain voice & reverb designer (`voice`, `reverb`) — Photon `vehq-design`.
@@ -34,41 +40,50 @@ impl StemAlgorithm {
     /// All selectable stem algorithms in canonical UI order.
     pub const ALL: &'static [Self] = &[
         Self::Music4Stems,
+        Self::Music4Ultra,
         Self::Music6Stems,
         Self::Voice2Stems,
         Self::Cinema4Stems,
         Self::DrumSep,
         Self::VoiceSeparator,
+        Self::VoiceEnhance,
         Self::VoiceRestore,
         Self::VoiceEnhanceDesign,
         Self::HtDemucs4,
     ];
 
-    /// Photon IPC `algorithm` identifier (`"stem1"` .. `"stem6"`, `"vehq"`, `"vehq-design"`),
+    /// Photon IPC `algorithm` identifier (`"stem1"` .. `"stem6"`, `"ve"`, `"vehq"`, `"vehq-design"`),
     /// or `None` for non-Photon local ONNX fallbacks.
     pub const fn photon_id(self) -> Option<&'static str> {
         match self {
             Self::Music4Stems => Some("stem1"),
+            Self::Music4Ultra => Some("stem5"),
             Self::Voice2Stems => Some("stem2"),
             Self::Cinema4Stems => Some("stem3"),
             Self::DrumSep => Some("stem4"),
-            Self::Music6Stems => Some("stem5"),
+            Self::Music6Stems => Some("music-6-stems"),
             Self::VoiceSeparator => Some("stem6"),
+            Self::VoiceEnhance => Some("ve"),
             Self::VoiceRestore => Some("vehq"),
             Self::VoiceEnhanceDesign => Some("vehq-design"),
             Self::HtDemucs4 => None,
         }
     }
 
-    /// Resolve an algorithm from a Photon `algorithm` ID string or alias.
+    /// Resolve an algorithm from a Photon `algorithm` ID string, package ID, or alias.
     pub fn from_id(id: &str) -> Option<Self> {
         match id.trim().to_ascii_lowercase().as_str() {
             "stem1" | "music-4-stems" | "music4" => Some(Self::Music4Stems),
+            "stem5" | "music4hq" | "music-4-stems-ultra" | "music4ultra" => {
+                Some(Self::Music4Ultra)
+            }
             "stem2" | "voice-2-stems" | "voice2" => Some(Self::Voice2Stems),
             "stem3" | "cinema-4-stems" | "cinema4" => Some(Self::Cinema4Stems),
             "stem4" | "drumsep" | "drums" => Some(Self::DrumSep),
-            "stem5" | "music-6-stems" | "music6" => Some(Self::Music6Stems),
+            "music-6-stems" | "music6" => Some(Self::Music6Stems),
             "stem6" | "voice-separator" | "voicesep2" => Some(Self::VoiceSeparator),
+            "ve" | "voice-enhance" | "voiceenhance" | "indoor" | "outdoor" | "indoor-noisy"
+            | "outdoor-traffic" | "outdoor-wind" => Some(Self::VoiceEnhance),
             "vehq" | "voice-restore" => Some(Self::VoiceRestore),
             "vehq-design" | "voice-enhance-hq-design" => Some(Self::VoiceEnhanceDesign),
             "htdemucs" | "htdemucs4" => Some(Self::HtDemucs4),
@@ -80,11 +95,13 @@ impl StemAlgorithm {
     pub const fn label(self) -> &'static str {
         match self {
             Self::Music4Stems => "Music 4 Stems (BS-Roformer)",
+            Self::Music4Ultra => "Music - 4 Stems Ultra",
             Self::Voice2Stems => "Voice 2 Stems",
             Self::Cinema4Stems => "Cinema 4 Stems (DX / FX / MX)",
             Self::DrumSep => "Drum Separation (Kick / Snare / Cymbals / Toms)",
             Self::Music6Stems => "Music 6 Stems (Vocals / Drums / Bass / Guitar / Piano / Other)",
             Self::VoiceSeparator => "Voice Separator (Speaker Print)",
+            Self::VoiceEnhance => "Voice Enhance",
             Self::VoiceRestore => "Voice Restore (Dialogue Isolate)",
             Self::VoiceEnhanceDesign => "Voice Enhance & Dereverb Designer",
             Self::HtDemucs4 => "HT-Demucs 4 Stems (ONNX / OpenVINO)",
@@ -94,15 +111,31 @@ impl StemAlgorithm {
     /// Canonical ordered stem names emitted by this algorithm.
     pub const fn stem_names(self) -> &'static [&'static str] {
         match self {
-            Self::Music4Stems | Self::HtDemucs4 => &["vocals", "drums", "bass", "other"],
+            Self::Music4Stems | Self::Music4Ultra | Self::HtDemucs4 => {
+                &["vocals", "drums", "bass", "other"]
+            }
             Self::Voice2Stems => &["voice", "instrumental"],
             Self::Cinema4Stems => &["dialogue", "effects", "music", "other"],
             Self::DrumSep => &["kick", "snare", "cymbals", "toms", "other"],
             Self::Music6Stems => &["vocals", "drums", "bass", "guitar", "piano", "other"],
             Self::VoiceSeparator => &["voice", "background"],
-            Self::VoiceRestore => &["voice", "noise"],
+            Self::VoiceEnhance | Self::VoiceRestore => &["voice", "noise"],
             Self::VoiceEnhanceDesign => &["voice", "reverb"],
         }
+    }
+
+    /// Number of stems declared in the Photon/Combine model catalog for this algorithm.
+    pub const fn catalog_stem_count(self) -> usize {
+        self.stem_names().len()
+    }
+
+    /// True if this algorithm natively emits 4 DJ music stems (`vocals`, `drums`, `bass`, `other`)
+    /// or deterministically collapses into them (e.g. `Music6Stems`).
+    pub const fn is_four_stem_compatible(self) -> bool {
+        matches!(
+            self,
+            Self::Music4Stems | Self::Music4Ultra | Self::Music6Stems | Self::HtDemucs4
+        )
     }
 
     /// True if the final `"other"` / residual stem can be reconstructed deterministically
@@ -111,6 +144,7 @@ impl StemAlgorithm {
         matches!(
             self,
             Self::Music4Stems
+                | Self::Music4Ultra
                 | Self::Voice2Stems
                 | Self::Cinema4Stems
                 | Self::Music6Stems
@@ -121,7 +155,10 @@ impl StemAlgorithm {
     /// True when the algorithm outputs signed enhancement/dereverb stems designed to be blended
     /// with the dry input (`dry + sum(gain_i * stem_i)`, where gains may be negative down to -1.0).
     pub const fn supports_signed_blend(self) -> bool {
-        matches!(self, Self::VoiceRestore | Self::VoiceEnhanceDesign)
+        matches!(
+            self,
+            Self::VoiceEnhance | Self::VoiceRestore | Self::VoiceEnhanceDesign
+        )
     }
 
     /// Default DSP profile tuned from observed Photon catalog parameters and Combine STFT bounds.
@@ -148,7 +185,9 @@ impl ModelDspProfile {
     pub const fn for_algorithm(algorithm: StemAlgorithm) -> Self {
         match algorithm {
             // Music 4/6-stem Roformer models operate natively at 44.1 kHz for lossless DJ stem alignment.
-            StemAlgorithm::Music4Stems | StemAlgorithm::Music6Stems => Self {
+            StemAlgorithm::Music4Stems
+            | StemAlgorithm::Music4Ultra
+            | StemAlgorithm::Music6Stems => Self {
                 algorithm,
                 sample_rate: 44_100,
                 n_fft: 2048,
@@ -162,6 +201,7 @@ impl ModelDspProfile {
             StemAlgorithm::Voice2Stems
             | StemAlgorithm::Cinema4Stems
             | StemAlgorithm::DrumSep
+            | StemAlgorithm::VoiceEnhance
             | StemAlgorithm::VoiceRestore
             | StemAlgorithm::VoiceEnhanceDesign => Self {
                 algorithm,
@@ -474,6 +514,411 @@ fn f16_bits_to_f32(bits: u16) -> f32 {
     f32::from_bits(f32_bits)
 }
 
+/// Conditioning preset for post-separation 4-stem de-bleeding (`[Vocals, Drums, Bass, Other]`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum DeBleedPreset {
+    #[default]
+    Off,
+    VocalFocus,
+    Balanced4Stem,
+    InstrumentalClean,
+}
+
+impl DeBleedPreset {
+    pub const ALL: &'static [Self] = &[
+        Self::Off,
+        Self::VocalFocus,
+        Self::Balanced4Stem,
+        Self::InstrumentalClean,
+    ];
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Off => "Off (Bypass)",
+            Self::VocalFocus => "Vocal Focus",
+            Self::Balanced4Stem => "Balanced 4-Stem",
+            Self::InstrumentalClean => "Instrumental Clean",
+        }
+    }
+
+    /// Return the 4-stem `[Vocals, Drums, Bass, Other]` conditioning parameters for this preset.
+    pub const fn stem_params(self) -> [DeBleedParams; 4] {
+        match self {
+            Self::Off => [DeBleedParams::BYPASS; 4],
+            Self::VocalFocus => [
+                DeBleedParams {
+                    hp_hz: 90.0,
+                    lp_hz: 16_000.0,
+                    gate_thresh: 0.015,
+                    cross_bleed_suppression: 0.45,
+                    dereverb_gain: -0.25,
+                    gain_db: 1.0,
+                },
+                DeBleedParams {
+                    hp_hz: 30.0,
+                    lp_hz: 18_000.0,
+                    gate_thresh: 0.01,
+                    cross_bleed_suppression: 0.25,
+                    dereverb_gain: 0.0,
+                    gain_db: -0.5,
+                },
+                DeBleedParams {
+                    hp_hz: 25.0,
+                    lp_hz: 500.0,
+                    gate_thresh: 0.008,
+                    cross_bleed_suppression: 0.30,
+                    dereverb_gain: 0.0,
+                    gain_db: 0.0,
+                },
+                DeBleedParams {
+                    hp_hz: 100.0,
+                    lp_hz: 14_000.0,
+                    gate_thresh: 0.012,
+                    cross_bleed_suppression: 0.35,
+                    dereverb_gain: -0.15,
+                    gain_db: -1.0,
+                },
+            ],
+            Self::Balanced4Stem => [
+                DeBleedParams {
+                    hp_hz: 80.0,
+                    lp_hz: 17_000.0,
+                    gate_thresh: 0.01,
+                    cross_bleed_suppression: 0.30,
+                    dereverb_gain: -0.15,
+                    gain_db: 0.0,
+                },
+                DeBleedParams {
+                    hp_hz: 28.0,
+                    lp_hz: 19_000.0,
+                    gate_thresh: 0.008,
+                    cross_bleed_suppression: 0.25,
+                    dereverb_gain: 0.0,
+                    gain_db: 0.0,
+                },
+                DeBleedParams {
+                    hp_hz: 25.0,
+                    lp_hz: 450.0,
+                    gate_thresh: 0.006,
+                    cross_bleed_suppression: 0.35,
+                    dereverb_gain: 0.0,
+                    gain_db: 0.0,
+                },
+                DeBleedParams {
+                    hp_hz: 85.0,
+                    lp_hz: 16_000.0,
+                    gate_thresh: 0.01,
+                    cross_bleed_suppression: 0.25,
+                    dereverb_gain: -0.10,
+                    gain_db: 0.0,
+                },
+            ],
+            Self::InstrumentalClean => [
+                DeBleedParams {
+                    hp_hz: 120.0,
+                    lp_hz: 12_000.0,
+                    gate_thresh: 0.03,
+                    cross_bleed_suppression: 0.70,
+                    dereverb_gain: -0.40,
+                    gain_db: -6.0,
+                },
+                DeBleedParams {
+                    hp_hz: 28.0,
+                    lp_hz: 19_000.0,
+                    gate_thresh: 0.01,
+                    cross_bleed_suppression: 0.40,
+                    dereverb_gain: 0.0,
+                    gain_db: 0.5,
+                },
+                DeBleedParams {
+                    hp_hz: 25.0,
+                    lp_hz: 420.0,
+                    gate_thresh: 0.008,
+                    cross_bleed_suppression: 0.45,
+                    dereverb_gain: 0.0,
+                    gain_db: 0.5,
+                },
+                DeBleedParams {
+                    hp_hz: 70.0,
+                    lp_hz: 17_000.0,
+                    gate_thresh: 0.01,
+                    cross_bleed_suppression: 0.35,
+                    dereverb_gain: -0.10,
+                    gain_db: 0.0,
+                },
+            ],
+        }
+    }
+
+    pub const fn for_stem(self, stem_idx: usize) -> DeBleedParams {
+        if stem_idx < 4 {
+            self.stem_params()[stem_idx]
+        } else {
+            DeBleedParams::BYPASS
+        }
+    }
+}
+
+/// Per-stem spectral/dynamic de-bleed and dereverb conditioning parameters.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct DeBleedParams {
+    /// High-pass cutoff in Hz (`<= 0.0` disables HPF).
+    pub hp_hz: f32,
+    /// Low-pass cutoff in Hz (`<= 0.0` or `>= 0.49 * sr` disables LPF).
+    pub lp_hz: f32,
+    /// Soft envelope gate threshold (linear amplitude, `0.0..=1.0`).
+    pub gate_thresh: f32,
+    /// Cross-stem bleed suppression strength (`0.0..=1.0`).
+    pub cross_bleed_suppression: f32,
+    /// Signed dereverb / room-tail delta gain (`-1.0..=1.0`).
+    pub dereverb_gain: f32,
+    /// Post-conditioning output trim gain in dB.
+    pub gain_db: f32,
+}
+
+impl DeBleedParams {
+    pub const BYPASS: Self = Self {
+        hp_hz: 0.0,
+        lp_hz: 0.0,
+        gate_thresh: 0.0,
+        cross_bleed_suppression: 0.0,
+        dereverb_gain: 0.0,
+        gain_db: 0.0,
+    };
+
+    #[inline]
+    pub fn is_bypass(&self) -> bool {
+        self.hp_hz <= 0.0
+            && self.lp_hz <= 0.0
+            && self.gate_thresh <= 0.0
+            && self.cross_bleed_suppression <= 0.0
+            && self.dereverb_gain == 0.0
+            && self.gain_db == 0.0
+    }
+}
+
+impl Default for DeBleedParams {
+    fn default() -> Self {
+        Self::BYPASS
+    }
+}
+
+/// Pure zero-allocation 4-stem de-bleeder (`[Vocals, Drums, Bass, Other]`) combining
+/// `clean_dsp::Biquad` HP/LP filters, soft envelope gating, cross-stem bleed attenuation,
+/// and transient-vs-tail dereverb shaping.
+#[derive(Debug, Clone)]
+pub struct StemDebleeder {
+    sample_rate: f32,
+    params: [DeBleedParams; 4],
+    hp: [Biquad; 4],
+    lp: [Biquad; 4],
+    hp_active: [bool; 4],
+    lp_active: [bool; 4],
+    linear_gain: [f32; 4],
+    env_fast: [f32; 4],
+    env_slow: [f32; 4],
+    fast_atk: f32,
+    fast_rel: f32,
+    slow_atk: f32,
+    slow_rel: f32,
+}
+
+impl StemDebleeder {
+    /// Construct a bypassed `StemDebleeder` at `sample_rate`.
+    pub fn new(sample_rate: f32) -> Self {
+        Self::with_preset(sample_rate, DeBleedPreset::Off)
+    }
+
+    /// Construct a `StemDebleeder` initialized from a `DeBleedPreset`.
+    pub fn with_preset(sample_rate: f32, preset: DeBleedPreset) -> Self {
+        let sr = sample_rate.max(8_000.0);
+        let mut s = Self {
+            sample_rate: sr,
+            params: preset.stem_params(),
+            hp: [Biquad::IDENTITY; 4],
+            lp: [Biquad::IDENTITY; 4],
+            hp_active: [false; 4],
+            lp_active: [false; 4],
+            linear_gain: [1.0; 4],
+            env_fast: [0.0; 4],
+            env_slow: [0.0; 4],
+            fast_atk: 0.0,
+            fast_rel: 0.0,
+            slow_atk: 0.0,
+            slow_rel: 0.0,
+        };
+        s.recompute_coeffs();
+        s
+    }
+
+    pub fn set_sample_rate(&mut self, sample_rate: f32) {
+        self.sample_rate = sample_rate.max(8_000.0);
+        self.recompute_coeffs();
+    }
+
+    pub fn set_preset(&mut self, preset: DeBleedPreset) {
+        self.set_params(preset.stem_params());
+    }
+
+    pub fn set_params(&mut self, params: [DeBleedParams; 4]) {
+        self.params = params;
+        self.recompute_coeffs();
+    }
+
+    pub fn set_stem_params(&mut self, stem_idx: usize, params: DeBleedParams) {
+        if stem_idx < 4 {
+            self.params[stem_idx] = params;
+            self.recompute_stem_coeffs(stem_idx);
+        }
+    }
+
+    pub fn params(&self) -> &[DeBleedParams; 4] {
+        &self.params
+    }
+
+    pub fn reset(&mut self) {
+        for i in 0..4 {
+            self.hp[i].reset();
+            self.lp[i].reset();
+            self.env_fast[i] = 0.0;
+            self.env_slow[i] = 0.0;
+        }
+    }
+
+    fn recompute_coeffs(&mut self) {
+        let sr = self.sample_rate as f64;
+        self.fast_atk = (-1.0 / (0.002 * sr)).exp() as f32;
+        self.fast_rel = (-1.0 / (0.060 * sr)).exp() as f32;
+        self.slow_atk = (-1.0 / (0.025 * sr)).exp() as f32;
+        self.slow_rel = (-1.0 / (0.250 * sr)).exp() as f32;
+        for i in 0..4 {
+            self.recompute_stem_coeffs(i);
+        }
+    }
+
+    fn recompute_stem_coeffs(&mut self, i: usize) {
+        let sr = self.sample_rate as f64;
+        let p = self.params[i];
+        if p.hp_hz > 0.0 && (p.hp_hz as f64) < sr * 0.49 {
+            self.hp[i].set(Biquad::high_pass(sr, p.hp_hz as f64, 0.7071));
+            self.hp_active[i] = true;
+        } else {
+            self.hp[i].set(Biquad::IDENTITY);
+            self.hp_active[i] = false;
+        }
+        if p.lp_hz > 0.0 && (p.lp_hz as f64) < sr * 0.49 {
+            self.lp[i].set(Biquad::low_pass(sr, p.lp_hz as f64, 0.7071));
+            self.lp_active[i] = true;
+        } else {
+            self.lp[i].set(Biquad::IDENTITY);
+            self.lp_active[i] = false;
+        }
+        self.linear_gain[i] = 10.0f32.powf(p.gain_db.clamp(-48.0, 24.0) / 20.0);
+    }
+
+    /// Process a single 4-stem mono frame `[Vocals, Drums, Bass, Other]` with zero allocations.
+    #[inline]
+    pub fn process_four_stem_frame(&mut self, stems: [f32; 4]) -> [f32; 4] {
+        if self.params.iter().all(DeBleedParams::is_bypass) {
+            return stems;
+        }
+
+        let mut filtered = [0.0f32; 4];
+        for i in 0..4 {
+            let mut x = stems[i] as f64;
+            if self.hp_active[i] {
+                x = self.hp[i].process(x);
+            }
+            if self.lp_active[i] {
+                x = self.lp[i].process(x);
+            }
+            let xf = x as f32;
+            filtered[i] = xf;
+
+            let mag = xf.abs();
+            let cf = if mag > self.env_fast[i] {
+                self.fast_atk
+            } else {
+                self.fast_rel
+            };
+            self.env_fast[i] = cf * self.env_fast[i] + (1.0 - cf) * mag;
+
+            let cs = if mag > self.env_slow[i] {
+                self.slow_atk
+            } else {
+                self.slow_rel
+            };
+            self.env_slow[i] = cs * self.env_slow[i] + (1.0 - cs) * mag;
+        }
+
+        let mut out = [0.0f32; 4];
+        for i in 0..4 {
+            let p = self.params[i];
+            if p.is_bypass() {
+                out[i] = stems[i];
+                continue;
+            }
+
+            let e_i = self.env_fast[i];
+            let mut gain = self.linear_gain[i];
+
+            // Soft smoothstep noise gate.
+            if p.gate_thresh > 0.0 {
+                let ratio = (e_i / p.gate_thresh).clamp(0.0, 1.0);
+                let gate_gain = ratio * ratio * (3.0 - 2.0 * ratio);
+                gain *= gate_gain;
+            }
+
+            // Cross-stem bleed attenuation against the dominant competing stem.
+            let supp = p.cross_bleed_suppression.clamp(0.0, 1.0);
+            if supp > 0.0 {
+                let mut competing = 0.0f32;
+                for j in 0..4 {
+                    if j != i {
+                        competing = competing.max(self.env_fast[j]);
+                    }
+                }
+                let dominance = e_i / (e_i + competing + 1e-9);
+                let bleed_att = 1.0 - supp * (1.0 - dominance) * (1.0 - dominance);
+                gain *= bleed_att;
+            }
+
+            // Signed dereverb / room-tail shaping.
+            let dr = p.dereverb_gain.clamp(-1.0, 1.0);
+            if dr != 0.0 {
+                let slow = self.env_slow[i];
+                let tail_ratio = if slow > e_i {
+                    ((slow - e_i) / (slow + 1e-9)).clamp(0.0, 1.0)
+                } else {
+                    0.0
+                };
+                let tail_gain = if dr < 0.0 {
+                    (1.0 + dr * tail_ratio).clamp(0.05, 1.0)
+                } else {
+                    1.0 + dr * 0.5 * tail_ratio
+                };
+                gain *= tail_gain;
+            }
+
+            out[i] = (filtered[i] * gain).clamp(-1.0, 1.0);
+        }
+        out
+    }
+
+    /// Process 4 mono stem buffers `[Vocals, Drums, Bass, Other]` in-place with zero allocations.
+    pub fn process_four_stem_buffer(&mut self, stems: [&mut [f32]; 4]) {
+        let len = stems.iter().map(|s| s.len()).min().unwrap_or(0);
+        let [v, d, b, o] = stems;
+        for i in 0..len {
+            let res = self.process_four_stem_frame([v[i], d[i], b[i], o[i]]);
+            v[i] = res[0];
+            d[i] = res[1];
+            b[i] = res[2];
+            o[i] = res[3];
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -482,6 +927,7 @@ mod tests {
     fn algorithm_roundtrip_and_profiles() {
         for &algo in StemAlgorithm::ALL {
             assert!(!algo.stem_names().is_empty());
+            assert_eq!(algo.catalog_stem_count(), algo.stem_names().len());
             let profile = algo.default_profile();
             assert_eq!(profile.algorithm, algo);
             assert!(profile.stride_frames() > 0);
@@ -489,8 +935,18 @@ mod tests {
                 assert_eq!(StemAlgorithm::from_id(id), Some(algo));
             }
         }
-        assert_eq!(StemAlgorithm::VoiceEnhanceDesign.supports_signed_blend(), true);
-        assert_eq!(StemAlgorithm::Music4Stems.supports_rest_subtraction(), true);
+        assert_eq!(StemAlgorithm::from_id("music4hq"), Some(StemAlgorithm::Music4Ultra));
+        assert_eq!(StemAlgorithm::from_id("stem5"), Some(StemAlgorithm::Music4Ultra));
+        assert_eq!(StemAlgorithm::Music4Ultra.label(), "Music - 4 Stems Ultra");
+        assert_eq!(StemAlgorithm::Music4Ultra.catalog_stem_count(), 4);
+        assert!(StemAlgorithm::Music4Ultra.is_four_stem_compatible());
+        assert!(StemAlgorithm::Music6Stems.is_four_stem_compatible());
+        assert!(!StemAlgorithm::VoiceEnhance.is_four_stem_compatible());
+        assert_eq!(StemAlgorithm::from_id("ve"), Some(StemAlgorithm::VoiceEnhance));
+        assert_eq!(StemAlgorithm::from_id("indoor"), Some(StemAlgorithm::VoiceEnhance));
+        assert!(StemAlgorithm::VoiceEnhance.supports_signed_blend());
+        assert!(StemAlgorithm::VoiceEnhanceDesign.supports_signed_blend());
+        assert!(StemAlgorithm::Music4Stems.supports_rest_subtraction());
     }
 
     #[test]
@@ -560,5 +1016,69 @@ mod tests {
         for (a, b) in src.iter().zip(decoded.iter()) {
             assert!((a - b).abs() < 0.02, "expected {a} ~ {b}");
         }
+    }
+
+    #[test]
+    fn debleeder_off_preset_is_bit_exact_bypass() {
+        let mut db = StemDebleeder::new(48_000.0);
+        let input = [0.25f32, -0.5, 0.125, -0.75];
+        assert_eq!(db.process_four_stem_frame(input), input);
+    }
+
+    #[test]
+    fn debleeder_filters_rumble_and_attenuates_cross_bleed() {
+        let sr = 48_000.0f32;
+        let mut db = StemDebleeder::with_preset(sr, DeBleedPreset::VocalFocus);
+
+        // Drive 30 Hz sub-rumble into vocals (HPF=90 Hz) vs clean 1 kHz vocal tone.
+        let mut low_rms = 0.0f32;
+        for i in 0..4800 {
+            let sub = 0.5 * (2.0 * PI * 30.0 * i as f32 / sr).sin();
+            let out = db.process_four_stem_frame([sub, 0.0, 0.0, 0.0]);
+            if i >= 2400 {
+                low_rms += out[0] * out[0];
+            }
+        }
+        low_rms = (low_rms / 2400.0).sqrt();
+        assert!(low_rms < 0.1, "expected 90 Hz HPF to attenuate 30 Hz rumble, got {low_rms}");
+
+        // Now feed loud drums + quiet vocal bleed -> cross-bleed suppression must attenuate vocals.
+        db.reset();
+        let mut quiet_bleed_rms = 0.0f32;
+        for i in 0..4800 {
+            let vocal_bleed = 0.01 * (2.0 * PI * 1000.0 * i as f32 / sr).sin();
+            let loud_drums = 0.8 * (2.0 * PI * 200.0 * i as f32 / sr).sin();
+            let out = db.process_four_stem_frame([vocal_bleed, loud_drums, 0.0, 0.0]);
+            if i >= 2400 {
+                quiet_bleed_rms += out[0] * out[0];
+            }
+        }
+        quiet_bleed_rms = (quiet_bleed_rms / 2400.0).sqrt();
+        assert!(
+            quiet_bleed_rms < 0.004,
+            "expected cross-bleed + gate to suppress quiet vocal bleed, got {quiet_bleed_rms}"
+        );
+    }
+
+    #[test]
+    fn debleeder_buffer_processing_and_dereverb() {
+        let sr = 48_000.0f32;
+        let mut db = StemDebleeder::with_preset(sr, DeBleedPreset::InstrumentalClean);
+        let n = 4096;
+        let mut v = vec![0.0f32; n];
+        let mut d = vec![0.0f32; n];
+        let mut b = vec![0.0f32; n];
+        let mut o = vec![0.0f32; n];
+        for i in 0..n {
+            // Burst then decaying tail on vocals to exercise dereverb_gain < 0.
+            let env = if i < 1024 { 0.8 } else { 0.15 };
+            v[i] = env * (2.0 * PI * 800.0 * i as f32 / sr).sin();
+            d[i] = 0.5 * (2.0 * PI * 120.0 * i as f32 / sr).sin();
+            b[i] = 0.4 * (2.0 * PI * 60.0 * i as f32 / sr).sin();
+            o[i] = 0.3 * (2.0 * PI * 440.0 * i as f32 / sr).sin();
+        }
+        db.process_four_stem_buffer([&mut v, &mut d, &mut b, &mut o]);
+        assert!(v.iter().all(|x| x.is_finite() && x.abs() <= 1.0));
+        assert!(b.iter().all(|x| x.is_finite() && x.abs() <= 1.0));
     }
 }

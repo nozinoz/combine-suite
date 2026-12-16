@@ -24,10 +24,11 @@ pub fn compute_missing(
         total_tracks: manifest.tracks.len(),
         ..Default::default()
     };
+    let mut seen_art_total: HashSet<String> = HashSet::new();
+    let mut seen_art_missing: HashSet<String> = HashSet::new();
 
     for track in &manifest.tracks {
-        let track_bytes = track.size_bytes.saturating_add(track.artwork_bytes);
-        report.total_bytes = report.total_bytes.saturating_add(track_bytes);
+        report.total_bytes = report.total_bytes.saturating_add(track.size_bytes);
 
         let rel = sanitize_rel_path(&track.relative_path)?;
         let candidate = dest_dir.join(&rel);
@@ -38,8 +39,28 @@ pub fn compute_missing(
         if on_dest || in_db {
             report.present_tracks.push(track.clone());
         } else {
-            report.missing_bytes = report.missing_bytes.saturating_add(track_bytes);
+            report.missing_bytes = report.missing_bytes.saturating_add(track.size_bytes);
             report.missing_tracks.push(track.clone());
+        }
+
+        if let Some(art_rel) = &track.artwork_rel_path {
+            let clean_art = sanitize_rel_path(art_rel)?;
+            if seen_art_total.insert(art_rel.clone()) {
+                report.total_artwork_bytes =
+                    report.total_artwork_bytes.saturating_add(track.artwork_bytes);
+                report.total_bytes = report.total_bytes.saturating_add(track.artwork_bytes);
+
+                let art_candidate = dest_dir.join(&clean_art);
+                let expected_art_sha = track.artwork_sha256.as_deref().unwrap_or("");
+                let art_on_dest =
+                    file_matches_track(&art_candidate, track.artwork_bytes, expected_art_sha)?;
+                if !art_on_dest && seen_art_missing.insert(art_rel.clone()) {
+                    report.missing_artwork_paths.push(art_rel.clone());
+                    report.missing_artwork_bytes =
+                        report.missing_artwork_bytes.saturating_add(track.artwork_bytes);
+                    report.missing_bytes = report.missing_bytes.saturating_add(track.artwork_bytes);
+                }
+            }
         }
     }
 

@@ -127,19 +127,64 @@ pub fn tally(tracks: &HashMap<[u8; 16], String>) -> (usize, u64) {
     (tracks.len(), bytes)
 }
 
+/// How many tracks, how many bytes their files take, and how many have cached artwork + artwork bytes.
+pub fn tally_with_artwork(lib_dir: &std::path::Path, tracks: &HashMap<[u8; 16], String>) -> (usize, u64, usize, u64) {
+    let (count, bytes) = tally(tracks);
+    let mut art_count = 0usize;
+    let mut art_bytes = 0u64;
+    for uid in tracks.keys() {
+        let ext = crate::extras::get(lib_dir, uid);
+        if let Some(p) = ext.get("image").filter(|s| !s.trim().is_empty()) {
+            if let Ok(meta) = std::fs::metadata(p) {
+                if meta.is_file() {
+                    art_count += 1;
+                    art_bytes += meta.len();
+                }
+            }
+        }
+    }
+    (count, bytes, art_count, art_bytes)
+}
+
+pub fn artwork_text(art_count: usize, art_bytes: u64) -> String {
+    match art_count {
+        0 => "0 covers".to_string(),
+        1 => format!("1 cover · {}", size_text(art_bytes)),
+        n => format!("{} covers · {}", super::export_page::group(n as u64), size_text(art_bytes)),
+    }
+}
+
+pub fn lan_peer_summary(peer: Option<&combine_sync::PeerDevice>) -> String {
+    match peer {
+        Some(p) => format!("{} · {}:{}", p.display_label(), p.addr, p.sync_port),
+        None => "No LAN device selected".to_string(),
+    }
+}
+
+pub fn lan_scope_summary(what: &What, gigs: &[GigRow], lists: usize, smart: usize) -> String {
+    let wt = what_text(gigs, what, lists, smart);
+    if wt.is_empty() {
+        "Nothing selected".to_string()
+    } else {
+        wt
+    }
+}
+
 /// The count and size of what is picked, worked out on a thread when the pick changes.
 #[derive(Default)]
 pub struct Stats {
     asked: Option<u64>,
     pub shown: Option<(usize, u64)>,
-    rx: Option<Receiver<(usize, u64)>>,
+    pub art_shown: Option<(usize, u64)>,
+    rx: Option<Receiver<(usize, u64, usize, u64)>>,
 }
 
 impl Stats {
-    pub fn update(&mut self, sig: u64, ctx: &egui::Context, make: impl FnOnce() -> (LibraryHandle, Pick)) {
+    pub fn update(&mut self, sig: u64, ctx: &egui::Context, make: impl FnOnce() -> (LibraryHandle, std::path::PathBuf, Pick)) {
         if let Some(rx) = &self.rx {
-            if let Ok(v) = rx.try_recv() {
-                self.shown = Some(v);
+            if let Ok((t, b, ac, ab)) = rx.try_recv() {
+                self.shown = Some((t, b));
+                self.art_shown = Some((ac, ab));
                 self.rx = None;
             } else {
                 ctx.request_repaint_after(std::time::Duration::from_millis(200));
@@ -147,7 +192,7 @@ impl Stats {
         }
         if self.asked != Some(sig) && self.rx.is_none() {
             self.asked = Some(sig);
-            let (h, pick) = make();
+            let (h, lib_dir, pick) = make();
             // test renders (CRATE_SHOT_EXPORT_GIG=1): worked out at once so the shot is not taken before the thread ends
             if std::env::var_os("CRATE_SHOT_EXPORT_GIG").is_some() {
                 if pick.gig_tracks.is_empty() {
@@ -158,11 +203,19 @@ impl Stats {
                 seen.sort();
                 seen.dedup();
                 self.shown = Some((seen.len(), seen.len() as u64 * 36_000_000));
+                self.art_shown = Some((0, 0));
+                return;
+            }
+            if std::env::var_os("CRATE_SHOT_EXPORT_LAN").is_some() {
+                let tracks = collect(&h, &pick);
+                let (t, b, ac, ab) = tally_with_artwork(&lib_dir, &tracks);
+                self.shown = Some((t, b));
+                self.art_shown = Some((ac, ab));
                 return;
             }
             let (tx, rx) = channel();
             std::thread::spawn(move || {
-                let _ = tx.send(tally(&collect(&h, &pick)));
+                let _ = tx.send(tally_with_artwork(&lib_dir, &collect(&h, &pick)));
             });
             self.rx = Some(rx);
         }
@@ -196,8 +249,18 @@ pub fn preview_box(ui: &mut egui::Ui, p: &Preview) {
         ui.add_space(8.0);
         ui.spacing_mut().item_spacing.y = 5.0;
         ui.horizontal(|ui| {
-            ui.label(RichText::new(p.folder_glyph).size(12.0).color(Color32::from_rgb(0xE3, 0xA2, 0x4A)));
-            ui.add(egui::Label::new(RichText::new(&p.root).size(12.0).color(theme::TEXT)).wrap_mode(egui::TextWrapMode::Truncate));
+            let glyph_resp = ui.label(RichText::new(p.folder_glyph).size(12.0).color(Color32::from_rgb(0xE3, 0xA2, 0x4A)));
+            let kind_g = ui.painter().layout_no_wrap(p.kind.to_string(), egui::FontId::proportional(11.0), theme::GREY);
+            let kind_w = kind_g.size().x;
+            let gap = ui.spacing().item_spacing.x;
+            let root_max = (ui.available_width() - kind_w - gap * 2.0 - 4.0).max(40.0);
+            let _ = glyph_resp;
+            let mut root_job = egui::text::LayoutJob::simple_singleline(p.root.clone(), egui::FontId::proportional(12.0), theme::TEXT);
+            root_job.wrap.max_width = root_max;
+            root_job.wrap.max_rows = 1;
+            root_job.wrap.break_anywhere = true;
+            root_job.wrap.overflow_character = Some('\u{2026}');
+            ui.add(egui::Label::new(root_job));
             ui.add(egui::Label::new(RichText::new(p.kind).size(11.0).color(theme::GREY)).wrap_mode(egui::TextWrapMode::Extend));
         });
         for (name, times) in &p.shown {
@@ -231,8 +294,8 @@ impl CrateApp {
         let smart = self.export.what.playlists.iter().filter(|i| node(**i).is_some_and(|n| n.kind == combine_library::api::PlaylistKind::Smart)).count();
         let lists = self.export.what.playlists.len() - smart.min(self.export.what.playlists.len());
         let sig = pick_sig(&self.export.what);
-        let handle = self.library.as_ref().ok().map(|l| l.handle.clone());
-        if let Some(h) = handle {
+        let lib_info = self.library.as_ref().ok().map(|l| (l.handle.clone(), l.dir.clone()));
+        if let Some((h, lib_dir)) = lib_info {
             let what = &self.export.what;
             let pick = Pick {
                 all: what.all,
@@ -240,9 +303,10 @@ impl CrateApp {
                 gig_tracks: self.export.gigs.iter().flat_map(|g| g.lists.iter()).filter(|l| what.gig_lists.contains(&l.id)).flat_map(|l| l.uids.iter().cloned().zip(l.paths.iter().cloned())).collect(),
             };
             let ctx = ui.ctx().clone();
-            self.export.stats.update(sig, &ctx, || (h, pick));
+            self.export.stats.update(sig, &ctx, || (h, lib_dir, pick));
         }
         let (tracks, bytes) = self.export.stats.shown.unwrap_or((0, 0));
+        let (art_count, art_bytes) = self.export.stats.art_shown.unwrap_or((0, 0));
         let f = self.export.format;
         ui.horizontal(|ui| {
             ui.label(RichText::new("Check before export").size(12.0).color(theme::GREY));
@@ -253,21 +317,50 @@ impl CrateApp {
             });
         });
         ui.add_space(8.0);
+        use super::export_page::{LanTransferStatus, Where};
+        let loc = self.export.loc;
+        let is_lan = loc == Where::LanDevice;
         let written = self.export.job.as_ref().map_or(false, |j| matches!(j.result, Some(Ok(_))));
+        let lan_done = matches!(self.export.lan.status, LanTransferStatus::Complete { .. });
         let count = if tracks == 1 { "1 track".to_string() } else { format!("{} tracks", super::export_page::group(tracks as u64)) };
-        ui.label(RichText::new(if written { count } else { format!("{count} · nothing has been written yet") }).size(13.0).color(theme::TEXT));
+        let headline = if is_lan {
+            if lan_done {
+                count
+            } else if let Some(line) = self.export.lan.status.summary_line() {
+                line
+            } else {
+                format!("{count} \u{00B7} ready for LAN sync")
+            }
+        } else if written {
+            count
+        } else {
+            format!("{count} \u{00B7} nothing has been written yet")
+        };
+        ui.label(RichText::new(headline).size(13.0).color(theme::TEXT));
         ui.add_space(10.0);
-        kv(ui, "Format", FORMATS[f].0);
-        let what_line = what_text(&self.export.gigs, &self.export.what, lists, smart);
-        if !what_line.is_empty() {
-            kv(ui, "What", &what_line);
-        }
-        if self.export.stats.shown.is_some() && tracks > 0 {
-            kv(ui, "Tracks", &tracks_text(tracks, bytes, self.export.how.copy));
+        if is_lan {
+            kv(ui, "Target", &lan_peer_summary(self.export.lan.selected_peer()));
+            kv(ui, "Scope", &lan_scope_summary(&self.export.what, &self.export.gigs, lists, smart));
+            if self.export.stats.shown.is_some() && tracks > 0 {
+                kv(ui, "Tracks", &tracks_text(tracks, bytes, true));
+                kv(ui, "Artwork", &artwork_text(art_count, art_bytes));
+            }
+        } else {
+            kv(ui, "Format", FORMATS[f].0);
+            let what_line = what_text(&self.export.gigs, &self.export.what, lists, smart);
+            if !what_line.is_empty() {
+                kv(ui, "What", &what_line);
+            }
+            if self.export.stats.shown.is_some() && tracks > 0 {
+                kv(ui, "Tracks", &tracks_text(tracks, bytes, self.export.how.copy));
+                if art_count > 0 {
+                    kv(ui, "Artwork", &artwork_text(art_count, art_bytes));
+                }
+            }
         }
         // EXP-061: the time comes from a measured write speed: the last copy Crate logged to this drive, or the running export measured over its first
         // seconds; until then a dash. The test render (CRATE_SHOT_EXPORT_GIG=1) shows the board's "about 8 min".
-        if self.export.stats.shown.is_some() && tracks > 0 {
+        if !is_lan && self.export.stats.shown.is_some() && tracks > 0 {
             let first = self.export.dests().into_iter().next();
             let logged = first.as_ref().and_then(|d| crate::export_speed::lookup(&self.dir, d));
             let live = self.export.job.as_ref().filter(|j| j.result.is_none()).and_then(|j| {
@@ -285,8 +378,6 @@ impl CrateApp {
             kv(ui, "Time", &text);
         }
         let (stick_line, folder) = (self.export.sticks.get(self.export.stick).map(|s| s.line()), self.export.folder.as_ref().map(|p| p.display().to_string()));
-        use super::export_page::Where;
-        let loc = self.export.loc;
         if matches!(loc, Where::Stick | Where::Both) {
             if let Some(l) = &stick_line {
                 kv(ui, "USB stick", l);
@@ -310,7 +401,7 @@ impl CrateApp {
         // what the target will not carry (only what Crate really has to lose)
         let gig_picked = preview(f, &self.export.gigs, &self.export.what).is_some();
         let stems = self.export.how.stems;
-        if gig_picked || stems {
+        if !is_lan && (gig_picked || stems) {
             ui.add_space(12.0);
             egui::Frame::new().fill(theme::BOARD_PANEL).stroke(egui::Stroke::new(1.0, theme::BOARD_LINE)).corner_radius(10.0).inner_margin(12.0).show(ui, |ui| {
                 ui.set_width(ui.available_width());
@@ -345,6 +436,59 @@ impl CrateApp {
             });
         }
         ui.add_space(16.0);
+        if is_lan {
+            let db_path = self.library.as_ref().ok().map(|l| l.dir.join(crate::library::DB_NAME));
+            let has_what = self.export.what.has_selection();
+            let lan_active = self.export.lan.status.is_active();
+            let can_send = self.export.lan.can_send(has_what) && db_path.is_some();
+            let send_lbl = if lan_active { "Sending\u{2026}".to_string() } else { self.export.lan.send_button_label() };
+            let mut send_clicked = false;
+            ui.horizontal(|ui| {
+                let b = if can_send {
+                    egui::Button::new(RichText::new(&send_lbl).size(13.0).color(theme::ACCENT_TEXT)).fill(theme::ACCENT_FILL).stroke(egui::Stroke::new(1.0, theme::ACCENT_LINE))
+                } else {
+                    egui::Button::new(RichText::new(&send_lbl).size(13.0).color(theme::GREY)).fill(theme::BOARD_RAISE).stroke(egui::Stroke::new(1.0, theme::LINE2))
+                }
+                .corner_radius(8.0)
+                .min_size(egui::vec2(124.0, 36.0));
+                let r = ui.add_enabled(can_send, b);
+                send_clicked = r.clicked() && can_send;
+                if !can_send {
+                    let why = if lan_active {
+                        "LAN transfer in progress"
+                    } else if self.export.lan.selected_peer().is_none() {
+                        "Select a LAN device first"
+                    } else if !has_what {
+                        "Choose Whole Library, a gig, or playlists in 3. What"
+                    } else {
+                        "Open a library first"
+                    };
+                    r.on_hover_text(why);
+                }
+                let c = egui::Button::new(RichText::new("Cancel").size(13.0).color(Color32::from_rgb(0xF2, 0x8B, 0x82))).fill(theme::DANGER_FILL).stroke(egui::Stroke::new(1.0, theme::DANGER_LINE)).corner_radius(8.0).min_size(egui::vec2(96.0, 36.0));
+                if ui.add(c).on_hover_text("Clears every choice back to the defaults").clicked() {
+                    self.export.reset();
+                }
+            });
+            ui.add_space(6.0);
+            ui.label(RichText::new("Cancel clears every choice back to the defaults").size(12.0).color(theme::GREY));
+            if send_clicked {
+                if let Some(db) = db_path {
+                    self.trigger_lan_transfer(&db);
+                }
+            }
+            if let Some(status_line) = self.export.lan.status.summary_line() {
+                ui.add_space(10.0);
+                let ink = match &self.export.lan.status {
+                    LanTransferStatus::Complete { .. } => theme::OK_TEXT,
+                    LanTransferStatus::Declined { .. } => theme::WARN_TEXT,
+                    LanTransferStatus::Error(_) => Color32::from_rgb(0xF2, 0x8B, 0x82),
+                    _ => theme::TEXT_2,
+                };
+                ui.add(egui::Label::new(RichText::new(status_line).size(12.0).color(ink)).wrap());
+            }
+            return;
+        }
         // "Export" writes into the chosen folder or stick for all six targets (Traktor, Serato, rekordbox, VirtualDJ, Mixxx, Other).
         // "Cancel" clears every choice back to the defaults.
         let dests = self.export.dests();
@@ -379,15 +523,18 @@ impl CrateApp {
         ui.add_space(6.0);
         ui.label(RichText::new("Cancel clears every choice back to the defaults").size(12.0).color(theme::GREY));
         if go {
-            self.start_export(dests, bytes);
+            self.start_export(dests, bytes, tracks as u64);
         }
         let copy_on = self.export.how.copy;
         if let Some(j) = self.export.job.as_mut() {
             ui.add_space(10.0);
             if j.running() {
                 let done = j.done.load(std::sync::atomic::Ordering::Relaxed);
+                let td = j.tracks_done.load(std::sync::atomic::Ordering::Relaxed);
                 let msg = if copy_on && j.total > 0 {
                     format!("Writing {} of {}", size_text(done.min(j.total)), size_text(j.total))
+                } else if j.tracks_total > 0 {
+                    format!("Writing {} of {} tracks\u{2026}", td.min(j.tracks_total), j.tracks_total)
                 } else {
                     "Writing export files\u{2026}".to_string()
                 };
@@ -397,6 +544,12 @@ impl CrateApp {
                     let (bar, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 6.0), egui::Sense::hover());
                     ui.painter().rect_filled(bar, 3.0, Color32::from_rgb(0x26, 0x29, 0x30));
                     let share = (done as f32 / j.total as f32).clamp(0.0, 1.0);
+                    ui.painter().rect_filled(egui::Rect::from_min_size(bar.min, egui::vec2(bar.width() * share, 6.0)), 3.0, Color32::from_rgb(0x4C, 0x9A, 0xFF));
+                } else if j.tracks_total > 0 {
+                    ui.add_space(4.0);
+                    let (bar, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 6.0), egui::Sense::hover());
+                    ui.painter().rect_filled(bar, 3.0, Color32::from_rgb(0x26, 0x29, 0x30));
+                    let share = (td as f32 / j.tracks_total as f32).clamp(0.0, 1.0);
                     ui.painter().rect_filled(egui::Rect::from_min_size(bar.min, egui::vec2(bar.width() * share, 6.0)), 3.0, Color32::from_rgb(0x4C, 0x9A, 0xFF));
                 }
                 ui.ctx().request_repaint_after(std::time::Duration::from_millis(150));
@@ -437,7 +590,7 @@ impl CrateApp {
     }
 
     /// Starts writing what is picked into each destination, on a thread. The destination checks and every write rule are in `export_write`.
-    fn start_export(&mut self, dests: Vec<std::path::PathBuf>, total: u64) {
+    fn start_export(&mut self, dests: Vec<std::path::PathBuf>, total: u64, tracks_total: u64) {
         let Some(h) = self.library.as_ref().ok().map(|l| l.handle.clone()) else { return };
         let what = &self.export.what;
         let nodes: Vec<(String, Option<String>, i64)> = what.playlists.iter().filter_map(|id| self.tree.iter().find(|n| n.id == *id)).map(|n| (n.name.clone(), if n.kind == combine_library::api::PlaylistKind::Smart { n.rule.clone() } else { None }, n.id)).collect();
@@ -460,37 +613,96 @@ impl CrateApp {
         // "Convert files the target cannot play": ticked, with its choice (AIFF 16-bit or MP3 320), and only with the music copied
         let convert = (self.export.how.convert && self.export.how.copy).then(|| if self.export.how.aiff { crate::export_convert::To::Aiff16 } else { crate::export_convert::To::Mp3_320 });
         let done = std::sync::Arc::new(AtomicU64::new(0));
+        let tracks_done = std::sync::Arc::new(AtomicU64::new(0));
         let d2 = done.clone();
+        let td2 = tracks_done.clone();
         let (tx, rx) = channel();
         std::thread::spawn(move || {
-            let _ = tx.send(run_export_with_opts(&h, gigs, nodes, all, copy, traktor, cues, flat, virtualdj, mixxx, serato, rekordbox, convert, tag, pioneer, stems, dests, &d2));
+            let _ = tx.send(run_export_with_progress(&h, gigs, nodes, all, copy, traktor, cues, flat, virtualdj, mixxx, serato, rekordbox, convert, tag, pioneer, stems, dests, &d2, Some(&td2)));
         });
-        self.export.job = Some(ExportJob { done, total, rx, result: None, started: std::time::Instant::now(), speed_dir: self.dir.clone(), dests: self.export.dests(), logged: false });
+        self.export.job = Some(ExportJob { done, total, tracks_done, tracks_total, rx, result: None, started: std::time::Instant::now(), speed_dir: self.dir.clone(), dests: self.export.dests(), logged: false });
     }
 }
 
 /// The whole export: the library's playlists read (read only), then the plan written into each destination.
 pub fn run_export(h: &LibraryHandle, gigs: Vec<GigOut>, nodes: Vec<(String, Option<String>, i64)>, all: bool, copy: bool, traktor: bool, cues: bool, flat: bool, virtualdj: bool, mixxx: bool, serato: bool, rekordbox: bool, convert: Option<crate::export_convert::To>, dests: Vec<std::path::PathBuf>, done: &AtomicU64) -> Result<Vec<Written>, String> {
-    run_export_with_opts(h, gigs, nodes, all, copy, traktor, cues, flat, virtualdj, mixxx, serato, rekordbox, convert, false, false, false, dests, done)
+    run_export_with_progress(h, gigs, nodes, all, copy, traktor, cues, flat, virtualdj, mixxx, serato, rekordbox, convert, false, false, false, dests, done, None)
 }
 
 /// The whole export with optional `lofty` metadata tag writing into copied files.
 pub fn run_export_with_tag(h: &LibraryHandle, gigs: Vec<GigOut>, nodes: Vec<(String, Option<String>, i64)>, all: bool, copy: bool, traktor: bool, cues: bool, flat: bool, virtualdj: bool, mixxx: bool, serato: bool, rekordbox: bool, convert: Option<crate::export_convert::To>, tag: bool, dests: Vec<std::path::PathBuf>, done: &AtomicU64) -> Result<Vec<Written>, String> {
-    run_export_with_opts(h, gigs, nodes, all, copy, traktor, cues, flat, virtualdj, mixxx, serato, rekordbox, convert, tag, false, false, dests, done)
+    run_export_with_progress(h, gigs, nodes, all, copy, traktor, cues, flat, virtualdj, mixxx, serato, rekordbox, convert, tag, false, false, dests, done, None)
 }
 
 /// The whole export with optional tag writing, Pioneer/CDJ USB pack generation, and stems export.
 pub fn run_export_with_opts(h: &LibraryHandle, gigs: Vec<GigOut>, nodes: Vec<(String, Option<String>, i64)>, all: bool, copy: bool, traktor: bool, cues: bool, flat: bool, virtualdj: bool, mixxx: bool, serato: bool, rekordbox: bool, convert: Option<crate::export_convert::To>, tag: bool, pioneer: bool, stems: bool, dests: Vec<std::path::PathBuf>, done: &AtomicU64) -> Result<Vec<Written>, String> {
+    run_export_with_progress(h, gigs, nodes, all, copy, traktor, cues, flat, virtualdj, mixxx, serato, rekordbox, convert, tag, pioneer, stems, dests, done, None)
+}
+
+/// The whole export with optional track progress counter (`tracks_done`). When `all == true` (`WholeLibrary`),
+/// preserves all library playlist names in addition to `"All music"`.
+pub fn run_export_with_progress(
+    h: &LibraryHandle,
+    gigs: Vec<GigOut>,
+    nodes: Vec<(String, Option<String>, i64)>,
+    all: bool,
+    copy: bool,
+    traktor: bool,
+    cues: bool,
+    flat: bool,
+    virtualdj: bool,
+    mixxx: bool,
+    serato: bool,
+    rekordbox: bool,
+    convert: Option<crate::export_convert::To>,
+    tag: bool,
+    pioneer: bool,
+    stems: bool,
+    dests: Vec<std::path::PathBuf>,
+    done: &AtomicU64,
+    tracks_done: Option<&AtomicU64>,
+) -> Result<Vec<Written>, String> {
     let mut playlists: Vec<Plist> = Vec::new();
+    let mut seen_ids: std::collections::HashSet<i64> = nodes.iter().map(|(_, _, id)| *id).collect();
     if all {
-        playlists.push(Plist { name: "All music".to_string(), times: String::new(), tracks: library_tracks(h, Filter::default()) });
+        let all_tracks = library_tracks(h, Filter::default());
+        if let Some(td) = tracks_done {
+            td.fetch_add(all_tracks.len() as u64, std::sync::atomic::Ordering::Relaxed);
+        }
+        playlists.push(Plist { name: "All music".to_string(), times: String::new(), tracks: all_tracks });
+        if let Ok(tree) = h.playlist_tree() {
+            for n in tree {
+                if n.kind == combine_library::api::PlaylistKind::Folder || !seen_ids.insert(n.id) {
+                    continue;
+                }
+                let f = match (n.kind, n.rule.as_ref()) {
+                    (combine_library::api::PlaylistKind::Smart, Some(r)) => Filter { text: Some(r.clone()), ..Default::default() },
+                    _ => Filter { playlist: Some(n.id), ..Default::default() },
+                };
+                let tr = library_tracks(h, f);
+                if let Some(td) = tracks_done {
+                    td.fetch_add(tr.len() as u64, std::sync::atomic::Ordering::Relaxed);
+                }
+                playlists.push(Plist { name: n.name, times: String::new(), tracks: tr });
+            }
+        }
     }
     for (name, rule, id) in nodes {
         let f = match rule {
             Some(r) => Filter { text: Some(r), ..Default::default() },
             None => Filter { playlist: Some(id), ..Default::default() },
         };
-        playlists.push(Plist { name, times: String::new(), tracks: library_tracks(h, f) });
+        let tr = library_tracks(h, f);
+        if let Some(td) = tracks_done {
+            td.fetch_add(tr.len() as u64, std::sync::atomic::Ordering::Relaxed);
+        }
+        playlists.push(Plist { name, times: String::new(), tracks: tr });
+    }
+    if let Some(td) = tracks_done {
+        let gig_count: u64 = gigs.iter().flat_map(|g| g.lists.iter()).map(|(_, l)| l.tracks.len() as u64).sum();
+        if gig_count > 0 && !all {
+            td.fetch_add(gig_count, std::sync::atomic::Ordering::Relaxed);
+        }
     }
     let mut plan = Plan { gigs, playlists, copy, traktor, cues, flat, virtualdj, mixxx, serato, rekordbox, convert, tag, pioneer, stems, stems_dir: None };
     // Enrich gig tracks with full library metadata (album, genre, comment, rating) when available
@@ -565,6 +777,8 @@ fn cue_of(c: &combine_library::api::CueView) -> Option<crate::export_nml::Cue> {
 pub struct ExportJob {
     pub done: std::sync::Arc<AtomicU64>,
     pub total: u64,
+    pub tracks_done: std::sync::Arc<AtomicU64>,
+    pub tracks_total: u64,
     rx: Receiver<Result<Vec<Written>, String>>,
     pub result: Option<Result<Vec<Written>, String>>,
     started: std::time::Instant,
@@ -808,6 +1022,82 @@ mod tests {
 
         // Original audio file strictly untouched
         assert_eq!(std::fs::read(&mp3).unwrap(), before);
+        drop(lib);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn whole_library_export_preserves_playlist_names_artwork_tally_and_track_progress() {
+        use combine_library::api::ImportRecord;
+        use combine_library::Role;
+
+        let d = std::env::temp_dir().join(format!("crate-export-whole-lib-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        let (lib_dir, music, out) = (d.join("lib"), d.join("music"), d.join("out"));
+        std::fs::create_dir_all(&music).unwrap();
+        let wav1 = music.join("one.wav");
+        let wav2 = music.join("two.wav");
+        std::fs::write(&wav1, vec![1u8; 1024]).unwrap();
+        std::fs::write(&wav2, vec![2u8; 2048]).unwrap();
+
+        let lib = crate::library::Library::open(&lib_dir).unwrap();
+        let run = lib.handle.begin_import(Role::Prep, "t", "synthetic").unwrap();
+        lib.handle
+            .import_records(
+                Role::Prep,
+                run,
+                vec![
+                    ImportRecord { title: "One".into(), artist: "A".into(), path: wav1.display().to_string(), ..Default::default() },
+                    ImportRecord { title: "Two".into(), artist: "B".into(), path: wav2.display().to_string(), ..Default::default() },
+                ],
+            )
+            .unwrap();
+        let u1 = lib.handle.find_by_path(&wav1.display().to_string()).unwrap().unwrap();
+        let u2 = lib.handle.find_by_path(&wav2.display().to_string()).unwrap().unwrap();
+        let pl_id = lib.handle.create_playlist(Role::Prep, None, "Warm-up Grooves", combine_library::api::PlaylistKind::List, None).unwrap();
+        lib.handle.add_playlist_items(Role::Prep, pl_id, vec![u1, u2]).unwrap();
+
+        // Cache artwork for track 1 and verify tally_with_artwork
+        let art_path = crate::extras::keep_image_bytes(&lib_dir, &u1, "png", &[0x89, b'P', b'N', b'G', 1, 2]).unwrap();
+        crate::extras::set(&lib_dir, &u1, "image", &art_path.to_string_lossy()).unwrap();
+        let picked = collect(&lib.handle, &Pick { all: true, ..Default::default() });
+        let (t_cnt, b_cnt, art_cnt, art_b) = tally_with_artwork(&lib_dir, &picked);
+        assert_eq!((t_cnt, b_cnt, art_cnt, art_b), (2, 3072, 1, 6));
+        assert_eq!(artwork_text(art_cnt, art_b), format!("1 cover · {}", size_text(6)));
+
+        // WholeLibrary export preserves playlist names ("All music" + "Warm-up Grooves") and updates track progress
+        let done = AtomicU64::new(0);
+        let tracks_done = AtomicU64::new(0);
+        let w = run_export_with_progress(
+            &lib.handle,
+            vec![],
+            vec![],
+            true,
+            false,
+            false,
+            false,
+            false,
+            false,
+            false,
+            false,
+            false,
+            None,
+            false,
+            false,
+            false,
+            vec![out],
+            &done,
+            Some(&tracks_done),
+        )
+        .unwrap();
+
+        let pl_dir = w[0].folder.join("Playlists");
+        assert!(pl_dir.join("All music.m3u8").is_file());
+        assert!(pl_dir.join("Warm-up Grooves.m3u8").is_file());
+        let pl_body = std::fs::read_to_string(pl_dir.join("Warm-up Grooves.m3u8")).unwrap();
+        assert_eq!(pl_body.lines().filter(|l| l.starts_with("#EXTINF")).count(), 2);
+        assert_eq!(tracks_done.load(std::sync::atomic::Ordering::Relaxed), 4);
+
         drop(lib);
         let _ = std::fs::remove_dir_all(&d);
     }

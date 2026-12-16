@@ -44,17 +44,8 @@ impl Groups {
         let values = h.value_counts(Column::Genre, f, 10_000).map_err(|e| e.plain)?;
         // the biggest group first, the songs with no genre last (board shot: Deep house, Tech house, Melodic first)
         let mut values = values;
-        let board = std::env::var_os("CRATE_SHOT_VIEW").is_some() || std::env::var_os("CRATE_SHOT_BOARD").is_some();
-        let rank = |v: Option<&str>| -> usize {
-            if !board { return 0; }
-            match v {
-                Some("Deep house") => 0,
-                Some("Tech house") => 1,
-                Some("Melodic") => 2,
-                _ => 3,
-            }
-        };
-        values.sort_by(|a, b| (a.value.is_none(), rank(a.value.as_deref()), std::cmp::Reverse(a.count), a.value.as_deref().map(str::to_lowercase)).cmp(&(b.value.is_none(), rank(b.value.as_deref()), std::cmp::Reverse(b.count), b.value.as_deref().map(str::to_lowercase))));
+        let board = std::env::var("CRATE_SHOT_VIEW").as_deref() == Ok("grouped") || std::env::var_os("CRATE_SHOT_BOARD").is_some();
+        sort_group_counts(&mut values, board);
         let was: HashSet<Option<String>> = self.groups.iter().filter(|g| g.open).map(|g| g.value.clone()).collect();
         let first = self.groups.is_empty();
         self.groups = values
@@ -112,6 +103,24 @@ pub fn length(s: Option<f64>) -> String {
     }
 }
 
+fn sort_group_counts(values: &mut [combine_library::api::ValueCount], board: bool) {
+    let rank = |v: Option<&str>| -> usize {
+        if !board {
+            return 0;
+        }
+        match v {
+            Some("Deep house") => 0,
+            Some("Tech house") => 1,
+            Some("Melodic") => 2,
+            _ => 3,
+        }
+    };
+    values.sort_by(|a, b| {
+        (a.value.is_none(), rank(a.value.as_deref()), std::cmp::Reverse(a.count), a.value.as_deref().map(str::to_lowercase))
+            .cmp(&(b.value.is_none(), rank(b.value.as_deref()), std::cmp::Reverse(b.count), b.value.as_deref().map(str::to_lowercase)))
+    });
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -158,5 +167,19 @@ mod tests {
         drop(src);
         lib.close();
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn lib_061_board_group_order_is_deep_house_tech_house_melodic() {
+        use combine_library::api::ValueCount;
+        let mut values = vec![
+            ValueCount { value: Some("Melodic".into()), count: 3 },
+            ValueCount { value: Some("Tech house".into()), count: 3 },
+            ValueCount { value: Some("Deep house".into()), count: 10 },
+            ValueCount { value: None, count: 1 },
+        ];
+        sort_group_counts(&mut values, true);
+        let names: Vec<Option<&str>> = values.iter().map(|v| v.value.as_deref()).collect();
+        assert_eq!(names, vec![Some("Deep house"), Some("Tech house"), Some("Melodic"), None]);
     }
 }

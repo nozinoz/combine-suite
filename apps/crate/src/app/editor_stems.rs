@@ -7,6 +7,7 @@
 
 use crate::mashup::{self, Stem};
 use crate::theme;
+use combine_engine::stems::{DeBleedParams, DeBleedPreset, StemDebleeder};
 use eframe::egui::{self, Color32, RichText};
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
@@ -187,6 +188,8 @@ struct PhotonRuntimeExt {
     cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
     /// Signed Voice Enhance / Dereverb gain in `-1.0..=1.0` (used by `mix_signed_stems_clamped`).
     dereverb_gain: f32,
+    /// Active Q8_0 speaker-print key passed into Photon `VoiceSeparator`/`VoiceRestore` jobs.
+    active_print_key: Option<String>,
     /// Speaker-print tag stored via Q8_0 quantization in `StemChunkCache`.
     print_name: String,
     print_note: Option<String>,
@@ -199,6 +202,7 @@ impl Default for PhotonRuntimeExt {
             algorithm: combine_engine::stems::StemAlgorithm::Music4Stems,
             cancel: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
             dereverb_gain: 0.0,
+            active_print_key: None,
             print_name: "lead-vocal".to_string(),
             print_note: None,
         }
@@ -256,9 +260,53 @@ fn cancel_active_separation(j: &mut SepJob) {
     }
 }
 
+fn build_photon_dsp_options(
+    algo: combine_engine::stems::StemAlgorithm,
+    active_print_key: Option<&str>,
+    dereverb_gain: f32,
+) -> combine_io::photon_ipc::PhotonDspOptions {
+    let mut opts = combine_io::photon_ipc::PhotonDspOptions::default();
+    if matches!(
+        algo,
+        combine_engine::stems::StemAlgorithm::VoiceSeparator
+            | combine_engine::stems::StemAlgorithm::VoiceRestore
+    ) {
+        if let Some(key) = active_print_key.map(str::trim).filter(|s| !s.is_empty()) {
+            opts = opts.with_speaker_print_key(key.to_string());
+        }
+    }
+    if matches!(
+        algo,
+        combine_engine::stems::StemAlgorithm::VoiceRestore
+            | combine_engine::stems::StemAlgorithm::VoiceEnhance
+            | combine_engine::stems::StemAlgorithm::VoiceEnhanceDesign
+    ) || dereverb_gain.abs() > 0.001
+    {
+        let room = if dereverb_gain < 0.0 {
+            Some((-dereverb_gain).clamp(0.0, 1.0))
+        } else {
+            None
+        };
+        let level = if dereverb_gain > 0.0 {
+            Some(dereverb_gain.clamp(0.0, 1.0))
+        } else {
+            None
+        };
+        opts = opts.with_voice_restore(None, level, room, None);
+    }
+    opts
+}
+
 fn start_separation_smart(st: &mut StemsState, ctx: &egui::Context) {
-    let algo = PHOTON_EXT.with(|cell| cell.borrow().algorithm);
-    let photon = PHOTON_EXT.with(|cell| cell.borrow().backend.photon.clone());
+    let (algo, active_print_key, dereverb_gain, photon) = PHOTON_EXT.with(|cell| {
+        let ext = cell.borrow();
+        (
+            ext.algorithm,
+            ext.active_print_key.clone(),
+            ext.dereverb_gain,
+            ext.backend.photon.clone(),
+        )
+    });
     if let (Some(install), Some(_)) = (photon.filter(|p| p.has_models()), algo.photon_id()) {
         let Some(song_str) = st.song_path.clone() else {
             st.status = Some("No audio file loaded to separate.".to_string());
@@ -289,7 +337,14 @@ fn start_separation_smart(st: &mut StemsState, ctx: &egui::Context) {
         std::thread::spawn(move || {
             let res = (|| -> Result<(), String> {
                 let decoded = crate::prelisten::decode(&song_path)?;
-                combine_io::stems_runtime::separate_to_four_stem_flac_store(
+                let raw_opts = build_photon_dsp_options(algo, active_print_key.as_deref(), dereverb_gain);
+                let resolved_opts = if raw_opts.speaker_print_key.is_some() {
+                    let cache = combine_io::stems_runtime::StemChunkCache::open(&cache_db)?;
+                    combine_io::stems_runtime::resolve_dsp_options_with_cache(&cache, &raw_opts)?
+                } else {
+                    raw_opts
+                };
+                let _manifest = combine_io::stems_runtime::separate_to_stem_flac_store_with_options(
                     &install,
                     &cache_db,
                     &dest_dir,
@@ -298,6 +353,7 @@ fn start_separation_smart(st: &mut StemsState, ctx: &egui::Context) {
                     &decoded.data,
                     decoded.sr,
                     0,
+                    &resolved_opts,
                     &cancel_bg,
                     |p| {
                         let frac = if p.total_chunks > 0 {
@@ -311,7 +367,8 @@ fn start_separation_smart(st: &mut StemsState, ctx: &egui::Context) {
                         }
                         ctx_bg.request_repaint();
                     },
-                )
+                )?;
+                Ok(())
             })();
             if let Ok(mut guard) = state_bg.lock() {
                 if res.is_ok() {
@@ -330,17 +387,157 @@ fn start_separation_smart(st: &mut StemsState, ctx: &egui::Context) {
     start_separation(st, ctx);
 }
 
+#[derive(Clone, Debug)]
+struct StemLaneData {
+    name: String,
+    color: Color32,
+    pcm: Vec<f32>,
+    env: Vec<f32>,
+    share: f32,
+}
+
 struct LoadedStems {
     sr: u32,
-    /// Ordered as NAMES: [Drums, Bass, Vocals, Other], interleaved stereo f32.
-    pcm: [Vec<f32>; 4],
-    /// Peak envelope per `mashup::ENV_FRAMES` frames for each stem (in NAMES order).
-    env: [Vec<f32>; 4],
-    /// Relative energy ratio (0..1) per stem for strip display.
-    share: [f32; 4],
-    /// Meta description from stems.txt.
+    stems: Vec<StemLaneData>,
+    /// Meta description from stems.json / stems.txt.
     meta_line: String,
 }
+
+impl LoadedStems {
+    fn from_four_pcm(sr: u32, pcm: [Vec<f32>; 4], meta_line: String) -> Self {
+        let env: [Vec<f32>; 4] = std::array::from_fn(|i| mashup::envelope(&pcm[i]));
+        let rms: [f32; 4] = std::array::from_fn(|i| {
+            if pcm[i].is_empty() {
+                0.0
+            } else {
+                (pcm[i].iter().map(|v| v * v).sum::<f32>() / pcm[i].len() as f32).sqrt()
+            }
+        });
+        let total = rms.iter().sum::<f32>().max(1e-6);
+        let stems = (0..4)
+            .map(|i| StemLaneData {
+                name: NAMES[i].to_string(),
+                color: COLOURS[i],
+                pcm: pcm[i].clone(),
+                env: env[i].clone(),
+                share: (rms[i] / total).clamp(0.05, 0.95),
+            })
+            .collect();
+        Self { sr, stems, meta_line }
+    }
+
+    fn find_stem_index(&self, roles: &[&str]) -> Option<usize> {
+        self.stems.iter().position(|s| {
+            let lower = s.name.to_ascii_lowercase();
+            roles.iter().any(|r| lower == *r)
+        })
+    }
+
+    /// Map loaded stem indices into `StemDebleeder`'s `[Vocals, Drums, Bass, Other]` order.
+    fn four_stem_indices(&self) -> [Option<usize>; 4] {
+        [
+            self.find_stem_index(&["vocals", "voice", "dialogue"]),
+            self.find_stem_index(&["drums", "kick", "effects"]),
+            self.find_stem_index(&["bass", "music", "instrumental"]),
+            self.find_stem_index(&["other", "accompaniment", "guitar", "piano"]),
+        ]
+    }
+
+    fn vocals_index(&self) -> Option<usize> {
+        self.find_stem_index(&["vocals", "voice", "dialogue"])
+    }
+}
+
+fn stem_display_name(raw: &str) -> String {
+    let trimmed = raw.trim();
+    let mut chars = trimmed.chars();
+    match chars.next() {
+        Some(c) => c.to_uppercase().collect::<String>() + chars.as_str(),
+        None => "Stem".to_string(),
+    }
+}
+
+fn stem_color_for_name(raw: &str, idx: usize) -> Color32 {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "drums" | "kick" | "snare" | "cymbals" | "toms" | "effects" => COLOURS[0],
+        "bass" | "music" => COLOURS[1],
+        "vocals" | "voice" | "dialogue" => COLOURS[2],
+        "guitar" => Color32::from_rgb(0x4E, 0xB8, 0xE6),
+        "piano" => Color32::from_rgb(0xF0, 0x7E, 0xC8),
+        "other" | "instrumental" | "accompaniment" => COLOURS[3],
+        _ => COLOURS[idx % COLOURS.len()],
+    }
+}
+
+fn load_stems_from_entry(entry: &Path) -> Result<LoadedStems, String> {
+    if let Some(manifest) = mashup::read_stem_manifest(entry) {
+        if !manifest.stems.is_empty() {
+            let mut raw_stems: Vec<(String, Color32, Vec<f32>, Vec<f32>, f32)> = Vec::new();
+            let mut sr = manifest.sample_rate.max(1);
+            for (idx, raw_name) in manifest.stems.iter().enumerate() {
+                let flac_path = entry.join(format!("{raw_name}.flac"));
+                if !flac_path.is_file() {
+                    continue;
+                }
+                let decoded = crate::prelisten::decode(&flac_path)?;
+                sr = decoded.sr;
+                let env = mashup::envelope(&decoded.data);
+                let rms = if decoded.data.is_empty() {
+                    0.0
+                } else {
+                    (decoded.data.iter().map(|v| v * v).sum::<f32>() / decoded.data.len() as f32).sqrt()
+                };
+                raw_stems.push((
+                    stem_display_name(raw_name),
+                    stem_color_for_name(raw_name, idx),
+                    decoded.data,
+                    env,
+                    rms,
+                ));
+            }
+            if !raw_stems.is_empty() {
+                let total = raw_stems.iter().map(|s| s.4).sum::<f32>().max(1e-6);
+                let stems: Vec<StemLaneData> = raw_stems
+                    .into_iter()
+                    .map(|(name, color, pcm, env, rms)| StemLaneData {
+                        name,
+                        color,
+                        pcm,
+                        env,
+                        share: (rms / total).clamp(0.05, 0.95),
+                    })
+                    .collect();
+                let algo_label = combine_engine::stems::StemAlgorithm::ALL
+                    .iter()
+                    .find(|a| a.photon_id() == Some(manifest.algorithm.as_str()))
+                    .map(|a| a.label())
+                    .unwrap_or(manifest.algorithm.as_str());
+                let meta_line = format!(
+                    "Stems ready \u{00B7} {algo_label} \u{00B7} {} stems \u{00B7} 16-bit FLAC",
+                    stems.len()
+                );
+                return Ok(LoadedStems { sr, stems, meta_line });
+            }
+        }
+    }
+
+    let (parts, sr) = mashup::load_stems(entry)?;
+    let pcm = [
+        parts[Stem::Drums.idx()].clone(),
+        parts[Stem::Bass.idx()].clone(),
+        parts[Stem::Vocals.idx()].clone(),
+        parts[Stem::Other.idx()].clone(),
+    ];
+    let mode_label = entry
+        .file_name()
+        .and_then(|n| n.to_str())
+        .and_then(|n| n.rsplit_once('-').map(|(_, m)| m))
+        .unwrap_or("HT-Demucs");
+    let meta_line = format!("Stems ready \u{00B7} {mode_label} \u{00B7} 16-bit FLAC");
+    Ok(LoadedStems::from_four_pcm(sr, pcm, meta_line))
+}
+
+const DEFAULT_STEM_DIALS: [u32; 4] = [0, 100, 0, 80];
 
 struct SepJob {
     state: Arc<Mutex<(f32, Option<Result<(), String>>)>>,
@@ -355,11 +552,13 @@ struct StemsState {
     job: Option<SepJob>,
     load_job: Option<Arc<Mutex<Option<Result<LoadedStems, String>>>>>,
     loaded: Option<LoadedStems>,
-    muted: [bool; 4],
+    muted: Vec<bool>,
     soloed: Option<usize>,
     /// Dials per stem: [HP, LP, Gate, Level] in 0..=100.
-    dials: [[u32; 4]; 4],
+    dials: Vec<[u32; 4]>,
     selected_stem: usize,
+    debleed_preset: DeBleedPreset,
+    debleed_params: [DeBleedParams; 4],
     status: Option<String>,
     engine: EngineStatus,
 }
@@ -378,17 +577,66 @@ impl StemsState {
             job: None,
             load_job: None,
             loaded: None,
-            muted: [false; 4],
+            muted: vec![false; 4],
             soloed: None,
-            dials: [
-                [0, 100, 0, 80],
-                [0, 100, 0, 80],
-                [0, 100, 0, 80],
-                [0, 100, 0, 80],
-            ],
+            dials: vec![DEFAULT_STEM_DIALS; 4],
             selected_stem: 2, // Vocals
+            debleed_preset: DeBleedPreset::Off,
+            debleed_params: DeBleedPreset::Off.stem_params(),
             status: None,
             engine: detect_engine(),
+        }
+    }
+
+    fn ensure_lane_capacity(&mut self, count: usize) {
+        let target = count.max(1);
+        if self.muted.len() < target {
+            self.muted.resize(target, false);
+        }
+        if self.dials.len() < target {
+            self.dials.resize(target, DEFAULT_STEM_DIALS);
+        }
+        if self.selected_stem >= target {
+            self.selected_stem = target - 1;
+        }
+        if self.soloed.is_some_and(|s| s >= target) {
+            self.soloed = None;
+        }
+    }
+
+    fn stem_count(&self) -> usize {
+        self.loaded.as_ref().map(|l| l.stems.len()).unwrap_or(4)
+    }
+
+    fn apply_debleed_preset(&mut self, preset: DeBleedPreset) {
+        self.debleed_preset = preset;
+        self.debleed_params = preset.stem_params();
+        let n = self.stem_count();
+        self.ensure_lane_capacity(n);
+        let v_idx = self.loaded.as_ref().and_then(|l| l.vocals_index()).unwrap_or(2.min(n - 1));
+        match preset {
+            DeBleedPreset::Off => {
+                self.soloed = None;
+                self.muted.fill(false);
+                self.dials.fill(DEFAULT_STEM_DIALS);
+            }
+            DeBleedPreset::VocalFocus => {
+                self.selected_stem = v_idx;
+                self.soloed = Some(v_idx);
+                self.muted.fill(false);
+            }
+            DeBleedPreset::Balanced4Stem => {
+                self.soloed = None;
+                self.muted.fill(false);
+                self.dials.fill(DEFAULT_STEM_DIALS);
+            }
+            DeBleedPreset::InstrumentalClean => {
+                self.soloed = None;
+                self.muted.fill(false);
+                if v_idx < self.muted.len() {
+                    self.muted[v_idx] = true;
+                }
+            }
         }
     }
 
@@ -403,7 +651,7 @@ impl StemsState {
     }
 
     fn is_audible(&self, idx: usize) -> bool {
-        if self.muted[idx] {
+        if self.muted.get(idx).copied().unwrap_or(false) {
             return false;
         }
         match self.soloed {
@@ -459,38 +707,7 @@ fn start_load_stems(st: &mut StemsState, ctx: &egui::Context) {
     st.load_job = Some(slot.clone());
     let ctx2 = ctx.clone();
     std::thread::spawn(move || {
-        let res = (|| -> Result<LoadedStems, String> {
-            let (parts, sr) = mashup::load_stems(&entry)?;
-            // mashup::Stem::ALL is [Vocals, Drums, Bass, Other]; reorder to NAMES [Drums, Bass, Vocals, Other].
-            let pcm = [
-                parts[Stem::Drums.idx()].clone(),
-                parts[Stem::Bass.idx()].clone(),
-                parts[Stem::Vocals.idx()].clone(),
-                parts[Stem::Other.idx()].clone(),
-            ];
-            let env = [
-                mashup::envelope(&pcm[0]),
-                mashup::envelope(&pcm[1]),
-                mashup::envelope(&pcm[2]),
-                mashup::envelope(&pcm[3]),
-            ];
-            let rms: [f32; 4] = std::array::from_fn(|i| {
-                if pcm[i].is_empty() {
-                    0.0
-                } else {
-                    (pcm[i].iter().map(|v| v * v).sum::<f32>() / pcm[i].len() as f32).sqrt()
-                }
-            });
-            let total = rms.iter().sum::<f32>().max(1e-6);
-            let share = rms.map(|r| (r / total).clamp(0.05, 0.95));
-            let mode_label = entry
-                .file_name()
-                .and_then(|n| n.to_str())
-                .and_then(|n| n.rsplit_once('-').map(|(_, m)| m))
-                .unwrap_or("HT-Demucs");
-            let meta_line = format!("Stems ready \u{00B7} {mode_label} \u{00B7} 16-bit FLAC");
-            Ok(LoadedStems { sr, pcm, env, share, meta_line })
-        })();
+        let res = load_stems_from_entry(&entry);
         *slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(res);
         ctx2.request_repaint();
     });
@@ -608,7 +825,9 @@ fn poll(ctx: &egui::Context) {
                 st.load_job = None;
                 match res {
                     Ok(loaded) => {
+                        let count = loaded.stems.len();
                         st.loaded = Some(loaded);
+                        st.ensure_lane_capacity(count);
                         st.status = None;
                     }
                     Err(e) => {
@@ -738,46 +957,57 @@ pub fn transport_button(ui: &mut egui::Ui, ctx: &egui::Context) -> ButtonAct {
     act
 }
 
-/// EDT-029: four lanes in the zoomed section. Uses real loaded stem waveforms in live mode, or the board fixture in shot mode.
+/// EDT-029: stem lanes in the zoomed section. Uses real loaded stem waveforms (2..=6+ stems via `combine_deck_ui`)
+/// in live mode, or the 4-lane board fixture in shot mode.
 pub fn lanes(p: &egui::Painter, zr: egui::Rect, win_l: f64, span: f64) {
     if shot_mode().is_some() {
         lanes_fixture(p, zr);
         return;
     }
     p.rect_filled(zr, 0.0, Color32::from_rgb(0x0B, 0x0C, 0x0F));
-    let h = zr.height() / 4.0;
     STEMS.with(|cell| {
         let borrow = cell.borrow();
         let st = borrow.as_ref();
         let loaded = st.and_then(|s| s.loaded.as_ref());
         let loading = st.is_some_and(|s| s.load_job.is_some());
+        if let Some(ld) = loaded {
+            if !ld.stems.is_empty() && span > 0.0 {
+                let stem_lanes: Vec<combine_deck_ui::StemWaveLane<'_>> = ld
+                    .stems
+                    .iter()
+                    .enumerate()
+                    .map(|(i, stem)| {
+                        let audible = st.map_or(true, |s| s.is_audible(i));
+                        let level_dial = st
+                            .and_then(|s| s.dials.get(i))
+                            .map(|d| d[3] as f32 / 80.0)
+                            .unwrap_or(1.0);
+                        combine_deck_ui::StemWaveLane {
+                            name: stem.name.as_str(),
+                            color: stem.color,
+                            level: if audible { level_dial.clamp(0.15, 1.0) } else { 0.0 },
+                            envelope: stem.env.as_slice(),
+                            hop_frames: mashup::ENV_FRAMES,
+                            sample_rate: ld.sr.max(1),
+                        }
+                    })
+                    .collect();
+                let opts = combine_deck_ui::SpectrumWaveOpts {
+                    start_s: win_l / 1000.0,
+                    span_s: span / 1000.0,
+                    sample_rate: ld.sr.max(1),
+                    color_mode: combine_wave::WaveColorMode::Spectrum,
+                    pcm: None,
+                    stem_lanes: Some(&stem_lanes),
+                    show_center_line: false,
+                };
+                combine_deck_ui::draw_spectrum_waveform(p, zr, &[], &opts);
+                return;
+            }
+        }
+        let h = zr.height() / 4.0;
         for i in 0..4 {
             let lane = egui::Rect::from_min_size(egui::pos2(zr.left(), zr.top() + i as f32 * h), egui::vec2(zr.width(), h));
-            let audible = st.map_or(true, |s| s.is_audible(i));
-            let col = if audible { COLOURS[i] } else { LANE_GREY };
-            let mid = lane.center().y;
-            let half = h / 2.0 - 2.0;
-            if let Some(ld) = loaded {
-                let env = &ld.env[i];
-                let col_ms = mashup::ENV_FRAMES as f64 * 1000.0 / ld.sr.max(1) as f64;
-                let ms_px = span / zr.width().max(1.0) as f64;
-                let mut x = 0.0f32;
-                while x < lane.width() {
-                    let a_ms = win_l + x as f64 * ms_px;
-                    let b_ms = a_ms + 3.0 * ms_px;
-                    let i0 = (a_ms / col_ms).floor().max(0.0) as usize;
-                    let i1 = (b_ms / col_ms).ceil().max(0.0) as usize;
-                    if b_ms > 0.0 && i0 < env.len() {
-                        let pk = env[i0..i1.max(i0 + 1).min(env.len())].iter().copied().fold(0.0f32, f32::max);
-                        let amp = (pk.clamp(0.0, 1.0) * half).max(1.0);
-                        p.line_segment(
-                            [egui::pos2(lane.left() + x + 1.0, mid - amp), egui::pos2(lane.left() + x + 1.0, mid + amp)],
-                            egui::Stroke::new(2.0, col.gamma_multiply(0.8)),
-                        );
-                    }
-                    x += 3.0;
-                }
-            }
             p.text(lane.left_top() + egui::vec2(6.0, 2.0), egui::Align2::LEFT_TOP, NAMES[i], egui::FontId::proportional(9.5), COLOURS[i]);
             if i < 3 {
                 p.hline(lane.x_range(), lane.bottom(), egui::Stroke::new(1.0, LANE_GREY));
@@ -860,26 +1090,36 @@ pub fn strips(ui: &mut egui::Ui) -> bool {
     }
     let mut changed = false;
     with(|st| {
-        let shares = st.loaded.as_ref().map(|l| l.share).unwrap_or([0.25, 0.25, 0.25, 0.25]);
+        let count = st.stem_count();
+        st.ensure_lane_capacity(count);
+        let meta: Vec<(String, Color32, f32)> = if let Some(ld) = st.loaded.as_ref() {
+            ld.stems
+                .iter()
+                .map(|s| (s.name.clone(), s.color, s.share))
+                .collect()
+        } else {
+            (0..4)
+                .map(|i| (NAMES[i].to_string(), COLOURS[i], 0.25))
+                .collect()
+        };
         ui.spacing_mut().item_spacing.y = 4.0;
-        for i in 0..4 {
+        for (i, (stem_name, stem_col, share)) in meta.into_iter().enumerate() {
             let (r, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 44.0), egui::Sense::hover());
             let p = ui.painter();
             let muted = st.muted[i];
             let soloed = st.soloed == Some(i);
             p.rect_filled(r, 6.0, theme::BOARD_BAR);
-            p.rect_filled(egui::Rect::from_min_size(r.min, egui::vec2(3.0, r.height())), 1.0, if st.is_audible(i) { COLOURS[i] } else { LANE_GREY });
-            p.text(r.left_center() + egui::vec2(14.0, -8.0), egui::Align2::LEFT_CENTER, NAMES[i], egui::FontId::proportional(12.0), theme::TEXT);
+            p.rect_filled(egui::Rect::from_min_size(r.min, egui::vec2(3.0, r.height())), 1.0, if st.is_audible(i) { stem_col } else { LANE_GREY });
+            p.text(r.left_center() + egui::vec2(14.0, -8.0), egui::Align2::LEFT_CENTER, &stem_name, egui::FontId::proportional(12.0), theme::TEXT);
             // Energy / share bar
             let br = egui::Rect::from_min_size(r.left_center() + egui::vec2(14.0, 4.0), egui::vec2(60.0, 4.0));
-            let share = shares[i];
             p.rect_filled(br, 2.0, LANE_GREY);
             p.rect_filled(egui::Rect::from_min_size(br.min, egui::vec2(br.width() * share, 4.0)), 2.0, if share < 0.5 { GREEN } else { AMBER });
             p.text(br.right_center() + egui::vec2(6.0, 0.0), egui::Align2::LEFT_CENTER, format!("energy {}%", (share * 100.0).round() as u32), egui::FontId::proportional(9.0), theme::GREY);
 
             // Interactive M and S buttons
             let m_rect = egui::Rect::from_min_size(egui::pos2(r.left() + 190.0, r.center().y - 10.0), egui::vec2(24.0, 20.0));
-            let m_resp = ui.interact(m_rect, ui.id().with(("stem-m", i)), egui::Sense::click()).on_hover_text(format!("Mute {}", NAMES[i]));
+            let m_resp = ui.interact(m_rect, ui.id().with(("stem-m", i)), egui::Sense::click()).on_hover_text(format!("Mute {stem_name}"));
             p.rect(m_rect, 4.0, if muted { MUTE_FILL } else { theme::BOARD_RAISE }, egui::Stroke::new(1.0, if muted { COLOURS[0] } else { theme::LINE2 }), egui::StrokeKind::Inside);
             p.text(m_rect.center(), egui::Align2::CENTER_CENTER, "M", egui::FontId::proportional(11.0), if muted { theme::TEXT } else { theme::TEXT_2 });
             if m_resp.clicked() {
@@ -888,7 +1128,7 @@ pub fn strips(ui: &mut egui::Ui) -> bool {
             }
 
             let s_rect = egui::Rect::from_min_size(egui::pos2(r.left() + 218.0, r.center().y - 10.0), egui::vec2(24.0, 20.0));
-            let s_resp = ui.interact(s_rect, ui.id().with(("stem-s", i)), egui::Sense::click()).on_hover_text(format!("Solo {}", NAMES[i]));
+            let s_resp = ui.interact(s_rect, ui.id().with(("stem-s", i)), egui::Sense::click()).on_hover_text(format!("Solo {stem_name}"));
             p.rect(s_rect, 4.0, if soloed { SOLO_FILL } else { theme::BOARD_RAISE }, egui::Stroke::new(1.0, if soloed { theme::ACCENT_LINE } else { theme::LINE2 }), egui::StrokeKind::Inside);
             p.text(s_rect.center(), egui::Align2::CENTER_CENTER, "S", egui::FontId::proportional(11.0), if soloed { theme::TEXT } else { theme::TEXT_2 });
             if s_resp.clicked() {
@@ -897,7 +1137,7 @@ pub fn strips(ui: &mut egui::Ui) -> bool {
             }
 
             // Interactive dials
-            let defaults = [0u32, 100, 0, 80];
+            let defaults = DEFAULT_STEM_DIALS;
             let labels = ["HP", "LP", "Gate", "Level"];
             let mut x = r.right() - 4.0 * 44.0 - 8.0;
             for (k, label) in labels.iter().enumerate() {
@@ -946,69 +1186,165 @@ fn strips_fixture(ui: &mut egui::Ui) {
     });
 }
 
+/// Run `StemDebleeder` over the mapped `[Vocals, Drums, Bass, Other]` stems (per stereo channel).
+fn process_debleeded_stems(
+    ld: &LoadedStems,
+    preset: DeBleedPreset,
+    params: [DeBleedParams; 4],
+) -> Vec<Vec<f32>> {
+    let mut out: Vec<Vec<f32>> = ld.stems.iter().map(|s| s.pcm.clone()).collect();
+    if preset == DeBleedPreset::Off {
+        return out;
+    }
+    let idx_map = ld.four_stem_indices();
+    if idx_map.iter().all(|o| o.is_none()) {
+        return out;
+    }
+    let max_len = idx_map
+        .iter()
+        .filter_map(|&idx| idx.and_then(|i| out.get(i)).map(|v| v.len()))
+        .max()
+        .unwrap_or(0);
+    let frames = max_len / 2;
+    if frames == 0 {
+        return out;
+    }
+    let sr = ld.sr.max(1) as f32;
+    let mut db_l = StemDebleeder::new(sr);
+    let mut db_r = StemDebleeder::new(sr);
+    db_l.set_params(params);
+    db_r.set_params(params);
+
+    for f in 0..frames {
+        let mut frame_l = [0.0f32; 4];
+        let mut frame_r = [0.0f32; 4];
+        for (slot, &stem_idx) in idx_map.iter().enumerate() {
+            if let Some(si) = stem_idx {
+                let pcm = &out[si];
+                frame_l[slot] = pcm.get(f * 2).copied().unwrap_or(0.0);
+                frame_r[slot] = pcm.get(f * 2 + 1).copied().unwrap_or(0.0);
+            }
+        }
+        let proc_l = db_l.process_four_stem_frame(frame_l);
+        let proc_r = db_r.process_four_stem_frame(frame_r);
+        for (slot, &stem_idx) in idx_map.iter().enumerate() {
+            if let Some(si) = stem_idx {
+                let pcm = &mut out[si];
+                if f * 2 + 1 < pcm.len() {
+                    pcm[f * 2] = proc_l[slot];
+                    pcm[f * 2 + 1] = proc_r[slot];
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Apply per-stem `[HP, LP, Gate, Level]` dial conditioning to a single stereo stem buffer.
+fn condition_stem_pcm(pcm: &[f32], sr: u32, dials: [u32; 4]) -> Vec<f32> {
+    let gain = dials[3] as f32 / 80.0;
+    if gain <= 0.0001 {
+        return vec![0.0f32; pcm.len()];
+    }
+    let dt = 1.0 / sr.max(1) as f32;
+    let hp_pct = dials[0].min(100);
+    let lp_pct = dials[1].min(100);
+    let hp_alpha = if hp_pct > 0 {
+        let fc = 25.0 * (6000.0f32 / 25.0).powf(hp_pct as f32 / 100.0);
+        let rc = 1.0 / (std::f32::consts::TAU * fc);
+        Some(rc / (rc + dt))
+    } else {
+        None
+    };
+    let lp_alpha = if lp_pct < 100 {
+        let fc = 120.0 * (18000.0f32 / 120.0).powf(lp_pct as f32 / 100.0);
+        let rc = 1.0 / (std::f32::consts::TAU * fc);
+        Some(dt / (rc + dt))
+    } else {
+        None
+    };
+    let gate_thresh = if dials[2] > 0 { dials[2] as f32 * 0.001 } else { 0.0 };
+    let (mut hp_x, mut hp_y) = ([0.0f32; 2], [0.0f32; 2]);
+    let mut lp_y = [0.0f32; 2];
+    let mut out = Vec::with_capacity(pcm.len());
+    for (idx, &s) in pcm.iter().enumerate() {
+        let ch = idx & 1;
+        let mut v = s;
+        if let Some(a) = hp_alpha {
+            let y = a * (hp_y[ch] + v - hp_x[ch]);
+            hp_x[ch] = v;
+            hp_y[ch] = y;
+            v = y;
+        }
+        if let Some(a) = lp_alpha {
+            let y = lp_y[ch] + a * (v - lp_y[ch]);
+            lp_y[ch] = y;
+            v = y;
+        }
+        if gate_thresh > 0.0 && v.abs() < gate_thresh {
+            v = 0.0;
+        }
+        out.push(v * gain);
+    }
+    out
+}
+
 fn mix_stems_with_dereverb(st: &StemsState, dereverb_gain: f32) -> Option<(u32, Vec<f32>)> {
     let ld = st.loaded.as_ref()?;
-    let len = ld.pcm.iter().map(|v| v.len()).max().unwrap_or(0);
+    let len = ld.stems.iter().map(|s| s.pcm.len()).max().unwrap_or(0);
     if len == 0 {
         return None;
     }
-    let dt = 1.0 / ld.sr.max(1) as f32;
+    let debleeded = process_debleeded_stems(ld, st.debleed_preset, st.debleed_params);
     let mut base = vec![0.0f32; len];
-    for i in 0..4 {
+    for (i, stem_pcm) in debleeded.iter().enumerate() {
         if !st.is_audible(i) {
             continue;
         }
-        let gain = st.dials[i][3] as f32 / 80.0;
-        if gain <= 0.0001 {
-            continue;
-        }
-        let hp_pct = st.dials[i][0].min(100);
-        let lp_pct = st.dials[i][1].min(100);
-        let hp_alpha = if hp_pct > 0 {
-            let fc = 25.0 * (6000.0f32 / 25.0).powf(hp_pct as f32 / 100.0);
-            let rc = 1.0 / (std::f32::consts::TAU * fc);
-            Some(rc / (rc + dt))
-        } else {
-            None
-        };
-        let lp_alpha = if lp_pct < 100 {
-            let fc = 120.0 * (18000.0f32 / 120.0).powf(lp_pct as f32 / 100.0);
-            let rc = 1.0 / (std::f32::consts::TAU * fc);
-            Some(dt / (rc + dt))
-        } else {
-            None
-        };
-        let gate_thresh = if st.dials[i][2] > 0 { st.dials[i][2] as f32 * 0.001 } else { 0.0 };
-        let (mut hp_x, mut hp_y) = ([0.0f32; 2], [0.0f32; 2]);
-        let mut lp_y = [0.0f32; 2];
-        for (idx, (o, s)) in base.iter_mut().zip(ld.pcm[i].iter()).enumerate() {
-            let ch = idx & 1;
-            let mut v = *s;
-            if let Some(a) = hp_alpha {
-                let y = a * (hp_y[ch] + v - hp_x[ch]);
-                hp_x[ch] = v;
-                hp_y[ch] = y;
-                v = y;
-            }
-            if let Some(a) = lp_alpha {
-                let y = lp_y[ch] + a * (v - lp_y[ch]);
-                lp_y[ch] = y;
-                v = y;
-            }
-            if gate_thresh > 0.0 && v.abs() < gate_thresh {
-                v = 0.0;
-            }
-            *o += v * gain;
+        let dials = st.dials.get(i).copied().unwrap_or(DEFAULT_STEM_DIALS);
+        let shaped = condition_stem_pcm(stem_pcm, ld.sr, dials);
+        for (o, &s) in base.iter_mut().zip(shaped.iter()) {
+            *o += s;
         }
     }
     if dereverb_gain.abs() > 0.001 {
-        let vocals = &ld.pcm[2];
-        let other = &ld.pcm[3];
+        let four = ld.four_stem_indices();
+        let vocals = four[0].and_then(|idx| debleeded.get(idx));
+        let other = four[3].and_then(|idx| debleeded.get(idx));
+        let mut refs: Vec<&[f32]> = Vec::new();
+        let mut gains: Vec<f32> = Vec::new();
+        let mut pads: Vec<Vec<f32>> = Vec::new();
+        if let Some(v) = vocals {
+            if v.len() == len {
+                refs.push(v.as_slice());
+            } else {
+                let mut padded = v.clone();
+                padded.resize(len, 0.0);
+                pads.push(padded);
+            }
+            gains.push(dereverb_gain.clamp(-1.0, 1.0) * 0.35);
+        }
+        if let Some(o) = other {
+            if o.len() == len {
+                refs.push(o.as_slice());
+            } else {
+                let mut padded = o.clone();
+                padded.resize(len, 0.0);
+                pads.push(padded);
+            }
+            gains.push(-dereverb_gain.clamp(-1.0, 1.0) * 0.50);
+        }
         let mut blended = vec![0.0f32; len];
-        let v_delta = dereverb_gain.clamp(-1.0, 1.0) * 0.35;
-        let r_delta = -dereverb_gain.clamp(-1.0, 1.0) * 0.50;
-        combine_engine::stems::mix_signed_stems_clamped(&base, &[vocals, other], &[v_delta, r_delta], &mut blended);
-        return Some((ld.sr, blended));
+        if pads.is_empty() && !refs.is_empty() {
+            combine_engine::stems::mix_signed_stems_clamped(&base, &refs, &gains, &mut blended);
+            return Some((ld.sr, blended));
+        } else if !pads.is_empty() || !refs.is_empty() {
+            let mut all_refs: Vec<&[f32]> = Vec::new();
+            all_refs.extend(refs);
+            all_refs.extend(pads.iter().map(|v| v.as_slice()));
+            combine_engine::stems::mix_signed_stems_clamped(&base, &all_refs, &gains, &mut blended);
+            return Some((ld.sr, blended));
+        }
     }
     Some((ld.sr, base))
 }
@@ -1099,21 +1435,42 @@ pub fn tab(ui: &mut egui::Ui, ctx: &egui::Context, lib_dir: Option<&Path>, song_
 
             if photon_ready() && !running {
                 let mut cur_algo = PHOTON_EXT.with(|cell| cell.borrow().algorithm);
+                let catalog_hint = PHOTON_EXT.with(|cell| {
+                    cell.borrow()
+                        .backend
+                        .photon
+                        .as_ref()
+                        .map(|p| {
+                            let cats = p.catalog_models();
+                            if cats.is_empty() {
+                                "Photon model selection".to_string()
+                            } else {
+                                format!("Photon models catalogued: {}", cats.len())
+                            }
+                        })
+                        .unwrap_or_else(|| "Photon model selection".to_string())
+                });
                 egui::ComboBox::from_id_salt("crate_stem_algo")
                     .selected_text(cur_algo.label())
                     .show_ui(ui, |ui| {
                         for &algo in &[
                             combine_engine::stems::StemAlgorithm::Music4Stems,
+                            combine_engine::stems::StemAlgorithm::Music4Ultra,
                             combine_engine::stems::StemAlgorithm::Music6Stems,
                             combine_engine::stems::StemAlgorithm::Voice2Stems,
                             combine_engine::stems::StemAlgorithm::Cinema4Stems,
+                            combine_engine::stems::StemAlgorithm::DrumSep,
                             combine_engine::stems::StemAlgorithm::VoiceSeparator,
+                            combine_engine::stems::StemAlgorithm::VoiceRestore,
+                            combine_engine::stems::StemAlgorithm::VoiceEnhance,
                             combine_engine::stems::StemAlgorithm::VoiceEnhanceDesign,
                             combine_engine::stems::StemAlgorithm::HtDemucs4,
                         ] {
                             ui.selectable_value(&mut cur_algo, algo, algo.label());
                         }
-                    });
+                    })
+                    .response
+                    .on_hover_text(catalog_hint);
                 PHOTON_EXT.with(|cell| cell.borrow_mut().algorithm = cur_algo);
             }
 
@@ -1174,35 +1531,33 @@ pub fn tab(ui: &mut egui::Ui, ctx: &egui::Context, lib_dir: Option<&Path>, song_
             .inner_margin(egui::Margin::symmetric(10, 6))
             .show(ui, |ui| {
                 ui.horizontal_wrapped(|ui| {
-                    ui.label(RichText::new("Fidelity & De-bleed:").size(11.5).color(theme::GREY));
-                    if ui.add(egui::Button::new(RichText::new("Vocal Focus (De-bleed)").size(11.0)).corner_radius(5.0)).clicked() {
-                        st.selected_stem = 2;
-                        st.soloed = Some(2);
-                        st.muted = [false; 4];
-                        st.dials[2] = [35, 92, 28, 95]; // Vocals: cut sub-rumble & gate low bleed
-                        st.dials[0] = [15, 85, 40, 50];
-                        st.dials[1] = [5, 45, 35, 55];
-                        st.dials[3] = [20, 78, 45, 45];
-                        st.status = Some("Applied Vocal Focus (De-bleed) tuning.".into());
-                        act = TabAct::MixChanged;
-                    }
-                    if ui.add(egui::Button::new(RichText::new("Balanced 4-Stem").size(11.0)).corner_radius(5.0)).clicked() {
-                        st.soloed = None;
-                        st.muted = [false; 4];
-                        st.dials = [[0, 100, 0, 80]; 4];
-                        st.status = Some("Reset stems to Balanced 4-Stem.".into());
-                        act = TabAct::MixChanged;
-                    }
-                    if ui.add(egui::Button::new(RichText::new("Instrumental Clean").size(11.0)).corner_radius(5.0)).clicked() {
-                        st.soloed = None;
-                        st.muted = [false, false, true, false];
-                        st.dials[3] = [15, 80, 22, 75];
-                        st.status = Some("Muted Vocals and tuned Other lane for clean instrumental.".into());
-                        act = TabAct::MixChanged;
+                    ui.label(RichText::new("De-bleed DSP:").size(11.5).color(theme::GREY));
+                    for &preset in DeBleedPreset::ALL {
+                        let active = st.debleed_preset == preset;
+                        let btn = egui::Button::new(
+                            RichText::new(preset.label())
+                                .size(11.0)
+                                .color(if active { theme::TEXT } else { theme::TEXT_2 }),
+                        )
+                        .stroke(egui::Stroke::new(1.0, if active { theme::ACCENT_LINE } else { theme::LINE2 }))
+                        .corner_radius(5.0);
+                        if ui.add(btn).clicked() {
+                            st.apply_debleed_preset(preset);
+                            st.status = Some(format!("De-bleed preset: {} (StemDebleeder DSP active).", preset.label()));
+                            act = TabAct::MixChanged;
+                        }
                     }
                     ui.separator();
-                    let k = st.selected_stem.min(3);
-                    ui.label(RichText::new(format!("{} tune:", NAMES[k])).size(11.0).color(COLOURS[k]));
+                    let n_stems = st.stem_count().max(1);
+                    st.ensure_lane_capacity(n_stems);
+                    let k = st.selected_stem.min(n_stems - 1);
+                    let (sel_name, sel_col) = st
+                        .loaded
+                        .as_ref()
+                        .and_then(|l| l.stems.get(k))
+                        .map(|s| (s.name.as_str(), s.color))
+                        .unwrap_or_else(|| (NAMES[k.min(3)], COLOURS[k.min(3)]));
+                    ui.label(RichText::new(format!("{sel_name} tune:")).size(11.0).color(sel_col));
                     ui.spacing_mut().slider_width = 56.0;
                     for (di, dlabel) in [(0usize, "HP"), (1, "LP"), (2, "Gate"), (3, "Level")] {
                         let mut val = st.dials[k][di] as f32;
@@ -1223,30 +1578,56 @@ pub fn tab(ui: &mut egui::Ui, ctx: &egui::Context, lib_dir: Option<&Path>, song_
                         act = TabAct::MixChanged;
                     }
                     ui.separator();
-                    let mut tag = PHOTON_EXT.with(|cell| cell.borrow().print_name.clone());
+                    let (mut tag, active_key) = PHOTON_EXT.with(|cell| {
+                        let ext = cell.borrow();
+                        (ext.print_name.clone(), ext.active_print_key.clone())
+                    });
                     ui.label(RichText::new("Speaker print (Q8_0):").size(11.0).color(theme::GREY));
                     if ui.add(egui::TextEdit::singleline(&mut tag).desired_width(96.0)).changed() {
                         PHOTON_EXT.with(|cell| cell.borrow_mut().print_name = tag.clone());
                     }
-                    let has_loaded_vocals = st.loaded.as_ref().is_some_and(|l| !l.pcm[2].is_empty());
-                    if ui.add_enabled(has_loaded_vocals && !tag.trim().is_empty(), egui::Button::new(RichText::new("Save print").size(10.5)).corner_radius(5.0)).clicked() {
-                        if let Some(ld) = &st.loaded {
-                            let sample_slice: Vec<f32> = ld.pcm[2].iter().copied().take(64).collect();
+                    let vocal_pcm: Option<Vec<f32>> = st
+                        .loaded
+                        .as_ref()
+                        .and_then(|l| l.vocals_index().and_then(|vi| l.stems.get(vi)))
+                        .filter(|s| !s.pcm.is_empty())
+                        .map(|s| s.pcm.iter().copied().take(64).collect());
+                    if ui.add_enabled(vocal_pcm.is_some() && !tag.trim().is_empty(), egui::Button::new(RichText::new("Save print").size(10.5)).corner_radius(5.0)).clicked() {
+                        if let Some(sample_slice) = vocal_pcm {
+                            let clean_key = tag.trim().to_string();
                             match combine_io::stems_runtime::StemChunkCache::open(&crate_stem_cache_path())
-                                .and_then(|c| c.put_print(tag.trim(), combine_engine::stems::StemAlgorithm::VoiceSeparator, &sample_slice))
+                                .and_then(|c| c.put_print(&clean_key, combine_engine::stems::StemAlgorithm::VoiceSeparator, &sample_slice))
                             {
-                                Ok(()) => PHOTON_EXT.with(|cell| cell.borrow_mut().print_note = Some(format!("Saved Q8_0 print '{}'", tag.trim()))),
+                                Ok(()) => PHOTON_EXT.with(|cell| {
+                                    let mut ext = cell.borrow_mut();
+                                    ext.active_print_key = Some(clean_key.clone());
+                                    ext.print_note = Some(format!("Saved & armed Q8_0 print '{clean_key}'"));
+                                }),
                                 Err(e) => PHOTON_EXT.with(|cell| cell.borrow_mut().print_note = Some(e)),
                             }
                         }
                     }
                     if ui.add_enabled(!tag.trim().is_empty(), egui::Button::new(RichText::new("Load print").size(10.5)).corner_radius(5.0)).clicked() {
+                        let clean_key = tag.trim().to_string();
                         match combine_io::stems_runtime::StemChunkCache::open(&crate_stem_cache_path())
-                            .and_then(|c| c.get_print(tag.trim()))
+                            .and_then(|c| c.get_print(&clean_key))
                         {
-                            Ok(Some(vec)) => PHOTON_EXT.with(|cell| cell.borrow_mut().print_note = Some(format!("Loaded Q8_0 print '{}' ({} dims)", tag.trim(), vec.len()))),
-                            Ok(None) => PHOTON_EXT.with(|cell| cell.borrow_mut().print_note = Some(format!("No print '{}' in cache", tag.trim()))),
+                            Ok(Some(vec)) => PHOTON_EXT.with(|cell| {
+                                let mut ext = cell.borrow_mut();
+                                ext.active_print_key = Some(clean_key.clone());
+                                ext.print_note = Some(format!("Armed Q8_0 print '{clean_key}' ({} dims)", vec.len()));
+                            }),
+                            Ok(None) => PHOTON_EXT.with(|cell| cell.borrow_mut().print_note = Some(format!("No print '{clean_key}' in cache"))),
                             Err(e) => PHOTON_EXT.with(|cell| cell.borrow_mut().print_note = Some(e)),
+                        }
+                    }
+                    if let Some(ref key) = active_key {
+                        if ui.add(egui::Button::new(RichText::new(format!("Print: {key} \u{2715}")).size(10.0).color(theme::ACCENT_TEXT)).corner_radius(5.0)).on_hover_text("Clear armed Speaker Print for VoiceSeparator / VoiceRestore").clicked() {
+                            PHOTON_EXT.with(|cell| {
+                                let mut ext = cell.borrow_mut();
+                                ext.active_print_key = None;
+                                ext.print_note = Some("Speaker print cleared".to_string());
+                            });
                         }
                     }
                     if let Some(note) = PHOTON_EXT.with(|cell| cell.borrow().print_note.clone()) {
@@ -1278,12 +1659,25 @@ pub fn tab(ui: &mut egui::Ui, ctx: &egui::Context, lib_dir: Option<&Path>, song_
                         ui.add_space(4.0);
                         if i == 0 {
                             ui.horizontal_wrapped(|ui| {
-                                for (k, n) in NAMES.iter().enumerate() {
+                                let buttons: Vec<(usize, String, Color32)> = if let Some(ld) = st.loaded.as_ref() {
+                                    ld.stems
+                                        .iter()
+                                        .enumerate()
+                                        .map(|(k, s)| (k, s.name.clone(), s.color))
+                                        .collect()
+                                } else {
+                                    NAMES
+                                        .iter()
+                                        .enumerate()
+                                        .map(|(k, &n)| (k, n.to_string(), COLOURS[k]))
+                                        .collect()
+                                };
+                                for (k, name, col) in buttons {
                                     let on = st.selected_stem == k;
                                     if ui
                                         .add(
-                                            egui::Button::new(RichText::new(*n).size(10.0).color(if on { theme::TEXT } else { theme::TEXT_2 }))
-                                                .stroke(egui::Stroke::new(1.0, if on { COLOURS[k] } else { theme::LINE2 }))
+                                            egui::Button::new(RichText::new(name).size(10.0).color(if on { theme::TEXT } else { theme::TEXT_2 }))
+                                                .stroke(egui::Stroke::new(1.0, if on { col } else { theme::LINE2 }))
                                                 .corner_radius(5.0),
                                         )
                                         .clicked()
@@ -1318,16 +1712,19 @@ pub fn tab(ui: &mut egui::Ui, ctx: &egui::Context, lib_dir: Option<&Path>, song_
                                         act = TabAct::MixChanged;
                                     }
                                     "Mute selected" => {
-                                        let k = st.selected_stem;
+                                        let k = st.selected_stem.min(st.stem_count().saturating_sub(1));
+                                        st.ensure_lane_capacity(k + 1);
                                         st.muted[k] = !st.muted[k];
                                         st.view_on = true;
                                         start_load_stems(st, ctx);
                                         act = TabAct::MixChanged;
                                     }
                                     "Reset mixer" => {
-                                        st.muted = [false; 4];
+                                        st.muted.fill(false);
                                         st.soloed = None;
-                                        st.dials = [[0, 100, 0, 80]; 4];
+                                        st.dials.fill(DEFAULT_STEM_DIALS);
+                                        st.debleed_preset = DeBleedPreset::Off;
+                                        st.debleed_params = DeBleedPreset::Off.stem_params();
                                         st.status = Some("Stem mixer reset to default levels.".into());
                                         act = TabAct::MixChanged;
                                     }
@@ -1349,23 +1746,28 @@ pub fn tab(ui: &mut egui::Ui, ctx: &egui::Context, lib_dir: Option<&Path>, song_
                                         st.status = Some(runtime_summary(&st.engine));
                                     }
                                     "Solo vocals" => {
-                                        st.soloed = if st.soloed == Some(2) { None } else { Some(2) };
+                                        let vi = st.loaded.as_ref().and_then(|l| l.vocals_index()).unwrap_or(2.min(st.stem_count().saturating_sub(1)));
+                                        st.soloed = if st.soloed == Some(vi) { None } else { Some(vi) };
                                         st.view_on = true;
                                         start_load_stems(st, ctx);
                                         act = TabAct::MixChanged;
                                     }
                                     "Mute vocals" => {
-                                        st.muted[2] = !st.muted[2];
+                                        let vi = st.loaded.as_ref().and_then(|l| l.vocals_index()).unwrap_or(2.min(st.stem_count().saturating_sub(1)));
+                                        st.ensure_lane_capacity(vi + 1);
+                                        st.muted[vi] = !st.muted[vi];
                                         st.view_on = true;
                                         start_load_stems(st, ctx);
                                         act = TabAct::MixChanged;
                                     }
                                     "Reset vocals" => {
-                                        st.muted[2] = false;
-                                        if st.soloed == Some(2) {
+                                        let vi = st.loaded.as_ref().and_then(|l| l.vocals_index()).unwrap_or(2.min(st.stem_count().saturating_sub(1)));
+                                        st.ensure_lane_capacity(vi + 1);
+                                        st.muted[vi] = false;
+                                        if st.soloed == Some(vi) {
                                             st.soloed = None;
                                         }
-                                        st.dials[2] = [0, 100, 0, 80];
+                                        st.dials[vi] = DEFAULT_STEM_DIALS;
                                         act = TabAct::MixChanged;
                                     }
                                     "Spectral view" => {
@@ -1380,13 +1782,19 @@ pub fn tab(ui: &mut egui::Ui, ctx: &egui::Context, lib_dir: Option<&Path>, song_
                                     }
                                     "Sum check" => {
                                         if let Some(ld) = st.loaded.as_ref() {
-                                            let frames = ld.pcm.iter().map(|v| v.len() / 2).min().unwrap_or(0);
+                                            let frames = ld.stems.iter().map(|s| s.pcm.len() / 2).min().unwrap_or(0);
                                             let mut peak = 0.0f32;
                                             for idx in 0..frames * 2 {
-                                                let sum = ld.pcm[0][idx] + ld.pcm[1][idx] + ld.pcm[2][idx] + ld.pcm[3][idx];
+                                                let sum: f32 = ld.stems.iter().map(|s| s.pcm[idx]).sum();
                                                 peak = peak.max(sum.abs());
                                             }
-                                            st.status = Some(format!("Sum check: 4 stems loaded ({} s @ {} Hz), summed peak {:.2} FS.", frames / ld.sr.max(1) as usize, ld.sr, peak));
+                                            st.status = Some(format!(
+                                                "Sum check: {} stems loaded ({} s @ {} Hz), summed peak {:.2} FS.",
+                                                ld.stems.len(),
+                                                frames / ld.sr.max(1) as usize,
+                                                ld.sr,
+                                                peak
+                                            ));
                                         } else {
                                             start_load_stems(st, ctx);
                                             st.status = Some("Loading stems for sum check\u{2026}".into());
@@ -1402,17 +1810,22 @@ pub fn tab(ui: &mut egui::Ui, ctx: &egui::Context, lib_dir: Option<&Path>, song_
                                             let out_dir = lib.join("Stems").join(folder_name);
                                             match std::fs::create_dir_all(&out_dir) {
                                                 Ok(()) => {
+                                                    let debleeded = process_debleeded_stems(ld, st.debleed_preset, st.debleed_params);
                                                     let mut err = None;
-                                                    for k in 0..4 {
-                                                        let dest = out_dir.join(format!("{}.wav", NAMES[k].to_lowercase()));
-                                                        let bytes = crate::audio_edit::wav_bytes(&ld.pcm[k], ld.sr, 16);
+                                                    let mut written = 0usize;
+                                                    for (k, stem_meta) in ld.stems.iter().enumerate() {
+                                                        let dest = out_dir.join(format!("{}.wav", stem_meta.name.to_lowercase()));
+                                                        let dials = st.dials.get(k).copied().unwrap_or(DEFAULT_STEM_DIALS);
+                                                        let processed = condition_stem_pcm(&debleeded[k], ld.sr, dials);
+                                                        let bytes = crate::audio_edit::wav_bytes(&processed, ld.sr, 16);
                                                         if let Err(e) = std::fs::write(&dest, bytes) {
                                                             err = Some(e.to_string());
                                                             break;
                                                         }
+                                                        written += 1;
                                                     }
                                                     st.status = Some(match err {
-                                                        None => format!("Exported 4 stem WAVs to {}", out_dir.display()),
+                                                        None => format!("Exported {written} stem WAVs ({}) to {}", st.debleed_preset.label(), out_dir.display()),
                                                         Some(e) => format!("Export failed: {e}"),
                                                     });
                                                 }
@@ -1510,18 +1923,16 @@ mod tests {
     #[test]
     fn stem_mixer_respects_mute_and_solo() {
         let mut s = StemsState::new([1; 16], None);
-        s.loaded = Some(LoadedStems {
-            sr: 44100,
-            pcm: [
+        s.loaded = Some(LoadedStems::from_four_pcm(
+            44100,
+            [
                 vec![0.4, 0.4],
                 vec![0.2, 0.2],
                 vec![0.8, 0.8],
                 vec![0.1, 0.1],
             ],
-            env: Default::default(),
-            share: [0.25; 4],
-            meta_line: "test".into(),
-        });
+            "test".into(),
+        ));
         assert!(s.is_audible(0) && s.is_audible(2));
         s.muted[0] = true;
         assert!(!s.is_audible(0));
@@ -1532,18 +1943,16 @@ mod tests {
     #[test]
     fn signed_dereverb_mix_adjusts_vocal_and_reverb_balance() {
         let mut s = StemsState::new([2; 16], None);
-        s.loaded = Some(LoadedStems {
-            sr: 44100,
-            pcm: [
+        s.loaded = Some(LoadedStems::from_four_pcm(
+            44100,
+            [
                 vec![0.0, 0.0],
                 vec![0.0, 0.0],
                 vec![0.5, 0.5],
                 vec![0.4, 0.4],
             ],
-            env: Default::default(),
-            share: [0.25; 4],
-            meta_line: "test".into(),
-        });
+            "test".into(),
+        ));
         let (_, neutral) = mix_stems_with_dereverb(&s, 0.0).unwrap();
         let (_, enhance) = mix_stems_with_dereverb(&s, 1.0).unwrap();
         let (_, dereverb) = mix_stems_with_dereverb(&s, -1.0).unwrap();
@@ -1580,13 +1989,11 @@ mod tests {
             .collect();
         let zeros = vec![0.0f32; frames * 2];
         let mut s = StemsState::new([9; 16], None);
-        s.loaded = Some(LoadedStems {
+        s.loaded = Some(LoadedStems::from_four_pcm(
             sr,
-            pcm: [low, zeros.clone(), zeros.clone(), zeros],
-            env: Default::default(),
-            share: [0.25; 4],
-            meta_line: "test".into(),
-        });
+            [low, zeros.clone(), zeros.clone(), zeros],
+            "test".into(),
+        ));
         let rms = |v: &[f32]| (v.iter().skip(frames).map(|x| x * x).sum::<f32>() / (v.len() - frames) as f32).sqrt();
         let (_, flat) = mix_stems_with_dereverb(&s, 0.0).unwrap();
         s.dials[0][0] = 75; // High-pass cut well above 80 Hz
@@ -1596,5 +2003,91 @@ mod tests {
         s.dials[0][1] = 10; // Low-pass cut near ~200 Hz should keep 80 Hz mostly intact
         let (_, lp_low_keep) = mix_stems_with_dereverb(&s, 0.0).unwrap();
         assert!(rms(&lp_low_keep) > rms(&hp_cut), "LP dial should keep frequencies below cutoff");
+    }
+
+    #[test]
+    fn variable_stem_count_loads_from_stems_json_manifest() {
+        let dir = std::env::temp_dir().join(format!("crate_var_stems_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let sr = 44100u32;
+        let pcm = vec![0.25f32; 2048 * 2];
+        let flac_bytes = combine_io::stems_runtime::encode_flac_16bit_stereo(&pcm, sr).unwrap();
+        let stem_names = vec![
+            "vocals",
+            "drums",
+            "bass",
+            "guitar",
+            "piano",
+            "other",
+        ];
+        for name in &stem_names {
+            std::fs::write(dir.join(format!("{name}.flac")), &flac_bytes).unwrap();
+        }
+        let stems_json = r#"{"schema":1,"key":"test","engine":"photon","algorithm":"Music6Stems","sample_rate":44100,"model_sample_rate":44100,"channels":2,"frames":2048,"format":"flac16","stems":["vocals","drums","bass","guitar","piano","other"]}"#;
+        std::fs::write(dir.join("stems.json"), stems_json).unwrap();
+
+        let loaded = load_stems_from_entry(&dir).unwrap();
+        assert_eq!(loaded.sr, sr);
+        assert_eq!(loaded.stems.len(), 6);
+        assert_eq!(loaded.stems[3].name, "Guitar");
+        assert_eq!(loaded.stems[4].name, "Piano");
+        assert!(loaded.meta_line.contains("6 stems"), "meta={}", loaded.meta_line);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn debleeder_preset_conditions_stem_mix_and_suppresses_rumble() {
+        let sr = 48_000u32;
+        let frames = 4800usize;
+        let sub_vocals: Vec<f32> = (0..frames)
+            .flat_map(|i| {
+                let s = 0.5 * (std::f32::consts::TAU * 30.0 * i as f32 / sr as f32).sin();
+                [s, s]
+            })
+            .collect();
+        let zeros = vec![0.0f32; frames * 2];
+        let mut s = StemsState::new([12; 16], None);
+        s.loaded = Some(LoadedStems::from_four_pcm(
+            sr,
+            [zeros.clone(), zeros.clone(), sub_vocals, zeros],
+            "test".into(),
+        ));
+        let rms = |v: &[f32]| (v.iter().skip(frames).map(|x| x * x).sum::<f32>() / (v.len() - frames) as f32).sqrt();
+
+        let (_, flat) = mix_stems_with_dereverb(&s, 0.0).unwrap();
+        s.apply_debleed_preset(DeBleedPreset::VocalFocus);
+        let (_, debleeded) = mix_stems_with_dereverb(&s, 0.0).unwrap();
+        assert!(rms(&debleeded) < rms(&flat) * 0.25, "VocalFocus 90Hz HPF must cut 30Hz rumble");
+    }
+
+    #[test]
+    fn speaker_print_dsp_options_resolve_from_cache_for_voice_separator() {
+        let db = std::env::temp_dir().join(format!("crate_dsp_opt_{}.sqlite3", std::process::id()));
+        let _ = std::fs::remove_file(&db);
+        let cache = combine_io::stems_runtime::StemChunkCache::open(&db).unwrap();
+        let emb: Vec<f32> = (0..64).map(|i| i as f32 * 0.01).collect();
+        cache.put_print("alice", combine_engine::stems::StemAlgorithm::VoiceSeparator, &emb).unwrap();
+
+        let raw = build_photon_dsp_options(
+            combine_engine::stems::StemAlgorithm::VoiceSeparator,
+            Some("alice"),
+            -0.4,
+        );
+        assert_eq!(raw.speaker_print_key.as_deref(), Some("alice"));
+        assert!((raw.room.unwrap_or(0.0) - 0.4).abs() < 1e-5);
+        let resolved = combine_io::stems_runtime::resolve_dsp_options_with_cache(&cache, &raw).unwrap();
+        assert!(resolved.speaker_print_bytes.is_some());
+
+        let ignored = build_photon_dsp_options(
+            combine_engine::stems::StemAlgorithm::Music4Stems,
+            Some("alice"),
+            0.0,
+        );
+        assert!(ignored.speaker_print_key.is_none());
+
+        drop(cache);
+        let _ = std::fs::remove_file(&db);
     }
 }

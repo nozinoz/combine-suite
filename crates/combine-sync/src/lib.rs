@@ -16,7 +16,7 @@ pub use discovery::{
 pub use hash::{atomic_write_verified, sanitize_rel_path, sha256_bytes, sha256_file};
 pub use protocol::{
     format_bytes, DeltaReport, PeerDevice, SyncCueEntry, SyncError, SyncGigEntry, SyncGridEntry,
-    SyncManifest, SyncPlaylistEntry, SyncScope, SyncTrackEntry, TransferPhase,
+    SyncManifest, SyncPlaylistEntry, SyncPlaylistNode, SyncScope, SyncTrackEntry, TransferPhase,
     DEFAULT_DISCOVERY_PORT, DEFAULT_MULTICAST_ADDR, DEFAULT_TRANSFER_PORT, PROTOCOL_VERSION,
     SERVICE_TYPE,
 };
@@ -25,9 +25,11 @@ pub use sqlite_import::{
     read_ipc_refresh_signal, write_ipc_refresh_signal, IpcRefreshSignal, SqliteImportSummary,
 };
 pub use transfer::{
-    send_manifest_and_files, HandshakeRequest, HandshakeResponse, IncomingTransferRequest,
-    ServerTransferEvent, SyncServerConfig, SyncServerHandle, TransferCompleteResponse,
-    TransferDecision,
+    fetch_sender_offer_manifest, pull_from_sender_offer, send_manifest_and_files,
+    send_pull_offer_notice, HandshakeRequest, HandshakeResponse, IncomingTransferRequest,
+    OfferServerHandle, PairingPolicy, PullOfferNotice, PullOfferOptions, ServerTransferEvent,
+    SyncServerConfig, SyncServerHandle, TransferCompleteResponse, TransferDecision,
+    MAX_CONTROL_BODY_BYTES, MAX_MANIFEST_BYTES, MAX_TRANSFER_FILE_BYTES,
 };
 
 #[cfg(test)]
@@ -94,6 +96,7 @@ mod tests {
                 bpm: 126.0,
                 offset_ms: 125.0,
                 locked: true,
+                anchors: Vec::new(),
             }),
             artwork_rel_path: None,
             artwork_sha256: None,
@@ -889,6 +892,682 @@ mod tests {
         s2.read_to_string(&mut raw2).unwrap();
         assert!(raw2.contains("200 OK"));
         assert!(raw2.contains("Studio"));
+
+        server.stop();
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn serde_backwards_compatibility_accepts_legacy_manifest_and_delta_json() {
+        let legacy_manifest = r#"{
+            "protocol_version": 1,
+            "transfer_id": "tx-legacy",
+            "sender_device_id": "dev-old",
+            "sender_name": "Old Mac",
+            "sender_app": "Crate",
+            "scope": "WholeLibrary",
+            "scope_label": "Whole Library",
+            "gig_names": [],
+            "playlist_names": ["OldList"],
+            "tracks": [{
+                "uid_hex": "00112233445566778899aabbccddeeff",
+                "relative_path": "old.wav",
+                "file_name": "old.wav",
+                "size_bytes": 123,
+                "mtime_ms": 1000,
+                "sha256": "deadbeef",
+                "title": "Old",
+                "artist": "DJ",
+                "album": "",
+                "genre": "",
+                "label": "",
+                "bpm": 124.0,
+                "key": "8A",
+                "rating": null,
+                "year": null,
+                "duration_s": null,
+                "comment": "",
+                "cues": [],
+                "grid": {"kind": "constant", "bpm": 124.0, "offset_ms": 10.0, "locked": false},
+                "artwork_rel_path": null,
+                "artwork_sha256": null,
+                "artwork_bytes": 0
+            }],
+            "playlists": [{"name": "OldList", "kind": "list", "track_uids": ["00112233445566778899aabbccddeeff"]}],
+            "gigs": [],
+            "total_bytes": 123,
+            "created_at_ms": 1000
+        }"#;
+        let decoded: SyncManifest = serde_json::from_str(legacy_manifest).unwrap();
+        assert!(decoded.playlist_tree.is_empty());
+        assert_eq!(
+            decoded.tracks[0].grid.as_ref().unwrap().anchors,
+            Vec::<(i64, f64)>::new()
+        );
+
+        let legacy_delta = r#"{"total_tracks":1,"missing_tracks":[],"present_tracks":[],"missing_bytes":0,"total_bytes":123}"#;
+        let d: DeltaReport = serde_json::from_str(legacy_delta).unwrap();
+        assert!(d.missing_artwork_paths.is_empty());
+        assert_eq!(d.missing_artwork_bytes, 0);
+    }
+
+    #[test]
+    fn whole_library_captures_folders_smart_gigs_artwork_anchors_and_fast_hash_reuse() {
+        use combine_library::api::{ImportGrid, ImportRecord, PlaylistKind};
+        use combine_library::Role;
+        use sha2::{Digest, Sha256};
+
+        let root = scratch_dir("whole-lib-item6");
+        let audio_dir = root.join("music/ClubAlbum");
+        let sender_db_dir = root.join("sender_db");
+        let receiver_dest = root.join("receiver_dest");
+        let receiver_db_dir = root.join("receiver_db");
+        std::fs::create_dir_all(&audio_dir).unwrap();
+        std::fs::create_dir_all(&sender_db_dir).unwrap();
+        std::fs::create_dir_all(&receiver_dest).unwrap();
+        std::fs::create_dir_all(&receiver_db_dir).unwrap();
+
+        let p1 = audio_dir.join("anthem.wav");
+        let p2 = audio_dir.join("bside.flac");
+        std::fs::write(&p1, b"ANTHEM-AUDIO-DATA-001").unwrap();
+        std::fs::write(&p2, b"BSIDE-AUDIO-DATA-0002").unwrap();
+        let (real_sha1, size1) = sha256_file(&p1).unwrap();
+
+        // Seed art-cache inside sender_db/art-cache/<8-byte-upper-key>/sleeve.jpg
+        let dir_digest = Sha256::digest(audio_dir.to_string_lossy().to_lowercase().as_bytes());
+        let folder_key: String = dir_digest.iter().take(8).map(|b| format!("{b:02X}")).collect();
+        let art_file = sender_db_dir
+            .join("art-cache")
+            .join(&folder_key)
+            .join("sleeve.jpg");
+        std::fs::create_dir_all(art_file.parent().unwrap()).unwrap();
+        let art_bytes = b"FAKE-JPEG-SLEEVE-DATA";
+        std::fs::write(&art_file, art_bytes).unwrap();
+        let (art_sha, art_len) = sha256_file(&art_file).unwrap();
+
+        let s_db = sender_db_dir.join("library.db");
+        let s_sess = sender_db_dir.join("session.db");
+        let (s_svc, s_handle) = LibraryService::start(&s_db, &s_sess).unwrap();
+        let run = s_handle
+            .begin_import(Role::Prep, "Seed", "Local")
+            .unwrap();
+        let anchors = vec![(0, 124.0), (44_100, 128.0)];
+        s_handle
+            .import_records(
+                Role::Prep,
+                run,
+                vec![
+                    ImportRecord {
+                        title: "Anthem".into(),
+                        artist: "Artist A".into(),
+                        bpm: Some(124.0),
+                        key: "8A".into(),
+                        path: p1.to_string_lossy().to_string(),
+                        grid: Some(ImportGrid {
+                            kind: "variable".into(),
+                            bpm: 124.0,
+                            offset_ms: 15.0,
+                            locked: true,
+                            anchors: anchors.clone(),
+                        }),
+                        ..Default::default()
+                    },
+                    ImportRecord {
+                        title: "B-Side".into(),
+                        artist: "Artist B".into(),
+                        bpm: Some(130.0),
+                        key: "9A".into(),
+                        path: p2.to_string_lossy().to_string(),
+                        ..Default::default()
+                    },
+                ],
+            )
+            .unwrap();
+
+        let uid1 = s_handle.find_by_path(&p1.to_string_lossy()).unwrap().unwrap();
+        let uid2 = s_handle.find_by_path(&p2.to_string_lossy()).unwrap().unwrap();
+
+        let folder_root = s_handle
+            .create_playlist_in_run(Role::Prep, Some(run), None, "Club", PlaylistKind::Folder, None)
+            .unwrap();
+        let folder_nested = s_handle
+            .create_playlist_in_run(
+                Role::Prep,
+                Some(run),
+                Some(folder_root),
+                "Peak Folder",
+                PlaylistKind::Folder,
+                None,
+            )
+            .unwrap();
+        let nested_list = s_handle
+            .create_playlist_in_run(
+                Role::Prep,
+                Some(run),
+                Some(folder_nested),
+                "Peak Picks",
+                PlaylistKind::List,
+                None,
+            )
+            .unwrap();
+        s_handle
+            .add_playlist_items_in_run(Role::Prep, Some(run), nested_list, vec![uid1, uid2])
+            .unwrap();
+        let _smart_id = s_handle
+            .create_playlist_in_run(
+                Role::Prep,
+                Some(run),
+                Some(folder_root),
+                "Fast Tracks",
+                PlaylistKind::Smart,
+                Some("bpm:>=128"),
+            )
+            .unwrap();
+        s_handle.finish_import(Role::Prep, run, "{}").unwrap();
+        let _ = s_handle.close();
+        s_svc.join();
+
+        // Add active gig + play, closed gig, AND sentinel audio_hash for fast-hash reuse verification.
+        {
+            let conn = rusqlite::Connection::open(&s_db).unwrap();
+            let rec1_id: i64 = conn
+                .query_row("SELECT id FROM record WHERE uid = ?1", [&uid1[..]], |r| r.get(0))
+                .unwrap();
+            let sentinel_hash = vec![0xABu8; 32];
+            conn.execute(
+                "UPDATE record SET file_size = ?1, audio_hash = ?2 WHERE id = ?3",
+                rusqlite::params![size1 as i64, sentinel_hash, rec1_id],
+            )
+            .unwrap();
+
+            conn.execute(
+                "INSERT INTO gig(uid, name, started, ended, notes, rev) VALUES (?1, 'Active Residency', 1000, NULL, 'Main room', 100)",
+                [&[0x11u8; 16][..]],
+            )
+            .unwrap();
+            let active_gig_id = conn.last_insert_rowid();
+            conn.execute(
+                "INSERT INTO play(uid, record, played_at, gig, rev) VALUES (?1, ?2, 1050, ?3, 101)",
+                rusqlite::params![&[0x22u8; 16][..], rec1_id, active_gig_id],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO gig(uid, name, started, ended, notes, rev) VALUES (?1, 'Closed Past Gig', 500, 900, 'Done', 102)",
+                [&[0x33u8; 16][..]],
+            )
+            .unwrap();
+        }
+
+        let (manifest, source_files) = build_manifest_from_library(
+            &s_db,
+            "mini-pc",
+            "Mini PC",
+            "Crate",
+            SyncScope::WholeLibrary,
+            &[],
+            &[],
+            None,
+        )
+        .unwrap();
+
+        // 1. Fast-hash reuse used sentinel hash because file_size matched disk size.
+        let t1_entry = manifest
+            .tracks
+            .iter()
+            .find(|t| t.file_name == "anthem.wav")
+            .unwrap();
+        assert_eq!(t1_entry.sha256, "ab".repeat(32));
+        // 2. Artwork captured from art-cache + mapped in source_files.
+        let expected_art_rel = format!("art-cache/{folder_key}/sleeve.jpg");
+        assert_eq!(
+            t1_entry.artwork_rel_path.as_deref(),
+            Some(expected_art_rel.as_str())
+        );
+        assert_eq!(t1_entry.artwork_sha256.as_deref(), Some(art_sha.as_str()));
+        assert_eq!(t1_entry.artwork_bytes, art_len);
+        assert!(source_files.contains_key(&expected_art_rel));
+        // 3. Variable grid anchors captured.
+        assert_eq!(t1_entry.grid.as_ref().unwrap().anchors, anchors);
+        // 4. Folders + smart playlists + lists captured.
+        assert_eq!(manifest.playlist_tree.len(), 4);
+        assert!(manifest
+            .playlist_tree
+            .iter()
+            .any(|p| p.name == "Club" && p.kind == "folder" && p.parent_id.is_none()));
+        assert!(manifest
+            .playlist_tree
+            .iter()
+            .any(|p| p.name == "Peak Folder" && p.kind == "folder" && p.parent_id.is_some()));
+        assert!(manifest
+            .playlist_tree
+            .iter()
+            .any(|p| p.name == "Fast Tracks" && p.kind == "smart" && p.rule.as_deref() == Some("bpm:>=128")));
+        // 5. Only active gig captured.
+        assert_eq!(manifest.gigs.len(), 1);
+        assert_eq!(manifest.gigs[0].name, "Active Residency");
+        assert_eq!(manifest.gigs[0].track_uids.len(), 1);
+
+        // Mutate file size on disk -> fast-hash reuse must invalidate and re-hash from disk!
+        std::fs::write(&p1, b"ANTHEM-AUDIO-DATA-001-MODIFIED").unwrap();
+        let (manifest_modified, _) = build_manifest_from_library(
+            &s_db,
+            "mini-pc",
+            "Mini PC",
+            "Crate",
+            SyncScope::WholeLibrary,
+            &[],
+            &[],
+            None,
+        )
+        .unwrap();
+        let t1_rehashed = manifest_modified
+            .tracks
+            .iter()
+            .find(|t| t.file_name == "anthem.wav")
+            .unwrap();
+        assert_ne!(t1_rehashed.sha256, "ab".repeat(32));
+        // Restore original file & real SHA-256 in DB so import & delta checks match real bytes.
+        std::fs::write(&p1, b"ANTHEM-AUDIO-DATA-001").unwrap();
+        {
+            let conn = rusqlite::Connection::open(&s_db).unwrap();
+            let real_bytes = (0..32)
+                .map(|i| u8::from_str_radix(&real_sha1[i * 2..i * 2 + 2], 16).unwrap())
+                .collect::<Vec<_>>();
+            conn.execute(
+                "UPDATE record SET audio_hash = ?1 WHERE file_size = ?2",
+                rusqlite::params![real_bytes, size1 as i64],
+            )
+            .unwrap();
+        }
+        let (manifest_real, _) = build_manifest_from_library(
+            &s_db,
+            "mini-pc",
+            "Mini PC",
+            "Crate",
+            SyncScope::WholeLibrary,
+            &[],
+            &[],
+            None,
+        )
+        .unwrap();
+
+        // Put both audio files at receiver_dest, leaving artwork MISSING -> DeltaReport must report
+        // 0 missing tracks, 1 missing artwork path, and missing_bytes == art_len!
+        std::fs::write(receiver_dest.join("anthem.wav"), b"ANTHEM-AUDIO-DATA-001").unwrap();
+        std::fs::write(receiver_dest.join("bside.flac"), b"BSIDE-AUDIO-DATA-0002").unwrap();
+        let delta = compute_missing(&manifest_real, &receiver_dest, None).unwrap();
+        assert_eq!(delta.missing_count(), 0);
+        assert_eq!(delta.present_count(), 2);
+        assert_eq!(delta.missing_artwork_count(), 1);
+        assert_eq!(delta.missing_artwork_paths, vec![expected_art_rel]);
+        assert_eq!(delta.missing_artwork_bytes, art_len);
+        assert_eq!(delta.missing_bytes, art_len);
+        assert_eq!(delta.total_artwork_bytes, art_len);
+
+        // Import into receiver SQLite DB and verify folder hierarchy, smart playlist, gig, and grid anchors.
+        let r_db = receiver_db_dir.join("library.db");
+        let r_sess = receiver_db_dir.join("session.db");
+        let summary =
+            import_manifest_to_library(&r_db, &r_sess, &receiver_dest, &manifest_real).unwrap();
+        assert_eq!(summary.created, 2);
+        assert_eq!(summary.gigs_recorded, 1);
+
+        let (r_svc, r_handle) = LibraryService::start(&r_db, &r_sess).unwrap();
+        let tree = r_handle.playlist_tree().unwrap();
+        let club = tree.iter().find(|n| n.name == "Club").unwrap();
+        assert_eq!(club.kind, PlaylistKind::Folder);
+        let peak_folder = tree.iter().find(|n| n.name == "Peak Folder").unwrap();
+        assert_eq!(peak_folder.kind, PlaylistKind::Folder);
+        assert_eq!(peak_folder.parent, Some(club.id));
+        let peak_picks = tree.iter().find(|n| n.name == "Peak Picks").unwrap();
+        assert_eq!(peak_picks.kind, PlaylistKind::List);
+        assert_eq!(peak_picks.parent, Some(peak_folder.id));
+        assert_eq!(peak_picks.items, 2);
+        let fast_smart = tree.iter().find(|n| n.name == "Fast Tracks").unwrap();
+        assert_eq!(fast_smart.kind, PlaylistKind::Smart);
+        assert_eq!(fast_smart.parent, Some(club.id));
+        assert_eq!(fast_smart.rule.as_deref(), Some("bpm:>=128"));
+        // Smart playlist evaluates bpm >= 128 -> matches only B-Side (130 bpm).
+        assert_eq!(
+            r_handle
+                .count(Filter {
+                    playlist: Some(fast_smart.id),
+                    ..Default::default()
+                })
+                .unwrap(),
+            1
+        );
+        let _ = r_handle.close();
+        r_svc.join();
+
+        // Verify variable grid anchors persisted in receiver DB.
+        let (rebuilt_back, _) = build_manifest_from_library(
+            &r_db,
+            "recv",
+            "Recv",
+            "Crate",
+            SyncScope::WholeLibrary,
+            &[],
+            &[],
+            None,
+        )
+        .unwrap();
+        let r_t1 = rebuilt_back
+            .tracks
+            .iter()
+            .find(|t| t.file_name == "anthem.wav")
+            .unwrap();
+        assert_eq!(r_t1.grid.as_ref().unwrap().anchors, anchors);
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn pairing_code_verification_and_startup_trust_sync() {
+        use std::io::{Read, Write};
+        use std::net::TcpStream;
+
+        let root = scratch_dir("pairing-trust");
+        let src_dir = root.join("src");
+        let dst_dir = root.join("dst");
+        std::fs::create_dir_all(&src_dir).unwrap();
+        std::fs::create_dir_all(&dst_dir).unwrap();
+
+        let (p1, t1) = write_sample_audio(&src_dir, "pair_track.wav", b"PAIRING-TEST-AUDIO");
+        let mut source_files = HashMap::new();
+        source_files.insert(t1.relative_path.clone(), p1);
+
+        let reg = PeerRegistry::new();
+        let (prompt_tx, prompt_rx) = channel();
+        let mut server = SyncServerHandle::start_with_registry(
+            SyncServerConfig {
+                bind_addr: "127.0.0.1:0".parse().unwrap(),
+                default_dest_dir: dst_dir.clone(),
+                library_db_path: None,
+                session_db_path: None,
+                accept_timeout: Duration::from_secs(5),
+            },
+            prompt_tx,
+            None,
+            Some(reg.clone()),
+        )
+        .unwrap();
+
+        // Seed trusted device at startup BEFORE any beacons arrive.
+        server.seed_trusted_devices(["trusted-dev".to_string()]);
+        server.set_require_pairing_code_for_untrusted(true, Some("424242".to_string()));
+
+        // Discovery beacon arrives for trusted-dev -> /v1/peers reflects trusted: true immediately.
+        reg.upsert_from_beacon(
+            BeaconPayload {
+                service: SERVICE_TYPE.into(),
+                device_id: "trusted-dev".into(),
+                name: "Studio Mini".into(),
+                apps: vec!["Crate".into()],
+                sync_port: 47422,
+                protocol_version: PROTOCOL_VERSION,
+                track_count: 10,
+                pairing_code: None,
+            },
+            "127.0.0.1".parse().unwrap(),
+            crate::protocol::now_ms(),
+        );
+        let mut peers_sock = TcpStream::connect(server.local_addr()).unwrap();
+        peers_sock
+            .write_all(b"GET /v1/peers HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
+            .unwrap();
+        let mut peers_raw = String::new();
+        peers_sock.read_to_string(&mut peers_raw).unwrap();
+        assert!(peers_raw.contains("\"device_id\":\"trusted-dev\""));
+        assert!(peers_raw.contains("\"trusted\":true"));
+
+        // 1. Untrusted sender with NO pairing code -> rejected with structured JSON status:"rejected".
+        let mut untrusted_m = SyncManifest::new("stranger-1", "Stranger", "DECKS", SyncScope::Tracks);
+        untrusted_m.tracks = vec![t1.clone()];
+        untrusted_m.recompute_totals();
+
+        let err_missing = send_manifest_and_files(
+            server.local_addr(),
+            &untrusted_m,
+            &source_files,
+            None,
+            &mut |_| {},
+        )
+        .unwrap_err();
+        assert!(matches!(err_missing, SyncError::Declined(_)));
+
+        // Raw HTTP check for structured rejection payload.
+        let hs_body = serde_json::to_vec(&HandshakeRequest {
+            manifest: untrusted_m.clone(),
+            pairing_code: Some("999999".into()),
+        })
+        .unwrap();
+        let mut raw_sock = TcpStream::connect(server.local_addr()).unwrap();
+        let req_str = format!(
+            "POST /v1/handshake HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            hs_body.len()
+        );
+        raw_sock.write_all(req_str.as_bytes()).unwrap();
+        raw_sock.write_all(&hs_body).unwrap();
+        let mut raw_resp = String::new();
+        raw_sock.read_to_string(&mut raw_resp).unwrap();
+        assert!(raw_resp.contains("403 Forbidden"));
+        assert!(raw_resp.contains("\"status\":\"rejected\""));
+        assert!(raw_resp.contains("Invalid pairing code"));
+
+        // 2. Untrusted sender with matching code "424242" -> succeeds & prompts user.
+        // 3. Trusted sender ("trusted-dev") with NO pairing code -> succeeds without pairing code.
+        let dst_for_accept = dst_dir.clone();
+        let acceptor = std::thread::spawn(move || {
+            for _ in 0..2 {
+                let req = prompt_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+                req.accept(dst_for_accept.clone(), false);
+            }
+        });
+
+        let ok_untrusted = send_manifest_and_files(
+            server.local_addr(),
+            &untrusted_m,
+            &source_files,
+            Some("424242"),
+            &mut |_| {},
+        )
+        .unwrap();
+        assert_eq!(ok_untrusted.files_written, 1);
+
+        let mut trusted_m =
+            SyncManifest::new("trusted-dev", "Studio Mini", "Crate", SyncScope::Tracks);
+        trusted_m.tracks = vec![t1];
+        trusted_m.recompute_totals();
+        let ok_trusted = send_manifest_and_files(
+            server.local_addr(),
+            &trusted_m,
+            &source_files,
+            None,
+            &mut |_| {},
+        )
+        .unwrap();
+        assert_eq!(ok_trusted.files_written, 0); // already downloaded above!
+
+        acceptor.join().unwrap();
+        server.stop();
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn outbound_pull_offer_transfer_and_range_chunks_into_scratch_sqlite() {
+        use std::io::{Read, Write};
+        use std::net::TcpStream;
+
+        let root = scratch_dir("outbound-pull");
+        let sender_dir = root.join("sender_audio");
+        let receiver_dest = root.join("receiver_incoming");
+        let receiver_db_dir = root.join("receiver_db");
+        std::fs::create_dir_all(&sender_dir).unwrap();
+        std::fs::create_dir_all(&receiver_dest).unwrap();
+        std::fs::create_dir_all(&receiver_db_dir).unwrap();
+
+        let (p1, mut t1) = write_sample_audio(&sender_dir, "pull_one.wav", b"PULL-ONE-AUDIO-BYTES-0123456789");
+        let (p2, t2) = write_sample_audio(&sender_dir, "sub/pull_two.flac", b"PULL-TWO-FLAC-PAYLOAD-ABCDEFGHIJKLMNOPQRSTUVWXYZ");
+
+        let art_src = sender_dir.join("art-cache/0011223344556677/sleeve.jpg");
+        std::fs::create_dir_all(art_src.parent().unwrap()).unwrap();
+        std::fs::write(&art_src, b"OFFER-ARTWORK-JPEG-DATA").unwrap();
+        let (art_sha, art_size) = sha256_file(&art_src).unwrap();
+        t1.artwork_rel_path = Some("art-cache/0011223344556677/sleeve.jpg".into());
+        t1.artwork_sha256 = Some(art_sha);
+        t1.artwork_bytes = art_size;
+
+        // Pre-populate t1 audio on receiver (but NOT artwork or t2) to test delta skip on pull.
+        std::fs::write(
+            receiver_dest.join("pull_one.wav"),
+            b"PULL-ONE-AUDIO-BYTES-0123456789",
+        )
+        .unwrap();
+
+        let mut manifest = SyncManifest::new("sender-1", "Mini PC", "Crate", SyncScope::Playlists);
+        manifest.transfer_id = "offer-pull-e2e".into();
+        manifest.playlist_names.push("Pull Set".into());
+        manifest.tracks = vec![t1.clone(), t2.clone()];
+        manifest.playlists = vec![SyncPlaylistEntry {
+            name: "Pull Set".into(),
+            kind: "list".into(),
+            track_uids: vec![t1.uid_hex.clone(), t2.uid_hex.clone()],
+        }];
+        manifest.recompute_totals();
+
+        let mut source_files = HashMap::new();
+        source_files.insert(t1.relative_path.clone(), p1);
+        source_files.insert(t2.relative_path.clone(), p2);
+        source_files.insert("art-cache/0011223344556677/sleeve.jpg".into(), art_src);
+
+        let mut offer_server = OfferServerHandle::start("127.0.0.1:0".parse().unwrap()).unwrap();
+        let offer_id = offer_server
+            .register_offer(manifest.clone(), &source_files)
+            .unwrap();
+        let offer_addr = offer_server.local_addr();
+
+        // Also test notice push onto a SyncServerHandle.
+        let (r_prompt_tx, _r_prompt_rx) = channel();
+        let mut notify_server = SyncServerHandle::start(
+            SyncServerConfig {
+                bind_addr: "127.0.0.1:0".parse().unwrap(),
+                default_dest_dir: receiver_dest.clone(),
+                library_db_path: None,
+                session_db_path: None,
+                accept_timeout: Duration::from_secs(5),
+            },
+            r_prompt_tx,
+            None,
+        )
+        .unwrap();
+        send_pull_offer_notice(
+            notify_server.local_addr(),
+            &PullOfferNotice {
+                offer_id: offer_id.clone(),
+                sender_device_id: "sender-1".into(),
+                sender_name: "Mini PC".into(),
+                sender_addr: offer_addr.ip().to_string(),
+                sender_port: offer_addr.port(),
+                scope: manifest.scope,
+                scope_label: manifest.summary_text(),
+                total_tracks: manifest.tracks.len(),
+                total_bytes: manifest.total_bytes,
+                pairing_code: None,
+            },
+        )
+        .unwrap();
+        let notices = notify_server.take_offer_notices();
+        assert_eq!(notices.len(), 1);
+        assert_eq!(notices[0].offer_id, offer_id);
+        notify_server.stop();
+
+        // Direct HTTP Range test on GET /v1/offer/<id>/file?index=1
+        let mut range_sock = TcpStream::connect(offer_addr).unwrap();
+        let range_req = format!(
+            "GET /v1/offer/{offer_id}/file?index=1 HTTP/1.1\r\nHost: localhost\r\nRange: bytes=9-17\r\nConnection: close\r\n\r\n"
+        );
+        range_sock.write_all(range_req.as_bytes()).unwrap();
+        let mut range_resp = String::new();
+        range_sock.read_to_string(&mut range_resp).unwrap();
+        assert!(range_resp.contains("206 Partial Content"));
+        assert!(range_resp.contains("Content-Range: bytes 9-17/"));
+        assert!(range_resp.ends_with("FLAC-PAYL"));
+
+        // End-to-end pull with chunked Range downloads into scratch SQLite DB!
+        let r_db = receiver_db_dir.join("library.db");
+        let r_sess = receiver_db_dir.join("session.db");
+        let mut phases = Vec::new();
+        let done = pull_from_sender_offer(
+            offer_addr,
+            &offer_id,
+            PullOfferOptions {
+                dest_dir: receiver_dest.clone(),
+                library_db_path: Some(r_db.clone()),
+                session_db_path: Some(r_sess.clone()),
+                pairing_code: None,
+                range_chunk_bytes: Some(12),
+            },
+            &mut |p| phases.push(p),
+        )
+        .unwrap();
+
+        offer_server.stop();
+
+        // Only t2 audio + artwork should have been downloaded (t1 audio was skipped by delta!).
+        assert_eq!(done.files_written, 2);
+        assert_eq!(done.imported_created, 2);
+        assert_eq!(done.playlists_created, 1);
+        assert_eq!(
+            std::fs::read(receiver_dest.join("sub/pull_two.flac")).unwrap(),
+            b"PULL-TWO-FLAC-PAYLOAD-ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+        );
+        assert_eq!(
+            std::fs::read(receiver_dest.join("art-cache/0011223344556677/sleeve.jpg")).unwrap(),
+            b"OFFER-ARTWORK-JPEG-DATA"
+        );
+        assert!(phases.iter().any(|p| matches!(p, TransferPhase::Completed { .. })));
+        assert!(receiver_db_dir.join("sync/link-import.json").is_file());
+
+        let (r_svc, r_handle) = LibraryService::start(&r_db, &r_sess).unwrap();
+        assert_eq!(r_handle.status().unwrap().records, 2);
+        let tree = r_handle.playlist_tree().unwrap();
+        assert!(tree.iter().any(|p| p.name == "Pull Set" && p.items == 2));
+        let _ = r_handle.close();
+        r_svc.join();
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn oversized_content_length_rejected_without_oom() {
+        use std::io::{Read, Write};
+        use std::net::TcpStream;
+
+        let root = scratch_dir("max-bytes");
+        let (prompt_tx, _prompt_rx) = channel();
+        let mut server = SyncServerHandle::start(
+            SyncServerConfig {
+                bind_addr: "127.0.0.1:0".parse().unwrap(),
+                default_dest_dir: root.clone(),
+                library_db_path: None,
+                session_db_path: None,
+                accept_timeout: Duration::from_secs(5),
+            },
+            prompt_tx,
+            None,
+        )
+        .unwrap();
+
+        let mut sock = TcpStream::connect(server.local_addr()).unwrap();
+        let req = format!(
+            "POST /v1/handshake HTTP/1.1\r\nHost: localhost\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            MAX_MANIFEST_BYTES + 1024
+        );
+        sock.write_all(req.as_bytes()).unwrap();
+        let mut raw = String::new();
+        sock.read_to_string(&mut raw).unwrap();
+        assert!(raw.contains("413 Payload Too Large"));
 
         server.stop();
         let _ = std::fs::remove_dir_all(&root);

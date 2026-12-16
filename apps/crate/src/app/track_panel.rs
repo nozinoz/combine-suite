@@ -295,47 +295,18 @@ impl CrateApp {
             self.editor = Some(r.uid);
         }
         ui.add_space(10.0);
-        // Live interactive Spectrum waveform preview (64 px) matching DECKS / Crate Editor
-        let (wf, wfr) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 64.0), egui::Sense::click_and_drag());
-        let wfr = wfr.on_hover_cursor(if total_secs.is_some_and(|t| t > 0.0) { egui::CursorIcon::PointingHand } else { egui::CursorIcon::Default });
-        wfr.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, "Waveform preview"));
+        // Live interactive Spectrum waveform preview (64 px) matching DECKS / Crate Editor via combine-deck-ui
+        let (wf, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 64.0), egui::Sense::hover());
         ui.painter().rect_filled(wf, 6.0, Color32::from_rgb(16, 17, 21));
         ui.painter().rect_stroke(wf, 6.0, egui::Stroke::new(1.0, theme::BOARD_LINE), egui::StrokeKind::Inside);
         let inner = wf.shrink2(egui::vec2(6.0, 5.0));
+
+        let synth_shot: Option<Vec<[f32; 6]>> = if spec_ready.is_none()
+            && self.shot.is_some()
+            && std::env::var_os("CRATE_SHOT_PANEL_WAVE").is_some()
         {
-            let p = ui.painter_at(inner);
-            let cols = inner.width().max(1.0) as usize;
-            let mid = inner.center().y;
-            let half = inner.height() * 0.5;
-            let paint_spectrum = |wave: &[[f32; 6]]| {
-                let bins = wave.len();
-                if bins == 0 {
-                    return;
-                }
-                for i in 0..cols {
-                    let b0 = i * bins / cols;
-                    let b1 = (((i + 1) * bins / cols).max(b0 + 1)).min(bins);
-                    let (mut lo_pk, mut hi_pk, mut lo_b, mut mid_b, mut hi_b) = (0.0f32, 0.0f32, 0.0f32, 0.0f32, 0.0f32);
-                    for c in &wave[b0..b1] {
-                        lo_b += c[0] * c[0];
-                        mid_b += c[1] * c[1];
-                        hi_b += c[2] * c[2];
-                        hi_pk = hi_pk.max(c[3]);
-                        lo_pk = lo_pk.min(c[4]);
-                    }
-                    let n = (b1 - b0).max(1) as f32;
-                    let [cr, cg, cb] = combine_wave::spectrum_rgb((lo_b / n).sqrt(), (mid_b / n).sqrt(), (hi_b / n).sqrt());
-                    let col = Color32::from_rgb(cr, cg, cb);
-                    let x = inner.left() + i as f32 + 0.5;
-                    let top = mid - hi_pk.clamp(-1.0, 1.0) * half;
-                    let bot = mid - lo_pk.clamp(-1.0, 1.0) * half;
-                    p.line_segment([egui::pos2(x, top), egui::pos2(x, bot.max(top + 1.0))], egui::Stroke::new(1.0, col));
-                }
-            };
-            if let Some((_, ref wave, _)) = spec_ready {
-                paint_spectrum(wave);
-            } else if self.shot.is_some() && std::env::var_os("CRATE_SHOT_PANEL_WAVE").is_some() {
-                let synth: Vec<[f32; 6]> = (0..180)
+            Some(
+                (0..180)
                     .map(|i| {
                         let t = i as f32 / 180.0;
                         let env = 0.28 + 0.62 * ((t * 14.0).sin() * 0.5 + 0.5) * ((t * 47.0).cos().abs() * 0.45 + 0.55);
@@ -344,78 +315,102 @@ impl CrateApp {
                         let hi = env * (0.08 + 0.16 * (t * 63.0).sin().abs());
                         [lo, mid, hi, env, -env * 0.92, env * 0.65]
                     })
-                    .collect();
-                paint_spectrum(&synth);
-            } else {
-                // Fallback from DB bars / CRATE_SHOT_PANEL_WAVE=1 while background decode finishes
-                let bars = self.panel_wave.as_ref().map(|(_, w)| w.as_slice()).unwrap_or(&[]);
-                if bars.is_empty() {
-                    p.line_segment([egui::pos2(inner.left(), mid), egui::pos2(inner.right(), mid)], egui::Stroke::new(1.0, theme::LINE2));
-                } else {
-                    let step = inner.width() / bars.len() as f32;
-                    for (i, &v) in bars.iter().enumerate() {
-                        let h = ((v as f32 / 255.0) * inner.height()).max(2.0);
-                        let x = inner.left() + step * (i as f32 + 0.5);
-                        p.line_segment(
-                            [egui::pos2(x, mid - h * 0.5), egui::pos2(x, mid + h * 0.5)],
-                            egui::Stroke::new((step * 0.65).max(1.0), theme::ACCENT_LINE),
-                        );
-                    }
-                }
-            }
+                    .collect(),
+            )
+        } else {
+            None
+        };
+        let wave_ref: Option<&[[f32; 6]]> = spec_ready
+            .as_ref()
+            .map(|(_, w, _)| w.as_slice())
+            .or(synth_shot.as_deref());
 
-            if let Some(total) = total_secs.filter(|t| *t > 0.0) {
-                // Minute ticks
-                let mins = (total / 60.0).floor() as usize;
-                for m in 1..=mins {
-                    let mx = inner.left() + ((m as f64 * 60.0) / total).clamp(0.0, 1.0) as f32 * inner.width();
-                    p.line_segment([egui::pos2(mx, inner.top()), egui::pos2(mx, inner.top() + 3.0)], egui::Stroke::new(1.0, Color32::from_gray(140)));
-                    p.line_segment([egui::pos2(mx, inner.bottom() - 3.0), egui::pos2(mx, inner.bottom())], egui::Stroke::new(1.0, Color32::from_gray(140)));
-                }
-                // Cue ticks
+        let mut seek_target_secs: Option<f64> = None;
+        if let Some(wave) = wave_ref {
+            let total = total_secs.filter(|t| *t > 0.0).unwrap_or(0.0);
+            let mut ov_cues = Vec::new();
+            if total > 0.0 {
                 if let Some((_, ref cues)) = self.panel_cues {
                     for cue in cues {
                         if let Some(pos_ms) = cue.pos_ms {
-                            let cx = inner.left() + ((pos_ms / 1000.0) / total).clamp(0.0, 1.0) as f32 * inner.width();
                             let ccol = match cue.kind.as_str() {
                                 "loop" => Color32::from_rgb(46, 204, 113),
                                 "load" => Color32::from_rgb(77, 166, 255),
                                 "fade_in" | "fade_out" => Color32::from_rgb(245, 166, 35),
                                 _ => Color32::from_rgb(0xC9, 0xA2, 0x27),
                             };
-                            p.line_segment([egui::pos2(cx, inner.top()), egui::pos2(cx, inner.top() + 5.0)], egui::Stroke::new(1.5, ccol));
+                            ov_cues.push(combine_deck_ui::OverviewCueMarker {
+                                norm_pos: ((pos_ms / 1000.0) / total).clamp(0.0, 1.0),
+                                color: ccol,
+                                label: None,
+                            });
                         }
                     }
                 }
-                // Live playback dim overlay + red playhead cursor
+            }
+            let opts = combine_deck_ui::OverviewOpts {
+                color_mode: combine_wave::WaveColorMode::Spectrum,
+                duration_secs: total,
+                playhead_norm: if is_current && total > 0.0 { (shown_secs / total).clamp(0.0, 1.0) } else { 0.0 },
+                floating_cue_norm: None,
+                visible_window: None,
+                loop_range: None,
+                dim_played: is_current && total > 0.0,
+                show_minute_markers: true,
+                background: Color32::from_rgb(16, 17, 21),
+                playhead_color: Color32::from_rgb(242, 76, 68),
+                cue_visibility: 1,
+                grid_visibility: 2,
+            };
+            if let Some(norm) = combine_deck_ui::draw_overview_stripe(ui, inner, ("panel-overview", uid), wave, &ov_cues, &[], &opts) {
+                if total > 0.0 {
+                    seek_target_secs = Some(norm * total);
+                }
+            }
+        } else {
+            let wfr = ui.interact(wf, ui.id().with(("panel-wave-fallback", uid)), egui::Sense::click_and_drag())
+                .on_hover_cursor(if total_secs.is_some_and(|t| t > 0.0) { egui::CursorIcon::PointingHand } else { egui::CursorIcon::Default });
+            wfr.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, "Waveform preview"));
+            let p = ui.painter_at(inner);
+            let mid = inner.center().y;
+            let bars = self.panel_wave.as_ref().map(|(_, w)| w.as_slice()).unwrap_or(&[]);
+            if bars.is_empty() {
+                p.line_segment([egui::pos2(inner.left(), mid), egui::pos2(inner.right(), mid)], egui::Stroke::new(1.0, theme::LINE2));
+            } else {
+                let step = inner.width() / bars.len() as f32;
+                for (i, &v) in bars.iter().enumerate() {
+                    let h = ((v as f32 / 255.0) * inner.height()).max(2.0);
+                    let x = inner.left() + step * (i as f32 + 0.5);
+                    p.line_segment(
+                        [egui::pos2(x, mid - h * 0.5), egui::pos2(x, mid + h * 0.5)],
+                        egui::Stroke::new((step * 0.65).max(1.0), theme::ACCENT_LINE),
+                    );
+                }
+            }
+            if let Some(total) = total_secs.filter(|t| *t > 0.0) {
                 if is_current {
                     let frac = (shown_secs / total).clamp(0.0, 1.0) as f32;
                     let hx = inner.left() + frac * inner.width();
                     p.rect_filled(egui::Rect::from_min_max(inner.left_top(), egui::pos2(hx, inner.bottom())), 0.0, Color32::from_black_alpha(140));
-                    let head_col = Color32::from_rgb(242, 76, 68);
-                    p.vline(hx, inner.y_range(), egui::Stroke::new(1.5, head_col));
-                    p.add(egui::Shape::convex_polygon(
-                        vec![egui::pos2(hx - 3.0, inner.top()), egui::pos2(hx + 3.0, inner.top()), egui::pos2(hx, inner.top() + 4.0)],
-                        head_col,
-                        egui::Stroke::NONE,
-                    ));
+                    combine_deck_ui::draw_playhead_needle(&p, inner, hx, Color32::from_rgb(242, 76, 68), None);
+                }
+                if (wfr.clicked() || wfr.dragged()) && !track_path_str.is_empty() {
+                    if let Some(ptr) = wfr.interact_pointer_pos() {
+                        seek_target_secs = seek_seconds_at(ptr.x, inner, total);
+                    }
                 }
             }
         }
         // Interactive seek when clicking or dragging on the side panel waveform
-        if (wfr.clicked() || wfr.dragged()) && !track_path_str.is_empty() {
-            if let Some(ptr) = wfr.interact_pointer_pos() {
-                if let Some(total) = total_secs.filter(|t| *t > 0.0) {
-                    if let Some(target_secs) = seek_seconds_at(ptr.x, inner, total) {
-                        self.panel_glide.shown = target_secs;
-                        self.panel_glide.raw = target_secs;
-                        if self.pre.uid == Some(uid) {
-                            self.pre.seek_or_queue(target_secs);
-                        } else if let Ok(l) = &self.library {
-                            self.pre.play(&l.handle, uid, track_path_str.clone(), title_str.to_string());
-                            self.pre.seek_or_queue(target_secs);
-                        }
-                    }
+        if let Some(target_secs) = seek_target_secs {
+            if !track_path_str.is_empty() {
+                self.panel_glide.shown = target_secs;
+                self.panel_glide.raw = target_secs;
+                if self.pre.uid == Some(uid) {
+                    self.pre.seek_or_queue(target_secs);
+                } else if let Ok(l) = &self.library {
+                    self.pre.play(&l.handle, uid, track_path_str.clone(), title_str.to_string());
+                    self.pre.seek_or_queue(target_secs);
                 }
             }
         }

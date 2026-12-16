@@ -332,6 +332,8 @@ impl CrateApp {
         let area = main_r.shrink(24.0);
         ui.scope_builder(egui::UiBuilder::new().max_rect(area), |ui| {
             ui.set_clip_rect(main_r);
+            ui.set_width(area.width());
+            ui.set_max_width(area.width());
             match self.setup.step {
                 0 => self.setup_step1(ui, &places),
                 1 => self.setup_step2(ui, &ticked),
@@ -471,6 +473,7 @@ impl CrateApp {
         // IS5-031: the small collapse button (Ctrl+B too)
         let cb = egui::Rect::from_center_size(egui::pos2(inner.right() - 10.0, inner.top() + 10.0), egui::vec2(24.0, 22.0));
         let cr = ui.interact(cb, ui.id().with("plan-collapse"), egui::Sense::click()).on_hover_text("Collapse panel (Ctrl+B)");
+        super::shot_hover_tip(ui.ctx(), cb, "collapse", &["IS5-031", "IS6-024", "IS7-023"], "Collapse panel (Ctrl+B)");
         p.text(cb.center(), egui::Align2::CENTER_CENTER, "\u{203A}", egui::FontId::proportional(16.0), if cr.hovered() { TEXT } else { GREY });
         if cr.clicked() {
             ui.data_mut(|d| d.insert_temp(egui::Id::new("setup-aside-collapsed"), true));
@@ -841,24 +844,30 @@ impl CrateApp {
     /// Step 7, "Keep your other DJ apps working": one row per app with its action, which writes an UPDATED collection file as a new file in the library's "Updated collections"
     /// folder (the app's own file is only read). Its sentence, the notes and the result line are not on a board, so they show only with CRATE_TEST_STRINGS.
     fn setup_step7(&mut self, ui: &mut egui::Ui) {
-        // the board wraps this sentence at 885 px
-        ui.scope(|ui| {
-            ui.set_max_width(ui.available_width().min(885.0));
+        // the board wraps this sentence at 885 px, clamped strictly inside the main area so it never slides under the 340 px aside at 1440w
+        let avail_w = ui.available_width();
+        let step_w = avail_w.min(885.0);
+        ui.allocate_ui_with_layout(egui::vec2(step_w, 0.0), egui::Layout::top_down(egui::Align::Min), |ui| {
+            ui.set_max_width(step_w);
             h1(ui, "Keep your other DJ apps working", "Traktor and rekordbox still point at the old locations. Crate can write an updated collection file for each one. It never edits their own files; you import the new one when you\u{2019}re ready.");
         });
         let Some(dir) = self.library.as_ref().ok().map(|l| l.dir.clone()) else { return };
         let moved = crate::setup_apps::moved(&dir);
         let traktor = super::import_page::traktor_collection();
         let mut act: Option<u8> = None;
+        let card_outer_w = avail_w.min(900.0);
+        let inner_w = (card_outer_w - 34.0).max(240.0);
         for (i, (name, action)) in [("Traktor", "Write updated collection\u{2026}"), ("rekordbox", "Write updated XML\u{2026}")].iter().enumerate() {
             egui::Frame::new().fill(PANEL).stroke(egui::Stroke::new(1.0, LINE)).corner_radius(10.0).inner_margin(egui::Margin::symmetric(16, 16)).show(ui, |ui| {
-                ui.set_width(ui.available_width().min(900.0) - 34.0);
+                ui.set_width(inner_w);
+                ui.set_max_width(inner_w);
+                let btn_w = ui.painter().layout_no_wrap((*action).to_string(), egui::FontId::proportional(13.0), TEXT).size().x + 30.0;
+                let left_w = (inner_w - btn_w - 14.0).max(140.0);
+                let name_w = 130.0_f32.min(left_w * 0.36);
                 ui.horizontal(|ui| {
-                    // the board: name and note are centred on the 32 px button row; the name is left-aligned in a 130 px column (note at x 555)
-                    let left_w = (ui.available_width() - 210.0).max(200.0);
                     ui.allocate_ui_with_layout(egui::vec2(left_w, 32.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                        ui.allocate_ui_with_layout(egui::vec2(130.0, 32.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                            ui.set_min_width(130.0);
+                        ui.allocate_ui_with_layout(egui::vec2(name_w, 32.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                            ui.set_min_width(name_w);
                             ui.label(RichText::new(*name).size(13.0).color(TEXT));
                         });
                         let note = match (i, &traktor) {
@@ -872,7 +881,6 @@ impl CrateApp {
                     });
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         // drawn live, as the board draws it; the guard is in the press (below): with no finished copy nothing is written
-                        ui.add_space(4.0);
                         ui.spacing_mut().button_padding.x = 13.0;
                         if button(ui, action, egui::vec2(0.0, 32.0), false, true) {
                             act = Some(i as u8);

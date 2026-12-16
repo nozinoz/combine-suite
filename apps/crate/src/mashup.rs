@@ -67,6 +67,10 @@ pub struct Clip {
     pub level_db: f64,
     /// the volume curve: (place in the block 0..1, dB), in order of place; empty = flat
     pub points: Vec<(f64, f64)>,
+    /// per-clip pitch offset in semitones (-12.0..=12.0)
+    pub pitch_st: f32,
+    /// optional per-clip playback rate override (None = follow project tempo)
+    pub rate_override: Option<f64>,
 }
 
 impl Clip {
@@ -93,6 +97,18 @@ impl Clip {
     }
 }
 
+impl Ord for Stem {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        self.idx().cmp(&other.idx())
+    }
+}
+
+impl PartialOrd for Stem {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Project {
     pub name: String,
@@ -102,6 +118,8 @@ pub struct Project {
     pub clips: Vec<Clip>,
     pub muted: Vec<(usize, Stem)>,
     pub soloed: Vec<(usize, Stem)>,
+    /// Per-lane gain trim in dB (`(track, stem) -> dB`, 0.0 when absent).
+    pub lane_gains: std::collections::BTreeMap<(usize, Stem), f64>,
     /// "Also render stems"
     pub also_stems: bool,
 }
@@ -153,6 +171,17 @@ impl Project {
     pub fn audible(&self, t: usize, s: Stem) -> bool {
         !self.is_muted(t, s) && (self.soloed.is_empty() || self.is_soloed(t, s))
     }
+    pub fn lane_gain_db(&self, t: usize, s: Stem) -> f64 {
+        self.lane_gains.get(&(t, s)).copied().unwrap_or(0.0)
+    }
+    pub fn set_lane_gain_db(&mut self, t: usize, s: Stem, db: f64) {
+        let clamped = db.clamp(-24.0, 6.0);
+        if clamped.abs() < 0.05 {
+            self.lane_gains.remove(&(t, s));
+        } else {
+            self.lane_gains.insert((t, s), clamped);
+        }
+    }
     /// The timeline's length in bars: 64 at least, the last block's end rounded up to 8 otherwise.
     pub fn bars(&self) -> f64 {
         let end = self.clips.iter().map(Clip::end).fold(0.0, f64::max);
@@ -174,7 +203,7 @@ impl Project {
         let Some(t) = self.tracks.get(track) else { return };
         let bars = ((song_seconds - t.first_beat).max(0.0) / (240.0 / t.bpm.max(1.0))).floor().max(1.0);
         for s in Stem::ALL {
-            self.clips.push(Clip { track, stem: s, src_bar: 0.0, len: bars, pos, loops: 1, copy: false, label: String::new(), level_db: 0.0, points: Vec::new() });
+            self.clips.push(Clip { track, stem: s, src_bar: 0.0, len: bars, pos, loops: 1, copy: false, label: String::new(), level_db: 0.0, points: Vec::new(), pitch_st: 0.0, rate_override: None });
         }
     }
     /// MSH-019: drag a block: it starts on the bar nearest `pos` (never before the start); its length and the music in it do not change.
@@ -264,7 +293,7 @@ fn unhex(s: &str) -> Option<[u8; 16]> {
 /// The project file's text (tab separated lines; texts have their tabs and line breaks turned to spaces).
 pub fn to_text(p: &Project) -> String {
     let clean = |s: &str| s.replace(['\t', '\r', '\n'], " ");
-    let mut o = String::from("crate-mashup\t1\n");
+    let mut o = String::from("crate-mashup\t2\n");
     o += &format!("name\t{}\ntempo\t{}\nkey\t{}\nalso_stems\t{}\n", clean(&p.name), p.tempo, clean(&p.key), p.also_stems as u8);
     for t in &p.tracks {
         o += &format!("track\t{}\t{}\t{}\t{}\t{}\t{}\n", hex(&t.uid), clean(&t.title), clean(&t.path), t.bpm, clean(&t.key), t.first_beat);
@@ -275,9 +304,18 @@ pub fn to_text(p: &Project) -> String {
     for (t, s) in &p.soloed {
         o += &format!("solo\t{t}\t{}\n", s.file());
     }
+    for ((t, s), db) in &p.lane_gains {
+        if db.abs() >= 0.05 {
+            o += &format!("lane_gain\t{t}\t{}\t{db}\n", s.file());
+        }
+    }
     for c in &p.clips {
         let pts = c.points.iter().map(|(x, d)| format!("{x}:{d}")).collect::<Vec<_>>().join(",");
-        o += &format!("clip\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n", c.track, c.stem.file(), c.src_bar, c.len, c.pos, c.loops, c.copy as u8, clean(&c.label), c.level_db, pts);
+        let rate_str = c.rate_override.map(|r| format!("{r}")).unwrap_or_default();
+        o += &format!(
+            "clip\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n",
+            c.track, c.stem.file(), c.src_bar, c.len, c.pos, c.loops, c.copy as u8, clean(&c.label), c.level_db, pts, c.pitch_st, rate_str
+        );
     }
     o
 }
@@ -305,9 +343,28 @@ pub fn from_text(text: &str) -> Result<Project, String> {
                     p.soloed.push((t, s));
                 }
             }
+            "lane_gain" => {
+                let (t, s, db) = (num(1)? as usize, Stem::parse(f.get(2).unwrap_or(&"")).ok_or("bad stem")?, num(3)?);
+                p.set_lane_gain_db(t, s, db);
+            }
             "clip" => {
                 let points = f.get(10).unwrap_or(&"").split(',').filter(|s| !s.is_empty()).filter_map(|s| s.split_once(':')).filter_map(|(a, b)| Some((a.parse().ok()?, b.parse().ok()?))).collect();
-                p.clips.push(Clip { track: num(1)? as usize, stem: Stem::parse(f.get(2).unwrap_or(&"")).ok_or("bad stem")?, src_bar: num(3)?, len: num(4)?, pos: num(5)?, loops: num(6)? as u32, copy: f.get(7) == Some(&"1"), label: f.get(8).unwrap_or(&"").to_string(), level_db: num(9)?, points });
+                let pitch_st = f.get(11).and_then(|v| v.trim().parse::<f32>().ok()).filter(|v| v.is_finite()).unwrap_or(0.0);
+                let rate_override = f.get(12).map(|v| v.trim()).filter(|v| !v.is_empty()).and_then(|v| v.parse::<f64>().ok()).filter(|v| v.is_finite() && *v > 0.0);
+                p.clips.push(Clip {
+                    track: num(1)? as usize,
+                    stem: Stem::parse(f.get(2).unwrap_or(&"")).ok_or("bad stem")?,
+                    src_bar: num(3)?,
+                    len: num(4)?,
+                    pos: num(5)?,
+                    loops: num(6)? as u32,
+                    copy: f.get(7) == Some(&"1"),
+                    label: f.get(8).unwrap_or(&"").to_string(),
+                    level_db: num(9)?,
+                    points,
+                    pitch_st,
+                    rate_override,
+                });
             }
             _ => {}
         }
@@ -397,11 +454,99 @@ pub fn stems_store() -> PathBuf {
     std::env::var_os("APPDATA").map(|a| PathBuf::from(a).join("Harvesta").join("Stems")).unwrap_or_default()
 }
 
-/// The finished stems of a song in the store (full FLAC entries; the standard mode, then the vocal-model mode), if there are any.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ParsedStemManifest {
+    pub sample_rate: u32,
+    pub algorithm: String,
+    pub stems: Vec<String>,
+}
+
+/// Read multi-stem manifest metadata from `stems.json` (or `stems.txt` fallback) without requiring external JSON deps.
+pub(crate) fn read_stem_manifest(dir: &Path) -> Option<ParsedStemManifest> {
+    if let Ok(json) = std::fs::read_to_string(dir.join("stems.json")) {
+        let extract_str = |key: &str| -> Option<String> {
+            let pat = format!("\"{key}\"");
+            let idx = json.find(&pat)?;
+            let rest = &json[idx + pat.len()..];
+            let colon = rest.find(':')?;
+            let after_colon = rest[colon + 1..].trim_start();
+            let q0 = after_colon.strip_prefix('"')?;
+            let q1 = q0.find('"')?;
+            Some(q0[..q1].to_string())
+        };
+        let extract_u32 = |key: &str| -> Option<u32> {
+            let pat = format!("\"{key}\"");
+            let idx = json.find(&pat)?;
+            let rest = &json[idx + pat.len()..];
+            let colon = rest.find(':')?;
+            let after_colon = rest[colon + 1..].trim_start();
+            let digits: String = after_colon.chars().take_while(|c| c.is_ascii_digit()).collect();
+            digits.parse().ok()
+        };
+        let extract_stems = || -> Option<Vec<String>> {
+            let idx = json.find("\"stems\"")?;
+            let rest = &json[idx + "\"stems\"".len()..];
+            let lbr = rest.find('[')?;
+            let rbr = rest[lbr + 1..].find(']')?;
+            let body = &rest[lbr + 1..lbr + 1 + rbr];
+            let mut out = Vec::new();
+            let mut cur = body;
+            while let Some(q0) = cur.find('"') {
+                let after = &cur[q0 + 1..];
+                let Some(q1) = after.find('"') else { break };
+                let s = after[..q1].trim();
+                if !s.is_empty() {
+                    out.push(s.to_string());
+                }
+                cur = &after[q1 + 1..];
+            }
+            (!out.is_empty()).then_some(out)
+        };
+        if let Some(stems) = extract_stems() {
+            return Some(ParsedStemManifest {
+                sample_rate: extract_u32("sample_rate").unwrap_or(SR),
+                algorithm: extract_str("algorithm").unwrap_or_else(|| "Photon".to_string()),
+                stems,
+            });
+        }
+    }
+    if let Ok(meta) = std::fs::read_to_string(dir.join("stems.txt")) {
+        let mut sr = SR;
+        let mut algorithm = "HT-Demucs".to_string();
+        let mut stems = Vec::new();
+        for line in meta.lines() {
+            if let Some(v) = line.strip_prefix("sr=") {
+                if let Ok(parsed) = v.trim().parse::<u32>() {
+                    sr = parsed;
+                }
+            } else if let Some(v) = line.strip_prefix("algorithm=") {
+                algorithm = v.trim().to_string();
+            } else if let Some(v) = line.strip_prefix("stems=") {
+                stems = v
+                    .split(',')
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string)
+                    .collect();
+            }
+        }
+        if !stems.is_empty() {
+            return Some(ParsedStemManifest { sample_rate: sr, algorithm, stems });
+        }
+    }
+    None
+}
+
+/// The finished stems of a song in the store (full FLAC entries; the vocal-model mode, then the standard mode), if there are any.
 pub fn stems_entry(store: &Path, song: &Path) -> Option<PathBuf> {
     let key = content_key(song)?;
     for mode in ["vocal-model", "standard"] {
         let dir = store.join(format!("{key}-{mode}"));
+        if let Some(manifest) = read_stem_manifest(&dir) {
+            if !manifest.stems.is_empty() && manifest.stems.iter().all(|s| dir.join(format!("{s}.flac")).is_file()) {
+                return Some(dir);
+            }
+        }
         let Ok(meta) = std::fs::read_to_string(dir.join("stems.txt")) else {
             continue;
         };
@@ -466,6 +611,39 @@ pub fn retime_track(t: &MTrack, p: &Project, parts: [Vec<f32>; 4], sr: u32) -> T
 }
 
 pub fn load_stems(entry: &Path) -> Result<([Vec<f32>; 4], u32), String> {
+    if let Some(manifest) = read_stem_manifest(entry) {
+        if !manifest.stems.is_empty() && !Stem::ALL.iter().all(|s| entry.join(format!("{}.flac", s.file())).is_file()) {
+            let mut sr = manifest.sample_rate.max(1);
+            let mut out: [Vec<f32>; 4] = Default::default();
+            let mix_into = |dst: &mut Vec<f32>, src: &[f32]| {
+                if dst.is_empty() {
+                    *dst = src.to_vec();
+                } else {
+                    if dst.len() < src.len() {
+                        dst.resize(src.len(), 0.0);
+                    }
+                    for (a, &b) in dst.iter_mut().zip(src.iter()) {
+                        *a += b;
+                    }
+                }
+            };
+            for name in &manifest.stems {
+                let p = entry.join(format!("{name}.flac"));
+                if !p.is_file() {
+                    continue;
+                }
+                let d = crate::prelisten::decode(&p)?;
+                sr = d.sr;
+                match name.to_ascii_lowercase().as_str() {
+                    "vocals" | "voice" | "dialogue" => mix_into(&mut out[Stem::Vocals.idx()], &d.data),
+                    "drums" | "kick" | "snare" | "cymbals" | "toms" | "effects" => mix_into(&mut out[Stem::Drums.idx()], &d.data),
+                    "bass" | "music" => mix_into(&mut out[Stem::Bass.idx()], &d.data),
+                    _ => mix_into(&mut out[Stem::Other.idx()], &d.data),
+                }
+            }
+            return Ok((out, sr));
+        }
+    }
     let mut sr = SR;
     let mut out: [Vec<f32>; 4] = Default::default();
     for s in Stem::ALL {
@@ -480,11 +658,17 @@ pub fn load_stems(entry: &Path) -> Result<([Vec<f32>; 4], u32), String> {
 
 /// `data` (stereo interleaved) played `speed` times faster (tempo) and `semis` semitones higher, with the tempo and the pitch changed apart.
 pub fn retime(data: &[f32], speed: f64, semis: i32) -> Vec<f32> {
+    retime_f(data, speed, semis as f64)
+}
+
+/// Fractional-semitone variant of `retime`: `data` played `speed` times faster and `semis` semitones higher.
+pub fn retime_f(data: &[f32], speed: f64, semis: f64) -> Vec<f32> {
     if data.is_empty() {
         return Vec::new();
     }
-    let pitch = 2f64.powf(semis as f64 / 12.0);
-    let moved = if semis == 0 { data.to_vec() } else { resample_by(data, pitch) };
+    let speed = speed.clamp(0.25, 4.0);
+    let pitch = 2f64.powf(semis / 12.0);
+    let moved = if semis.abs() < 1e-4 { data.to_vec() } else { resample_by(data, pitch) };
     // the pitch change also changed the speed by `pitch`; the stretch makes up the difference
     let rate = speed / pitch;
     if (rate - 1.0).abs() < 1e-4 {
@@ -604,30 +788,57 @@ pub fn mix(p: &Project, audio: &[Option<TrackAudio>], only: Option<&dyn Fn(&Clip
         }
         let Some(Some(a)) = audio.get(c.track) else { continue };
         let stem = &a.stems[c.stem.idx()];
+        let lane_db = p.lane_gain_db(c.track, c.stem);
         let loops = c.loops.max(1) as f64;
         let seg = c.len / loops;
         let seg_frames = (seg * bar) as usize;
         if seg_frames == 0 {
             continue;
         }
+        let rate = c.rate_override.unwrap_or(1.0).clamp(0.25, 4.0);
+        let needs_retime = c.pitch_st.abs() > 1e-3 || (rate - 1.0).abs() > 1e-4;
         let fade = 96usize.min(seg_frames / 2);
+        let src0 = ((a.first_beat * SR as f64) + c.src_bar * bar) as i64;
+        let retimed_seg: Option<Vec<f32>> = if needs_retime && src0 >= 0 {
+            let s0 = (src0 as usize).min(stem.len() / 2);
+            let need_src_frames = ((seg_frames as f64 * rate).ceil() as usize).saturating_add(4096);
+            let s1 = (s0 + need_src_frames).min(stem.len() / 2);
+            if s1 > s0 {
+                Some(retime_f(&stem[s0 * 2..s1 * 2], rate, c.pitch_st as f64))
+            } else {
+                None
+            }
+        } else {
+            None
+        };
         for k in 0..c.loops.max(1) {
             let dst0 = ((c.pos + k as f64 * seg) * bar) as i64;
-            let src0 = ((a.first_beat * SR as f64) + c.src_bar * bar) as i64;
             for i in 0..seg_frames {
-                let (di, si) = (dst0 + i as i64, src0 + i as i64);
-                if di < 0 || di as usize >= frames || si < 0 || (si as usize) * 2 + 1 >= stem.len() {
+                let di = dst0 + i as i64;
+                if di < 0 || di as usize >= frames {
                     continue;
                 }
+                let (sl, sr_sample) = if let Some(ref rt) = retimed_seg {
+                    if i * 2 + 1 >= rt.len() {
+                        continue;
+                    }
+                    (rt[i * 2], rt[i * 2 + 1])
+                } else {
+                    let si = src0 + i as i64;
+                    if si < 0 || (si as usize) * 2 + 1 >= stem.len() {
+                        continue;
+                    }
+                    (stem[si as usize * 2], stem[si as usize * 2 + 1])
+                };
                 let frac = ((k as f64 * seg_frames as f64) + i as f64) / (loops * seg_frames as f64);
-                let mut g = db_gain(c.db_at(frac));
+                let mut g = db_gain(c.db_at(frac) + lane_db);
                 if i < fade {
                     g *= i as f32 / fade as f32;
                 } else if i + fade >= seg_frames {
                     g *= (seg_frames - i) as f32 / fade as f32;
                 }
-                out[di as usize * 2] += stem[si as usize * 2] * g;
-                out[di as usize * 2 + 1] += stem[si as usize * 2 + 1] * g;
+                out[di as usize * 2] += sl * g;
+                out[di as usize * 2 + 1] += sr_sample * g;
             }
         }
     }
@@ -672,9 +883,30 @@ pub fn wav_bytes(m: &[f32]) -> Vec<u8> {
     o
 }
 
+/// Outcome of a completed mashup render into the Library.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Rendered {
+    pub uid: [u8; 16],
+    pub path: PathBuf,
+    pub stem_dir: Option<PathBuf>,
+    pub title: String,
+}
+
 /// MSH-058: render the project to a WAV file under `<library dir>\\Mashups\\Rendered` and list it in the Library as one new, ordinary track (its own record,
-/// "Made from: ..." in the comment); the source tracks are not touched. Returns the new track's uid.
-pub fn render_into_library(h: &combine_library::LibraryHandle, library_dir: &Path, p: &Project, audio: &[Option<TrackAudio>]) -> Result<[u8; 16], String> {
+/// "Made from: ..." in the comment); the source tracks are not touched. Returns the rendered track details.
+pub fn render_into_library(h: &combine_library::LibraryHandle, library_dir: &Path, p: &Project, audio: &[Option<TrackAudio>]) -> Result<Rendered, String> {
+    render_into_library_with_progress(h, library_dir, p, audio, |_, _| {})
+}
+
+/// Same as `render_into_library` with progress callbacks `(fraction 0..=1, stage_label)` for background worker threads.
+pub fn render_into_library_with_progress(
+    h: &combine_library::LibraryHandle,
+    library_dir: &Path,
+    p: &Project,
+    audio: &[Option<TrackAudio>],
+    mut on_progress: impl FnMut(f32, &str),
+) -> Result<Rendered, String> {
+    on_progress(0.1, "Mixing mashup\u{2026}");
     let title = render_title(p);
     let mixed = mix(p, audio, None);
     if mixed.is_empty() {
@@ -684,16 +916,24 @@ pub fn render_into_library(h: &combine_library::LibraryHandle, library_dir: &Pat
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let stem_name: String = title.chars().map(|c| if c.is_alphanumeric() || " -_()\u{00D7}".contains(c) { c } else { '_' }).collect();
     let path = dir.join(format!("{stem_name}.wav"));
+    on_progress(0.35, "Writing stereo WAV\u{2026}");
     std::fs::write(&path, wav_bytes(&mixed)).map_err(|e| e.to_string())?;
+    let mut stem_dir = None;
     if p.also_stems {
         let sd = dir.join(format!("{stem_name} (stems)"));
         std::fs::create_dir_all(&sd).map_err(|e| e.to_string())?;
-        for s in Stem::ALL {
+        for (idx, s) in Stem::ALL.into_iter().enumerate() {
+            on_progress(0.45 + 0.1 * idx as f32, &format!("Writing {} stem\u{2026}", s.name()));
             let only: &dyn Fn(&Clip) -> bool = &|c: &Clip| c.stem == s;
             let part = mix(p, audio, Some(only));
             std::fs::write(sd.join(format!("{}.wav", s.file())), wav_bytes(&part)).map_err(|e| e.to_string())?;
+            if let Ok(flac) = combine_io::stems_runtime::encode_flac_16bit_stereo(&part, SR) {
+                let _ = std::fs::write(sd.join(format!("{}.flac", s.file())), flac);
+            }
         }
+        stem_dir = Some(sd);
     }
+    on_progress(0.88, "Importing into Library\u{2026}");
     let run = h.begin_import(combine_library::Role::Prep, "Mashup render", &path.display().to_string()).map_err(|e| format!("{e:?}"))?;
     let made_from = p.tracks.iter().map(|t| t.title.clone()).collect::<Vec<_>>().join(" + ");
     let rec = combine_library::api::ImportRecord {
@@ -708,7 +948,9 @@ pub fn render_into_library(h: &combine_library::LibraryHandle, library_dir: &Pat
         ..Default::default()
     };
     h.import_records(combine_library::Role::Prep, run, vec![rec]).map_err(|e| format!("{e:?}"))?;
-    h.find_by_path(&path.display().to_string()).map_err(|e| format!("{e:?}"))?.ok_or_else(|| "the new track was not found".to_string())
+    let uid = h.find_by_path(&path.display().to_string()).map_err(|e| format!("{e:?}"))?.ok_or_else(|| "the new track was not found".to_string())?;
+    on_progress(1.0, "Render complete");
+    Ok(Rendered { uid, path, stem_dir, title })
 }
 
 /// The name of the rendered track: "A × B (Mashup)" from the first two tracks.
@@ -759,7 +1001,7 @@ mod tests {
 
     #[test]
     fn a_volume_curve_is_linear_in_db_between_points_and_flat_outside() {
-        let mut c = Clip { track: 0, stem: Stem::Vocals, src_bar: 0.0, len: 32.0, pos: 0.0, loops: 1, copy: false, label: String::new(), level_db: -3.0, points: vec![(0.25, 0.0), (0.5, -9.0)] };
+        let mut c = Clip { track: 0, stem: Stem::Vocals, src_bar: 0.0, len: 32.0, pos: 0.0, loops: 1, copy: false, label: String::new(), level_db: -3.0, points: vec![(0.25, 0.0), (0.5, -9.0)], pitch_st: 0.0, rate_override: None };
         assert!((c.db_at(0.0) - -3.0).abs() < 1e-9, "before the first point: held");
         assert!((c.db_at(0.375) - -7.5).abs() < 1e-9, "half way down");
         assert!((c.db_at(1.0) - -12.0).abs() < 1e-9, "after the last point: held");
@@ -799,7 +1041,7 @@ mod tests {
         p.tempo = 120.0;
         // a 4-bar section of a constant tone; the block plays bars 1..3 of it at bar 2 of the project
         let audio = vec![Some(flat(sine(440.0, bar * 4.0), 0.0))];
-        p.clips.push(Clip { track: 0, stem: Stem::Vocals, src_bar: 1.0, len: 2.0, pos: 2.0, loops: 1, copy: false, label: String::new(), level_db: 0.0, points: vec![] });
+        p.clips.push(Clip { track: 0, stem: Stem::Vocals, src_bar: 1.0, len: 2.0, pos: 2.0, loops: 1, copy: false, label: String::new(), level_db: 0.0, points: vec![], pitch_st: 0.0, rate_override: None });
         let m = mix(&p, &audio, None);
         assert_eq!(m.len() / 2, (4.0 * bar * SR as f64).ceil() as usize);
         let rms = |a: usize, b: usize| (m[a * 2..b * 2].iter().map(|v| v * v).sum::<f32>() / ((b - a) * 2) as f32).sqrt();
@@ -823,7 +1065,7 @@ mod tests {
         let n = (bar * 2.0 * SR as f64) as usize;
         let d: Vec<f32> = (0..n).flat_map(|i| { let v = if i < n / 2 { 0.1 } else { 0.8 }; [v, v] }).collect();
         let audio = vec![Some(flat(d, 0.0))];
-        p.clips.push(Clip { track: 0, stem: Stem::Bass, src_bar: 1.0, len: 4.0, pos: 0.0, loops: 4, copy: false, label: String::new(), level_db: 0.0, points: vec![] });
+        p.clips.push(Clip { track: 0, stem: Stem::Bass, src_bar: 1.0, len: 4.0, pos: 0.0, loops: 4, copy: false, label: String::new(), level_db: 0.0, points: vec![], pitch_st: 0.0, rate_override: None });
         let m = mix(&p, &audio, None);
         let bf = (bar * SR as f64) as usize;
         for k in 0..4 {
@@ -883,7 +1125,7 @@ mod tests {
     fn msh_019_dragging_moves_a_block_and_the_edges_trim_without_stretching() {
         let mut p = Project::new();
         p.add_track(track(124.0, "8A"));
-        p.clips.push(Clip { track: 0, stem: Stem::Drums, src_bar: 4.0, len: 20.0, pos: 8.0, loops: 1, copy: false, label: String::new(), level_db: 0.0, points: vec![] });
+        p.clips.push(Clip { track: 0, stem: Stem::Drums, src_bar: 4.0, len: 20.0, pos: 8.0, loops: 1, copy: false, label: String::new(), level_db: 0.0, points: vec![], pitch_st: 0.0, rate_override: None });
         let orig = p.clips[0].clone();
         // move: whole bars, never before the start; length and music unchanged
         assert!(p.move_clip(0, 12.4));
@@ -936,13 +1178,14 @@ mod tests {
         let lib = crate::library::Library::open(&d.join("lib")).unwrap();
         let (p, audio) = one_track_project(8.0);
         let before = lib.handle.status().unwrap().records;
-        let uid = render_into_library(&lib.handle, &lib.dir, &p, &audio).unwrap();
+        let rendered = render_into_library(&lib.handle, &lib.dir, &p, &audio).unwrap();
         assert_eq!(lib.handle.status().unwrap().records, before + 1, "one new track");
         let rows = crate::related::search(&lib.handle, "(Mashup)", 10);
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].title.as_deref(), Some(render_title(&p).as_str()), "listed by its own title, like any track");
-        assert_eq!(rows[0].uid, uid);
-        assert!(std::path::Path::new(rows[0].path.as_deref().unwrap()).is_file(), "the rendered file exists");
+        assert_eq!(rows[0].uid, rendered.uid);
+        assert!(rendered.path.is_file(), "the rendered file exists");
+        assert_eq!(rows[0].path.as_deref(), Some(rendered.path.to_string_lossy().as_ref()));
         drop(lib);
         let _ = std::fs::remove_dir_all(&d);
     }
@@ -1023,5 +1266,64 @@ mod tests {
 
         assert_eq!(stems_entry(&store, &song), Some(std_dir));
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn mashup_v2_roundtrip_and_v1_backwards_compat() {
+        let mut p = Project::new();
+        p.name = "V2 Mix".into();
+        p.tempo = 128.0;
+        p.key = "9A".into();
+        p.add_track(track(124.0, "8A"));
+        p.set_lane_gain_db(0, Stem::Vocals, -3.5);
+        p.clips.push(Clip {
+            track: 0,
+            stem: Stem::Vocals,
+            src_bar: 1.0,
+            len: 4.0,
+            pos: 2.0,
+            loops: 2,
+            copy: false,
+            label: "Hook".into(),
+            level_db: 1.5,
+            points: vec![(0.0, -6.0), (0.5, 0.0)],
+            pitch_st: 2.5,
+            rate_override: Some(1.125),
+        });
+        let text = to_text(&p);
+        assert!(text.starts_with("crate-mashup\t2\n"), "got:\n{text}");
+        let loaded = from_text(&text).unwrap();
+        assert_eq!(loaded.lane_gain_db(0, Stem::Vocals), -3.5);
+        assert_eq!(loaded.clips.len(), 1);
+        assert!((loaded.clips[0].pitch_st - 2.5).abs() < 1e-4);
+        assert!((loaded.clips[0].rate_override.unwrap() - 1.125).abs() < 1e-6);
+
+        // v1 text without pitch/rate columns or lane_gain lines must still load cleanly
+        let v1 = "crate-mashup\t1\nname\tLegacy\ntempo\t120.0\nkey\t8A\nalso_stems\t0\ntrack\t01010101010101010101010101010101\tOld\t/tmp/old.wav\t120.0\t8A\t0.0\nclip\t0\tdrums\t0\t4\t0\t1\t0\tIntro\t0.0\t\n";
+        let legacy = from_text(v1).unwrap();
+        assert_eq!(legacy.clips.len(), 1);
+        assert_eq!(legacy.clips[0].pitch_st, 0.0);
+        assert_eq!(legacy.clips[0].rate_override, None);
+        assert_eq!(legacy.lane_gain_db(0, Stem::Drums), 0.0);
+    }
+
+    #[test]
+    fn mashup_mix_applies_lane_gain_pitch_and_rate_override() {
+        let (mut p, audio) = one_track_project(4.0);
+        // Set clip on Vocals to constant PCM via flat, then attenuate lane_gain and shift pitch/rate
+        let base_pcm = mix(&p, &audio, None);
+        let base_peak = peak(&base_pcm);
+        assert!(base_peak > 0.1);
+
+        for s in Stem::ALL {
+            p.set_lane_gain_db(0, s, -12.0);
+        }
+        for c in &mut p.clips {
+            c.pitch_st = 3.0;
+            c.rate_override = Some(1.25);
+        }
+        let quiet_pcm = mix(&p, &audio, None);
+        let quiet_peak = peak(&quiet_pcm);
+        assert!(quiet_peak < base_peak * 0.4, "expected -12dB lane gain to drop peak: {quiet_peak} vs {base_peak}");
     }
 }

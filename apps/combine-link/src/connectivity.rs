@@ -1,4 +1,5 @@
-use combine_sync::{count_library_tracks, read_ipc_refresh_signal};
+use crate::bridge_bus::TalkLightState;
+use combine_sync::{count_library_tracks, read_ipc_refresh_signal, PeerDevice};
 use serde::{Deserialize, Serialize};
 use std::fs::OpenOptions;
 use std::io::Write;
@@ -368,4 +369,138 @@ fn probe_tcp_endpoint(endpoint: &str) -> bool {
         }
     }
     false
+}
+
+/// Compact transfer item written into `<data_dir>/combine-link-status.json` for Crate / DECKS IPC.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct IpcTransferSummary {
+    pub transfer_id: String,
+    pub sender_name: String,
+    pub state: String,
+    pub banner: String,
+    pub updated_ms: i64,
+}
+
+/// Live local IPC status snapshot written atomically to `<data_dir>/combine-link-status.json`
+/// so Crate and DECKS can inspect Combine Link reachability & transfers even when minimized.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CombineLinkIpcStatus {
+    pub version: u32,
+    pub online: bool,
+    pub updated_at_ms: i64,
+    pub pid: u32,
+    pub device_id: String,
+    pub device_name: String,
+    pub sync_port: u16,
+    pub discovery_port: u16,
+    pub discovery_port_fallback: bool,
+    pub require_pairing_code_for_untrusted: bool,
+    pub online_peers_count: usize,
+    pub online_peers: Vec<PeerDevice>,
+    pub trusted_device_ids: Vec<String>,
+    pub pending_prompts_count: usize,
+    pub pending_pull_offers_count: usize,
+    pub active_transfer: Option<String>,
+    pub recent_transfers: Vec<IpcTransferSummary>,
+    pub bridge_state: String,
+    pub library_track_count: Option<u64>,
+    pub crate_running: bool,
+    pub decks_running: bool,
+    pub engine_pipe_connected: bool,
+    pub combine_assist_connected: bool,
+    pub dlive_connected: bool,
+    pub current_scene: Option<u16>,
+    pub talk_light: TalkLightState,
+    pub pilot_tone: String,
+    pub default_dest_dir: PathBuf,
+}
+
+pub fn bridge_summary_short(settings: &BridgeSettings, snap: &LiveConnectivitySnapshot) -> String {
+    let mut active = Vec::new();
+    if settings.combine_assist_enabled && snap.combine_assist_connected {
+        active.push("Assist");
+    }
+    if settings.telemetry_clock_enabled && snap.engine_pipe_connected {
+        active.push("Engine");
+    }
+    if !active.is_empty() {
+        return format!("Bridge: {}", active.join("+"));
+    }
+    if settings.audio_streams_enabled || settings.midi_bridge_enabled {
+        if snap.crate_running || snap.decks_running {
+            return "Bridge: Suite ready".to_string();
+        }
+        return "Bridge: Standby".to_string();
+    }
+    "Bridge: Off".to_string()
+}
+
+pub fn write_ipc_status_file(path: &Path, status: &CombineLinkIpcStatus) -> Result<(), String> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    let bytes = serde_json::to_vec_pretty(status).map_err(|e| e.to_string())?;
+    let tmp = path.with_extension("json.tmp");
+    std::fs::write(&tmp, &bytes).map_err(|e| e.to_string())?;
+    std::fs::rename(&tmp, path).map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+pub fn read_ipc_status_file(path: &Path) -> Option<CombineLinkIpcStatus> {
+    let raw = std::fs::read_to_string(path).ok()?;
+    serde_json::from_str::<CombineLinkIpcStatus>(&raw).ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ipc_status_file_roundtrips_atomically() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let root = std::env::temp_dir().join(format!("combine-link-ipc-test-{nanos}"));
+        std::fs::create_dir_all(&root).unwrap();
+        let status_path = root.join("combine-link-status.json");
+
+        let status = CombineLinkIpcStatus {
+            version: 1,
+            online: true,
+            updated_at_ms: 1_700_000_000_000,
+            pid: std::process::id(),
+            device_id: "dev-test".into(),
+            device_name: "YOGA".into(),
+            sync_port: 47422,
+            discovery_port: 47421,
+            discovery_port_fallback: false,
+            require_pairing_code_for_untrusted: true,
+            online_peers_count: 1,
+            online_peers: Vec::new(),
+            trusted_device_ids: vec!["dev-mini".into()],
+            pending_prompts_count: 0,
+            pending_pull_offers_count: 0,
+            active_transfer: None,
+            recent_transfers: Vec::new(),
+            bridge_state: "Bridge: Standby".into(),
+            library_track_count: Some(42),
+            crate_running: true,
+            decks_running: false,
+            engine_pipe_connected: false,
+            combine_assist_connected: false,
+            dlive_connected: true,
+            current_scene: Some(14),
+            talk_light: TalkLightState::TalkbackAmber,
+            pilot_tone: "ArmedHealthy".into(),
+            default_dest_dir: root.join("Incoming"),
+        };
+        write_ipc_status_file(&status_path, &status).unwrap();
+        let loaded = read_ipc_status_file(&status_path).unwrap();
+        assert_eq!(loaded, status);
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }

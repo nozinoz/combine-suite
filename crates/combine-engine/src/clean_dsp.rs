@@ -68,6 +68,26 @@ impl Biquad {
             [(a + 1.0) - (a - 1.0) * c + k, 2.0 * ((a - 1.0) - (a + 1.0) * c), (a + 1.0) - (a - 1.0) * c - k],
         )
     }
+    /// RBJ 2nd-order low-pass filter at `f0` with quality factor `q` (0.7071 = Butterworth).
+    pub fn low_pass(sr: f64, f0: f64, q: f64) -> Biquad {
+        let sr = sr.max(1.0);
+        let f0 = f0.clamp(1.0, sr * 0.49);
+        let q = q.max(0.05);
+        let w = 2.0 * PI * f0 / sr;
+        let (sn, c) = (w.sin(), w.cos());
+        let al = sn / (2.0 * q);
+        Biquad::from([(1.0 - c) * 0.5, 1.0 - c, (1.0 - c) * 0.5], [1.0 + al, -2.0 * c, 1.0 - al])
+    }
+    /// RBJ 2nd-order high-pass filter at `f0` with quality factor `q` (0.7071 = Butterworth).
+    pub fn high_pass(sr: f64, f0: f64, q: f64) -> Biquad {
+        let sr = sr.max(1.0);
+        let f0 = f0.clamp(1.0, sr * 0.49);
+        let q = q.max(0.05);
+        let w = 2.0 * PI * f0 / sr;
+        let (sn, c) = (w.sin(), w.cos());
+        let al = sn / (2.0 * q);
+        Biquad::from([(1.0 + c) * 0.5, -(1.0 + c), (1.0 + c) * 0.5], [1.0 + al, -2.0 * c, 1.0 - al])
+    }
     /// New coefficients, keeping the state (no click on a knob move).
     pub fn set(&mut self, c: Biquad) {
         (self.b0, self.b1, self.b2, self.a1, self.a2) = (c.b0, c.b1, c.b2, c.a1, c.a2);

@@ -352,7 +352,7 @@ fn status_pill_colors(status: &ConnectionState) -> (&'static str, Color32, Color
             theme::DANGER,
         ),
         ConnectionState::Disconnected => (
-            "Soulseek: offline",
+            "Soulseek: not connected",
             theme::BOARD_RAISE,
             theme::LINE2,
             theme::GREY,
@@ -818,8 +818,9 @@ impl CrateApp {
     }
 
     pub(super) fn get_music_ui(&mut self, ui: &mut egui::Ui) {
-        let arrivals = self.arrivals(ui);
-        let fixture = super::get_music_fixture::on() && arrivals.is_empty();
+        let shot_empty = self.shot.is_some() && std::env::var_os("CRATE_SHOT_EMPTY").is_some();
+        let arrivals = if shot_empty { std::sync::Arc::new(Vec::new()) } else { self.arrivals(ui) };
+        let fixture = super::get_music_fixture::on() && arrivals.is_empty() && !shot_empty;
         if fixture {
             self.get_music_fixture_ui(ui, &arrivals);
             return;
@@ -838,7 +839,7 @@ impl CrateApp {
             let mut st = gm_state().lock().unwrap();
             if !st.initialized {
                 st.initialized = true;
-                st.want_items = soulseek::load_wantlist();
+                st.want_items = if shot_empty { Vec::new() } else { soulseek::load_wantlist() };
                 st.next_want_id = st.want_items.iter().map(|w| w.id).max().unwrap_or(0) + 1;
                 st.stream_cfg = streaming::load_config();
                 if let Some(creds) = soulseek::load_credentials() {
@@ -930,7 +931,19 @@ impl CrateApp {
             spawn_device_scan(ui.ctx().clone());
         }
 
-        let snap = client.snapshot();
+        let snap = if shot_empty {
+            soulseek::SoulseekSnapshot {
+                status: ConnectionState::Disconnected,
+                active_query: String::new(),
+                active_token: None,
+                search_in_flight: false,
+                results: Vec::new(),
+                transfers: Vec::new(),
+                token_counts: HashMap::new(),
+            }
+        } else {
+            client.snapshot()
+        };
 
         // Sync background want-list search match counts
         {
@@ -971,6 +984,7 @@ impl CrateApp {
         if header_btn(ui, toggle_rect, if hide_side { "\u{00AB}" } else { "\u{00BB}" }, false) {
             HIDE_RIGHT_PANEL.store(!hide_side, std::sync::atomic::Ordering::Relaxed);
         }
+        super::shot_hover_tip(ui.ctx(), toggle_rect, "collapse", &["GET-037"], "Collapse panel (Ctrl+B)");
 
         let mut want_to_search: Option<(Option<u64>, String)> = None;
         let mut download_targets: Vec<SearchResult> = Vec::new();
@@ -1164,7 +1178,7 @@ impl CrateApp {
                             - 57.0
                             - 12.0
                             - vt_w
-                            - (12.0 + 150.0))
+                            - (12.0 + 160.0))
                             .max(160.0);
                         let (bx, _) =
                             ui.allocate_exact_size(egui::vec2(bw, 36.0), egui::Sense::hover());
@@ -1260,7 +1274,7 @@ impl CrateApp {
                             }
                         }
 
-                        let pill = at(vt.right() + 12.0, 150.0, 24.0);
+                        let pill = at(vt.right() + 12.0, 160.0, 24.0);
                         let (pill_label, fill, line, ink) = status_pill_colors(&snap.status);
                         let pill_resp = ui.interact(
                             pill,
@@ -1303,7 +1317,7 @@ impl CrateApp {
                     // Collapsible Login / Account bar
                     let show_login = {
                         let st = gm_state().lock().unwrap();
-                        st.login_open || matches!(snap.status, ConnectionState::Disconnected)
+                        !shot_empty && (st.login_open || matches!(snap.status, ConnectionState::Disconnected))
                     };
                     if show_login {
                         ui.add_space(10.0);
@@ -1352,7 +1366,9 @@ impl CrateApp {
                             sort_results(&mut filtered, sort_col, sort_asc);
 
                             if filtered.is_empty() {
-                                let empty_msg = if !matches!(snap.status, ConnectionState::Connected { .. }) {
+                                let empty_msg = if shot_empty {
+                                    "Search Soulseek for a song"
+                                } else if !matches!(snap.status, ConnectionState::Connected { .. }) {
                                     "Connect to Soulseek above, then search for a song"
                                 } else if snap.search_in_flight {
                                     "Waiting for search results from Soulseek peers\u{2026}"
@@ -2784,6 +2800,7 @@ impl CrateApp {
         if header_btn(ui, toggle_rect, if hide_side { "\u{00AB}" } else { "\u{00BB}" }, false) {
             HIDE_RIGHT_PANEL.store(!hide_side, std::sync::atomic::Ordering::Relaxed);
         }
+        super::shot_hover_tip(ui.ctx(), toggle_rect, "collapse", &["GET-037"], "Collapse panel (Ctrl+B)");
 
         ui.scope_builder(egui::UiBuilder::new().max_rect(main), |ui| {
             let (head, _) =
@@ -2874,7 +2891,7 @@ impl CrateApp {
                 egui::Stroke::new(1.0, theme::BOARD_LINE),
             );
             ui.add_space(1.0);
-            if self.gm_tab == 0 && self.gm_query.is_empty() {
+            if self.gm_tab == 0 && self.gm_query.is_empty() && std::env::var_os("CRATE_SHOT_EMPTY").is_none() {
                 self.gm_query = "Sample track 12".to_string();
             }
             ui.add_space(15.0);

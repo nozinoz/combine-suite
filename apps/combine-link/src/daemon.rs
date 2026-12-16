@@ -1,18 +1,32 @@
-use crate::connectivity::{BridgeSettings, ConnectivityMonitor, LiveConnectivitySnapshot};
+use crate::bridge_bus::{
+    BridgeBusConfig, BridgeBusHandle, BridgeBusStatus, MidiMonitorEntry, TalkLightState,
+    DEFAULT_DLIVE_HOST, DEFAULT_MIDI_PIPE_NAME,
+};
+use crate::connectivity::{
+    bridge_summary_short, write_ipc_status_file, BridgeSettings, CombineLinkIpcStatus,
+    ConnectivityMonitor, IpcTransferSummary, LiveConnectivitySnapshot,
+};
+use crate::diagnostics::{
+    collect_diagnostics, probe_peer_connection, NetworkDiagnosticsReport, PeerReachability,
+};
 use combine_sync::{
     compute_missing, default_device_id, default_device_name, default_transfer_port,
-    derive_pairing_code, format_bytes, DeltaReport, DiscoveryConfig, DiscoveryHandle,
-    IncomingTransferRequest, PeerDevice, PeerRegistry, ServerTransferEvent, SyncServerConfig,
-    SyncServerHandle, TransferCompleteResponse, DEFAULT_DISCOVERY_PORT,
+    derive_pairing_code, format_bytes, pull_from_sender_offer, send_pull_offer_notice, DeltaReport,
+    DiscoveryConfig, DiscoveryHandle, IncomingTransferRequest, PairingPolicy, PeerDevice,
+    PeerRegistry, PullOfferNotice, PullOfferOptions, ServerTransferEvent, SyncManifest,
+    SyncServerConfig, SyncServerHandle, TransferCompleteResponse, TransferPhase,
+    DEFAULT_DISCOVERY_PORT,
 };
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::AtomicU64;
-use std::sync::mpsc::{channel, Receiver};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
+
+static CODE_NONCE: AtomicU64 = AtomicU64::new(1);
 
 fn default_now_ms() -> i64 {
     std::time::SystemTime::now()
@@ -21,8 +35,139 @@ fn default_now_ms() -> i64 {
         .unwrap_or(0)
 }
 
-/// Persistent settings for the Combine Link tray daemon (`%LOCALAPPDATA%\Combine\combine-link.json`).
+/// Generates a non-zero 6-digit pairing code for local device verification.
+pub fn generate_pairing_code() -> String {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos() as u64)
+        .unwrap_or(123_456);
+    let nonce = CODE_NONCE.fetch_add(1, Ordering::Relaxed);
+    let pid = std::process::id() as u64;
+    let mixed = nanos
+        .wrapping_mul(6364136223846793005)
+        .wrapping_add(nonce.wrapping_mul(1442695040888963407))
+        .wrapping_add(pid.wrapping_mul(2654435761));
+    let code_num = ((mixed >> 16) % 900_000) + 100_000;
+    format!("{code_num:06}")
+}
+
+/// Validates a 4–6 digit numeric pairing code string.
+pub fn is_valid_pairing_code_format(code: &str) -> bool {
+    let trimmed = code.trim();
+    (4..=6).contains(&trimmed.len()) && trimmed.bytes().all(|b| b.is_ascii_digit())
+}
+
+/// Validates a pairing code input against an expected code, returning a clear error on mismatch.
+pub fn verify_pairing_code_input(input: &str, expected: &str) -> Result<(), String> {
+    let trimmed = input.trim();
+    if trimmed.is_empty() {
+        return Err("Enter the 4–6 digit pairing code before accepting".to_string());
+    }
+    if !is_valid_pairing_code_format(trimmed) {
+        return Err("Pairing code must be 4–6 numeric digits".to_string());
+    }
+    if trimmed != expected.trim() {
+        return Err("Pairing code mismatch — check the code on the sending device".to_string());
+    }
+    Ok(())
+}
+
+/// Validates that a chosen incoming destination folder is writable and avoids raw Serato or OS
+/// system conflicts.
+pub fn validate_incoming_dest_dir(
+    dir: &Path,
+    library_db_path: Option<&Path>,
+) -> Result<PathBuf, String> {
+    let raw = dir.to_string_lossy();
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err("Destination folder cannot be empty".to_string());
+    }
+    let candidate = PathBuf::from(trimmed);
+    if candidate.parent().is_none() {
+        return Err("Choose a subfolder rather than a filesystem root".to_string());
+    }
+
+    for comp in candidate.components() {
+        let s = comp.as_os_str().to_string_lossy().to_ascii_lowercase();
+        if s == "_serato_" || s == "_serato_backup" {
+            return Err(
+                "Destination cannot be inside a _Serato_ system folder (use a music/incoming folder)"
+                    .to_string(),
+            );
+        }
+    }
+
+    let lower_full = candidate.to_string_lossy().to_ascii_lowercase();
+    for forbidden in [
+        r"c:\windows",
+        r"c:\program files",
+        r"c:\program files (x86)",
+        r"c:\programdata",
+    ] {
+        if lower_full == forbidden || lower_full.starts_with(&format!("{forbidden}\\")) {
+            return Err("Destination cannot point inside Windows system directories".to_string());
+        }
+    }
+
+    if let Some(db_path) = library_db_path {
+        if candidate == db_path {
+            return Err("Destination must be a folder, not the library.db file".to_string());
+        }
+    }
+    if candidate
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.eq_ignore_ascii_case("db"))
+        .unwrap_or(false)
+        && candidate.is_file()
+    {
+        return Err("Destination must be a folder, not a database file".to_string());
+    }
+
+    std::fs::create_dir_all(&candidate)
+        .map_err(|e| format!("Cannot create destination folder '{}': {e}", candidate.display()))?;
+
+    let probe = candidate.join(format!(
+        ".combine-link-write-probe-{}-{}",
+        std::process::id(),
+        CODE_NONCE.fetch_add(1, Ordering::Relaxed)
+    ));
+    std::fs::write(&probe, b"ok").map_err(|e| {
+        format!(
+            "Destination folder '{}' is not writable: {e}",
+            candidate.display()
+        )
+    })?;
+    let _ = std::fs::remove_file(&probe);
+    Ok(candidate)
+}
+
+/// Rich metadata record for a paired / trusted LAN peer persisted in `combine-link.json`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TrustedPeerRecord {
+    pub device_id: String,
+    pub friendly_name: String,
+    pub paired_at_epoch_ms: i64,
+    pub last_seen_ip: String,
+    pub auto_accept: bool,
+}
+
+impl Default for TrustedPeerRecord {
+    fn default() -> Self {
+        Self {
+            device_id: String::new(),
+            friendly_name: String::new(),
+            paired_at_epoch_ms: 0,
+            last_seen_ip: String::new(),
+            auto_accept: false,
+        }
+    }
+}
+
+/// Persistent settings for the Combine Link tray daemon (`%LOCALAPPDATA%\Combine\combine-link.json`).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct CombineLinkConfig {
     pub device_id: String,
@@ -33,9 +178,14 @@ pub struct CombineLinkConfig {
     pub discovery_port: u16,
     pub transfer_port: u16,
     pub trusted_device_ids: HashSet<String>,
+    pub trusted_peers: Vec<TrustedPeerRecord>,
     pub auto_accept_trusted: bool,
+    pub local_pairing_code: String,
+    pub require_pairing_code_for_untrusted: bool,
     pub advertised_apps: Vec<String>,
     pub bridge: BridgeSettings,
+    #[serde(default)]
+    pub bridge_bus: BridgeBusConfig,
 }
 
 impl Default for CombineLinkConfig {
@@ -56,21 +206,88 @@ impl Default for CombineLinkConfig {
             discovery_port: DEFAULT_DISCOVERY_PORT,
             transfer_port: default_transfer_port(),
             trusted_device_ids: HashSet::new(),
+            trusted_peers: Vec::new(),
             auto_accept_trusted: false,
+            local_pairing_code: generate_pairing_code(),
+            require_pairing_code_for_untrusted: true,
             advertised_apps: detect_installed_apps(&crate_dir),
             bridge: BridgeSettings::default(),
+            bridge_bus: BridgeBusConfig::default(),
         }
     }
 }
 
 impl CombineLinkConfig {
+    /// Migrates legacy `trusted_device_ids` into `trusted_peers` and ensures pairing code +
+    /// trust sets stay consistent.
+    pub fn normalize(&mut self) {
+        let now = default_now_ms();
+        let mut by_id: HashMap<String, TrustedPeerRecord> = HashMap::new();
+
+        for mut rec in self.trusted_peers.drain(..) {
+            let id = rec.device_id.trim().to_string();
+            if id.is_empty() {
+                continue;
+            }
+            rec.device_id = id.clone();
+            if rec.friendly_name.trim().is_empty() {
+                rec.friendly_name = id.clone();
+            }
+            if rec.paired_at_epoch_ms == 0 {
+                rec.paired_at_epoch_ms = now;
+            }
+            self.trusted_device_ids.insert(id.clone());
+            by_id.insert(id, rec);
+        }
+
+        let legacy_ids: Vec<String> = self
+            .trusted_device_ids
+            .iter()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .collect();
+        self.trusted_device_ids.clear();
+        for id in legacy_ids {
+            self.trusted_device_ids.insert(id.clone());
+            by_id.entry(id.clone()).or_insert_with(|| TrustedPeerRecord {
+                device_id: id.clone(),
+                friendly_name: id,
+                paired_at_epoch_ms: now,
+                last_seen_ip: String::new(),
+                auto_accept: self.auto_accept_trusted,
+            });
+        }
+
+        let mut peers: Vec<TrustedPeerRecord> = by_id.into_values().collect();
+        peers.sort_by(|a, b| {
+            a.friendly_name
+                .to_ascii_lowercase()
+                .cmp(&b.friendly_name.to_ascii_lowercase())
+                .then_with(|| a.device_id.cmp(&b.device_id))
+        });
+        self.trusted_peers = peers;
+
+        let trimmed_code = self.local_pairing_code.trim();
+        if trimmed_code.len() != 6
+            || !trimmed_code.bytes().all(|b| b.is_ascii_digit())
+            || trimmed_code == "000000"
+        {
+            self.local_pairing_code = generate_pairing_code();
+        } else if trimmed_code != self.local_pairing_code {
+            self.local_pairing_code = trimmed_code.to_string();
+        }
+    }
+
     pub fn load_or_default(path: &Path) -> Self {
         if let Ok(raw) = std::fs::read_to_string(path) {
-            if let Ok(cfg) = serde_json::from_str::<Self>(&raw) {
+            if let Ok(mut cfg) = serde_json::from_str::<Self>(&raw) {
+                cfg.normalize();
                 return cfg;
             }
         }
-        Self::default()
+        let mut def = Self::default();
+        def.normalize();
+        def
     }
 
     pub fn save(&self, path: &Path) -> Result<(), String> {
@@ -109,7 +326,7 @@ fn detect_installed_apps(crate_dir: &Path) -> Vec<String> {
     apps
 }
 
-/// Active incoming prompt waiting for the user's Accept / Decline decision.
+/// Active incoming push prompt waiting for the user's Accept / Decline decision.
 pub struct PendingTransferPrompt {
     pub request: IncomingTransferRequest,
     pub chosen_dest_dir: String,
@@ -117,6 +334,13 @@ pub struct PendingTransferPrompt {
     pub delta_preview: DeltaReport,
     pub trust_sender: bool,
     pub pairing_code: String,
+    pub expected_code: String,
+    pub received_pairing_code: Option<String>,
+    pub pairing_code_input: String,
+    pub pairing_confirmed: bool,
+    pub pairing_error: Option<String>,
+    pub set_as_default_dest: bool,
+    pub dest_error: Option<String>,
 }
 
 impl PendingTransferPrompt {
@@ -168,6 +392,49 @@ impl PendingTransferPrompt {
             self.delta_preview = updated;
             self.last_delta_dest = trimmed.to_string();
         }
+    }
+}
+
+/// Active incoming outbound-pull offer awaiting user Accept / Decline.
+#[derive(Clone, Debug)]
+pub struct PendingPullOffer {
+    pub notice: PullOfferNotice,
+    pub chosen_dest_dir: String,
+    pub trust_sender: bool,
+    pub expected_code: String,
+    pub received_pairing_code: Option<String>,
+    pub pairing_code_input: String,
+    pub sender_pairing_code_input: String,
+    pub pairing_confirmed: bool,
+    pub pairing_error: Option<String>,
+    pub set_as_default_dest: bool,
+    pub dest_error: Option<String>,
+}
+
+impl PendingPullOffer {
+    pub fn title(&self) -> String {
+        format!(
+            "Outbound Pull Offer from {}",
+            self.notice.sender_name
+        )
+    }
+
+    pub fn scope_line(&self) -> String {
+        if self.notice.scope_label.trim().is_empty() {
+            self.notice.scope.as_label().to_string()
+        } else {
+            self.notice.scope_label.clone()
+        }
+    }
+
+    pub fn size_line(&self) -> String {
+        format!(
+            "{} tracks · {} (from {}:{})",
+            self.notice.total_tracks,
+            format_bytes(self.notice.total_bytes),
+            self.notice.sender_addr,
+            self.notice.sender_port
+        )
     }
 }
 
@@ -223,6 +490,40 @@ impl TransferActivity {
             TransferStatus::Failed { error } => format!("Transfer failed: {error}"),
         }
     }
+
+    fn state_label(&self) -> &'static str {
+        match &self.status {
+            TransferStatus::Receiving { .. } => "receiving",
+            TransferStatus::Completed { .. } => "completed",
+            TransferStatus::Declined { .. } => "declined",
+            TransferStatus::Failed { .. } => "failed",
+        }
+    }
+}
+
+enum PullWorkerEvent {
+    Started {
+        transfer_id: String,
+        sender_name: String,
+        total_files: usize,
+    },
+    Progress {
+        transfer_id: String,
+        completed_files: usize,
+        total_files: usize,
+        current_file: String,
+    },
+    Completed {
+        transfer_id: String,
+        sender_name: String,
+        summary: TransferCompleteResponse,
+        dest_dir: PathBuf,
+    },
+    Failed {
+        transfer_id: String,
+        sender_name: String,
+        error: String,
+    },
 }
 
 /// Background networking controller + state model for Combine Link.
@@ -231,15 +532,30 @@ pub struct CombineLinkDaemon {
     pub config_path: PathBuf,
     pub registry: PeerRegistry,
     pub pending_prompts: Vec<PendingTransferPrompt>,
+    pub pending_pull_offers: Vec<PendingPullOffer>,
     pub activities: Vec<TransferActivity>,
+    pub peer_probes: HashMap<String, PeerReachability>,
+    pub peer_probing: HashSet<String>,
+    pub last_diagnostics: Option<NetworkDiagnosticsReport>,
+    pub diagnostics_running: bool,
     pub last_error: Option<String>,
     pub discovery_port_fallback: bool,
     disable_live_probes: bool,
     discovery: Option<DiscoveryHandle>,
     server: Option<SyncServerHandle>,
     connectivity: ConnectivityMonitor,
+    bridge_bus: BridgeBusHandle,
+    last_bus_sig: (bool, Option<u16>, TalkLightState, &'static str),
     prompt_rx: Receiver<IncomingTransferRequest>,
     event_rx: Receiver<ServerTransferEvent>,
+    pull_tx: Sender<PullWorkerEvent>,
+    pull_rx: Receiver<PullWorkerEvent>,
+    probe_tx: Sender<(String, PeerReachability)>,
+    probe_rx: Receiver<(String, PeerReachability)>,
+    diag_tx: Sender<NetworkDiagnosticsReport>,
+    diag_rx: Receiver<NetworkDiagnosticsReport>,
+    last_ipc_write: Instant,
+    last_ipc_payload: Option<CombineLinkIpcStatus>,
 }
 
 impl CombineLinkDaemon {
@@ -252,14 +568,21 @@ impl CombineLinkDaemon {
     }
 
     pub fn start_with_options(
-        config: CombineLinkConfig,
+        mut config: CombineLinkConfig,
         config_path: PathBuf,
         loopback_only: bool,
         disable_live_probes: bool,
     ) -> Result<Self, String> {
+        config.normalize();
+
         let registry = PeerRegistry::new();
+        registry.seed_trusted(config.trusted_device_ids.iter().cloned());
+
         let (prompt_tx, prompt_rx) = channel();
         let (event_tx, event_rx) = channel();
+        let (pull_tx, pull_rx) = channel();
+        let (probe_tx, probe_rx) = channel();
+        let (diag_tx, diag_rx) = channel();
 
         let bind_addr = if loopback_only {
             SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 0)
@@ -281,6 +604,9 @@ impl CombineLinkDaemon {
         )
         .map_err(|e| e.to_string())?;
 
+        server.seed_trusted_devices(config.trusted_device_ids.iter().cloned());
+        server.set_pairing_policy(build_pairing_policy(&config));
+
         let actual_sync_port = server.local_addr().port();
         let track_count = Arc::new(AtomicU64::new(0));
 
@@ -301,6 +627,8 @@ impl CombineLinkDaemon {
             c.listen_addr = SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), config.discovery_port);
             c
         };
+        // Never leak the local verification pairing code in UDP broadcast beacons.
+        disc_cfg.pairing_code = "000000".to_string();
         disc_cfg.track_count = Arc::clone(&track_count);
 
         let (discovery, discovery_port_fallback) =
@@ -314,57 +642,216 @@ impl CombineLinkDaemon {
             disable_live_probes,
         );
 
-        Ok(Self {
+        let mut bus_cfg = config.bridge_bus.clone();
+        if disable_live_probes {
+            // Avoid hitting live desk IP or colliding on global named pipe in loopback tests
+            // unless explicitly overridden for a bridge bus test.
+            if bus_cfg.dlive_host == DEFAULT_DLIVE_HOST {
+                bus_cfg.dlive_enabled = false;
+            }
+            if bus_cfg.pipe_name == DEFAULT_MIDI_PIPE_NAME {
+                bus_cfg.pipe_enabled = false;
+            }
+        }
+        let bridge_bus = BridgeBusHandle::start(bus_cfg);
+        let initial_bus_st = bridge_bus.status();
+        let last_bus_sig = (
+            initial_bus_st.dlive_connected,
+            initial_bus_st.current_scene,
+            initial_bus_st.talk_light,
+            initial_bus_st.pilot_tone.short_label(),
+        );
+
+        let mut daemon = Self {
             config,
             config_path,
             registry,
             pending_prompts: Vec::new(),
+            pending_pull_offers: Vec::new(),
             activities: Vec::new(),
+            peer_probes: HashMap::new(),
+            peer_probing: HashSet::new(),
+            last_diagnostics: None,
+            diagnostics_running: false,
             last_error: None,
             discovery_port_fallback,
             disable_live_probes,
             discovery: Some(discovery),
             server: Some(server),
             connectivity,
+            bridge_bus,
+            last_bus_sig,
             prompt_rx,
             event_rx,
-        })
+            pull_tx,
+            pull_rx,
+            probe_tx,
+            probe_rx,
+            diag_tx,
+            diag_rx,
+            last_ipc_write: Instant::now() - Duration::from_secs(10),
+            last_ipc_payload: None,
+        };
+        daemon.write_ipc_status(true);
+        Ok(daemon)
     }
 
     pub fn sync_addr(&self) -> Option<SocketAddr> {
         self.server.as_ref().map(|s| s.local_addr())
     }
 
-    /// Drains newly arrived transfer prompts and server progress events. Returns `true` if a
-    /// new user confirmation prompt was queued (so the UI should surface the popover/modal).
+    pub fn discovery_addr(&self) -> Option<SocketAddr> {
+        self.discovery.as_ref().map(|d| d.local_addr())
+    }
+
+    pub fn add_discovery_target(&self, addr: SocketAddr) {
+        if let Some(d) = &self.discovery {
+            d.add_target(addr);
+        }
+    }
+
+    pub fn ipc_status_path(&self) -> PathBuf {
+        self.config_path
+            .parent()
+            .unwrap_or_else(|| Path::new("."))
+            .join("combine-link-status.json")
+    }
+
+    fn expected_code_for_sender(&self, sender_device_id: &str) -> String {
+        let local = self.config.local_pairing_code.trim();
+        if !local.is_empty() && local != "000000" {
+            local.to_string()
+        } else {
+            derive_pairing_code(&self.config.device_id, sender_device_id)
+        }
+    }
+
+    fn should_auto_accept(&self, sender_device_id: &str) -> bool {
+        if !self.config.trusted_device_ids.contains(sender_device_id) {
+            return false;
+        }
+        if let Some(rec) = self
+            .config
+            .trusted_peers
+            .iter()
+            .find(|p| p.device_id == sender_device_id)
+        {
+            rec.auto_accept
+        } else {
+            self.config.auto_accept_trusted
+        }
+    }
+
+    fn refresh_trusted_peer_seen(&mut self, device_id: &str, name: &str, ip: &str) {
+        let mut changed = false;
+        if let Some(rec) = self
+            .config
+            .trusted_peers
+            .iter_mut()
+            .find(|p| p.device_id == device_id)
+        {
+            if !name.trim().is_empty() && rec.friendly_name != name {
+                rec.friendly_name = name.to_string();
+                changed = true;
+            }
+            if !ip.trim().is_empty() && rec.last_seen_ip != ip {
+                rec.last_seen_ip = ip.to_string();
+                changed = true;
+            }
+        }
+        if changed {
+            self.save_config();
+        }
+    }
+
+    /// Drains newly arrived transfer prompts, outbound-pull offers, worker events, and
+    /// diagnostic results. Returns `true` if a new user confirmation prompt or pull offer arrived.
     pub fn poll(&mut self) -> bool {
         let mut new_prompt = false;
+        let mut state_changed = false;
+
         while let Ok(req) = self.prompt_rx.try_recv() {
             let sender_id = req.manifest.sender_device_id.clone();
+            let sender_name = req.manifest.sender_name.clone();
+            let sender_ip = req.sender_addr.clone();
             let trusted = self.config.trusted_device_ids.contains(&sender_id);
-            if trusted && self.config.auto_accept_trusted {
+            if trusted {
+                self.refresh_trusted_peer_seen(&sender_id, &sender_name, &sender_ip);
+            }
+            if self.should_auto_accept(&sender_id) {
                 let dest_dir = self.config.default_dest_dir.clone();
                 req.accept(dest_dir, true);
+                state_changed = true;
                 continue;
             }
 
-            let pairing_code = req.pairing_code.clone().unwrap_or_else(|| {
-                derive_pairing_code(&self.config.device_id, &sender_id)
-            });
+            let expected_code = self.expected_code_for_sender(&sender_id);
+            let received_pairing_code = req.pairing_code.clone();
             let chosen_dest_dir = self.config.default_dest_dir.display().to_string();
             let delta_preview = req.delta_preview.clone();
+            let pairing_confirmed = trusted || !self.config.require_pairing_code_for_untrusted;
             self.pending_prompts.push(PendingTransferPrompt {
                 request: req,
                 last_delta_dest: chosen_dest_dir.clone(),
                 chosen_dest_dir,
                 delta_preview,
                 trust_sender: trusted,
-                pairing_code,
+                pairing_code: expected_code.clone(),
+                expected_code,
+                received_pairing_code,
+                pairing_code_input: String::new(),
+                pairing_confirmed,
+                pairing_error: None,
+                set_as_default_dest: false,
+                dest_error: None,
             });
             new_prompt = true;
+            state_changed = true;
+        }
+
+        if let Some(server) = &self.server {
+            let notices = server.take_offer_notices();
+            for notice in notices {
+                let sender_id = notice.sender_device_id.clone();
+                let sender_name = notice.sender_name.clone();
+                let sender_ip = notice.sender_addr.clone();
+                let trusted = self.config.trusted_device_ids.contains(&sender_id);
+                if trusted {
+                    self.refresh_trusted_peer_seen(&sender_id, &sender_name, &sender_ip);
+                }
+                if self.should_auto_accept(&sender_id) {
+                    self.spawn_outbound_pull(
+                        notice,
+                        self.config.default_dest_dir.clone(),
+                        None,
+                    );
+                    state_changed = true;
+                    continue;
+                }
+
+                let expected_code = self.expected_code_for_sender(&sender_id);
+                let received_pairing_code = notice.pairing_code.clone();
+                let pairing_confirmed = trusted || !self.config.require_pairing_code_for_untrusted;
+                self.pending_pull_offers.push(PendingPullOffer {
+                    notice,
+                    chosen_dest_dir: self.config.default_dest_dir.display().to_string(),
+                    trust_sender: trusted,
+                    expected_code,
+                    received_pairing_code,
+                    pairing_code_input: String::new(),
+                    sender_pairing_code_input: String::new(),
+                    pairing_confirmed,
+                    pairing_error: None,
+                    set_as_default_dest: false,
+                    dest_error: None,
+                });
+                new_prompt = true;
+                state_changed = true;
+            }
         }
 
         while let Ok(ev) = self.event_rx.try_recv() {
+            state_changed = true;
             let now = default_now_ms();
             match ev {
                 ServerTransferEvent::Accepted {
@@ -434,18 +921,162 @@ impl CombineLinkDaemon {
             }
         }
 
-        let online_count = self.online_peers().len();
+        while let Ok(ev) = self.pull_rx.try_recv() {
+            state_changed = true;
+            let now = default_now_ms();
+            match ev {
+                PullWorkerEvent::Started {
+                    transfer_id,
+                    sender_name,
+                    total_files,
+                } => {
+                    self.upsert_activity(TransferActivity {
+                        transfer_id,
+                        sender_name,
+                        status: TransferStatus::Receiving {
+                            completed_files: 0,
+                            total_files,
+                            last_file: "Pulling manifest...".to_string(),
+                        },
+                        updated_ms: now,
+                    });
+                }
+                PullWorkerEvent::Progress {
+                    transfer_id,
+                    completed_files,
+                    total_files,
+                    current_file,
+                } => {
+                    if let Some(item) = self
+                        .activities
+                        .iter_mut()
+                        .find(|a| a.transfer_id == transfer_id)
+                    {
+                        item.status = TransferStatus::Receiving {
+                            completed_files,
+                            total_files,
+                            last_file: current_file,
+                        };
+                        item.updated_ms = now;
+                    }
+                }
+                PullWorkerEvent::Completed {
+                    transfer_id,
+                    sender_name,
+                    summary,
+                    dest_dir,
+                } => {
+                    self.upsert_activity(TransferActivity {
+                        transfer_id,
+                        sender_name,
+                        status: TransferStatus::Completed { summary, dest_dir },
+                        updated_ms: now,
+                    });
+                }
+                PullWorkerEvent::Failed {
+                    transfer_id,
+                    sender_name,
+                    error,
+                } => {
+                    self.upsert_activity(TransferActivity {
+                        transfer_id,
+                        sender_name,
+                        status: TransferStatus::Failed { error },
+                        updated_ms: now,
+                    });
+                }
+            }
+        }
+
+        while let Ok((device_id, reachability)) = self.probe_rx.try_recv() {
+            self.peer_probing.remove(&device_id);
+            self.peer_probes.insert(device_id, reachability);
+        }
+
+        while let Ok(report) = self.diag_rx.try_recv() {
+            self.diagnostics_running = false;
+            self.last_diagnostics = Some(report);
+        }
+
+        let online_peers = self.online_peers();
+        for p in &online_peers {
+            if self.config.trusted_device_ids.contains(&p.device_id) {
+                self.refresh_trusted_peer_seen(&p.device_id, &p.name, &p.addr);
+            }
+        }
         self.connectivity.update_inputs(
             &self.config.bridge,
             &self.config.library_db_path,
-            online_count,
+            online_peers.len(),
         );
+
+        let bus_st = self.bridge_bus.status();
+        let bus_sig = (
+            bus_st.dlive_connected,
+            bus_st.current_scene,
+            bus_st.talk_light,
+            bus_st.pilot_tone.short_label(),
+        );
+        if bus_sig != self.last_bus_sig {
+            self.last_bus_sig = bus_sig;
+            state_changed = true;
+        }
+
+        if state_changed || self.last_ipc_write.elapsed() >= Duration::from_millis(900) {
+            self.write_ipc_status(true);
+        }
 
         new_prompt
     }
 
+    pub fn bridge_bus(&self) -> &BridgeBusHandle {
+        &self.bridge_bus
+    }
+
+    pub fn bridge_bus_status(&self) -> BridgeBusStatus {
+        self.bridge_bus.status()
+    }
+
+    pub fn bridge_bus_midi_log(&self) -> Vec<MidiMonitorEntry> {
+        self.bridge_bus.midi_log()
+    }
+
+    pub fn companion_addr(&self) -> Option<SocketAddr> {
+        self.bridge_bus.companion_addr()
+    }
+
+    pub fn apply_bridge_bus_config(&mut self) {
+        self.save_config();
+        self.bridge_bus.stop();
+        let mut bus_cfg = self.config.bridge_bus.clone();
+        if self.disable_live_probes {
+            if bus_cfg.dlive_host == DEFAULT_DLIVE_HOST {
+                bus_cfg.dlive_enabled = false;
+            }
+            if bus_cfg.pipe_name == DEFAULT_MIDI_PIPE_NAME {
+                bus_cfg.pipe_enabled = false;
+            }
+        }
+        self.bridge_bus = BridgeBusHandle::start(bus_cfg);
+        self.write_ipc_status(true);
+    }
+
+    pub fn update_bridge_bus_thresholds(&mut self) {
+        self.bridge_bus.update_runtime_thresholds(
+            self.config.bridge_bus.pilot_tone.clone(),
+            self.config.bridge_bus.talk_light.clone(),
+        );
+        self.save_config();
+        self.write_ipc_status(true);
+    }
+
     pub fn connectivity_snapshot(&self) -> LiveConnectivitySnapshot {
         self.connectivity.snapshot()
+    }
+
+    pub fn bridge_summary_short(&self) -> String {
+        let snap = self.connectivity.snapshot();
+        bridge_summary_short(&self.config.bridge, &snap)
     }
 
     pub fn active_transfer_banner(&self) -> Option<String> {
@@ -465,28 +1096,159 @@ impl CombineLinkDaemon {
         peers
     }
 
-    pub fn accept_prompt(&mut self, index: usize) {
-        if index >= self.pending_prompts.len() {
-            return;
-        }
-        let prompt = self.pending_prompts.remove(index);
-        let dest = PathBuf::from(prompt.chosen_dest_dir.trim());
-        let dest_dir = if dest.as_os_str().is_empty() {
-            self.config.default_dest_dir.clone()
+    /// Returns all saved trusted peers (online and offline) sorted by friendly name.
+    pub fn saved_trusted_peers(&self) -> Vec<TrustedPeerRecord> {
+        self.config.trusted_peers.clone()
+    }
+
+    /// Returns saved trusted peers that are not currently online.
+    pub fn offline_trusted_peers(&self) -> Vec<TrustedPeerRecord> {
+        let online_ids: HashSet<String> =
+            self.online_peers().into_iter().map(|p| p.device_id).collect();
+        self.config
+            .trusted_peers
+            .iter()
+            .filter(|p| !online_ids.contains(&p.device_id))
+            .cloned()
+            .collect()
+    }
+
+    /// Confirms the 4–6 digit pairing code on a pending incoming transfer prompt.
+    pub fn confirm_prompt_pairing(&mut self, index: usize, code: &str) -> Result<(), String> {
+        let Some(prompt) = self.pending_prompts.get_mut(index) else {
+            return Err("Transfer prompt no longer pending".to_string());
+        };
+        let candidate = if code.trim().is_empty() {
+            prompt.pairing_code_input.trim().to_string()
         } else {
-            dest
+            code.trim().to_string()
+        };
+        match verify_pairing_code_input(&candidate, &prompt.expected_code) {
+            Ok(()) => {
+                prompt.pairing_code_input = candidate;
+                prompt.pairing_confirmed = true;
+                prompt.pairing_error = None;
+                Ok(())
+            }
+            Err(err) => {
+                prompt.pairing_confirmed = false;
+                prompt.pairing_error = Some(err.clone());
+                Err(err)
+            }
+        }
+    }
+
+    /// One-click confirmation when the sender already supplied a matching code in the handshake.
+    pub fn confirm_prompt_received_match(&mut self, index: usize) -> Result<(), String> {
+        let Some(prompt) = self.pending_prompts.get(index) else {
+            return Err("Transfer prompt no longer pending".to_string());
+        };
+        let Some(received) = prompt.received_pairing_code.clone() else {
+            return Err("Sender did not supply a pairing code".to_string());
+        };
+        self.confirm_prompt_pairing(index, &received)
+    }
+
+    /// Confirms the 4–6 digit pairing code on a pending outbound-pull offer.
+    pub fn confirm_pull_offer_pairing(&mut self, index: usize, code: &str) -> Result<(), String> {
+        let Some(offer) = self.pending_pull_offers.get_mut(index) else {
+            return Err("Pull offer no longer pending".to_string());
+        };
+        let candidate = if code.trim().is_empty() {
+            offer.pairing_code_input.trim().to_string()
+        } else {
+            code.trim().to_string()
+        };
+        match verify_pairing_code_input(&candidate, &offer.expected_code) {
+            Ok(()) => {
+                offer.pairing_code_input = candidate;
+                offer.pairing_confirmed = true;
+                offer.pairing_error = None;
+                Ok(())
+            }
+            Err(err) => {
+                offer.pairing_confirmed = false;
+                offer.pairing_error = Some(err.clone());
+                Err(err)
+            }
+        }
+    }
+
+    /// Validates pairing confirmation and destination folder before accepting a pending push prompt.
+    pub fn accept_prompt(&mut self, index: usize) -> Result<(), String> {
+        if index >= self.pending_prompts.len() {
+            return Err("Prompt index out of range".to_string());
+        }
+
+        let library_db = self.config.library_db_path.clone();
+        let require_code = self.config.require_pairing_code_for_untrusted;
+        let is_trusted = self
+            .config
+            .trusted_device_ids
+            .contains(&self.pending_prompts[index].request.manifest.sender_device_id);
+
+        let dest_dir = {
+            let prompt = &mut self.pending_prompts[index];
+            let raw_dest = prompt.chosen_dest_dir.trim();
+            let candidate = if raw_dest.is_empty() {
+                self.config.default_dest_dir.clone()
+            } else {
+                PathBuf::from(raw_dest)
+            };
+            match validate_incoming_dest_dir(&candidate, Some(&library_db)) {
+                Ok(valid) => {
+                    prompt.dest_error = None;
+                    valid
+                }
+                Err(err) => {
+                    prompt.dest_error = Some(err.clone());
+                    self.last_error = Some(err.clone());
+                    return Err(err);
+                }
+            }
         };
 
-        if prompt.trust_sender {
-            self.config
-                .trusted_device_ids
-                .insert(prompt.request.manifest.sender_device_id.clone());
-            self.registry
-                .set_trusted(&prompt.request.manifest.sender_device_id, true);
+        if !is_trusted && require_code {
+            let prompt = &mut self.pending_prompts[index];
+            if !prompt.pairing_confirmed {
+                if !prompt.pairing_code_input.trim().is_empty() {
+                    if let Err(err) =
+                        verify_pairing_code_input(&prompt.pairing_code_input, &prompt.expected_code)
+                    {
+                        prompt.pairing_error = Some(err.clone());
+                        self.last_error = Some(err.clone());
+                        return Err(err);
+                    }
+                    prompt.pairing_confirmed = true;
+                    prompt.pairing_error = None;
+                } else {
+                    let err =
+                        "Confirm or enter the matching 4–6 digit pairing code before accepting"
+                            .to_string();
+                    prompt.pairing_error = Some(err.clone());
+                    self.last_error = Some(err.clone());
+                    return Err(err);
+                }
+            }
         }
-        self.set_default_dest_dir(dest_dir.clone());
+
+        let prompt = self.pending_prompts.remove(index);
+        if prompt.trust_sender {
+            self.trust_peer(
+                &prompt.request.manifest.sender_device_id,
+                &prompt.request.manifest.sender_name,
+                &prompt.request.sender_addr,
+                self.config.auto_accept_trusted,
+            );
+        }
+        if prompt.set_as_default_dest {
+            self.set_default_dest_dir(dest_dir.clone());
+        }
 
         prompt.request.accept(dest_dir, prompt.trust_sender);
+        self.last_error = None;
+        self.write_ipc_status(true);
+        Ok(())
     }
 
     pub fn decline_prompt(&mut self, index: usize, reason: &str) {
@@ -503,6 +1265,229 @@ impl CombineLinkDaemon {
             updated_ms: default_now_ms(),
         });
         prompt.request.decline(reason);
+        self.write_ipc_status(true);
+    }
+
+    /// Validates pairing confirmation and destination folder, then pulls the sender offer outbound.
+    pub fn accept_pull_offer(&mut self, index: usize) -> Result<(), String> {
+        if index >= self.pending_pull_offers.len() {
+            return Err("Pull offer index out of range".to_string());
+        }
+
+        let library_db = self.config.library_db_path.clone();
+        let require_code = self.config.require_pairing_code_for_untrusted;
+        let is_trusted = self
+            .config
+            .trusted_device_ids
+            .contains(&self.pending_pull_offers[index].notice.sender_device_id);
+
+        let dest_dir = {
+            let offer = &mut self.pending_pull_offers[index];
+            let raw_dest = offer.chosen_dest_dir.trim();
+            let candidate = if raw_dest.is_empty() {
+                self.config.default_dest_dir.clone()
+            } else {
+                PathBuf::from(raw_dest)
+            };
+            match validate_incoming_dest_dir(&candidate, Some(&library_db)) {
+                Ok(valid) => {
+                    offer.dest_error = None;
+                    valid
+                }
+                Err(err) => {
+                    offer.dest_error = Some(err.clone());
+                    self.last_error = Some(err.clone());
+                    return Err(err);
+                }
+            }
+        };
+
+        if !is_trusted && require_code {
+            let offer = &mut self.pending_pull_offers[index];
+            if !offer.pairing_confirmed {
+                if !offer.pairing_code_input.trim().is_empty() {
+                    if let Err(err) =
+                        verify_pairing_code_input(&offer.pairing_code_input, &offer.expected_code)
+                    {
+                        offer.pairing_error = Some(err.clone());
+                        self.last_error = Some(err.clone());
+                        return Err(err);
+                    }
+                    offer.pairing_confirmed = true;
+                    offer.pairing_error = None;
+                } else {
+                    let err =
+                        "Confirm or enter the matching 4–6 digit pairing code before pulling"
+                            .to_string();
+                    offer.pairing_error = Some(err.clone());
+                    self.last_error = Some(err.clone());
+                    return Err(err);
+                }
+            }
+        }
+
+        let offer = self.pending_pull_offers.remove(index);
+        if offer.trust_sender {
+            self.trust_peer(
+                &offer.notice.sender_device_id,
+                &offer.notice.sender_name,
+                &offer.notice.sender_addr,
+                self.config.auto_accept_trusted,
+            );
+        }
+        if offer.set_as_default_dest {
+            self.set_default_dest_dir(dest_dir.clone());
+        }
+
+        let sender_code = offer.sender_pairing_code_input.trim().to_string();
+        let code = if !sender_code.is_empty() {
+            Some(sender_code)
+        } else {
+            offer.received_pairing_code.or_else(|| {
+                let c = offer.pairing_code_input.trim().to_string();
+                if c.is_empty() {
+                    None
+                } else {
+                    Some(c)
+                }
+            })
+        };
+        self.spawn_outbound_pull(offer.notice, dest_dir, code);
+        self.last_error = None;
+        self.write_ipc_status(true);
+        Ok(())
+    }
+
+    pub fn decline_pull_offer(&mut self, index: usize, reason: &str) {
+        if index >= self.pending_pull_offers.len() {
+            return;
+        }
+        let offer = self.pending_pull_offers.remove(index);
+        self.upsert_activity(TransferActivity {
+            transfer_id: offer.notice.offer_id.clone(),
+            sender_name: offer.notice.sender_name.clone(),
+            status: TransferStatus::Declined {
+                reason: reason.to_string(),
+            },
+            updated_ms: default_now_ms(),
+        });
+        self.write_ipc_status(true);
+    }
+
+    fn spawn_outbound_pull(
+        &mut self,
+        notice: PullOfferNotice,
+        dest_dir: PathBuf,
+        pairing_code: Option<String>,
+    ) {
+        let transfer_id = notice.offer_id.clone();
+        let sender_name = notice.sender_name.clone();
+        let total_files = notice.total_tracks;
+        let lib_db = self.config.library_db_path.clone();
+        let sess_db = self.config.session_db_path.clone();
+        let tx = self.pull_tx.clone();
+
+        self.upsert_activity(TransferActivity {
+            transfer_id: transfer_id.clone(),
+            sender_name: sender_name.clone(),
+            status: TransferStatus::Receiving {
+                completed_files: 0,
+                total_files,
+                last_file: "Connecting to sender offer...".to_string(),
+            },
+            updated_ms: default_now_ms(),
+        });
+
+        std::thread::spawn(move || {
+            let _ = tx.send(PullWorkerEvent::Started {
+                transfer_id: transfer_id.clone(),
+                sender_name: sender_name.clone(),
+                total_files,
+            });
+            let addr_str = format!("{}:{}", notice.sender_addr, notice.sender_port);
+            let Ok(sender_addr) = addr_str.parse::<SocketAddr>() else {
+                let _ = tx.send(PullWorkerEvent::Failed {
+                    transfer_id,
+                    sender_name,
+                    error: format!("Invalid sender offer address '{addr_str}'"),
+                });
+                return;
+            };
+
+            let res = pull_from_sender_offer(
+                sender_addr,
+                &notice.offer_id,
+                PullOfferOptions {
+                    dest_dir: dest_dir.clone(),
+                    library_db_path: Some(lib_db),
+                    session_db_path: Some(sess_db),
+                    pairing_code,
+                    range_chunk_bytes: Some(262_144),
+                },
+                &mut |phase| {
+                    if let TransferPhase::Transferring {
+                        completed_files,
+                        total_files,
+                        current_file,
+                        ..
+                    } = phase
+                    {
+                        let _ = tx.send(PullWorkerEvent::Progress {
+                            transfer_id: transfer_id.clone(),
+                            completed_files,
+                            total_files,
+                            current_file,
+                        });
+                    }
+                },
+            );
+
+            match res {
+                Ok(summary) => {
+                    let _ = tx.send(PullWorkerEvent::Completed {
+                        transfer_id,
+                        sender_name,
+                        summary,
+                        dest_dir,
+                    });
+                }
+                Err(e) => {
+                    let _ = tx.send(PullWorkerEvent::Failed {
+                        transfer_id,
+                        sender_name,
+                        error: e.to_string(),
+                    });
+                }
+            }
+        });
+    }
+
+    pub fn register_pull_offer(
+        &self,
+        manifest: SyncManifest,
+        source_files: &HashMap<String, PathBuf>,
+    ) -> Result<String, String> {
+        let Some(server) = &self.server else {
+            return Err("Sync server not running".to_string());
+        };
+        server
+            .register_offer(manifest, source_files)
+            .map_err(|e| e.to_string())
+    }
+
+    pub fn remove_pull_offer(&self, offer_id: &str) -> bool {
+        self.server
+            .as_ref()
+            .map(|s| s.remove_offer(offer_id))
+            .unwrap_or(false)
+    }
+
+    pub fn send_pull_offer_to_peer(
+        &self,
+        peer_addr: SocketAddr,
+        notice: &PullOfferNotice,
+    ) -> Result<(), String> {
+        send_pull_offer_notice(peer_addr, notice).map_err(|e| e.to_string())
     }
 
     pub fn set_device_name(&mut self, name: &str) {
@@ -515,6 +1500,7 @@ impl CombineLinkDaemon {
             d.set_device_name(trimmed);
         }
         self.save_config();
+        self.write_ipc_status(true);
     }
 
     pub fn set_default_dest_dir(&mut self, dir: PathBuf) {
@@ -526,6 +1512,7 @@ impl CombineLinkDaemon {
             s.set_default_dest_dir(dir);
         }
         self.save_config();
+        self.write_ipc_status(true);
     }
 
     pub fn set_library_db_path(&mut self, db_path: PathBuf) {
@@ -543,26 +1530,201 @@ impl CombineLinkDaemon {
             .update_inputs(&self.config.bridge, &db_path, online);
         self.connectivity.probe_now(!self.disable_live_probes);
         self.save_config();
+        self.write_ipc_status(true);
     }
 
     pub fn probe_connectivity_now(&self) {
         self.connectivity.probe_now(!self.disable_live_probes);
     }
 
-    pub fn toggle_trust(&mut self, device_id: &str) {
-        if self.config.trusted_device_ids.contains(device_id) {
-            self.config.trusted_device_ids.remove(device_id);
-            self.registry.set_trusted(device_id, false);
+    /// Triggers an asynchronous live `/v1/health` reachability test against a discovered peer.
+    pub fn probe_peer_async(&mut self, peer: &PeerDevice) {
+        if self.peer_probing.contains(&peer.device_id) {
+            return;
+        }
+        self.peer_probing.insert(peer.device_id.clone());
+        let id = peer.device_id.clone();
+        let addr = peer.addr.clone();
+        let port = peer.sync_port;
+        let udp_seen = peer.online;
+        let tx = self.probe_tx.clone();
+        std::thread::spawn(move || {
+            let res = probe_peer_connection(&addr, port, udp_seen, Duration::from_millis(800));
+            let _ = tx.send((id, res));
+        });
+    }
+
+    /// Runs a synchronous live `/v1/health` reachability probe against a peer in `registry`.
+    pub fn probe_peer_sync(&mut self, device_id: &str) -> Option<PeerReachability> {
+        let peer = self.registry.get(device_id)?;
+        let res = probe_peer_connection(
+            &peer.addr,
+            peer.sync_port,
+            peer.online,
+            Duration::from_millis(800),
+        );
+        self.peer_probes.insert(device_id.to_string(), res.clone());
+        Some(res)
+    }
+
+    /// Launches local network, UDP/TCP port, and read-only Windows Firewall diagnostics in the
+    /// background so the UI never blocks.
+    pub fn run_diagnostics_async(&mut self) {
+        if self.diagnostics_running {
+            return;
+        }
+        self.diagnostics_running = true;
+        let disc_cfg_port = self.config.discovery_port;
+        let disc_bound_port = self.discovery_addr().map(|a| a.port()).unwrap_or(0);
+        let disc_fallback = self.discovery_port_fallback;
+        let tcp_cfg_port = self.config.transfer_port;
+        let tcp_bound_port = self.sync_addr().map(|a| a.port()).unwrap_or(0);
+        let run_fw = !self.disable_live_probes;
+        let tx = self.diag_tx.clone();
+        std::thread::spawn(move || {
+            let report = collect_diagnostics(
+                disc_cfg_port,
+                disc_bound_port,
+                disc_fallback,
+                tcp_cfg_port,
+                tcp_bound_port,
+                run_fw,
+            );
+            let _ = tx.send(report);
+        });
+    }
+
+    /// Runs local network & reachability diagnostics synchronously (used in tests and CLI checks).
+    pub fn run_diagnostics_sync(&mut self, run_firewall_query: bool) -> NetworkDiagnosticsReport {
+        let report = collect_diagnostics(
+            self.config.discovery_port,
+            self.discovery_addr().map(|a| a.port()).unwrap_or(0),
+            self.discovery_port_fallback,
+            self.config.transfer_port,
+            self.sync_addr().map(|a| a.port()).unwrap_or(0),
+            run_firewall_query,
+        );
+        self.last_diagnostics = Some(report.clone());
+        report
+    }
+
+    pub fn trust_peer(
+        &mut self,
+        device_id: &str,
+        friendly_name: &str,
+        last_seen_ip: &str,
+        auto_accept: bool,
+    ) {
+        let id = device_id.trim().to_string();
+        if id.is_empty() {
+            return;
+        }
+        let now = default_now_ms();
+        self.config.trusted_device_ids.insert(id.clone());
+        if let Some(rec) = self
+            .config
+            .trusted_peers
+            .iter_mut()
+            .find(|p| p.device_id == id)
+        {
+            if !friendly_name.trim().is_empty() {
+                rec.friendly_name = friendly_name.to_string();
+            }
+            if !last_seen_ip.trim().is_empty() {
+                rec.last_seen_ip = last_seen_ip.to_string();
+            }
+            rec.auto_accept = auto_accept;
         } else {
-            self.config.trusted_device_ids.insert(device_id.to_string());
-            self.registry.set_trusted(device_id, true);
+            self.config.trusted_peers.push(TrustedPeerRecord {
+                device_id: id.clone(),
+                friendly_name: if friendly_name.trim().is_empty() {
+                    id.clone()
+                } else {
+                    friendly_name.to_string()
+                },
+                paired_at_epoch_ms: now,
+                last_seen_ip: last_seen_ip.to_string(),
+                auto_accept,
+            });
+        }
+        self.config.normalize();
+        self.registry.set_trusted(&id, true);
+        if let Some(s) = &self.server {
+            s.set_trusted_device(&id, true);
         }
         self.save_config();
+        self.write_ipc_status(true);
+    }
+
+    pub fn revoke_trust(&mut self, device_id: &str) {
+        self.config.trusted_device_ids.remove(device_id);
+        self.config
+            .trusted_peers
+            .retain(|p| p.device_id != device_id);
+        self.registry.set_trusted(device_id, false);
+        if let Some(s) = &self.server {
+            s.set_trusted_device(device_id, false);
+        }
+        self.save_config();
+        self.write_ipc_status(true);
+    }
+
+    pub fn set_peer_auto_accept(&mut self, device_id: &str, auto_accept: bool) {
+        if let Some(rec) = self
+            .config
+            .trusted_peers
+            .iter_mut()
+            .find(|p| p.device_id == device_id)
+        {
+            rec.auto_accept = auto_accept;
+            self.save_config();
+            self.write_ipc_status(true);
+        }
+    }
+
+    pub fn toggle_trust(&mut self, device_id: &str) {
+        if self.config.trusted_device_ids.contains(device_id) {
+            self.revoke_trust(device_id);
+        } else {
+            let (name, ip) = self
+                .registry
+                .get(device_id)
+                .map(|p| (p.name, p.addr))
+                .unwrap_or_else(|| (device_id.to_string(), String::new()));
+            self.trust_peer(device_id, &name, &ip, self.config.auto_accept_trusted);
+        }
     }
 
     pub fn toggle_auto_accept_trusted(&mut self) {
-        self.config.auto_accept_trusted = !self.config.auto_accept_trusted;
+        let next = !self.config.auto_accept_trusted;
+        self.config.auto_accept_trusted = next;
+        for rec in &mut self.config.trusted_peers {
+            rec.auto_accept = next;
+        }
         self.save_config();
+        self.write_ipc_status(true);
+    }
+
+    pub fn set_require_pairing_code_for_untrusted(&mut self, require: bool) {
+        self.config.require_pairing_code_for_untrusted = require;
+        self.sync_pairing_policy();
+        self.save_config();
+        self.write_ipc_status(true);
+    }
+
+    pub fn regenerate_pairing_code(&mut self) -> String {
+        let code = generate_pairing_code();
+        self.config.local_pairing_code = code.clone();
+        self.sync_pairing_policy();
+        self.save_config();
+        self.write_ipc_status(true);
+        code
+    }
+
+    pub fn sync_pairing_policy(&self) {
+        if let Some(server) = &self.server {
+            server.set_pairing_policy(build_pairing_policy(&self.config));
+        }
     }
 
     pub fn save_config(&mut self) {
@@ -573,7 +1735,87 @@ impl CombineLinkDaemon {
         }
     }
 
+    pub fn build_ipc_status(&self, online: bool) -> CombineLinkIpcStatus {
+        let online_peers = self.online_peers();
+        let snap = self.connectivity.snapshot();
+        let bus_st = self.bridge_bus.status();
+        let mut trusted_ids: Vec<String> = self.config.trusted_device_ids.iter().cloned().collect();
+        trusted_ids.sort();
+        let recent_transfers = self
+            .activities
+            .iter()
+            .take(5)
+            .map(|a| IpcTransferSummary {
+                transfer_id: a.transfer_id.clone(),
+                sender_name: a.sender_name.clone(),
+                state: a.state_label().to_string(),
+                banner: a.banner_text(),
+                updated_ms: a.updated_ms,
+            })
+            .collect();
+
+        CombineLinkIpcStatus {
+            version: 1,
+            online,
+            updated_at_ms: default_now_ms(),
+            pid: std::process::id(),
+            device_id: self.config.device_id.clone(),
+            device_name: self.config.device_name.clone(),
+            sync_port: self
+                .sync_addr()
+                .map(|a| a.port())
+                .unwrap_or(self.config.transfer_port),
+            discovery_port: self
+                .discovery_addr()
+                .map(|a| a.port())
+                .unwrap_or(self.config.discovery_port),
+            discovery_port_fallback: self.discovery_port_fallback,
+            require_pairing_code_for_untrusted: self.config.require_pairing_code_for_untrusted,
+            online_peers_count: online_peers.len(),
+            online_peers,
+            trusted_device_ids: trusted_ids,
+            pending_prompts_count: self.pending_prompts.len(),
+            pending_pull_offers_count: self.pending_pull_offers.len(),
+            active_transfer: self.active_transfer_banner(),
+            recent_transfers,
+            bridge_state: bridge_summary_short(&self.config.bridge, &snap),
+            library_track_count: snap.library_track_count,
+            crate_running: snap.crate_running,
+            decks_running: snap.decks_running,
+            engine_pipe_connected: snap.engine_pipe_connected,
+            combine_assist_connected: snap.combine_assist_connected,
+            dlive_connected: bus_st.dlive_connected,
+            current_scene: bus_st.current_scene,
+            talk_light: bus_st.talk_light,
+            pilot_tone: bus_st.pilot_tone.short_label().to_string(),
+            default_dest_dir: self.config.default_dest_dir.clone(),
+        }
+    }
+
+    pub fn write_ipc_status(&mut self, online: bool) {
+        let status = self.build_ipc_status(online);
+        // Compare ignoring updated_at_ms so we don't spam disk writes unnecessarily when idle.
+        let changed = match &self.last_ipc_payload {
+            Some(prev) => {
+                let mut prev_cmp = prev.clone();
+                prev_cmp.updated_at_ms = status.updated_at_ms;
+                prev_cmp != status
+            }
+            None => true,
+        };
+        if !changed && self.last_ipc_write.elapsed() < Duration::from_secs(5) {
+            return;
+        }
+        let path = self.ipc_status_path();
+        if write_ipc_status_file(&path, &status).is_ok() {
+            self.last_ipc_payload = Some(status);
+            self.last_ipc_write = Instant::now();
+        }
+    }
+
     pub fn shutdown(&mut self) {
+        self.write_ipc_status(false);
+        self.bridge_bus.stop();
         self.connectivity.stop();
         if let Some(mut d) = self.discovery.take() {
             d.stop();
@@ -599,6 +1841,19 @@ impl CombineLinkDaemon {
     }
 }
 
+fn build_pairing_policy(config: &CombineLinkConfig) -> PairingPolicy {
+    let code = config.local_pairing_code.trim();
+    PairingPolicy {
+        require_pairing_code_for_untrusted: config.require_pairing_code_for_untrusted,
+        expected_pairing_code: if code.is_empty() || code == "000000" {
+            None
+        } else {
+            Some(code.to_string())
+        },
+        local_device_id: Some(config.device_id.clone()),
+    }
+}
+
 impl Drop for CombineLinkDaemon {
     fn drop(&mut self) {
         self.shutdown();
@@ -608,11 +1863,10 @@ impl Drop for CombineLinkDaemon {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::connectivity::compute_snapshot;
+    use crate::connectivity::{compute_snapshot, read_ipc_status_file};
     use combine_sync::{
         send_manifest_and_files, sha256_file, SyncError, SyncManifest, SyncScope, SyncTrackEntry,
     };
-    use std::collections::HashMap;
 
     fn scratch_dir(label: &str) -> PathBuf {
         let nanos = std::time::SystemTime::now()
@@ -629,7 +1883,7 @@ mod tests {
     }
 
     #[test]
-    fn config_roundtrip_on_scratch_path() {
+    fn config_roundtrip_and_legacy_migration_on_scratch_path() {
         let root = scratch_dir("cfg");
         let cfg_path = root.join("combine-link.json");
         let mut cfg = CombineLinkConfig {
@@ -641,25 +1895,67 @@ mod tests {
             discovery_port: 47421,
             transfer_port: 47422,
             trusted_device_ids: HashSet::new(),
+            trusted_peers: Vec::new(),
             auto_accept_trusted: true,
+            local_pairing_code: "482913".into(),
+            require_pairing_code_for_untrusted: true,
             advertised_apps: vec!["DECKS".into()],
             bridge: BridgeSettings {
                 clock_role: "Master".into(),
                 combine_assist_endpoint: "127.0.0.1:47435".into(),
                 ..BridgeSettings::default()
             },
+            bridge_bus: BridgeBusConfig::default(),
         };
         cfg.trusted_device_ids.insert("dev-mini".into());
         cfg.save(&cfg_path).unwrap();
 
         let loaded = CombineLinkConfig::load_or_default(&cfg_path);
-        assert_eq!(loaded, cfg);
+        assert!(loaded.trusted_device_ids.contains("dev-mini"));
+        assert_eq!(loaded.trusted_peers.len(), 1);
+        assert_eq!(loaded.trusted_peers[0].device_id, "dev-mini");
+        assert!(loaded.trusted_peers[0].auto_accept);
+        assert_eq!(loaded.local_pairing_code, "482913");
+
+        // Also test loading an old JSON file missing trusted_peers / local_pairing_code
+        let legacy_json = serde_json::json!({
+            "device_id": "dev-legacy",
+            "device_name": "LEGACY",
+            "trusted_device_ids": ["dev-old-peer"],
+            "auto_accept_trusted": false
+        });
+        let legacy_path = root.join("legacy.json");
+        std::fs::write(&legacy_path, serde_json::to_vec_pretty(&legacy_json).unwrap()).unwrap();
+        let migrated = CombineLinkConfig::load_or_default(&legacy_path);
+        assert!(migrated.trusted_device_ids.contains("dev-old-peer"));
+        assert_eq!(migrated.trusted_peers.len(), 1);
+        assert_eq!(migrated.trusted_peers[0].device_id, "dev-old-peer");
+        assert!(!migrated.trusted_peers[0].auto_accept);
+        assert_eq!(migrated.local_pairing_code.len(), 6);
 
         let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
-    fn daemon_receives_prompt_accepts_and_imports_to_scratch_db() {
+    fn validate_dest_dir_rejects_serato_and_root_conflicts_and_accepts_writable_folder() {
+        let root = scratch_dir("dest-val");
+        let serato_dir = root.join("_Serato_").join("Subcrates");
+        assert!(validate_incoming_dest_dir(&serato_dir, None).is_err());
+
+        let db_file = root.join("library.db");
+        std::fs::write(&db_file, b"").unwrap();
+        assert!(validate_incoming_dest_dir(&db_file, Some(&db_file)).is_err());
+
+        let ok_dir = root.join("Incoming");
+        let validated = validate_incoming_dest_dir(&ok_dir, Some(&db_file)).unwrap();
+        assert_eq!(validated, ok_dir);
+        assert!(ok_dir.is_dir());
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn daemon_receives_prompt_verifies_pairing_accepts_and_imports_to_scratch_db() {
         let root = scratch_dir("daemon-accept");
         let src_dir = root.join("src");
         let dest_dir = root.join("Incoming");
@@ -697,10 +1993,9 @@ mod tests {
             session_db_path: db_dir.join("session.db"),
             discovery_port: 0,
             transfer_port: 0,
-            trusted_device_ids: HashSet::new(),
-            auto_accept_trusted: false,
-            advertised_apps: vec!["DECKS".into()],
-            bridge: BridgeSettings::default(),
+            local_pairing_code: "654321".into(),
+            require_pairing_code_for_untrusted: true,
+            ..CombineLinkConfig::default()
         };
         let mut daemon =
             CombineLinkDaemon::start(cfg, root.join("combine-link.json"), true).unwrap();
@@ -723,8 +2018,18 @@ mod tests {
             daemon.pending_prompts[0].title(),
             "Incoming Library Transfer from Mini PC"
         );
+
+        // Accepting without confirming pairing code must fail cleanly instead of silently accepting
+        assert!(daemon.accept_prompt(0).is_err());
+        assert_eq!(daemon.pending_prompts.len(), 1);
+        // Wrong pairing code must report mismatch
+        assert!(daemon.confirm_prompt_pairing(0, "111111").is_err());
+        assert!(daemon.pending_prompts[0].pairing_error.is_some());
+
+        // Matching confirmation succeeds
+        daemon.confirm_prompt_pairing(0, "654321").unwrap();
         daemon.pending_prompts[0].trust_sender = true;
-        daemon.accept_prompt(0);
+        daemon.accept_prompt(0).unwrap();
 
         let resp = sender.join().unwrap().unwrap();
         assert_eq!(resp.files_written, 1);
@@ -747,6 +2052,11 @@ mod tests {
             .any(|a| a.banner_text() == "Ready for gig — 1 tracks imported"));
         assert!(daemon.config.trusted_device_ids.contains("dev-mini"));
         assert!(dest_dir.join("club_anthem.wav").is_file());
+
+        // Verify IPC status file was written cleanly
+        let ipc = read_ipc_status_file(&daemon.ipc_status_path()).unwrap();
+        assert!(ipc.online);
+        assert!(ipc.trusted_device_ids.contains(&"dev-mini".to_string()));
 
         daemon.shutdown();
         let _ = std::fs::remove_dir_all(&root);
@@ -795,8 +2105,8 @@ mod tests {
             transfer_port: 0,
             trusted_device_ids: trusted,
             auto_accept_trusted: true,
-            advertised_apps: vec!["DECKS".into()],
-            bridge: BridgeSettings::default(),
+            require_pairing_code_for_untrusted: false,
+            ..CombineLinkConfig::default()
         };
 
         let mut daemon =
@@ -897,10 +2207,7 @@ mod tests {
             session_db_path: db_dir.join("session.db"),
             discovery_port: 0,
             transfer_port: 0,
-            trusted_device_ids: HashSet::new(),
-            auto_accept_trusted: false,
-            advertised_apps: vec!["DECKS".into()],
-            bridge: BridgeSettings::default(),
+            ..CombineLinkConfig::default()
         };
         let mut daemon = CombineLinkDaemon::start(cfg, cfg_path.clone(), true).unwrap();
         daemon.set_device_name("YOGA-Stage");

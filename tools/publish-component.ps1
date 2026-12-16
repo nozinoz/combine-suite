@@ -8,7 +8,7 @@
     Never overwrites an already-published tag.
 #>
 param(
-    [Parameter(Mandatory)][ValidateSet("decks", "crate", "package-manager", "console")]
+    [Parameter(Mandatory)][ValidateSet("decks", "crate", "package-manager", "console", "link")]
     [string]$Component,
     [Parameter(Mandatory)]
     [string]$Version,

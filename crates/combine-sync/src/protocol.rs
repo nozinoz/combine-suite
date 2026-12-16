@@ -13,8 +13,9 @@ pub const DEFAULT_TRANSFER_PORT: u16 = 47422;
 pub const DEFAULT_MULTICAST_ADDR: [u8; 4] = [239, 255, 42, 99];
 
 /// Scope of a library or gig export sent over Combine Sync.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum SyncScope {
+    #[default]
     WholeLibrary,
     Gig,
     Playlists,
@@ -33,7 +34,8 @@ impl SyncScope {
 }
 
 /// Cue point or loop attached to a synced track.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct SyncCueEntry {
     pub kind: String,
     pub slot: Option<i64>,
@@ -42,17 +44,20 @@ pub struct SyncCueEntry {
     pub len_ms: Option<f64>,
 }
 
-/// Beatgrid summary attached to a synced track.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+/// Beatgrid summary and optional variable-grid anchors attached to a synced track.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct SyncGridEntry {
     pub kind: String,
     pub bpm: f64,
     pub offset_ms: f64,
     pub locked: bool,
+    pub anchors: Vec<(i64, f64)>,
 }
 
 /// Metadata and content-identity record for a single track in a [`SyncManifest`].
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct SyncTrackEntry {
     /// Lowercase 32-char hex Crate UID (if known).
     pub uid_hex: String,
@@ -84,6 +89,7 @@ pub struct SyncTrackEntry {
 
 /// Playlist or crate structure included in a [`SyncManifest`].
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct SyncPlaylistEntry {
     pub name: String,
     /// `"list"`, `"folder"`, or `"smart"`.
@@ -92,8 +98,24 @@ pub struct SyncPlaylistEntry {
     pub track_uids: Vec<String>,
 }
 
+/// Hierarchical playlist tree node (`folder`, `list`, or `smart`) with parent link and smart rule.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SyncPlaylistNode {
+    pub id: i64,
+    pub parent_id: Option<i64>,
+    pub name: String,
+    /// `"list"`, `"folder"`, or `"smart"`.
+    pub kind: String,
+    pub sort_order: i64,
+    pub is_prep: bool,
+    pub rule: Option<String>,
+    pub track_uids: Vec<String>,
+}
+
 /// Gig summary included in a [`SyncManifest`].
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct SyncGigEntry {
     pub name: String,
     pub date: Option<String>,
@@ -104,6 +126,7 @@ pub struct SyncGigEntry {
 
 /// Manifest sent during the initial handshake before any audio payload is transferred.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct SyncManifest {
     pub protocol_version: u32,
     pub transfer_id: String,
@@ -116,9 +139,32 @@ pub struct SyncManifest {
     pub playlist_names: Vec<String>,
     pub tracks: Vec<SyncTrackEntry>,
     pub playlists: Vec<SyncPlaylistEntry>,
+    pub playlist_tree: Vec<SyncPlaylistNode>,
     pub gigs: Vec<SyncGigEntry>,
     pub total_bytes: u64,
     pub created_at_ms: i64,
+}
+
+impl Default for SyncManifest {
+    fn default() -> Self {
+        Self {
+            protocol_version: PROTOCOL_VERSION,
+            transfer_id: String::new(),
+            sender_device_id: String::new(),
+            sender_name: String::new(),
+            sender_app: String::new(),
+            scope: SyncScope::WholeLibrary,
+            scope_label: SyncScope::WholeLibrary.as_label().to_string(),
+            gig_names: Vec::new(),
+            playlist_names: Vec::new(),
+            tracks: Vec::new(),
+            playlists: Vec::new(),
+            playlist_tree: Vec::new(),
+            gigs: Vec::new(),
+            total_bytes: 0,
+            created_at_ms: 0,
+        }
+    }
 }
 
 impl SyncManifest {
@@ -142,19 +188,28 @@ impl SyncManifest {
             playlist_names: Vec::new(),
             tracks: Vec::new(),
             playlists: Vec::new(),
+            playlist_tree: Vec::new(),
             gigs: Vec::new(),
             total_bytes: 0,
             created_at_ms: now,
         }
     }
 
-    /// Recomputes `total_bytes` from all tracks and optional artwork assets.
+    /// Recomputes `total_bytes` from all tracks and unique optional artwork assets.
     pub fn recompute_totals(&mut self) {
-        self.total_bytes = self
-            .tracks
-            .iter()
-            .map(|t| t.size_bytes.saturating_add(t.artwork_bytes))
-            .sum();
+        let mut seen_art = std::collections::HashSet::new();
+        let mut total = 0u64;
+        for t in &self.tracks {
+            total = total.saturating_add(t.size_bytes);
+            if let Some(art_rel) = &t.artwork_rel_path {
+                if seen_art.insert(art_rel.as_str()) {
+                    total = total.saturating_add(t.artwork_bytes);
+                }
+            } else {
+                total = total.saturating_add(t.artwork_bytes);
+            }
+        }
+        self.total_bytes = total;
     }
 
     pub fn track_count(&self) -> usize {
@@ -191,7 +246,8 @@ impl SyncManifest {
 }
 
 /// Discovered LAN peer running Combine Link, Crate, or DECKS.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct PeerDevice {
     pub device_id: String,
     pub name: String,
@@ -223,12 +279,16 @@ impl PeerDevice {
 
 /// Outcome of comparing an incoming [`SyncManifest`] against local files and SQLite library.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct DeltaReport {
     pub total_tracks: usize,
     pub missing_tracks: Vec<SyncTrackEntry>,
     pub present_tracks: Vec<SyncTrackEntry>,
     pub missing_bytes: u64,
     pub total_bytes: u64,
+    pub missing_artwork_paths: Vec<String>,
+    pub missing_artwork_bytes: u64,
+    pub total_artwork_bytes: u64,
 }
 
 impl DeltaReport {
@@ -238,6 +298,10 @@ impl DeltaReport {
 
     pub fn present_count(&self) -> usize {
         self.present_tracks.len()
+    }
+
+    pub fn missing_artwork_count(&self) -> usize {
+        self.missing_artwork_paths.len()
     }
 
     pub fn missing_paths(&self) -> Vec<String> {

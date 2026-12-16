@@ -1,12 +1,14 @@
-use crate::delta::{compute_missing, file_matches_track};
-use crate::discovery::PeerRegistry;
+use crate::delta::compute_missing;
+use crate::discovery::{derive_pairing_code, PeerRegistry};
 use crate::hash::{atomic_write_verified, sanitize_rel_path};
-use crate::protocol::{now_ms, DeltaReport, SyncError, SyncManifest, TransferPhase, PROTOCOL_VERSION};
+use crate::protocol::{
+    now_ms, DeltaReport, SyncError, SyncManifest, SyncScope, TransferPhase, PROTOCOL_VERSION,
+};
 use crate::sqlite_import::{import_manifest_to_library, write_ipc_refresh_signal, SqliteImportSummary};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::fs::File;
-use std::io::{BufReader, Read, Write};
+use std::io::{BufReader, Read, Seek, SeekFrom, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -15,6 +17,13 @@ use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
+/// Maximum JSON manifest or handshake request/response payload size (32 MiB).
+pub const MAX_MANIFEST_BYTES: usize = 32 * 1024 * 1024;
+/// Maximum control request JSON body size (1 MiB).
+pub const MAX_CONTROL_BODY_BYTES: usize = 1024 * 1024;
+/// Maximum single streamed audio/artwork file size (16 GiB).
+pub const MAX_TRANSFER_FILE_BYTES: u64 = 16 * 1024 * 1024 * 1024;
+
 /// Handshake payload sent by sender before streaming any files.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct HandshakeRequest {
@@ -22,15 +31,53 @@ pub struct HandshakeRequest {
     pub pairing_code: Option<String>,
 }
 
-/// Receiver response after user accepts or declines the incoming transfer.
-#[derive(Clone, Debug, Serialize, Deserialize)]
+/// Receiver response after user accepts, declines, or rejects the incoming transfer.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
 pub struct HandshakeResponse {
     pub accepted: bool,
+    pub status: Option<String>,
     pub transfer_id: String,
     pub reason: Option<String>,
     pub missing_paths: Vec<String>,
     pub missing_artwork_paths: Vec<String>,
     pub delta: Option<DeltaReport>,
+}
+
+/// Pairing verification & trust policy enforced by [`SyncServerHandle`] and [`OfferServerHandle`].
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PairingPolicy {
+    pub require_pairing_code_for_untrusted: bool,
+    pub expected_pairing_code: Option<String>,
+    pub local_device_id: Option<String>,
+}
+
+/// Lightweight notice pushed to a receiver when its inbound transfer port is blocked or when
+/// initiating a sender-hosted outbound-pull fallback.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PullOfferNotice {
+    pub offer_id: String,
+    pub sender_device_id: String,
+    pub sender_name: String,
+    pub sender_addr: String,
+    pub sender_port: u16,
+    pub scope: SyncScope,
+    pub scope_label: String,
+    pub total_tracks: usize,
+    pub total_bytes: u64,
+    pub pairing_code: Option<String>,
+}
+
+/// Receiver-side options for [`pull_from_sender_offer`].
+#[derive(Clone, Debug, Default)]
+pub struct PullOfferOptions {
+    pub dest_dir: PathBuf,
+    pub library_db_path: Option<PathBuf>,
+    pub session_db_path: Option<PathBuf>,
+    pub pairing_code: Option<String>,
+    /// Optional chunk size in bytes for HTTP `Range` downloads; `None` streams each file in one GET.
+    pub range_chunk_bytes: Option<u64>,
 }
 
 /// Summary returned after all missing files are verified and imported into SQLite.
@@ -137,12 +184,37 @@ struct RuntimeServerPaths {
     session_db_path: Option<PathBuf>,
 }
 
-/// Running TCP/HTTP transfer receiver server.
+#[derive(Clone, Default)]
+struct ServerTrustState {
+    policy: PairingPolicy,
+    trusted_device_ids: HashSet<String>,
+}
+
+#[derive(Clone)]
+struct OfferFileEntry {
+    local_path: PathBuf,
+}
+
+#[derive(Clone)]
+struct HostedOffer {
+    manifest: SyncManifest,
+    files: Vec<OfferFileEntry>,
+    track_art_map: HashMap<usize, usize>,
+}
+
+type OfferMap = Arc<Mutex<HashMap<String, HostedOffer>>>;
+type OfferNoticeSink = Arc<Mutex<(Vec<PullOfferNotice>, Option<Sender<PullOfferNotice>>)>>;
+
+/// Running TCP/HTTP transfer receiver server (also capable of hosting sender pull-offers).
 pub struct SyncServerHandle {
     local_addr: SocketAddr,
     stop_flag: Arc<AtomicBool>,
     accept_thread: Option<JoinHandle<()>>,
     runtime_paths: Arc<Mutex<RuntimeServerPaths>>,
+    trust_state: Arc<Mutex<ServerTrustState>>,
+    registry: Option<PeerRegistry>,
+    offers: OfferMap,
+    offer_notices: OfferNoticeSink,
 }
 
 impl SyncServerHandle {
@@ -173,10 +245,23 @@ impl SyncServerHandle {
             library_db_path: config.library_db_path.clone(),
             session_db_path: config.session_db_path.clone(),
         }));
+        let trust_state = Arc::new(Mutex::new(ServerTrustState::default()));
+        if let Some(ref reg) = registry {
+            let mut ts = trust_state.lock().unwrap();
+            for id in reg.trusted_device_ids() {
+                ts.trusted_device_ids.insert(id);
+            }
+        }
+        let offers: OfferMap = Arc::new(Mutex::new(HashMap::new()));
+        let offer_notices: OfferNoticeSink = Arc::new(Mutex::new((Vec::new(), None)));
 
         let thread_stop = stop_flag.clone();
         let cfg = Arc::new(config);
         let paths_for_thread = runtime_paths.clone();
+        let trust_for_thread = trust_state.clone();
+        let reg_for_thread = registry.clone();
+        let offers_for_thread = offers.clone();
+        let notices_for_thread = offer_notices.clone();
 
         let accept_thread = std::thread::spawn(move || {
             while !thread_stop.load(Ordering::Relaxed) {
@@ -187,7 +272,10 @@ impl SyncServerHandle {
                         let prompt_tx = prompt_tx.clone();
                         let event_tx = event_tx.clone();
                         let transfers = shared_transfers.clone();
-                        let reg = registry.clone();
+                        let reg = reg_for_thread.clone();
+                        let trust = trust_for_thread.clone();
+                        let offers = offers_for_thread.clone();
+                        let notices = notices_for_thread.clone();
                         std::thread::spawn(move || {
                             let _ = handle_connection(
                                 stream,
@@ -198,6 +286,9 @@ impl SyncServerHandle {
                                 event_tx.as_ref(),
                                 &transfers,
                                 reg.as_ref(),
+                                &trust,
+                                &offers,
+                                &notices,
                             );
                         });
                     }
@@ -216,6 +307,10 @@ impl SyncServerHandle {
             stop_flag,
             accept_thread: Some(accept_thread),
             runtime_paths,
+            trust_state,
+            registry,
+            offers,
+            offer_notices,
         })
     }
 
@@ -235,6 +330,95 @@ impl SyncServerHandle {
         guard.session_db_path = session_db_path;
     }
 
+    /// Configures 6-digit pairing code enforcement on incoming handshakes and pull-offer notices.
+    pub fn set_pairing_policy(&self, policy: PairingPolicy) {
+        self.trust_state.lock().unwrap().policy = policy;
+    }
+
+    /// Convenience helper to require/expect a 6-digit pairing code for untrusted senders.
+    pub fn set_require_pairing_code_for_untrusted(
+        &self,
+        require: bool,
+        expected_pairing_code: Option<String>,
+    ) {
+        let mut guard = self.trust_state.lock().unwrap();
+        guard.policy.require_pairing_code_for_untrusted = require;
+        guard.policy.expected_pairing_code = expected_pairing_code;
+    }
+
+    /// Seeds persisted trusted device IDs at startup into both this server and its attached [`PeerRegistry`].
+    pub fn seed_trusted_devices(&self, device_ids: impl IntoIterator<Item = String>) {
+        let ids: Vec<String> = device_ids
+            .into_iter()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .collect();
+        {
+            let mut guard = self.trust_state.lock().unwrap();
+            for id in &ids {
+                guard.trusted_device_ids.insert(id.clone());
+            }
+        }
+        if let Some(ref reg) = self.registry {
+            reg.seed_trusted(ids);
+        }
+    }
+
+    /// Updates trust state for a single device ID on both the server and attached [`PeerRegistry`].
+    pub fn set_trusted_device(&self, device_id: &str, trusted: bool) {
+        {
+            let mut guard = self.trust_state.lock().unwrap();
+            if trusted {
+                guard.trusted_device_ids.insert(device_id.to_string());
+            } else {
+                guard.trusted_device_ids.remove(device_id);
+            }
+        }
+        if let Some(ref reg) = self.registry {
+            let _ = reg.set_trusted(device_id, trusted);
+        }
+    }
+
+    pub fn is_trusted_device(&self, device_id: &str) -> bool {
+        is_sender_trusted(device_id, &self.trust_state, self.registry.as_ref())
+    }
+
+    pub fn trusted_device_ids(&self) -> Vec<String> {
+        let mut set = self.trust_state.lock().unwrap().trusted_device_ids.clone();
+        if let Some(ref reg) = self.registry {
+            for id in reg.trusted_device_ids() {
+                set.insert(id);
+            }
+        }
+        let mut out: Vec<String> = set.into_iter().collect();
+        out.sort();
+        out
+    }
+
+    /// Registers a sender-hosted pull offer (`GET /v1/offer/<id>/manifest` + `/file?index=...`).
+    pub fn register_offer(
+        &self,
+        manifest: SyncManifest,
+        source_files: &HashMap<String, PathBuf>,
+    ) -> Result<String, SyncError> {
+        register_offer_in_map(&self.offers, manifest, source_files)
+    }
+
+    pub fn remove_offer(&self, offer_id: &str) -> bool {
+        self.offers.lock().unwrap().remove(offer_id).is_some()
+    }
+
+    /// Attaches a channel to receive incoming `POST /v1/offer/notify` pull-offer notices.
+    pub fn set_offer_notice_tx(&self, tx: Option<Sender<PullOfferNotice>>) {
+        self.offer_notices.lock().unwrap().1 = tx;
+    }
+
+    /// Drains any buffered `POST /v1/offer/notify` pull-offer notices.
+    pub fn take_offer_notices(&self) -> Vec<PullOfferNotice> {
+        let mut guard = self.offer_notices.lock().unwrap();
+        std::mem::take(&mut guard.0)
+    }
+
     pub fn local_addr(&self) -> SocketAddr {
         self.local_addr
     }
@@ -248,6 +432,102 @@ impl SyncServerHandle {
 }
 
 impl Drop for SyncServerHandle {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
+/// Lightweight standalone sender HTTP server for hosting pull offers when a receiver's inbound
+/// TCP port is blocked (`GET /v1/offer/<id>/manifest` + `GET /v1/offer/<id>/file?index=...`).
+pub struct OfferServerHandle {
+    local_addr: SocketAddr,
+    stop_flag: Arc<AtomicBool>,
+    accept_thread: Option<JoinHandle<()>>,
+    offers: OfferMap,
+    trust_state: Arc<Mutex<ServerTrustState>>,
+}
+
+impl OfferServerHandle {
+    pub fn start(bind_addr: SocketAddr) -> Result<Self, SyncError> {
+        let listener = TcpListener::bind(bind_addr)?;
+        listener.set_nonblocking(true)?;
+        let local_addr = listener.local_addr()?;
+        let stop_flag = Arc::new(AtomicBool::new(false));
+        let offers: OfferMap = Arc::new(Mutex::new(HashMap::new()));
+        let trust_state = Arc::new(Mutex::new(ServerTrustState::default()));
+
+        let thread_stop = stop_flag.clone();
+        let offers_for_thread = offers.clone();
+        let trust_for_thread = trust_state.clone();
+
+        let accept_thread = std::thread::spawn(move || {
+            while !thread_stop.load(Ordering::Relaxed) {
+                match listener.accept() {
+                    Ok((stream, _peer_addr)) => {
+                        let offers = offers_for_thread.clone();
+                        let trust = trust_for_thread.clone();
+                        std::thread::spawn(move || {
+                            let _ = handle_offer_only_connection(stream, &offers, &trust);
+                        });
+                    }
+                    Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                        std::thread::sleep(Duration::from_millis(30));
+                    }
+                    Err(_) => {
+                        std::thread::sleep(Duration::from_millis(50));
+                    }
+                }
+            }
+        });
+
+        Ok(Self {
+            local_addr,
+            stop_flag,
+            accept_thread: Some(accept_thread),
+            offers,
+            trust_state,
+        })
+    }
+
+    pub fn register_offer(
+        &self,
+        manifest: SyncManifest,
+        source_files: &HashMap<String, PathBuf>,
+    ) -> Result<String, SyncError> {
+        register_offer_in_map(&self.offers, manifest, source_files)
+    }
+
+    pub fn remove_offer(&self, offer_id: &str) -> bool {
+        self.offers.lock().unwrap().remove(offer_id).is_some()
+    }
+
+    pub fn set_pairing_policy(&self, policy: PairingPolicy) {
+        self.trust_state.lock().unwrap().policy = policy;
+    }
+
+    pub fn seed_trusted_devices(&self, device_ids: impl IntoIterator<Item = String>) {
+        let mut guard = self.trust_state.lock().unwrap();
+        for id in device_ids {
+            let trimmed = id.trim().to_string();
+            if !trimmed.is_empty() {
+                guard.trusted_device_ids.insert(trimmed);
+            }
+        }
+    }
+
+    pub fn local_addr(&self) -> SocketAddr {
+        self.local_addr
+    }
+
+    pub fn stop(&mut self) {
+        self.stop_flag.store(true, Ordering::Relaxed);
+        if let Some(h) = self.accept_thread.take() {
+            let _ = h.join();
+        }
+    }
+}
+
+impl Drop for OfferServerHandle {
     fn drop(&mut self) {
         self.stop();
     }
@@ -278,6 +558,20 @@ pub fn send_manifest_and_files(
         &req_body,
         Duration::from_secs(300),
     )?;
+    if status == 403 {
+        if let Ok(hs) = serde_json::from_slice::<HandshakeResponse>(&resp_bytes) {
+            let reason = hs
+                .reason
+                .unwrap_or_else(|| "Rejected by receiver pairing verification".to_string());
+            on_progress(TransferPhase::Declined {
+                reason: reason.clone(),
+            });
+            return Err(SyncError::Declined(reason));
+        }
+        let msg = String::from_utf8_lossy(&resp_bytes).to_string();
+        on_progress(TransferPhase::Failed { error: msg.clone() });
+        return Err(SyncError::Declined(msg));
+    }
     if status != 200 {
         let msg = String::from_utf8_lossy(&resp_bytes).to_string();
         on_progress(TransferPhase::Failed { error: msg.clone() });
@@ -409,6 +703,394 @@ pub fn send_manifest_and_files(
     Ok(done)
 }
 
+/// Pushes a lightweight pull-offer notice to a receiver so it can pull from the sender's hosted
+/// offer (`GET /v1/offer/<id>/manifest` + `/file?index=...`).
+pub fn send_pull_offer_notice(
+    peer_addr: SocketAddr,
+    notice: &PullOfferNotice,
+) -> Result<(), SyncError> {
+    let body = serde_json::to_vec(notice).map_err(|e| SyncError::Protocol(e.to_string()))?;
+    let (status, resp) = http_request_bytes(
+        peer_addr,
+        "POST",
+        "/v1/offer/notify",
+        &[("Content-Type", "application/json")],
+        &body,
+        Duration::from_secs(30),
+    )?;
+    if status == 403 {
+        if let Ok(v) = serde_json::from_slice::<serde_json::Value>(&resp) {
+            let reason = v
+                .get("reason")
+                .and_then(|r| r.as_str())
+                .unwrap_or("Rejected by receiver")
+                .to_string();
+            return Err(SyncError::Declined(reason));
+        }
+        return Err(SyncError::Declined(
+            String::from_utf8_lossy(&resp).to_string(),
+        ));
+    }
+    if status != 200 {
+        return Err(SyncError::Protocol(format!(
+            "offer notify HTTP {status}: {}",
+            String::from_utf8_lossy(&resp)
+        )));
+    }
+    Ok(())
+}
+
+/// Fetches a sender-hosted [`SyncManifest`] from `GET /v1/offer/<offer_id>/manifest`.
+pub fn fetch_sender_offer_manifest(
+    sender_addr: SocketAddr,
+    offer_id: &str,
+    pairing_code: Option<&str>,
+) -> Result<SyncManifest, SyncError> {
+    let path = format!("/v1/offer/{offer_id}/manifest");
+    let mut headers = Vec::new();
+    if let Some(code) = pairing_code {
+        headers.push(("X-Pairing-Code", code));
+    }
+    let (status, body) = http_request_bytes(
+        sender_addr,
+        "GET",
+        &path,
+        &headers,
+        &[],
+        Duration::from_secs(60),
+    )?;
+    if status == 403 {
+        if let Ok(v) = serde_json::from_slice::<serde_json::Value>(&body) {
+            let reason = v
+                .get("reason")
+                .and_then(|r| r.as_str())
+                .unwrap_or("Pairing verification failed")
+                .to_string();
+            return Err(SyncError::Declined(reason));
+        }
+        return Err(SyncError::Declined(
+            String::from_utf8_lossy(&body).to_string(),
+        ));
+    }
+    if status != 200 {
+        return Err(SyncError::Protocol(format!(
+            "offer manifest HTTP {status}: {}",
+            String::from_utf8_lossy(&body)
+        )));
+    }
+    serde_json::from_slice(&body).map_err(|e| SyncError::Protocol(e.to_string()))
+}
+
+/// Receiver-initiated outbound pull fallback: downloads missing audio + artwork files from a
+/// sender-hosted offer (`GET /v1/offer/<id>/manifest` + `GET /v1/offer/<id>/file?index=...`),
+/// verifies SHA-256 atomically via `.tmp`, and imports into SQLite when `library_db_path` is set.
+pub fn pull_from_sender_offer(
+    sender_addr: SocketAddr,
+    offer_id: &str,
+    options: PullOfferOptions,
+    on_progress: &mut dyn FnMut(TransferPhase),
+) -> Result<TransferCompleteResponse, SyncError> {
+    on_progress(TransferPhase::Negotiating);
+    let manifest =
+        fetch_sender_offer_manifest(sender_addr, offer_id, options.pairing_code.as_deref())?;
+
+    let delta = compute_missing(
+        &manifest,
+        &options.dest_dir,
+        options.library_db_path.as_deref(),
+    )?;
+
+    let missing_track_set: HashSet<&str> =
+        delta.missing_tracks.iter().map(|t| t.relative_path.as_str()).collect();
+    let missing_art_set: HashSet<&str> = delta
+        .missing_artwork_paths
+        .iter()
+        .map(String::as_str)
+        .collect();
+
+    struct PullItem<'a> {
+        offer_index: usize,
+        rel_path: &'a str,
+        sha256: &'a str,
+        size: u64,
+    }
+
+    let mut pulls = Vec::new();
+    for (idx, track) in manifest.tracks.iter().enumerate() {
+        if missing_track_set.contains(track.relative_path.as_str()) {
+            pulls.push(PullItem {
+                offer_index: idx,
+                rel_path: &track.relative_path,
+                sha256: &track.sha256,
+                size: track.size_bytes,
+            });
+        }
+    }
+
+    let mut queued_art = HashSet::new();
+    let mut art_offer_idx = manifest.tracks.len();
+    for track in &manifest.tracks {
+        if let Some(art_rel) = &track.artwork_rel_path {
+            if queued_art.insert(art_rel.as_str()) {
+                if missing_art_set.contains(art_rel.as_str()) {
+                    pulls.push(PullItem {
+                        offer_index: art_offer_idx,
+                        rel_path: art_rel,
+                        sha256: track.artwork_sha256.as_deref().unwrap_or(""),
+                        size: track.artwork_bytes,
+                    });
+                }
+                art_offer_idx += 1;
+            }
+        }
+    }
+
+    let total_files = pulls.len();
+    let total_bytes: u64 = pulls.iter().map(|p| p.size).sum();
+    let mut downloaded_bytes = 0u64;
+
+    for (idx, item) in pulls.iter().enumerate() {
+        on_progress(TransferPhase::Transferring {
+            completed_files: idx,
+            total_files,
+            sent_bytes: downloaded_bytes,
+            total_bytes,
+            current_file: item.rel_path.to_string(),
+        });
+
+        let clean_rel = sanitize_rel_path(item.rel_path)?;
+        let dest_path = options.dest_dir.join(clean_rel);
+        let file_path = format!("/v1/offer/{offer_id}/file?index={}", item.offer_index);
+
+        let res = match options.range_chunk_bytes {
+            Some(chunk_sz) if chunk_sz > 0 && item.size > 0 => {
+                let mut range_reader = RangePullReader::new(
+                    sender_addr,
+                    file_path,
+                    item.size,
+                    chunk_sz,
+                    options.pairing_code.clone(),
+                );
+                atomic_write_verified(&dest_path, item.size, item.sha256, &mut range_reader)
+            }
+            _ => pull_single_get_to_file(
+                sender_addr,
+                &file_path,
+                &dest_path,
+                item.size,
+                item.sha256,
+                options.pairing_code.as_deref(),
+            ),
+        };
+        if let Err(err) = res {
+            on_progress(TransferPhase::Failed {
+                error: err.to_string(),
+            });
+            return Err(err);
+        }
+        downloaded_bytes = downloaded_bytes.saturating_add(item.size);
+    }
+
+    on_progress(TransferPhase::ImportingDatabase);
+
+    let db_summary = if let Some(db_path) = &options.library_db_path {
+        let sess_path = options
+            .session_db_path
+            .clone()
+            .unwrap_or_else(|| db_path.with_file_name("session.db"));
+        let s = import_manifest_to_library(db_path, &sess_path, &options.dest_dir, &manifest)?;
+        if let Some(lib_dir) = db_path.parent() {
+            let _ = write_ipc_refresh_signal(lib_dir, &s, &manifest);
+        }
+        s
+    } else {
+        SqliteImportSummary::default()
+    };
+
+    let done = TransferCompleteResponse {
+        transfer_id: manifest.transfer_id.clone(),
+        files_written: pulls.len(),
+        imported_created: db_summary.created,
+        imported_existing: db_summary.existing,
+        playlists_created: db_summary.playlists_created,
+        gigs_recorded: db_summary.gigs_recorded,
+        db_rev: db_summary.db_rev,
+    };
+    on_progress(TransferPhase::Completed {
+        imported_created: done.imported_created,
+        imported_existing: done.imported_existing,
+        playlists_created: done.playlists_created,
+    });
+    Ok(done)
+}
+
+fn register_offer_in_map(
+    offers: &OfferMap,
+    manifest: SyncManifest,
+    source_files: &HashMap<String, PathBuf>,
+) -> Result<String, SyncError> {
+    let offer_id = if manifest.transfer_id.trim().is_empty() {
+        format!("offer-{}", now_ms())
+    } else {
+        manifest.transfer_id.clone()
+    };
+
+    let mut files = Vec::with_capacity(manifest.tracks.len());
+    for track in &manifest.tracks {
+        let local_path = source_files.get(&track.relative_path).cloned().ok_or_else(|| {
+            SyncError::Io(format!(
+                "missing local source file for offer track '{}'",
+                track.relative_path
+            ))
+        })?;
+        files.push(OfferFileEntry { local_path });
+    }
+
+    let mut art_index_by_rel: HashMap<String, usize> = HashMap::new();
+    let mut track_art_map: HashMap<usize, usize> = HashMap::new();
+    for (idx, track) in manifest.tracks.iter().enumerate() {
+        if let Some(art_rel) = &track.artwork_rel_path {
+            let art_idx = if let Some(&existing_idx) = art_index_by_rel.get(art_rel) {
+                existing_idx
+            } else {
+                let local_path = source_files.get(art_rel).cloned().ok_or_else(|| {
+                    SyncError::Io(format!(
+                        "missing local artwork file for offer path '{art_rel}'"
+                    ))
+                })?;
+                let new_idx = files.len();
+                files.push(OfferFileEntry { local_path });
+                art_index_by_rel.insert(art_rel.clone(), new_idx);
+                new_idx
+            };
+            track_art_map.insert(idx, art_idx);
+        }
+    }
+
+    offers.lock().unwrap().insert(
+        offer_id.clone(),
+        HostedOffer {
+            manifest,
+            files,
+            track_art_map,
+        },
+    );
+    Ok(offer_id)
+}
+
+fn is_sender_trusted(
+    sender_device_id: &str,
+    trust_state: &Arc<Mutex<ServerTrustState>>,
+    registry: Option<&PeerRegistry>,
+) -> bool {
+    if sender_device_id.trim().is_empty() {
+        return false;
+    }
+    if trust_state
+        .lock()
+        .unwrap()
+        .trusted_device_ids
+        .contains(sender_device_id)
+    {
+        return true;
+    }
+    registry
+        .map(|r| r.is_trusted(sender_device_id))
+        .unwrap_or(false)
+}
+
+fn verify_pairing_for_sender(
+    trust_state: &Arc<Mutex<ServerTrustState>>,
+    registry: Option<&PeerRegistry>,
+    sender_device_id: &str,
+    provided_code: Option<&str>,
+) -> Result<(), String> {
+    if is_sender_trusted(sender_device_id, trust_state, registry) {
+        return Ok(());
+    }
+    let policy = trust_state.lock().unwrap().policy.clone();
+    let provided = provided_code
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+
+    let expected = policy
+        .expected_pairing_code
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|exp| {
+            if exp == "000000" {
+                if let Some(ref local_id) = policy.local_device_id {
+                    return derive_pairing_code(local_id, sender_device_id);
+                }
+            }
+            exp.to_string()
+        })
+        .or_else(|| {
+            policy
+                .local_device_id
+                .as_deref()
+                .map(|local_id| derive_pairing_code(local_id, sender_device_id))
+        });
+
+    if policy.require_pairing_code_for_untrusted {
+        let Some(code) = provided else {
+            return Err("Pairing code required for untrusted device".to_string());
+        };
+        if code.len() != 6 || !code.bytes().all(|b| b.is_ascii_digit()) {
+            return Err("Pairing code must be 6 digits".to_string());
+        }
+        if let Some(ref exp) = expected {
+            if code != exp {
+                return Err("Invalid pairing code".to_string());
+            }
+        }
+        return Ok(());
+    }
+
+    if let (Some(code), Some(ref exp)) = (provided, &expected) {
+        if code != exp {
+            return Err("Invalid pairing code".to_string());
+        }
+    }
+    Ok(())
+}
+
+fn handle_offer_only_connection(
+    mut stream: TcpStream,
+    offers: &OfferMap,
+    trust_state: &Arc<Mutex<ServerTrustState>>,
+) -> Result<(), SyncError> {
+    stream.set_read_timeout(Some(Duration::from_secs(60)))?;
+    stream.set_write_timeout(Some(Duration::from_secs(60)))?;
+
+    let mut reader = BufReader::new(stream.try_clone()?);
+    let Some((method, target, headers)) = read_http_head(&mut reader)? else {
+        return Ok(());
+    };
+
+    if method == "GET" && target == "/v1/health" {
+        write_http_json(
+            &mut stream,
+            200,
+            &serde_json::json!({
+                "status": "ok",
+                "protocol_version": PROTOCOL_VERSION,
+                "mode": "offer",
+            }),
+        )?;
+        return Ok(());
+    }
+
+    if try_handle_offer_request(&mut stream, &method, &target, &headers, offers, trust_state, None)? {
+        return Ok(());
+    }
+
+    write_http_json(&mut stream, 404, &serde_json::json!({ "error": "not found" }))?;
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
 fn handle_connection(
     mut stream: TcpStream,
     peer_addr: SocketAddr,
@@ -418,6 +1100,9 @@ fn handle_connection(
     event_tx: Option<&Sender<ServerTransferEvent>>,
     transfers: &Arc<Mutex<HashMap<String, ActiveTransfer>>>,
     registry: Option<&PeerRegistry>,
+    trust_state: &Arc<Mutex<ServerTrustState>>,
+    offers: &OfferMap,
+    offer_notices: &OfferNoticeSink,
 ) -> Result<(), SyncError> {
     stream.set_read_timeout(Some(Duration::from_secs(60)))?;
     stream.set_write_timeout(Some(Duration::from_secs(60)))?;
@@ -458,14 +1143,83 @@ fn handle_connection(
         return Ok(());
     }
 
-    let content_length = headers
-        .get("content-length")
-        .and_then(|v| v.parse::<usize>().ok())
-        .unwrap_or(0);
+    if try_handle_offer_request(
+        &mut stream,
+        &method,
+        &target,
+        &headers,
+        offers,
+        trust_state,
+        registry,
+    )? {
+        return Ok(());
+    }
+
+    if method == "POST" && target == "/v1/offer/notify" {
+        let body = match read_bounded_body(&mut reader, &headers, MAX_CONTROL_BODY_BYTES) {
+            Ok(b) => b,
+            Err((status, msg)) => {
+                write_http_json(&mut stream, status, &serde_json::json!({ "error": msg }))?;
+                return Ok(());
+            }
+        };
+        let notice: PullOfferNotice = match serde_json::from_slice(&body) {
+            Ok(v) => v,
+            Err(e) => {
+                write_http_json(&mut stream, 400, &serde_json::json!({ "error": e.to_string() }))?;
+                return Ok(());
+            }
+        };
+        if let Err(reason) = verify_pairing_for_sender(
+            trust_state,
+            registry,
+            &notice.sender_device_id,
+            notice.pairing_code.as_deref(),
+        ) {
+            write_http_json(
+                &mut stream,
+                403,
+                &serde_json::json!({
+                    "status": "rejected",
+                    "accepted": false,
+                    "offer_id": notice.offer_id,
+                    "reason": reason,
+                }),
+            )?;
+            return Ok(());
+        }
+        let offer_id = notice.offer_id.clone();
+        {
+            let mut guard = offer_notices.lock().unwrap();
+            guard.0.push(notice.clone());
+            if let Some(ref tx) = guard.1 {
+                let _ = tx.send(notice);
+            }
+        }
+        write_http_json(
+            &mut stream,
+            200,
+            &serde_json::json!({
+                "status": "accepted",
+                "accepted": true,
+                "offer_id": offer_id,
+            }),
+        )?;
+        return Ok(());
+    }
 
     if method == "POST" && target == "/v1/handshake" {
-        let mut body = vec![0u8; content_length];
-        reader.read_exact(&mut body)?;
+        let body = match read_bounded_body(&mut reader, &headers, MAX_MANIFEST_BYTES) {
+            Ok(b) => b,
+            Err((status, msg)) => {
+                write_http_json(
+                    &mut stream,
+                    status,
+                    &serde_json::json!({ "status": "rejected", "error": msg }),
+                )?;
+                return Ok(());
+            }
+        };
         let hs_req: HandshakeRequest = match serde_json::from_slice(&body) {
             Ok(v) => v,
             Err(e) => {
@@ -473,6 +1227,29 @@ fn handle_connection(
                 return Ok(());
             }
         };
+
+        let transfer_id = hs_req.manifest.transfer_id.clone();
+        if let Err(reason) = verify_pairing_for_sender(
+            trust_state,
+            registry,
+            &hs_req.manifest.sender_device_id,
+            hs_req.pairing_code.as_deref(),
+        ) {
+            write_http_json(
+                &mut stream,
+                403,
+                &HandshakeResponse {
+                    accepted: false,
+                    status: Some("rejected".to_string()),
+                    transfer_id,
+                    reason: Some(reason),
+                    missing_paths: Vec::new(),
+                    missing_artwork_paths: Vec::new(),
+                    delta: None,
+                },
+            )?;
+            return Ok(());
+        }
 
         let paths_snapshot = runtime_paths.lock().unwrap().clone();
         let delta_preview = compute_missing(
@@ -482,7 +1259,6 @@ fn handle_connection(
         )?;
 
         let (resp_tx, resp_rx): (Sender<TransferDecision>, Receiver<TransferDecision>) = channel();
-        let transfer_id = hs_req.manifest.transfer_id.clone();
         let req = IncomingTransferRequest {
             transfer_id: transfer_id.clone(),
             manifest: hs_req.manifest.clone(),
@@ -498,6 +1274,7 @@ fn handle_connection(
                 200,
                 &HandshakeResponse {
                     accepted: false,
+                    status: Some("declined".to_string()),
                     transfer_id,
                     reason: Some("Receiver prompt handler unavailable".to_string()),
                     missing_paths: Vec::new(),
@@ -522,6 +1299,7 @@ fn handle_connection(
                     200,
                     &HandshakeResponse {
                         accepted: false,
+                        status: Some("declined".to_string()),
                         transfer_id,
                         reason: Some(reason),
                         missing_paths: Vec::new(),
@@ -530,7 +1308,21 @@ fn handle_connection(
                     },
                 )?;
             }
-            TransferDecision::Accept { dest_dir, .. } => {
+            TransferDecision::Accept {
+                dest_dir,
+                trust_sender,
+            } => {
+                if trust_sender && !hs_req.manifest.sender_device_id.trim().is_empty() {
+                    trust_state
+                        .lock()
+                        .unwrap()
+                        .trusted_device_ids
+                        .insert(hs_req.manifest.sender_device_id.clone());
+                    if let Some(reg) = registry {
+                        let _ = reg.set_trusted(&hs_req.manifest.sender_device_id, true);
+                    }
+                }
+
                 let paths_snapshot = runtime_paths.lock().unwrap().clone();
                 let delta = compute_missing(
                     &hs_req.manifest,
@@ -546,21 +1338,26 @@ fn handle_connection(
                         (t.size_bytes, t.sha256.clone()),
                     );
                 }
+                let missing_artwork_set: HashSet<&str> = delta
+                    .missing_artwork_paths
+                    .iter()
+                    .map(String::as_str)
+                    .collect();
                 let mut expected_artwork = HashMap::new();
                 let mut missing_artwork_paths = Vec::new();
                 for t in &hs_req.manifest.tracks {
-                    if let (Some(art_rel), Some(art_sha)) =
-                        (&t.artwork_rel_path, &t.artwork_sha256)
-                    {
-                        if let Ok(sanitized) = sanitize_rel_path(art_rel) {
-                            let target_art = dest_dir.join(sanitized);
-                            let art_ok = file_matches_track(&target_art, t.artwork_bytes, art_sha)
-                                .unwrap_or(false);
-                            if !art_ok && !expected_artwork.contains_key(art_rel) {
-                                missing_artwork_paths.push(art_rel.clone());
-                                expected_artwork
-                                    .insert(art_rel.clone(), (t.artwork_bytes, art_sha.clone()));
-                            }
+                    if let Some(art_rel) = &t.artwork_rel_path {
+                        if missing_artwork_set.contains(art_rel.as_str())
+                            && !expected_artwork.contains_key(art_rel)
+                        {
+                            missing_artwork_paths.push(art_rel.clone());
+                            expected_artwork.insert(
+                                art_rel.clone(),
+                                (
+                                    t.artwork_bytes,
+                                    t.artwork_sha256.clone().unwrap_or_default(),
+                                ),
+                            );
                         }
                     }
                 }
@@ -594,6 +1391,7 @@ fn handle_connection(
                     200,
                     &HandshakeResponse {
                         accepted: true,
+                        status: Some("accepted".to_string()),
                         transfer_id,
                         reason: None,
                         missing_paths,
@@ -617,10 +1415,61 @@ fn handle_connection(
             .cloned()
             .ok_or_else(|| SyncError::Protocol("missing X-Rel-Path".into()))?;
         let header_sha = headers.get("x-sha256").cloned().unwrap_or_default();
-        let size = headers
-            .get("x-size")
-            .and_then(|s| s.parse::<u64>().ok())
-            .unwrap_or(content_length as u64);
+
+        let content_length_u64 = match headers.get("content-length") {
+            Some(raw) => match raw.parse::<u64>() {
+                Ok(n) if n <= MAX_TRANSFER_FILE_BYTES => Some(n),
+                Ok(_) => {
+                    write_http_json(
+                        &mut stream,
+                        413,
+                        &serde_json::json!({ "error": "file exceeds MAX_TRANSFER_FILE_BYTES" }),
+                    )?;
+                    return Ok(());
+                }
+                Err(_) => {
+                    write_http_json(
+                        &mut stream,
+                        400,
+                        &serde_json::json!({ "error": "invalid Content-Length" }),
+                    )?;
+                    return Ok(());
+                }
+            },
+            None => None,
+        };
+        let size = match headers.get("x-size") {
+            Some(raw) => match raw.parse::<u64>() {
+                Ok(n) if n <= MAX_TRANSFER_FILE_BYTES => n,
+                Ok(_) => {
+                    write_http_json(
+                        &mut stream,
+                        413,
+                        &serde_json::json!({ "error": "X-Size exceeds MAX_TRANSFER_FILE_BYTES" }),
+                    )?;
+                    return Ok(());
+                }
+                Err(_) => {
+                    write_http_json(
+                        &mut stream,
+                        400,
+                        &serde_json::json!({ "error": "invalid X-Size" }),
+                    )?;
+                    return Ok(());
+                }
+            },
+            None => content_length_u64.unwrap_or(0),
+        };
+        if let Some(cl) = content_length_u64 {
+            if cl != size {
+                write_http_json(
+                    &mut stream,
+                    400,
+                    &serde_json::json!({ "error": "Content-Length mismatch with X-Size" }),
+                )?;
+                return Ok(());
+            }
+        }
 
         let (dest_dir, expected_size, expected_sha, total_files) = {
             let guard = transfers.lock().unwrap();
@@ -706,9 +1555,9 @@ fn handle_connection(
             .trim_start_matches("/v1/transfer/")
             .trim_end_matches("/complete")
             .to_string();
-        let mut drain = vec![0u8; content_length];
-        if content_length > 0 {
-            reader.read_exact(&mut drain)?;
+        if let Err((status, msg)) = read_bounded_body(&mut reader, &headers, MAX_CONTROL_BODY_BYTES) {
+            write_http_json(&mut stream, status, &serde_json::json!({ "error": msg }))?;
+            return Ok(());
         }
 
         let active = transfers.lock().unwrap().remove(&tid);
@@ -778,15 +1627,420 @@ fn handle_connection(
     Ok(())
 }
 
+fn try_handle_offer_request(
+    stream: &mut TcpStream,
+    method: &str,
+    target: &str,
+    headers: &HashMap<String, String>,
+    offers: &OfferMap,
+    trust_state: &Arc<Mutex<ServerTrustState>>,
+    registry: Option<&PeerRegistry>,
+) -> Result<bool, SyncError> {
+    if method != "GET" || !target.starts_with("/v1/offer/") {
+        return Ok(false);
+    }
+    let (path, query) = target.split_once('?').unwrap_or((target, ""));
+    let rest = path.trim_start_matches("/v1/offer/");
+
+    if let Some(offer_id) = rest.strip_suffix("/manifest") {
+        let sender_id = headers.get("x-device-id").map(String::as_str).unwrap_or("");
+        if let Err(reason) = verify_pairing_for_sender(
+            trust_state,
+            registry,
+            sender_id,
+            headers.get("x-pairing-code").map(String::as_str),
+        ) {
+            write_http_json(
+                stream,
+                403,
+                &serde_json::json!({
+                    "status": "rejected",
+                    "reason": reason,
+                }),
+            )?;
+            return Ok(true);
+        }
+
+        let manifest = {
+            let guard = offers.lock().unwrap();
+            guard.get(offer_id).map(|o| o.manifest.clone())
+        };
+        match manifest {
+            Some(m) => write_http_json(stream, 200, &m)?,
+            None => write_http_json(stream, 404, &serde_json::json!({ "error": "unknown offer_id" }))?,
+        }
+        return Ok(true);
+    }
+
+    if let Some(offer_id) = rest.strip_suffix("/file") {
+        let sender_id = headers.get("x-device-id").map(String::as_str).unwrap_or("");
+        if let Err(reason) = verify_pairing_for_sender(
+            trust_state,
+            registry,
+            sender_id,
+            headers.get("x-pairing-code").map(String::as_str),
+        ) {
+            write_http_json(
+                stream,
+                403,
+                &serde_json::json!({
+                    "status": "rejected",
+                    "reason": reason,
+                }),
+            )?;
+            return Ok(true);
+        }
+
+        let params = parse_query_params(query);
+        let Some(index) = params.get("index").and_then(|v| v.parse::<usize>().ok()) else {
+            write_http_json(stream, 400, &serde_json::json!({ "error": "missing or invalid index" }))?;
+            return Ok(true);
+        };
+        let want_art = params.get("art").map(|v| v == "1" || v == "true").unwrap_or(false)
+            || params.get("kind").map(|v| v == "art").unwrap_or(false);
+
+        let entry = {
+            let guard = offers.lock().unwrap();
+            let Some(offer) = guard.get(offer_id) else {
+                write_http_json(stream, 404, &serde_json::json!({ "error": "unknown offer_id" }))?;
+                return Ok(true);
+            };
+            if want_art {
+                offer
+                    .track_art_map
+                    .get(&index)
+                    .and_then(|&art_idx| offer.files.get(art_idx))
+                    .cloned()
+            } else {
+                offer.files.get(index).cloned()
+            }
+        };
+
+        let Some(file_entry) = entry else {
+            write_http_json(stream, 404, &serde_json::json!({ "error": "file index not found" }))?;
+            return Ok(true);
+        };
+
+        stream_offer_file(stream, &file_entry, headers.get("range").map(String::as_str))?;
+        return Ok(true);
+    }
+
+    Ok(false)
+}
+
+fn stream_offer_file(
+    stream: &mut TcpStream,
+    file_entry: &OfferFileEntry,
+    range_header: Option<&str>,
+) -> Result<(), SyncError> {
+    let mut file = File::open(&file_entry.local_path)?;
+    let total_size = file.metadata()?.len();
+
+    if let Some(range_val) = range_header {
+        let Some((start, end)) = parse_http_range(range_val, total_size) else {
+            let head = format!(
+                "HTTP/1.1 416 Range Not Satisfiable\r\nContent-Range: bytes */{total_size}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+            );
+            stream.write_all(head.as_bytes())?;
+            stream.flush()?;
+            return Ok(());
+        };
+        let len = end - start + 1;
+        file.seek(SeekFrom::Start(start))?;
+        let head = format!(
+            "HTTP/1.1 206 Partial Content\r\nContent-Type: application/octet-stream\r\nAccept-Ranges: bytes\r\nContent-Range: bytes {start}-{end}/{total_size}\r\nContent-Length: {len}\r\nConnection: close\r\n\r\n"
+        );
+        stream.write_all(head.as_bytes())?;
+        copy_exact_chunks(&mut file, stream, len)?;
+        stream.flush()?;
+        return Ok(());
+    }
+
+    let head = format!(
+        "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nAccept-Ranges: bytes\r\nContent-Length: {total_size}\r\nConnection: close\r\n\r\n"
+    );
+    stream.write_all(head.as_bytes())?;
+    copy_exact_chunks(&mut file, stream, total_size)?;
+    stream.flush()?;
+    Ok(())
+}
+
+fn copy_exact_chunks(src: &mut File, dst: &mut TcpStream, mut remaining: u64) -> Result<(), SyncError> {
+    let mut buf = [0u8; 64 * 1024];
+    while remaining > 0 {
+        let to_read = (remaining as usize).min(buf.len());
+        let n = src.read(&mut buf[..to_read])?;
+        if n == 0 {
+            return Err(SyncError::Io("unexpected EOF reading offer file".into()));
+        }
+        dst.write_all(&buf[..n])?;
+        remaining -= n as u64;
+    }
+    Ok(())
+}
+
+fn parse_http_range(header: &str, total_size: u64) -> Option<(u64, u64)> {
+    if total_size == 0 {
+        return None;
+    }
+    let spec = header.trim().strip_prefix("bytes=")?;
+    if spec.contains(',') {
+        return None;
+    }
+    let (start_s, end_s) = spec.split_once('-')?;
+    let start = start_s.trim().parse::<u64>().ok()?;
+    if start >= total_size {
+        return None;
+    }
+    let end = if end_s.trim().is_empty() {
+        total_size - 1
+    } else {
+        end_s.trim().parse::<u64>().ok()?.min(total_size - 1)
+    };
+    if end < start {
+        return None;
+    }
+    Some((start, end))
+}
+
+fn parse_query_params(query: &str) -> HashMap<String, String> {
+    let mut out = HashMap::new();
+    for pair in query.split('&') {
+        if pair.is_empty() {
+            continue;
+        }
+        let (k, v) = pair.split_once('=').unwrap_or((pair, ""));
+        out.insert(k.to_string(), v.to_string());
+    }
+    out
+}
+
+fn read_bounded_body(
+    reader: &mut BufReader<TcpStream>,
+    headers: &HashMap<String, String>,
+    max_bytes: usize,
+) -> Result<Vec<u8>, (u16, String)> {
+    let content_length = match headers.get("content-length") {
+        Some(raw) => match raw.parse::<usize>() {
+            Ok(n) => n,
+            Err(_) => return Err((400, "invalid Content-Length".to_string())),
+        },
+        None => 0,
+    };
+    if content_length > max_bytes {
+        return Err((
+            413,
+            format!("payload {content_length} bytes exceeds limit {max_bytes}"),
+        ));
+    }
+    let mut body = vec![0u8; content_length];
+    if content_length > 0 {
+        reader
+            .read_exact(&mut body)
+            .map_err(|e| (400, format!("failed reading body: {e}")))?;
+    }
+    Ok(body)
+}
+
+struct RangePullReader {
+    sender_addr: SocketAddr,
+    path: String,
+    total_size: u64,
+    chunk_size: u64,
+    pairing_code: Option<String>,
+    offset: u64,
+    buf: Vec<u8>,
+    buf_pos: usize,
+}
+
+impl RangePullReader {
+    fn new(
+        sender_addr: SocketAddr,
+        path: String,
+        total_size: u64,
+        chunk_size: u64,
+        pairing_code: Option<String>,
+    ) -> Self {
+        Self {
+            sender_addr,
+            path,
+            total_size,
+            chunk_size,
+            pairing_code,
+            offset: 0,
+            buf: Vec::new(),
+            buf_pos: 0,
+        }
+    }
+
+    fn fetch_next_chunk(&mut self) -> std::io::Result<()> {
+        if self.offset >= self.total_size {
+            self.buf.clear();
+            self.buf_pos = 0;
+            return Ok(());
+        }
+        let end = self
+            .offset
+            .saturating_add(self.chunk_size)
+            .saturating_sub(1)
+            .min(self.total_size - 1);
+        let range_hdr = format!("bytes={}-{end}", self.offset);
+        let expected_len = (end - self.offset + 1) as usize;
+
+        let mut headers = vec![("Range", range_hdr.as_str())];
+        if let Some(ref code) = self.pairing_code {
+            headers.push(("X-Pairing-Code", code.as_str()));
+        }
+
+        let (status, bytes) = http_request_bytes(
+            self.sender_addr,
+            "GET",
+            &self.path,
+            &headers,
+            &[],
+            Duration::from_secs(120),
+        )
+        .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e.to_string()))?;
+
+        if status != 206 && status != 200 {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::Other,
+                format!("range fetch HTTP {status}"),
+            ));
+        }
+        if status == 200 && self.offset == 0 && bytes.len() as u64 == self.total_size {
+            self.offset = self.total_size;
+            self.buf = bytes;
+            self.buf_pos = 0;
+            return Ok(());
+        }
+        if bytes.len() != expected_len {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::UnexpectedEof,
+                format!(
+                    "range chunk mismatch: expected {expected_len}, got {}",
+                    bytes.len()
+                ),
+            ));
+        }
+        self.offset = end + 1;
+        self.buf = bytes;
+        self.buf_pos = 0;
+        Ok(())
+    }
+}
+
+impl Read for RangePullReader {
+    fn read(&mut self, out: &mut [u8]) -> std::io::Result<usize> {
+        if self.buf_pos >= self.buf.len() {
+            if self.offset >= self.total_size {
+                return Ok(0);
+            }
+            self.fetch_next_chunk()?;
+            if self.buf.is_empty() {
+                return Ok(0);
+            }
+        }
+        let avail = self.buf.len() - self.buf_pos;
+        let n = avail.min(out.len());
+        out[..n].copy_from_slice(&self.buf[self.buf_pos..self.buf_pos + n]);
+        self.buf_pos += n;
+        Ok(n)
+    }
+}
+
+fn pull_single_get_to_file(
+    sender_addr: SocketAddr,
+    path: &str,
+    dest_path: &std::path::Path,
+    expected_size: u64,
+    expected_sha256: &str,
+    pairing_code: Option<&str>,
+) -> Result<(), SyncError> {
+    let mut stream = TcpStream::connect_timeout(&sender_addr, Duration::from_secs(10))?;
+    stream.set_read_timeout(Some(Duration::from_secs(120)))?;
+    stream.set_write_timeout(Some(Duration::from_secs(30)))?;
+
+    let mut req = format!("GET {path} HTTP/1.1\r\nHost: {sender_addr}\r\nConnection: close\r\n");
+    if let Some(code) = pairing_code {
+        req.push_str(&format!("X-Pairing-Code: {code}\r\n"));
+    }
+    req.push_str("\r\n");
+    stream.write_all(req.as_bytes())?;
+    stream.flush()?;
+
+    let mut reader = BufReader::with_capacity(64 * 1024, stream);
+    let (status, headers) = read_http_response_head(&mut reader)?;
+    if status == 403 {
+        let mut msg = Vec::new();
+        let _ = reader.take(MAX_CONTROL_BODY_BYTES as u64).read_to_end(&mut msg);
+        return Err(SyncError::Declined(
+            String::from_utf8_lossy(&msg).to_string(),
+        ));
+    }
+    if status != 200 && status != 206 {
+        let mut msg = Vec::new();
+        let _ = reader.take(MAX_CONTROL_BODY_BYTES as u64).read_to_end(&mut msg);
+        return Err(SyncError::Protocol(format!(
+            "offer file HTTP {status}: {}",
+            String::from_utf8_lossy(&msg)
+        )));
+    }
+    if let Some(cl_str) = headers.get("content-length") {
+        let cl = cl_str
+            .parse::<u64>()
+            .map_err(|_| SyncError::Protocol("invalid response Content-Length".into()))?;
+        if cl != expected_size {
+            return Err(SyncError::SizeMismatch {
+                path: dest_path.display().to_string(),
+                expected: expected_size,
+                actual: cl,
+            });
+        }
+    }
+
+    let mut limited = reader.take(expected_size);
+    atomic_write_verified(dest_path, expected_size, expected_sha256, &mut limited)
+}
+
 fn read_http_head(
     reader: &mut BufReader<TcpStream>,
 ) -> Result<Option<(String, String, HashMap<String, String>)>, SyncError> {
+    let Some((first_line, headers)) = read_http_head_lines(reader, true)? else {
+        return Ok(None);
+    };
+    let mut parts = first_line.split_whitespace();
+    let method = parts.next().unwrap_or("").to_ascii_uppercase();
+    let target = parts.next().unwrap_or("").to_string();
+    if method.is_empty() || target.is_empty() {
+        return Err(SyncError::Protocol("malformed HTTP request line".into()));
+    }
+    Ok(Some((method, target, headers)))
+}
+
+fn read_http_response_head(
+    reader: &mut BufReader<TcpStream>,
+) -> Result<(u16, HashMap<String, String>), SyncError> {
+    let (first_line, headers) = read_http_head_lines(reader, false)?
+        .ok_or_else(|| SyncError::Protocol("empty HTTP response".into()))?;
+    let status = first_line
+        .split_whitespace()
+        .nth(1)
+        .and_then(|s| s.parse::<u16>().ok())
+        .ok_or_else(|| SyncError::Protocol("missing HTTP status code".into()))?;
+    Ok((status, headers))
+}
+
+fn read_http_head_lines(
+    reader: &mut BufReader<TcpStream>,
+    allow_clean_eof: bool,
+) -> Result<Option<(String, HashMap<String, String>)>, SyncError> {
     let mut head_bytes = Vec::new();
     let mut byte = [0u8; 1];
     loop {
         match reader.read(&mut byte) {
             Ok(0) => {
-                if head_bytes.is_empty() {
+                if head_bytes.is_empty() && allow_clean_eof {
                     return Ok(None);
                 }
                 return Err(SyncError::Protocol("unexpected EOF in HTTP headers".into()));
@@ -806,14 +2060,7 @@ fn read_http_head(
 
     let head_str = String::from_utf8_lossy(&head_bytes);
     let mut lines = head_str.split("\r\n");
-    let request_line = lines.next().unwrap_or("");
-    let mut parts = request_line.split_whitespace();
-    let method = parts.next().unwrap_or("").to_ascii_uppercase();
-    let target = parts.next().unwrap_or("").to_string();
-    if method.is_empty() || target.is_empty() {
-        return Err(SyncError::Protocol("malformed HTTP request line".into()));
-    }
-
+    let first_line = lines.next().unwrap_or("").to_string();
     let mut headers = HashMap::new();
     for line in lines {
         if line.is_empty() {
@@ -823,8 +2070,7 @@ fn read_http_head(
             headers.insert(k.trim().to_ascii_lowercase(), v.trim().to_string());
         }
     }
-
-    Ok(Some((method, target, headers)))
+    Ok(Some((first_line, headers)))
 }
 
 fn write_http_json<T: Serialize>(
@@ -835,8 +2081,12 @@ fn write_http_json<T: Serialize>(
     let body = serde_json::to_vec(payload).map_err(|e| SyncError::Protocol(e.to_string()))?;
     let status_text = match status {
         200 => "OK",
+        206 => "Partial Content",
         400 => "Bad Request",
+        403 => "Forbidden",
         404 => "Not Found",
+        413 => "Payload Too Large",
+        416 => "Range Not Satisfiable",
         _ => "Error",
     };
     let head = format!(
@@ -923,18 +2173,32 @@ fn http_stream_file(
 }
 
 fn read_http_response(stream: &mut TcpStream) -> Result<(u16, Vec<u8>), SyncError> {
-    let mut all = Vec::new();
-    stream.read_to_end(&mut all)?;
-    let Some(split_pos) = all.windows(4).position(|w| w == b"\r\n\r\n") else {
-        return Err(SyncError::Protocol("malformed HTTP response".into()));
-    };
-    let head = String::from_utf8_lossy(&all[..split_pos]);
-    let status_line = head.lines().next().unwrap_or("");
-    let status = status_line
-        .split_whitespace()
-        .nth(1)
-        .and_then(|s| s.parse::<u16>().ok())
-        .ok_or_else(|| SyncError::Protocol("missing HTTP status code".into()))?;
-    let body = all[split_pos + 4..].to_vec();
+    let mut reader = BufReader::new(stream.try_clone()?);
+    let (status, headers) = read_http_response_head(&mut reader)?;
+
+    if let Some(cl_str) = headers.get("content-length") {
+        let cl = cl_str
+            .parse::<usize>()
+            .map_err(|_| SyncError::Protocol("invalid response Content-Length".into()))?;
+        if cl > MAX_MANIFEST_BYTES {
+            return Err(SyncError::Protocol(format!(
+                "response body {cl} bytes exceeds MAX_MANIFEST_BYTES"
+            )));
+        }
+        let mut body = vec![0u8; cl];
+        if cl > 0 {
+            reader.read_exact(&mut body)?;
+        }
+        return Ok((status, body));
+    }
+
+    let mut body = Vec::new();
+    let limit = MAX_MANIFEST_BYTES as u64;
+    let n = reader.take(limit + 1).read_to_end(&mut body)?;
+    if n > MAX_MANIFEST_BYTES {
+        return Err(SyncError::Protocol(
+            "response body exceeds MAX_MANIFEST_BYTES".into(),
+        ));
+    }
     Ok((status, body))
 }

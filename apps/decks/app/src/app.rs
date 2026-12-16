@@ -1372,6 +1372,7 @@ impl App {
             e.quant = s.quant;
             for d in 0..NDECKS {
                 e.decks[d].xf_side = s.xf_sides[d];
+                e.decks[d].stems_debleed = s.prefs.stems_debleed;
             }
             e.fx.reset_prefs();
             for (k, v) in &s.fx {
@@ -2293,6 +2294,12 @@ pub struct Prefs {
     /// value stays as it was.
     pub stems_load: bool,
     pub stems_vocal: bool,
+    /// Preferred stem separation backend (`Auto | Photon | HtDemucsOnnx`).
+    pub stems_backend: crate::stems::StemsBackend,
+    /// Preferred stem separation algorithm (`Music4Stems | Music4Ultra | HtDemucs4`).
+    pub stems_algorithm: combine_engine::stems::StemAlgorithm,
+    /// Post-separation 4-stem de-bleed / dereverb conditioning preset.
+    pub stems_debleed: combine_engine::stems::DeBleedPreset,
     /// HV-084: make stems for the whole library, one song at a time while no deck plays.
     pub stems_library: bool,
     /// HV-145 "Speed while playing": what a Stem Deck does with a song that has no stems yet (the old
@@ -2437,6 +2444,9 @@ impl Default for Prefs {
             // HV-122: a plain load gives a Track Deck; Load as Stem is on the alternative gesture (Shift)
             stem_on_alt: true,
             stems_vocal: false,
+            stems_backend: crate::stems::StemsBackend::Auto,
+            stems_algorithm: combine_engine::stems::StemAlgorithm::Music4Stems,
+            stems_debleed: combine_engine::stems::DeBleedPreset::Off,
             stems_library: false,
             stems_speed: StemSpeed::Live,
             stems_compact: false,
@@ -2514,6 +2524,17 @@ impl Default for Prefs {
     }
 }
 impl Prefs {
+    /// Effective stem separation algorithm accounting for backend choice and legacy `stems_vocal`.
+    pub fn effective_stem_algorithm(&self) -> combine_engine::stems::StemAlgorithm {
+        if self.stems_backend == crate::stems::StemsBackend::HtDemucsOnnx {
+            combine_engine::stems::StemAlgorithm::HtDemucs4
+        } else if self.stems_vocal && self.stems_algorithm == combine_engine::stems::StemAlgorithm::Music4Stems {
+            combine_engine::stems::StemAlgorithm::Music4Ultra
+        } else {
+            self.stems_algorithm
+        }
+    }
+
     /// HV-114: the saved loops' storage limit in bytes.
     pub fn loop_limit_bytes(&self) -> u64 {
         (self.loop_limit_gb.clamp(0.25, 50.0) as f64 * 1024.0 * 1024.0 * 1024.0) as u64
@@ -2758,6 +2779,7 @@ impl Settings {
         // pair of global panels for all layouts; they are migrated once all lines are read
         let (mut old_cd, mut has_count, mut layouts_text) = (None, false, None);
         let mut by_user = None;
+        let mut has_algo = false;
         for line in text.lines() {
             let Some((k, v)) = line.split_once('=') else { continue };
             match k {
@@ -2818,6 +2840,22 @@ impl Settings {
                 "stems_load" => s.prefs.stems_load = v != "0",
                 "load_stem_alt" => s.prefs.stem_on_alt = v != "0",
                 "stems_vocal" => s.prefs.stems_vocal = v != "0",
+                "stems_backend" => {
+                    if let Some(b) = crate::stems::StemsBackend::from_key(v) {
+                        s.prefs.stems_backend = b;
+                    }
+                }
+                "stems_algorithm" => {
+                    if let Some(a) = crate::stems::parse_algorithm(v) {
+                        s.prefs.stems_algorithm = a;
+                        has_algo = true;
+                    }
+                }
+                "stems_debleed" => {
+                    if let Some(db) = crate::stems::parse_debleed(v) {
+                        s.prefs.stems_debleed = db;
+                    }
+                }
                 "stems_library" => s.prefs.stems_library = v != "0",
                 "stems_library_compact" => s.prefs.stems_library_compact = v != "0",
                 "stems_eco" => s.prefs.stems_eco = v != "0",
@@ -2922,6 +2960,10 @@ impl Settings {
         // an older file (defaults_v below the current one) was read: say so once, with what it became
         if !text.trim().is_empty() && saved_v.unwrap_or(0) < DEFAULTS_V {
             crate::health::event("settings_migrated", &format!("from_v={} to_v={DEFAULTS_V} load_stem_alt={} (Load as Stem is on {}) overdub_source={}", saved_v.map_or("none".to_string(), |v| v.to_string()), s.prefs.stem_on_alt as u8, if s.prefs.stem_on_alt { "Shift" } else { "the plain gesture" }, if dub_migrated { "deck mix (was the mixer input, the old default)" } else { "kept" }));
+        }
+        // Legacy mapping: old configs with `stems_vocal=1` and no explicit `stems_algorithm` use Music4Ultra.
+        if s.prefs.stems_vocal && !has_algo {
+            s.prefs.stems_algorithm = combine_engine::stems::StemAlgorithm::Music4Ultra;
         }
         s.audio_by_user = by_user.unwrap_or(s.main_device.is_some());
         s
@@ -3048,6 +3090,12 @@ impl Settings {
         let mut text = text + &format!("phase_sync_exit={}\nsync_to_clock={}\nsnap={}\nquant={}\nstems_load={}\nstems_vocal={}\nstems_library={}\nload_stem_alt={}\n", b(self.phase_sync_exit), b(self.sync_to_clock), b(self.snap), b(self.quant), b(p.stems_load), b(p.stems_vocal), b(p.stems_library), b(p.stem_on_alt));
         text += &format!("loop_kl_limit={}\n", self.loop_kl_limit);
         text += &format!("stems_speed={}\nstems_format={}\nstems_library_compact={}\nstems_eco={}\n", p.stems_speed.key(), if p.stems_compact { "compact" } else { "flac" }, b(p.stems_library_compact), b(p.stems_eco));
+        text += &format!(
+            "stems_backend={}\nstems_algorithm={}\nstems_debleed={}\n",
+            p.stems_backend.key(),
+            crate::stems::algorithm_key(p.stems_algorithm),
+            crate::stems::debleed_key(p.stems_debleed),
+        );
         if let Some(d) = &p.stems_dir {
             text += &format!("stems_dir={}\n", d.to_string_lossy().replace('\n', " "));
         }
@@ -3332,6 +3380,13 @@ impl eframe::App for App {
             // HV-086/088: a soak with `--dj-mode` runs DJ power mode as a user's set would
             self.dj_step(&ctx, &eng);
         }
+        let gig_mode = self.dj_status().on();
+        crate::pipe_door_server::set_gig_mode(gig_mode);
+        if !gig_mode {
+            if let Some(cmd) = crate::pipe_door_server::take_pending_master_control() {
+                eng.apply_master_control(cmd);
+            }
+        }
         // HV-214 step 5: the script clock counts real time, not egui's fixed 1/60 per delayed frame
         let run_dt = crate::screen_rate::run_dt();
         self.soak_step(&ctx, &mut eng, run_dt);
@@ -3368,7 +3423,7 @@ impl eframe::App for App {
                 epoch: 0,
                 master_bpm: eng.clock_bpm,
                 clock_source: "Master".into(),
-                gig_mode: false,
+                gig_mode,
                 recording: false,
                 recording_secs: 0,
                 audio_device: "Default".into(),
@@ -3791,7 +3846,11 @@ mod mixer_shown_tests {
 impl App {
     /// HV-081: which models make the stems (Preferences > Harvesta).
     pub fn stems_mode(&self) -> crate::stems::Mode {
-        if self.prefs.stems_vocal { crate::stems::Mode::VocalModel } else { crate::stems::Mode::Standard }
+        if self.prefs.stems_vocal || self.prefs.stems_algorithm == combine_engine::stems::StemAlgorithm::Music4Ultra {
+            crate::stems::Mode::VocalModel
+        } else {
+            crate::stems::Mode::Standard
+        }
     }
 
     /// HV-084: queue every song of the collection that has no stems (in the chosen mode) yet, apart
@@ -4132,7 +4191,15 @@ impl App {
                 crate::health::event("live_stems", &format!("deck {}: {}: speed instant: rough stems now, the full stems follow from the background job", deck_name(d), song.title));
             }
         }
-        let ml = file.clone().filter(|_| crate::stems::can_separate() && speed != StemSpeed::Instant).map(|file| crate::livestems::MlPlan { file, mode: self.stems_mode(), models: crate::stems::models_dir(), store: crate::stems::cache_dir(), compact: self.prefs.stems_compact });
+        // Live separation (`--separate-live`) uses ONNX models; if only Photon is installed, queue the job via `StemJobs` (`--separate-photon`) while playing the full mix.
+        if !crate::stems::onnx_models_ready() && crate::stems::can_separate() {
+            if let Some(f) = file.clone() {
+                self.stem_jobs.enqueue([crate::stemjobs::Job { file: f, title: song.title.clone(), now: true, list: false }]);
+                self.message = format!("Deck {}: \"{}\" plays as the full mix while Photon prepares its stems.", deck_name(d), song.title);
+                return;
+            }
+        }
+        let ml = file.clone().filter(|_| crate::stems::onnx_models_ready() && speed != StemSpeed::Instant).map(|file| crate::livestems::MlPlan { file, mode: self.stems_mode(), models: crate::stems::models_dir(), store: crate::stems::cache_dir(), compact: self.prefs.stems_compact });
         if ml.is_none() && speed != StemSpeed::Instant {
             // never silent: say why there is no HT-Demucs plan (a build without the stems feature, or models missing)
             let why = crate::stems::separate_blocker().unwrap_or_else(|| "the song has no file".into());
@@ -4421,9 +4488,14 @@ impl App {
             self.stems_ready = Some((mode, crate::stems::ready(&crate::stems::cache_dir(), mode)));
         }
         // one separation at a time: the queue waits while live stems are being made
+        for d in 0..NDECKS {
+            eng.decks[d].stems_debleed = self.prefs.stems_debleed;
+        }
         self.stem_jobs.compact = self.prefs.stems_compact;
         self.stem_jobs.eco = self.prefs.stems_eco;
         self.stem_jobs.library_compact = self.prefs.stems_compact || self.prefs.stems_library_compact;
+        self.stem_jobs.backend = self.prefs.stems_backend;
+        self.stem_jobs.algorithm = self.prefs.effective_stem_algorithm();
         self.stem_jobs.step(mode, playing, live_busy, heavy, self.dj.status().on());
         // never silent: a separation that failed says so
         if let Some(e) = self.stem_jobs.take_error() {
@@ -4551,8 +4623,42 @@ mod stems_default_tests {
         assert!(!text.contains("stems_live=") && !text.contains("stems_compact="), "the old keys are no longer written");
         let back = Settings::from_text(&text);
         assert_eq!((back.prefs.stems_speed, back.prefs.stems_compact), (StemSpeed::Instant, true));
-        // the vocal model stays a setting (never remove an option)
-        assert!(Settings::from_text("stems_vocal=1\n").prefs.stems_vocal);
+        // the vocal model stays a setting (never remove an option) and maps cleanly to Music4Ultra
+        let vocal = Settings::from_text("stems_vocal=1\n");
+        assert!(vocal.prefs.stems_vocal);
+        assert_eq!(vocal.prefs.stems_algorithm, combine_engine::stems::StemAlgorithm::Music4Ultra);
+    }
+
+    #[test]
+    fn stems_backend_algorithm_and_debleed_round_trip() {
+        use combine_engine::stems::{DeBleedPreset, StemAlgorithm};
+        use crate::stems::StemsBackend;
+
+        let fresh = Settings::from_text("");
+        assert_eq!(fresh.prefs.stems_backend, StemsBackend::Auto);
+        assert_eq!(fresh.prefs.stems_algorithm, StemAlgorithm::Music4Stems);
+        assert_eq!(fresh.prefs.stems_debleed, DeBleedPreset::Off);
+
+        let mut custom = Settings::default();
+        custom.prefs.stems_backend = StemsBackend::Photon;
+        custom.prefs.stems_algorithm = StemAlgorithm::Music4Ultra;
+        custom.prefs.stems_debleed = DeBleedPreset::VocalFocus;
+        let text = custom.to_text();
+        assert!(text.contains("stems_backend=photon\n"), "{text}");
+        assert!(text.contains("stems_algorithm=music4ultra\n"), "{text}");
+        assert!(text.contains("stems_debleed=vocal_focus\n"), "{text}");
+
+        let back = Settings::from_text(&text);
+        assert_eq!(back.prefs.stems_backend, StemsBackend::Photon);
+        assert_eq!(back.prefs.stems_algorithm, StemAlgorithm::Music4Ultra);
+        assert_eq!(back.prefs.stems_debleed, DeBleedPreset::VocalFocus);
+
+        // Explicit stems_algorithm wins over legacy stems_vocal=1
+        let explicit = Settings::from_text("stems_vocal=1\nstems_algorithm=htdemucs4\nstems_backend=htdemucs_onnx\nstems_debleed=balanced_4stem\n");
+        assert_eq!(explicit.prefs.stems_backend, StemsBackend::HtDemucsOnnx);
+        assert_eq!(explicit.prefs.stems_algorithm, StemAlgorithm::HtDemucs4);
+        assert_eq!(explicit.prefs.stems_debleed, DeBleedPreset::Balanced4Stem);
+        assert_eq!(explicit.prefs.effective_stem_algorithm(), StemAlgorithm::HtDemucs4);
     }
 
     /// HV-194: Stem Files Location is saved as `stems_dir=`, reads back, and is not written when it is the default.

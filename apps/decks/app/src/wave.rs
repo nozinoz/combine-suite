@@ -2,6 +2,7 @@
 //! coloured like the original's "Spectrum" colour mode, with the beatgrid, cue points, loops,
 //! the Flux playhead and the Track End Warning (manual 2442-2487, 6918-6970).
 
+use combine_deck_ui::{DECK_PLAYHEAD, ZoomAction, draw_cue_flag, draw_playhead_needle, draw_triangle, draw_zoom_controls};
 use eframe::egui::{self, Align2, Color32, CornerRadius, Rect, Sense, Stroke, Ui, pos2, vec2};
 
 use crate::engine::Deck;
@@ -30,62 +31,20 @@ pub fn fmt_msms(s: f64) -> String {
 /// 05-layouts/essential.png, 02-main-4decks-loaded.png, reference/picture-28.jpg), 52.7 px/s.
 /// Each step of 1/3 doubles it (the range -1..+1 spans 64x, ends **estimated**).
 pub fn zoom_px_per_sec(zoom: f32) -> f64 {
-    52.7 * 2f64.powf(3.0 * (zoom.clamp(-1.0, 1.0) as f64 + 0.75))
+    combine_wave::zoom_px_per_sec(zoom)
 }
 
 /// Seconds shown across a waveform `width` pixels wide at a zoom value.
 pub fn zoom_span_secs(zoom: f32, width: f32) -> f64 {
-    width.max(1.0) as f64 / zoom_px_per_sec(zoom)
+    combine_wave::zoom_span_secs(zoom, width)
 }
 
-/// The drawn play position of one waveform between frames (HV-019).
-#[derive(Clone, Copy, Default)]
-struct Glide {
-    /// position drawn last frame (track frames)
-    shown: f64,
-    /// `ui` time of that frame (s)
-    time: f64,
-    /// the latest status position and when it last changed
-    raw: f64,
-    raw_time: f64,
-    valid: bool,
-}
+#[cfg(test)]
+type Glide = combine_wave::Glide;
 
-/// Correction toward the status position per frame: small, so the audio callback's steps
-/// (~10.7 ms) against the 16.7 ms frames average out, large enough to follow tempo changes.
-const GLIDE_GAIN: f64 = 0.12;
-/// A status this far (s of play) from the glide is a jump (seek, loop, beat jump): draw it at once.
-const GLIDE_SNAP: f64 = 0.08;
-/// A position that has not moved for this long while the deck plays has stopped (track end).
-const GLIDE_STALL: f64 = 0.1;
-
-/// The position to draw: the status position (`raw`, which steps with the audio callback while
-/// the frames come at another rate) carried forward between updates at `rate` frames per second
-/// and pulled gently toward each new status. `rate` 0 (stopped, held, scratched) draws `raw` as
-/// it is. An active loop `(in, out)` wraps the glide as the audio thread does.
+#[cfg(test)]
 fn glide(g: &mut Glide, raw: f64, rate: f64, now: f64, lp: Option<(f64, f64)>) -> f64 {
-    if !g.valid || raw != g.raw {
-        g.raw_time = now;
-    }
-    let dt = now - g.time;
-    let still = raw == g.raw && now - g.raw_time > GLIDE_STALL;
-    g.raw = raw;
-    g.time = now;
-    let snap = GLIDE_SNAP * rate.abs();
-    if !g.valid || rate == 0.0 || still || !(dt > 0.0) || dt > 0.25 {
-        g.valid = true;
-        g.shown = raw;
-        return raw;
-    }
-    let mut pred = g.shown + rate * dt;
-    if let Some((a, b)) = lp {
-        if b > a && raw < b && pred >= b {
-            pred -= b - a;
-        }
-    }
-    let err = raw - pred;
-    g.shown = if err.abs() > snap { raw } else { pred + err * GLIDE_GAIN };
-    g.shown
+    g.step(raw, rate, now, lp)
 }
 
 /// The drawn position of `deck` for the waveform with state `id`.
@@ -93,9 +52,9 @@ fn shown_pos(ui: &Ui, id: egui::Id, deck: &Deck, sr: u32, frames: usize) -> f64 
     let free = deck.playing && deck.scratch.is_none() && deck.hold.is_none() && !deck.jump_hold;
     let rate = if free { deck.speed() * sr as f64 * if deck.reverse { -1.0 } else { 1.0 } } else { 0.0 };
     let now = ui.input(|i| i.time);
-    let mut g = ui.data(|d| d.get_temp::<Glide>(id)).unwrap_or_default();
+    let mut g = ui.data(|d| d.get_temp::<combine_wave::Glide>(id)).unwrap_or_default();
     let lp = (deck.loop_on && deck.loop_out > deck.loop_in).then_some((deck.loop_in, deck.loop_out));
-    let p = glide(&mut g, deck.pos, rate, now, lp).clamp(0.0, (frames as f64 - 1.0).max(0.0));
+    let p = g.step(deck.pos, rate, now, lp).clamp(0.0, (frames as f64 - 1.0).max(0.0));
     ui.data_mut(|d| d.insert_temp(id, g));
     p
 }
@@ -150,8 +109,8 @@ impl Default for WaveOpts {
     }
 }
 
-/// Playhead: 1 px #e3423f (reference/visual review 1.V6).
-const PLAYHEAD: Color32 = Color32::from_rgb(0xe3, 0x42, 0x3f);
+/// Playhead: #e3423f (shared via `combine_deck_ui::DECK_PLAYHEAD`).
+const PLAYHEAD: Color32 = DECK_PLAYHEAD;
 /// Overview stripe background (#212121).
 const STRIPE_BG: Color32 = Color32::from_rgb(0x21, 0x21, 0x21);
 /// Dark text on the flags.
@@ -168,27 +127,6 @@ fn cue_color(t: CueType) -> Color32 {
             Color32::from_rgb(r, g, b)
         }
     }
-}
-
-/// A numbered pentagon flag hanging from (x, top), pointing right: Traktor's hotcue marker on the
-/// waveform and the stripe. `label` is the hotcue number (empty for a cue without one).
-fn flag(p: &egui::Painter, x: f32, top: f32, w: f32, h: f32, col: Color32, label: &str, fs: f32) {
-    let tip = (h * 0.4).min(w * 0.4);
-    let pts = vec![pos2(x, top), pos2(x + w - tip, top), pos2(x + w, top + h * 0.5), pos2(x + w - tip, top + h), pos2(x, top + h)];
-    p.add(egui::Shape::convex_polygon(pts, col, Stroke::NONE));
-    if !label.is_empty() {
-        p.text(pos2(x + (w - tip) * 0.5 + 0.5, top + h * 0.5 + 0.5), Align2::CENTER_CENTER, label, font(fs), FLAG_TEXT);
-    }
-}
-
-/// A small filled triangle: `up` points up with its base at `y`, else down with its base at `y`.
-fn tri(p: &egui::Painter, x: f32, y: f32, w: f32, h: f32, up: bool, col: Color32) {
-    let pts = if up {
-        vec![pos2(x - w * 0.5, y), pos2(x + w * 0.5, y), pos2(x, y - h)]
-    } else {
-        vec![pos2(x - w * 0.5, y), pos2(x + w * 0.5, y), pos2(x, y + h)]
-    };
-    p.add(egui::Shape::convex_polygon(pts, col, Stroke::NONE));
 }
 
 /// Scrolling waveform around the playhead. `zoom` changes with the + / - / = buttons shown
@@ -327,14 +265,14 @@ pub fn draw_waveform_with(ui: &mut Ui, r: Rect, d: usize, deck: &mut Deck, o: &W
     let resp = ui.interact(wr, ui.scope_id().with(("wave", d)), Sense::click_and_drag());
     let px = (r.left() + r.width() * o.playmarker.clamp(0.0, 1.0)).round() + 0.5;
     let Some(t) = deck.track.clone() else {
-        // an empty deck keeps the playhead and the lime start marker (Traktor draws no text)
+        // an empty deck keeps the 1 px playhead + 4x7 cap (matches Traktor & golden baseline) and the lime start marker
         p.line_segment([pos2(px, r.top()), pos2(px, r.bottom())], Stroke::new(1.0, PLAYHEAD));
         p.add(egui::Shape::convex_polygon(
             vec![pos2(px - 4.0, r.top()), pos2(px + 4.0, r.top()), pos2(px + 4.0, r.top() + 3.0), pos2(px, r.top() + 7.0), pos2(px - 4.0, r.top() + 3.0)],
             PLAYHEAD,
             Stroke::NONE,
         ));
-        tri(&p, px, r.bottom(), 9.0, 9.0, true, LOOP_GREEN);
+        draw_triangle(&p, px, r.bottom(), 9.0, 9.0, true, LOOP_GREEN);
         return;
     };
     NORM.with(|c| c.set(crate::stripe::of(&t, wave_mode().index()).zoom_norm));
@@ -391,7 +329,7 @@ pub fn draw_waveform_with(ui: &mut Ui, r: Rect, d: usize, deck: &mut Deck, o: &W
         let lc = if deck.loop_on { LOOP_GREEN } else { LOOP_GREEN.gamma_multiply(0.6) };
         for x in [x0, x1] {
             p.line_segment([pos2(x, r.top()), pos2(x, r.bottom())], Stroke::new(1.0, lc));
-            tri(&p, x, r.bottom(), 11.0, 10.0, true, lc);
+            draw_triangle(&p, x, r.bottom(), 11.0, 10.0, true, lc);
         }
     }
     // HV-144(b): a streamed song whose analysis has not landed: the header shows no BPM, the waveform says why it is empty
@@ -525,7 +463,7 @@ pub fn draw_waveform_with(ui: &mut Ui, r: Rect, d: usize, deck: &mut Deck, o: &W
     for m in &g.markers {
         let gx = fx(m.pos);
         if gx >= r.left() - 8.0 && gx <= r.right() + 8.0 {
-            tri(&p, gx, r.bottom(), 10.0, 9.0, true, Color32::WHITE);
+            draw_triangle(&p, gx, r.bottom(), 10.0, 9.0, true, Color32::WHITE);
         }
     }
     // stored cue points: a line in the type colour and, for hotcues, a numbered pentagon flag
@@ -541,73 +479,27 @@ pub fn draw_waveform_with(ui: &mut Ui, r: Rect, d: usize, deck: &mut Deck, o: &W
             p.line_segment([pos2(x, r.top() + 1.0), pos2(x1, r.top() + 1.0)], Stroke::new(2.0, col));
         }
         let txt = c.hotcue.map(|h| format!("{}", h + 1)).unwrap_or_default();
-        flag(&p, x, r.top() + 1.0, if txt.is_empty() { 10.0 } else { 16.0 }, 12.0, col, &txt, 9.0);
+        draw_cue_flag(&p, x, r.top() + 1.0, if txt.is_empty() { 10.0 } else { 16.0 }, 12.0, col, &txt, FLAG_TEXT);
     }
     // Floating Cue Point: a white line with a white triangle at the top (manual 2520-2521)
     let cx = fx(deck.cue);
     if cx >= r.left() - 6.0 && cx <= r.right() + 6.0 {
         p.line_segment([pos2(cx, r.top()), pos2(cx, r.bottom())], Stroke::new(1.0, Color32::WHITE));
-        tri(&p, cx, r.top() + 1.0, 9.0, 7.0, false, Color32::WHITE);
+        draw_triangle(&p, cx, r.top() + 1.0, 9.0, 7.0, false, Color32::WHITE);
     }
     // the Flux timeline: a green playhead (manual 2302)
     if let Some(f) = deck.flux_pos {
         let x = fx(f);
         p.line_segment([pos2(x, r.top()), pos2(x, r.bottom())], Stroke::new(1.0, GREEN));
     }
-    // playhead: 1 px with a small cap, no triangles
-    p.line_segment([pos2(px, r.top()), pos2(px, r.bottom())], Stroke::new(1.0, PLAYHEAD));
-    p.add(egui::Shape::convex_polygon(
-        vec![pos2(px - 3.5, r.top()), pos2(px + 3.5, r.top()), pos2(px + 3.5, r.top() + 3.0), pos2(px, r.top() + 6.5), pos2(px - 3.5, r.top() + 3.0)],
-        PLAYHEAD,
-        Stroke::NONE,
-    ));
-    // zoom controls (manual 2468-2471), as Traktor 4.4.1 draws them (rc.32 review: "not in the
-    // right orientation / placement"; measured on reference/visual/traktor-4.4.1/p2/deckA-playing):
-    // a column inside the waveform's right edge, 5 px grey glyphs centred 7 px in: "+" 10 px
-    // below the top, "=" in the middle on a 13 x 15 px box of the strip's colour that hides the
-    // waveform behind it, "-" 12 px above the bottom. Shown while the mouse is over the waveform
-    // (the user's choice, rc.39 review: "show on hover"); each button takes a third of the
-    // column, so the click lands even a little off the glyph
-    let gx = r.right() - 7.0;
-    let items = [(r.top() + 10.0, 2usize), (r.center().y, 1), (r.bottom() - 12.0, 0)];
-    let resps: Vec<_> = items.iter().map(|&(_, i)| ui.interact(zoom_hit(col, i), ui.scope_id().with(("zoom", d, i)), Sense::click_and_drag())).collect();
-    let shown = ui.rect_contains_pointer(r) || resps.iter().any(|z| z.is_pointer_button_down_on());
-    for (&(cy, i), resp) in items.iter().zip(resps) {
-        if resp.clicked() {
-            *zoom = match i {
-                0 => (*zoom - crate::ui_deck::ZOOM_STEP).max(-1.0),
-                1 => default_zoom,
-                _ => (*zoom + crate::ui_deck::ZOOM_STEP).min(1.0),
-            };
-        }
-        if !shown {
-            continue;
-        }
-        let tip = match i {
-            0 => "Zoom out",
-            1 => "Reset the zoom (Preferences > Track Decks > Default Zoom)",
-            _ => "Zoom in",
-        };
-        let resp = resp.on_hover_text(tip);
-        if i == 1 {
-            p.rect_filled(Rect::from_min_max(pos2(r.right() - 13.0, cy - 7.5), pos2(r.right(), cy + 7.5)), CornerRadius::ZERO, WAVE_BG);
-        }
-        let c = if resp.hovered() { Color32::WHITE } else { ZOOM_GLYPH };
-        let st = Stroke::new(1.0, c);
-        let (x0, x1) = (gx - 2.5, gx + 2.5);
-        match i {
-            0 => {
-                p.line_segment([pos2(x0, cy), pos2(x1, cy)], st);
-            }
-            1 => {
-                p.line_segment([pos2(x0, cy - 1.0), pos2(x1, cy - 1.0)], st);
-                p.line_segment([pos2(x0, cy + 1.0), pos2(x1, cy + 1.0)], st);
-            }
-            _ => {
-                p.line_segment([pos2(x0, cy), pos2(x1, cy)], st);
-                p.line_segment([pos2(gx, cy - 2.5), pos2(gx, cy + 2.5)], st);
-            }
-        }
+    // playhead with top pentagon cap
+    draw_playhead_needle(&p, r, px, PLAYHEAD, None);
+    // zoom controls (manual 2468-2471), delegated to shared combine_deck_ui::draw_zoom_controls
+    match draw_zoom_controls(ui, r, ("zoom", d), WAVE_BG) {
+        ZoomAction::In => *zoom = (*zoom + crate::ui_deck::ZOOM_STEP).min(1.0),
+        ZoomAction::Reset => *zoom = default_zoom,
+        ZoomAction::Out => *zoom = (*zoom - crate::ui_deck::ZOOM_STEP).max(-1.0),
+        ZoomAction::None => {}
     }
 }
 
@@ -621,6 +513,7 @@ fn zoom_column(r: Rect) -> Rect {
 
 /// A zoom button's hit area: the top third of the column zooms in (2), the middle resets (1),
 /// the bottom third zooms out (0).
+#[cfg(test)]
 fn zoom_hit(col: Rect, i: usize) -> Rect {
     let h = col.height() / 3.0;
     let top = match i {
@@ -634,9 +527,6 @@ fn zoom_hit(col: Rect, i: usize) -> Rect {
 /// The Track End Warning's red, added to the played part of the stripe (HV-073: Traktor 4.4.1
 /// raises red by about 150 and leaves green and blue).
 pub const WARN_RED: Color32 = Color32::from_rgba_premultiplied(150, 0, 0, 0);
-
-/// The zoom glyphs' grey (Traktor 4.4.1: #A0A0A0).
-const ZOOM_GLYPH: Color32 = Color32::from_rgb(0xA0, 0xA0, 0xA0);
 
 /// Whole-track overview with the position, cue points, loops and grid markers; a click jumps
 /// (with SNAP and QUANT). #212121 background; the part already played is dimmed and darker.
@@ -744,13 +634,13 @@ pub fn draw_overview(ui: &mut Ui, r: Rect, d: usize, deck: &mut Deck, o: &WaveOp
         let lc = if deck.loop_on { LOOP_GREEN } else { LOOP_GREEN.gamma_multiply(0.6) };
         for xx in [x0, x1] {
             p.line_segment([pos2(xx, r.top()), pos2(xx, r.bottom())], Stroke::new(1.0, lc));
-            tri(&p, xx, r.bottom(), 8.0, 8.0, true, lc);
+            draw_triangle(&p, xx, r.bottom(), 8.0, 8.0, true, lc);
         }
     }
     if o.stripe_grid < 2 {
         let (w, h) = if o.stripe_grid == 1 { (4.0, 3.0) } else { (7.0, 6.0) };
         for m in &deck.grid.markers {
-            tri(&p, fx(m.pos), r.bottom(), w, h, true, Color32::WHITE);
+            draw_triangle(&p, fx(m.pos), r.bottom(), w, h, true, Color32::WHITE);
         }
     }
     for c in &deck.cues {
@@ -759,16 +649,21 @@ pub fn draw_overview(ui: &mut Ui, r: Rect, d: usize, deck: &mut Deck, o: &WaveOp
         p.line_segment([pos2(hx, r.top()), pos2(hx, r.bottom())], Stroke::new(1.0, col));
         if o.stripe_cues == 0 {
             let txt = c.hotcue.map(|h| format!("{}", h + 1)).unwrap_or_default();
-            flag(&p, hx, r.top(), if txt.is_empty() { 8.0 } else { 13.0 }, 10.0, col, &txt, 8.0);
+            let w = if txt.is_empty() { 8.0 } else { 13.0 };
+            draw_cue_flag(&p, hx, r.top(), w, 10.0, col, "", FLAG_TEXT);
+            if !txt.is_empty() {
+                let tip = (10.0f32 * 0.4).min(w * 0.4);
+                p.text(pos2(hx + (w - tip) * 0.5 + 0.5, r.top() + 5.5), Align2::CENTER_CENTER, &txt, font(8.0), FLAG_TEXT);
+            }
         } else if o.stripe_cues == 1 {
             // minimized: a small flag without its number
-            flag(&p, hx, r.top(), 5.0, 5.0, col, "", 8.0);
+            draw_cue_flag(&p, hx, r.top(), 5.0, 5.0, col, "", FLAG_TEXT);
         }
     }
     // floating cue: a white line with a small triangle at the top; playhead: red, 2 px
     let cx = fx(deck.cue).round();
     p.line_segment([pos2(cx, r.top()), pos2(cx, r.bottom())], Stroke::new(1.5, Color32::WHITE));
-    tri(&p, cx, r.top() + 1.0, 8.0, 5.0, false, Color32::WHITE);
+    draw_triangle(&p, cx, r.top() + 1.0, 8.0, 5.0, false, Color32::WHITE);
     p.line_segment([pos2(x, r.top()), pos2(x, r.bottom())], Stroke::new(2.0, PLAYHEAD));
 }
 

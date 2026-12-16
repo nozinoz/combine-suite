@@ -20,7 +20,10 @@ use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant};
 
-use crate::stems::Mode;
+use combine_engine::stems::StemAlgorithm;
+use combine_io::stems_runtime::{BackendDetection, StemBackendKind};
+
+use crate::stems::{Mode, StemsBackend};
 
 /// How long a stopped child gets to exit by itself (at quit, before the job object ends it).
 const STOP_WAIT: Duration = Duration::from_secs(3);
@@ -153,7 +156,6 @@ struct Running {
 }
 
 /// The queue and the separation running now.
-#[derive(Default)]
 pub struct StemJobs {
     queue: VecDeque<Job>,
     running: Option<Running>,
@@ -179,6 +181,10 @@ pub struct StemJobs {
     /// HV-173: songs whose compact stems are being redone as 16-bit FLAC (waiting or running). They are
     /// library-kind jobs: never `now`, so they wait for every deck and pause while one plays.
     upgrades: std::collections::HashSet<PathBuf>,
+    /// Preferred stem separation backend (`Auto | Photon | HtDemucsOnnx`).
+    pub backend: StemsBackend,
+    /// Preferred stem separation algorithm (`Music4Stems | Music4Ultra | HtDemucs4`).
+    pub algorithm: StemAlgorithm,
     /// HV-139 (hold): since when the queue's front waits for the processor to cool, and the user's "Start now" for it.
     hold_since: Option<Instant>,
     hold_override: bool,
@@ -189,6 +195,31 @@ pub struct StemJobs {
 
 /// The longest a job waits for the processor to cool; then it starts (the child paces itself).
 pub const HOLD_MAX: Duration = Duration::from_secs(120);
+
+impl Default for StemJobs {
+    fn default() -> Self {
+        Self {
+            queue: VecDeque::new(),
+            running: None,
+            done: Vec::new(),
+            last_error: None,
+            preempted: false,
+            wait_live: false,
+            skip: std::collections::HashSet::new(),
+            compact: false,
+            library_compact: false,
+            eco: false,
+            upgrades: std::collections::HashSet::new(),
+            backend: StemsBackend::default(),
+            algorithm: StemAlgorithm::Music4Stems,
+            hold_since: None,
+            hold_override: false,
+            hold_timed_out: false,
+            #[cfg(windows)]
+            job_object: None,
+        }
+    }
+}
 
 impl StemJobs {
     /// HV-139 (hold): may the front job start now? `held`: the heat guard says wait (and a job is waiting). Logs the start and the end of a wait.
@@ -277,10 +308,25 @@ impl StemJobs {
         v
     }
 
-    /// The command that starts the child for `job` (not yet spawned): its arguments carry everything it needs.
+    /// The command that starts the ONNX child for `job` (not yet spawned): its arguments carry everything it needs.
     fn command(&self, exe: PathBuf, job: &Job, mode: Mode, models: PathBuf, store: PathBuf) -> Command {
         let mut cmd = Command::new(exe);
         cmd.arg("--separate").arg(&job.file).arg(mode.name()).arg(models).arg(store).args(self.child_flags(job)).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
+        cmd
+    }
+
+    /// The command that starts the Photon child (`--separate-photon`) for `job`.
+    fn photon_command(&self, exe: PathBuf, job: &Job, mode: Mode, algorithm: StemAlgorithm, store: PathBuf) -> Command {
+        let mut cmd = Command::new(exe);
+        cmd.arg("--separate-photon")
+            .arg(&job.file)
+            .arg(mode.name())
+            .arg(crate::stems::algorithm_key(algorithm))
+            .arg(store)
+            .args(self.child_flags(job))
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null());
         cmd
     }
 
@@ -330,22 +376,30 @@ impl StemJobs {
     }
 
     /// Discover available stem backends (`Photon`, `DecksCli`, `OpenVinoOrt`) in priority order.
-    pub fn detect_stem_backends() -> combine_io::stems_runtime::BackendDetection {
+    pub fn detect_stem_backends() -> BackendDetection {
         let exe = std::env::current_exe().ok();
         let models = crate::stems::models_dir();
         combine_io::stems_runtime::detect_backends(exe.as_deref(), Some(&models))
     }
 
     /// Preferred stem runtime backend installed on this machine, if any.
-    pub fn preferred_stem_backend() -> Option<combine_io::stems_runtime::StemBackendKind> {
+    pub fn preferred_stem_backend() -> Option<StemBackendKind> {
         Self::detect_stem_backends().preferred_backend()
     }
 
     /// Map a DECKS separation `Mode` to the corresponding shared `StemAlgorithm`.
-    pub fn algorithm_for_mode(mode: Mode) -> combine_engine::stems::StemAlgorithm {
+    pub fn algorithm_for_mode(mode: Mode) -> StemAlgorithm {
         match mode {
-            Mode::Standard | Mode::VocalModel => combine_engine::stems::StemAlgorithm::Music4Stems,
+            Mode::Standard => StemAlgorithm::Music4Stems,
+            Mode::VocalModel => StemAlgorithm::Music4Ultra,
         }
+    }
+
+    /// Resolved worker dispatch target for the configured backend preference, algorithm, and
+    /// detected runtimes (falling back cleanly to ONNX `--separate` when Photon is absent or
+    /// disabled).
+    pub fn resolve_dispatch(&self, detected: &BackendDetection) -> DispatchTarget {
+        resolve_dispatch(self.backend, self.algorithm, detected)
     }
 
     /// The last failure, once (the user interface shows it).
@@ -593,8 +647,19 @@ impl StemJobs {
         let exe = std::env::var_os("HARVESTA_STEMS_EXE").map(PathBuf::from).unwrap_or(exe);
         let store = crate::stems::cache_dir();
         let _ = std::fs::create_dir_all(&store);
+        let detected = Self::detect_stem_backends();
+        let target = self.resolve_dispatch(&detected);
         // a song the user asked for runs while decks play: half the cores, as the live stems (the flags are arguments)
-        let mut cmd = self.command(exe, job, mode, crate::stems::models_dir(), store.clone());
+        let (mut cmd, backend_tag) = match target {
+            DispatchTarget::Photon(algo) => (
+                self.photon_command(exe, job, mode, algo, store.clone()),
+                format!("photon/{}", crate::stems::algorithm_key(algo)),
+            ),
+            DispatchTarget::Onnx => (
+                self.command(exe, job, mode, crate::stems::models_dir(), store.clone()),
+                format!("onnx/{}", mode.name()),
+            ),
+        };
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt;
@@ -632,8 +697,46 @@ impl StemJobs {
                 }
             })
             .map_err(|e| e.to_string())?;
-        crate::health::event("stems_job", &format!("{}: separation started ({}, pid {})", job.title, mode.name(), child.id()));
+        crate::health::event("stems_job", &format!("{}: separation started ({backend_tag}, pid {})", job.title, child.id()));
         Ok(Running { job: job.clone(), child, input, lines, started: Instant::now(), progress: 0.0, paused: false, told_play: None, told_slow: false, told_deck: None, eta: Eta::default(), clock_at: Instant::now() })
+    }
+}
+
+/// Resolved worker dispatch target for a separation job.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum DispatchTarget {
+    Photon(StemAlgorithm),
+    Onnx,
+}
+
+/// Resolve whether a separation job dispatches to Photon (`--separate-photon`) or ONNX (`--separate`),
+/// falling back cleanly to ONNX when Photon is absent/disabled or an ONNX-only algorithm is requested under Auto.
+pub fn resolve_dispatch(
+    pref_backend: StemsBackend,
+    pref_algorithm: StemAlgorithm,
+    detected: &BackendDetection,
+) -> DispatchTarget {
+    match pref_backend {
+        StemsBackend::HtDemucsOnnx => DispatchTarget::Onnx,
+        StemsBackend::Photon => {
+            if detected.has_photon() {
+                let algo = if pref_algorithm.photon_id().is_some() {
+                    pref_algorithm
+                } else {
+                    StemAlgorithm::Music4Stems
+                };
+                DispatchTarget::Photon(algo)
+            } else {
+                DispatchTarget::Onnx
+            }
+        }
+        StemsBackend::Auto => {
+            if detected.has_photon() && pref_algorithm.photon_id().is_some() {
+                DispatchTarget::Photon(pref_algorithm)
+            } else {
+                DispatchTarget::Onnx
+            }
+        }
     }
 }
 
@@ -1064,7 +1167,72 @@ mod tests {
         );
         assert_eq!(
             StemJobs::algorithm_for_mode(Mode::VocalModel),
-            combine_engine::stems::StemAlgorithm::Music4Stems
+            combine_engine::stems::StemAlgorithm::Music4Ultra
+        );
+    }
+
+    #[test]
+    fn backend_dispatch_resolves_photon_and_falls_back_to_onnx_cleanly() {
+        use combine_io::photon_ipc::PhotonInstall;
+
+        let no_photon = BackendDetection {
+            photon: None,
+            decks_cli: Some(PathBuf::from("decks.exe")),
+            ort_models_dir: PathBuf::from("models"),
+            has_ort_dll: true,
+            has_htdemucs_onnx: true,
+        };
+        assert_eq!(resolve_dispatch(StemsBackend::Auto, StemAlgorithm::Music4Stems, &no_photon), DispatchTarget::Onnx);
+        assert_eq!(resolve_dispatch(StemsBackend::Photon, StemAlgorithm::Music4Ultra, &no_photon), DispatchTarget::Onnx);
+        assert_eq!(resolve_dispatch(StemsBackend::HtDemucsOnnx, StemAlgorithm::Music4Stems, &no_photon), DispatchTarget::Onnx);
+
+        let with_photon = BackendDetection {
+            photon: Some(PhotonInstall {
+                inference_exe: PathBuf::from("photon_inference.exe"),
+                models_dir: PathBuf::from("photon_models"),
+                database_path: PathBuf::from("photon.db"),
+                catalog_json: None,
+                model_file_count: 4,
+                available_backends: vec!["Vulkan".into()],
+            }),
+            decks_cli: Some(PathBuf::from("decks.exe")),
+            ort_models_dir: PathBuf::from("models"),
+            has_ort_dll: true,
+            has_htdemucs_onnx: true,
+        };
+        assert_eq!(
+            resolve_dispatch(StemsBackend::Auto, StemAlgorithm::Music4Stems, &with_photon),
+            DispatchTarget::Photon(StemAlgorithm::Music4Stems)
+        );
+        assert_eq!(
+            resolve_dispatch(StemsBackend::Auto, StemAlgorithm::Music4Ultra, &with_photon),
+            DispatchTarget::Photon(StemAlgorithm::Music4Ultra)
+        );
+        assert_eq!(
+            resolve_dispatch(StemsBackend::Auto, StemAlgorithm::HtDemucs4, &with_photon),
+            DispatchTarget::Onnx
+        );
+        assert_eq!(
+            resolve_dispatch(StemsBackend::Photon, StemAlgorithm::HtDemucs4, &with_photon),
+            DispatchTarget::Photon(StemAlgorithm::Music4Stems)
+        );
+        assert_eq!(
+            resolve_dispatch(StemsBackend::HtDemucsOnnx, StemAlgorithm::Music4Ultra, &with_photon),
+            DispatchTarget::Onnx
+        );
+
+        let jobs = StemJobs { compact: true, eco: true, ..Default::default() };
+        let cmd = jobs.photon_command(
+            PathBuf::from("decks.exe"),
+            &Job { file: PathBuf::from("track.flac"), title: "track".into(), now: true, list: false },
+            Mode::VocalModel,
+            StemAlgorithm::Music4Ultra,
+            PathBuf::from("store"),
+        );
+        let args: Vec<String> = cmd.get_args().map(|a| a.to_string_lossy().to_string()).collect();
+        assert_eq!(
+            args,
+            ["--separate-photon", "track.flac", "vocal-model", "music4ultra", "store", "--share-half", "--compact", "--eco"]
         );
     }
 }

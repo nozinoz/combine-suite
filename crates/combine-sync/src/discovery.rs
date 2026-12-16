@@ -4,7 +4,7 @@ use crate::protocol::{
     DEFAULT_TRANSFER_PORT, PROTOCOL_VERSION, SERVICE_TYPE,
 };
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, SocketAddrV4, UdpSocket};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -43,10 +43,16 @@ impl BeaconPayload {
     }
 }
 
+#[derive(Default)]
+struct RegistryState {
+    peers: HashMap<String, PeerDevice>,
+    trusted_ids: HashSet<String>,
+}
+
 /// Thread-safe registry of discovered LAN peers and trust settings.
 #[derive(Clone, Default)]
 pub struct PeerRegistry {
-    inner: Arc<Mutex<HashMap<String, PeerDevice>>>,
+    inner: Arc<Mutex<RegistryState>>,
 }
 
 impl PeerRegistry {
@@ -54,13 +60,45 @@ impl PeerRegistry {
         Self::default()
     }
 
+    /// Seeds persisted trusted device IDs at startup so both already-known peers and future
+    /// discovery beacons reflect trust immediately in `/v1/peers`.
+    pub fn seed_trusted(&self, device_ids: impl IntoIterator<Item = String>) {
+        let mut guard = self.inner.lock().unwrap();
+        for id in device_ids {
+            let trimmed = id.trim().to_string();
+            if trimmed.is_empty() {
+                continue;
+            }
+            guard.trusted_ids.insert(trimmed.clone());
+            if let Some(peer) = guard.peers.get_mut(&trimmed) {
+                peer.trusted = true;
+            }
+        }
+    }
+
+    /// Returns all currently trusted device IDs (sorted).
+    pub fn trusted_device_ids(&self) -> Vec<String> {
+        let guard = self.inner.lock().unwrap();
+        let mut ids: HashSet<String> = guard.trusted_ids.clone();
+        for peer in guard.peers.values() {
+            if peer.trusted {
+                ids.insert(peer.device_id.clone());
+            }
+        }
+        let mut out: Vec<String> = ids.into_iter().collect();
+        out.sort();
+        out
+    }
+
     /// Inserts or refreshes a peer from a received discovery beacon.
     pub fn upsert_from_beacon(&self, payload: BeaconPayload, addr: IpAddr, seen_ms: i64) -> PeerDevice {
         let mut guard = self.inner.lock().unwrap();
-        let existing_trusted = guard
-            .get(&payload.device_id)
-            .map(|p| p.trusted)
-            .unwrap_or(false);
+        let existing_trusted = guard.trusted_ids.contains(&payload.device_id)
+            || guard
+                .peers
+                .get(&payload.device_id)
+                .map(|p| p.trusted)
+                .unwrap_or(false);
         let peer = PeerDevice {
             device_id: payload.device_id.clone(),
             name: payload.name,
@@ -74,28 +112,31 @@ impl PeerRegistry {
             trusted: existing_trusted,
             pairing_code: payload.pairing_code,
         };
-        guard.insert(payload.device_id, peer.clone());
+        guard.peers.insert(payload.device_id, peer.clone());
         peer
     }
 
     /// Inserts or updates a peer entry directly (e.g. manual LAN entry or tests).
-    pub fn upsert_manual(&self, peer: PeerDevice) {
-        self.inner
-            .lock()
-            .unwrap()
-            .insert(peer.device_id.clone(), peer);
+    pub fn upsert_manual(&self, mut peer: PeerDevice) {
+        let mut guard = self.inner.lock().unwrap();
+        if peer.trusted {
+            guard.trusted_ids.insert(peer.device_id.clone());
+        } else if guard.trusted_ids.contains(&peer.device_id) {
+            peer.trusted = true;
+        }
+        guard.peers.insert(peer.device_id.clone(), peer);
     }
 
     /// Marks peers older than `stale_after_ms` as offline and returns currently online peers
     /// sorted by friendly name.
     pub fn online_peers(&self, stale_after_ms: i64, now: i64) -> Vec<PeerDevice> {
         let mut guard = self.inner.lock().unwrap();
-        for peer in guard.values_mut() {
+        for peer in guard.peers.values_mut() {
             if now.saturating_sub(peer.last_seen_ms) > stale_after_ms {
                 peer.online = false;
             }
         }
-        let mut out: Vec<PeerDevice> = guard.values().filter(|p| p.online).cloned().collect();
+        let mut out: Vec<PeerDevice> = guard.peers.values().filter(|p| p.online).cloned().collect();
         out.sort_by(|a, b| a.name.cmp(&b.name).then_with(|| a.device_id.cmp(&b.device_id)));
         out
     }
@@ -103,18 +144,23 @@ impl PeerRegistry {
     /// Returns all known peers (online and offline), sorted by friendly name.
     pub fn all_peers(&self) -> Vec<PeerDevice> {
         let guard = self.inner.lock().unwrap();
-        let mut out: Vec<PeerDevice> = guard.values().cloned().collect();
+        let mut out: Vec<PeerDevice> = guard.peers.values().cloned().collect();
         out.sort_by(|a, b| a.name.cmp(&b.name).then_with(|| a.device_id.cmp(&b.device_id)));
         out
     }
 
     pub fn get(&self, device_id: &str) -> Option<PeerDevice> {
-        self.inner.lock().unwrap().get(device_id).cloned()
+        self.inner.lock().unwrap().peers.get(device_id).cloned()
     }
 
     pub fn set_trusted(&self, device_id: &str, trusted: bool) -> bool {
         let mut guard = self.inner.lock().unwrap();
-        if let Some(peer) = guard.get_mut(device_id) {
+        if trusted {
+            guard.trusted_ids.insert(device_id.to_string());
+        } else {
+            guard.trusted_ids.remove(device_id);
+        }
+        if let Some(peer) = guard.peers.get_mut(device_id) {
             peer.trusted = trusted;
             true
         } else {
@@ -123,12 +169,13 @@ impl PeerRegistry {
     }
 
     pub fn is_trusted(&self, device_id: &str) -> bool {
-        self.inner
-            .lock()
-            .unwrap()
-            .get(device_id)
-            .map(|p| p.trusted)
-            .unwrap_or(false)
+        let guard = self.inner.lock().unwrap();
+        guard.trusted_ids.contains(device_id)
+            || guard
+                .peers
+                .get(device_id)
+                .map(|p| p.trusted)
+                .unwrap_or(false)
     }
 }
 

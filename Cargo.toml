@@ -36,3 +36,7 @@ opt-level = 3
 
 [profile.release]
 debug = false
+
+# windows-gnu fix for asio-sys pre-generated bindings (ASIO_SYS_BINDINGS, no libclang.dll needed)
+[patch.crates-io]
+asio-sys = { path = "apps/decks/vendor/asio-sys" }

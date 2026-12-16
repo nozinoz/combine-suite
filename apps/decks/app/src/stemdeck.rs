@@ -16,6 +16,7 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering::Relaxed;
 use std::sync::atomic::{AtomicI16, AtomicU8};
 
+use combine_engine::stems::{DeBleedPreset, StemDebleeder};
 use eframe::egui;
 
 use crate::engine::MAX_BLOCK;
@@ -603,6 +604,9 @@ pub struct StemPack {
     pub(crate) fade_left: usize,
     pub(crate) fade_total: usize,
     pub(crate) song: Vec<[f32; 2]>,
+    /// Optional post-separation 4-stem de-bleeding & dereverb conditioning (`[L, R]` channels).
+    pub(crate) debleed: [StemDebleeder; 2],
+    pub(crate) debleed_preset: DeBleedPreset,
 }
 
 impl StemPack {
@@ -619,7 +623,38 @@ impl StemPack {
             fade_left: 0,
             fade_total: 0,
             song: Vec::with_capacity(MAX_BLOCK),
+            debleed: [StemDebleeder::new(sr), StemDebleeder::new(sr)],
+            debleed_preset: DeBleedPreset::Off,
         })
+    }
+
+    /// Update the active 4-stem de-bleed preset (no-op if unchanged, zero allocations).
+    pub fn set_debleed(&mut self, preset: DeBleedPreset) {
+        if self.debleed_preset != preset {
+            self.debleed_preset = preset;
+            for db in &mut self.debleed {
+                db.set_preset(preset);
+            }
+        }
+    }
+
+    /// Process one 4-stem stereo frame `[drums, bass, other, vocals]` through the active
+    /// `DeBleedPreset` conditioning (`DeBleedPreset::Off` is a bit-exact bypass).
+    #[inline]
+    pub fn process_debleed_frame(&mut self, stems: [[f32; 2]; 4]) -> [[f32; 2]; 4] {
+        if self.debleed_preset == DeBleedPreset::Off {
+            return stems;
+        }
+        // StemDebleeder processes [Vocals, Drums, Bass, Other]; DECKS stores [Drums, Bass, Other, Vocals].
+        let mut out = [[0.0f32; 2]; 4];
+        for c in 0..2 {
+            let res = self.debleed[c].process_four_stem_frame([stems[3][c], stems[0][c], stems[1][c], stems[2][c]]);
+            out[0][c] = res[1];
+            out[1][c] = res[2];
+            out[2][c] = res[3];
+            out[3][c] = res[0];
+        }
+        out
     }
 
     /// The stems fit this song: the same rate and length.
@@ -1629,4 +1664,55 @@ mod load_gate_tests {
         assert_eq!(g.waiting(), 1);
     }
 
+}
+
+#[cfg(test)]
+mod debleed_tests {
+    use super::*;
+
+    #[test]
+    fn debleed_off_preset_is_bit_exact_bypass_and_presets_process_stems() {
+        let sr = 48_000.0;
+        let frames = 256;
+        let silence = vec![0.0f32; frames * 2];
+        let t = Arc::new(Track {
+            title: "db".into(),
+            artist: String::new(),
+            sr: sr as u32,
+            data: silence.clone(),
+            frames,
+            bpm: 120.0,
+            grid_offset: 0.0,
+            auto_bpm: 120.0,
+            auto_grid: 0.0,
+            stream: None,
+            wave: Vec::new(),
+            key: None,
+        });
+        let stems = stems_of(&t, [silence.clone(), silence.clone(), silence.clone(), silence]);
+        let mut pack = StemPack::new(stems, sr);
+
+        let sample = [[0.4f32, -0.3], [0.2, -0.1], [0.1, 0.05], [0.3, -0.2]];
+        assert_eq!(pack.process_debleed_frame(sample), sample);
+
+        // VocalFocus: 30 Hz sub-rumble on vocals (index 3 in DECKS) is attenuated, while drums (index 0) pass.
+        pack.set_debleed(DeBleedPreset::VocalFocus);
+        assert_eq!(pack.debleed_preset, DeBleedPreset::VocalFocus);
+        let mut vocal_rumble_rms = 0.0f32;
+        for i in 0..4800 {
+            let sub = 0.5 * (std::f32::consts::TAU * 30.0 * i as f32 / sr).sin();
+            let drum = 0.4 * (std::f32::consts::TAU * 200.0 * i as f32 / sr).sin();
+            let out = pack.process_debleed_frame([[drum, drum], [0.0, 0.0], [0.0, 0.0], [sub, sub]]);
+            if i >= 2400 {
+                vocal_rumble_rms += out[3][0] * out[3][0];
+            }
+            assert!(out.iter().flatten().all(|x| x.is_finite() && x.abs() <= 1.0));
+        }
+        vocal_rumble_rms = (vocal_rumble_rms / 2400.0).sqrt();
+        assert!(vocal_rumble_rms < 0.1, "expected VocalFocus to filter vocal rumble, got {vocal_rumble_rms}");
+
+        // Switching back to Off restores bit-exact bypass.
+        pack.set_debleed(DeBleedPreset::Off);
+        assert_eq!(pack.process_debleed_frame(sample), sample);
+    }
 }

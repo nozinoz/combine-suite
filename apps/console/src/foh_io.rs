@@ -3,7 +3,7 @@
 //! (`COMBINE_PCM_TAP_PIPE`) or a lock-free `TapRing` on a dedicated background thread
 //! without ever touching DECKS audio threads.
 
-use std::fs::{self, File};
+use std::fs::{self, File, OpenOptions};
 use std::io::{BufWriter, Read, Seek, SeekFrom, Write};
 use std::net::{SocketAddr, TcpStream};
 use std::path::{Path, PathBuf};
@@ -138,6 +138,58 @@ pub fn format_cue_sheet(wav_file_name: &str, markers: &[CueMarker]) -> String {
         out.push_str(&format!("    INDEX 01 {mm:02}:{ss:02}:{ff:02}\n"));
     }
     out
+}
+
+/// Formats seconds as `HH:MM:SS` for YouTube / VOD chapter timestamps.
+pub fn format_hhmmss(secs: f64) -> String {
+    let total = secs.max(0.0).floor() as u64;
+    let h = total / 3600;
+    let m = (total % 3600) / 60;
+    let s = total % 60;
+    format!("{h:02}:{m:02}:{s:02}")
+}
+
+/// Formats markers into YouTube-compatible `HH:MM:SS Title` chapters text.
+pub fn format_chapters_txt(markers: &[CueMarker]) -> String {
+    if markers.is_empty() {
+        return "00:00:00 Live Mix\n".to_string();
+    }
+    let mut sorted = markers.to_vec();
+    sorted.sort_by(|a, b| a.offset_secs.total_cmp(&b.offset_secs));
+    let mut out = String::new();
+    if sorted[0].offset_secs >= 1.0 {
+        out.push_str("00:00:00 Intro\n");
+    }
+    for m in &sorted {
+        let title = if m.performer.trim().is_empty() {
+            m.title.trim().to_string()
+        } else {
+            format!("{} - {}", m.performer.trim(), m.title.trim())
+        };
+        out.push_str(&format!("{} {}\n", format_hhmmss(m.offset_secs), title));
+    }
+    out
+}
+
+/// Encodes one normalized `f32` PCM sample into signed 24-bit little-endian bytes.
+#[inline]
+pub fn encode_f32_to_i24_le(sample: f32) -> [u8; 3] {
+    let clamped = if sample.is_finite() {
+        sample.clamp(-1.0, 1.0)
+    } else {
+        0.0
+    };
+    let s = (clamped * 8_388_607.0).round() as i32;
+    let le = s.to_le_bytes();
+    [le[0], le[1], le[2]]
+}
+
+/// Decodes one signed 24-bit little-endian sample into normalized `f32`.
+#[inline]
+pub fn decode_i24_le_to_f32(bytes: [u8; 3]) -> f32 {
+    let sign = if (bytes[2] & 0x80) != 0 { 0xFF } else { 0x00 };
+    let val = i32::from_le_bytes([bytes[0], bytes[1], bytes[2], sign]);
+    (val as f32) / 8_388_608.0
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -345,7 +397,7 @@ fn run_pcm_pipe_reader(
     let mut buf = [0u8; 4096];
 
     while !stop.load(Ordering::Acquire) {
-        match fs::File::open(pipe_name) {
+        match OpenOptions::new().read(true).open(pipe_name) {
             Ok(mut file) => {
                 if let Ok(mut g) = status.lock() {
                     g.pipe_connected = true;
@@ -434,10 +486,8 @@ fn run_foh_worker(
                 pk_l = pk_l.max(l.abs());
                 pk_r = pk_r.max(r.abs());
                 // 24-bit signed little-endian PCM
-                let sl = (l.clamp(-1.0, 1.0) * 8_388_607.0).round() as i32;
-                let sr_v = (r.clamp(-1.0, 1.0) * 8_388_607.0).round() as i32;
-                pcm_bytes.extend_from_slice(&sl.to_le_bytes()[..3]);
-                pcm_bytes.extend_from_slice(&sr_v.to_le_bytes()[..3]);
+                pcm_bytes.extend_from_slice(&encode_f32_to_i24_le(l));
+                pcm_bytes.extend_from_slice(&encode_f32_to_i24_le(r));
             }
 
             if let Some(w) = wav_writer.as_mut() {
@@ -499,19 +549,30 @@ fn run_foh_worker(
     }
 }
 
-fn open_wav_writer_24(path: &Path, sample_rate: u32) -> Result<BufWriter<File>, String> {
+pub fn open_wav_writer_24(path: &Path, sample_rate: u32) -> Result<BufWriter<File>, String> {
+    open_wav_writer_24_channels(path, sample_rate, 2)
+}
+
+pub fn open_wav_writer_24_channels(
+    path: &Path,
+    sample_rate: u32,
+    channels: u16,
+) -> Result<BufWriter<File>, String> {
     if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent).map_err(|e| format!("Could not create FOH dir: {e}"))?;
+        if !parent.as_os_str().is_empty() {
+            fs::create_dir_all(parent).map_err(|e| format!("Could not create WAV dir: {e}"))?;
+        }
     }
-    let file = File::create(path).map_err(|e| format!("Could not create {}: {e}", path.display()))?;
+    let file =
+        File::create(path).map_err(|e| format!("Could not create {}: {e}", path.display()))?;
     let mut w = BufWriter::new(file);
-    let header = build_wav_header_24(sample_rate, 0);
+    let header = build_wav_header_24_channels(sample_rate, channels, 0);
     w.write_all(&header)
         .map_err(|e| format!("WAV header write failed: {e}"))?;
     Ok(w)
 }
 
-fn finalize_wav_writer(mut w: BufWriter<File>, data_bytes: u64) -> Result<(), String> {
+pub fn finalize_wav_writer(mut w: BufWriter<File>, data_bytes: u64) -> Result<(), String> {
     w.flush().map_err(|e| format!("WAV flush failed: {e}"))?;
     let mut file = w.into_inner().map_err(|e| format!("WAV unwrap failed: {e}"))?;
     let clamped_data = data_bytes.min(u32::MAX as u64 - 36) as u32;
@@ -529,10 +590,16 @@ fn finalize_wav_writer(mut w: BufWriter<File>, data_bytes: u64) -> Result<(), St
 }
 
 /// Builds a standard 44-byte stereo 24-bit PCM RIFF/WAVE header.
+#[allow(dead_code)]
 pub fn build_wav_header_24(sample_rate: u32, data_bytes: u32) -> [u8; 44] {
-    let channels: u16 = 2;
+    build_wav_header_24_channels(sample_rate, 2, data_bytes)
+}
+
+/// Builds a standard 44-byte `channels`-channel 24-bit PCM RIFF/WAVE header.
+pub fn build_wav_header_24_channels(sample_rate: u32, channels: u16, data_bytes: u32) -> [u8; 44] {
+    let ch = channels.max(1);
     let bits_per_sample: u16 = 24;
-    let block_align: u16 = channels * (bits_per_sample / 8); // 6 bytes
+    let block_align: u16 = ch * (bits_per_sample / 8);
     let byte_rate: u32 = sample_rate * block_align as u32;
     let riff_size: u32 = 36 + data_bytes;
 
@@ -543,7 +610,7 @@ pub fn build_wav_header_24(sample_rate: u32, data_bytes: u32) -> [u8; 44] {
     h[12..16].copy_from_slice(b"fmt ");
     h[16..20].copy_from_slice(&16u32.to_le_bytes());
     h[20..22].copy_from_slice(&1u16.to_le_bytes());
-    h[22..24].copy_from_slice(&channels.to_le_bytes());
+    h[22..24].copy_from_slice(&ch.to_le_bytes());
     h[24..28].copy_from_slice(&sample_rate.to_le_bytes());
     h[28..32].copy_from_slice(&byte_rate.to_le_bytes());
     h[32..34].copy_from_slice(&block_align.to_le_bytes());
@@ -551,6 +618,182 @@ pub fn build_wav_header_24(sample_rate: u32, data_bytes: u32) -> [u8; 44] {
     h[36..40].copy_from_slice(b"data");
     h[40..44].copy_from_slice(&data_bytes.to_le_bytes());
     h
+}
+
+/// Parsed RIFF/WAVE header summary `(sample_rate, channels, bits_per_sample, data_offset, data_bytes)`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct WavFileInfo {
+    pub sample_rate: u32,
+    pub channels: u16,
+    pub bits_per_sample: u16,
+    pub data_offset: u64,
+    pub data_bytes: u64,
+}
+
+/// Reads RIFF/WAVE `fmt ` and `data` chunk metadata from `path`.
+pub fn read_wav_info(path: &Path) -> Result<WavFileInfo, String> {
+    let mut f = File::open(path).map_err(|e| format!("Open WAV {} failed: {e}", path.display()))?;
+    let mut riff = [0u8; 12];
+    f.read_exact(&mut riff)
+        .map_err(|e| format!("Read RIFF header failed: {e}"))?;
+    if &riff[0..4] != b"RIFF" || &riff[8..12] != b"WAVE" {
+        return Err(format!("{} is not a RIFF/WAVE file", path.display()));
+    }
+    let mut sample_rate = 0u32;
+    let mut channels = 0u16;
+    let mut bits_per_sample = 0u16;
+    let mut data_offset = None;
+    let mut data_bytes = 0u64;
+
+    loop {
+        let mut hdr = [0u8; 8];
+        if f.read_exact(&mut hdr).is_err() {
+            break;
+        }
+        let chunk_id = &hdr[0..4];
+        let chunk_len = u32::from_le_bytes([hdr[4], hdr[5], hdr[6], hdr[7]]) as u64;
+        if chunk_id == b"fmt " {
+            if chunk_len < 16 {
+                return Err("Invalid WAV fmt chunk".into());
+            }
+            let mut fmt = [0u8; 16];
+            f.read_exact(&mut fmt)
+                .map_err(|e| format!("Read fmt chunk failed: {e}"))?;
+            let audio_format = u16::from_le_bytes([fmt[0], fmt[1]]);
+            if audio_format != 1 {
+                return Err(format!("Unsupported WAV format tag {audio_format} (expected PCM)"));
+            }
+            channels = u16::from_le_bytes([fmt[2], fmt[3]]);
+            sample_rate = u32::from_le_bytes([fmt[4], fmt[5], fmt[6], fmt[7]]);
+            bits_per_sample = u16::from_le_bytes([fmt[14], fmt[15]]);
+            let rem = chunk_len - 16;
+            if rem > 0 {
+                f.seek(SeekFrom::Current(rem as i64))
+                    .map_err(|e| format!("Seek fmt remainder failed: {e}"))?;
+            }
+        } else if chunk_id == b"data" {
+            data_offset = Some(f.stream_position().map_err(|e| e.to_string())?);
+            data_bytes = chunk_len;
+            break;
+        } else {
+            let skip = chunk_len + (chunk_len % 2);
+            f.seek(SeekFrom::Current(skip as i64))
+                .map_err(|e| format!("Seek chunk failed: {e}"))?;
+        }
+    }
+
+    let Some(offset) = data_offset else {
+        return Err(format!("WAV {} has no data chunk", path.display()));
+    };
+    if sample_rate == 0 || channels == 0 || bits_per_sample == 0 {
+        return Err(format!("WAV {} missing fmt metadata", path.display()));
+    }
+    Ok(WavFileInfo {
+        sample_rate,
+        channels,
+        bits_per_sample,
+        data_offset: offset,
+        data_bytes,
+    })
+}
+
+/// Non-blocking / safe Windows outbound PCM tap named-pipe server helper (`\\.\pipe\combine-pcm-tap`).
+#[cfg(windows)]
+#[allow(dead_code)]
+pub struct PcmTapPipeServer {
+    handle: isize,
+}
+
+#[cfg(windows)]
+#[allow(dead_code)]
+impl PcmTapPipeServer {
+    /// Creates an outbound byte-stream named pipe instance supporting multiple sequential/concurrent clients.
+    pub fn create(pipe_name: &str, max_instances: u32) -> Result<Self, String> {
+        use std::ffi::c_void;
+        use std::os::windows::ffi::OsStrExt;
+
+        const INVALID_HANDLE: isize = -1;
+        const PIPE_ACCESS_OUTBOUND: u32 = 0x0000_0002;
+        const PIPE_TYPE_BYTE: u32 = 0x0000_0000;
+        const PIPE_WAIT: u32 = 0x0000_0000;
+
+        unsafe extern "system" {
+            fn CreateNamedPipeW(
+                name: *const u16,
+                open_mode: u32,
+                pipe_mode: u32,
+                max_instances: u32,
+                out_buf: u32,
+                in_buf: u32,
+                default_timeout: u32,
+                sec_attrs: *mut c_void,
+            ) -> *mut c_void;
+        }
+
+        let wname: Vec<u16> = std::ffi::OsStr::new(pipe_name)
+            .encode_wide()
+            .chain(Some(0))
+            .collect();
+        let h = unsafe {
+            CreateNamedPipeW(
+                wname.as_ptr(),
+                PIPE_ACCESS_OUTBOUND,
+                PIPE_TYPE_BYTE | PIPE_WAIT,
+                max_instances.clamp(1, 255),
+                65_536,
+                16_384,
+                0,
+                std::ptr::null_mut(),
+            )
+        };
+        if (h as isize) == INVALID_HANDLE {
+            return Err(format!(
+                "CreateNamedPipeW({pipe_name}) failed: {}",
+                std::io::Error::last_os_error()
+            ));
+        }
+        Ok(Self { handle: h as isize })
+    }
+
+    /// Blocks until a client connects and returns a writable `File` owning the pipe handle.
+    pub fn accept(self) -> Result<File, String> {
+        use std::ffi::c_void;
+        use std::os::windows::io::FromRawHandle;
+
+        unsafe extern "system" {
+            fn ConnectNamedPipe(pipe: *mut c_void, overlapped: *mut c_void) -> i32;
+            fn CloseHandle(h: *mut c_void) -> i32;
+        }
+
+        let h = self.handle as *mut c_void;
+        std::mem::forget(self);
+        let connected = unsafe { ConnectNamedPipe(h, std::ptr::null_mut()) };
+        if connected == 0 {
+            let err = std::io::Error::last_os_error().raw_os_error().unwrap_or(0);
+            // ERROR_PIPE_CONNECTED (535) means the client connected before ConnectNamedPipe was called.
+            if err != 535 {
+                unsafe { CloseHandle(h) };
+                return Err(format!("ConnectNamedPipe failed (os error {err})"));
+            }
+        }
+        Ok(unsafe { File::from_raw_handle(h) })
+    }
+}
+
+#[cfg(windows)]
+impl Drop for PcmTapPipeServer {
+    fn drop(&mut self) {
+        use std::ffi::c_void;
+        unsafe extern "system" {
+            fn CloseHandle(h: *mut c_void) -> i32;
+        }
+        if self.handle != -1 {
+            unsafe {
+                CloseHandle(self.handle as *mut c_void);
+            }
+            self.handle = -1;
+        }
+    }
 }
 
 #[cfg(test)]
@@ -677,51 +920,8 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn foh_worker_consumes_live_pcm_from_windows_named_pipe_loopback() {
-        use std::ffi::c_void;
-        use std::os::windows::ffi::OsStrExt;
-        use std::os::windows::io::FromRawHandle;
-
-        type Handle = *mut c_void;
-        const INVALID_HANDLE: Handle = (-1isize) as Handle;
-        const PIPE_ACCESS_OUTBOUND: u32 = 0x0000_0002;
-        const PIPE_TYPE_BYTE: u32 = 0x0000_0000;
-        const PIPE_WAIT: u32 = 0x0000_0000;
-
-        unsafe extern "system" {
-            fn CreateNamedPipeW(
-                name: *const u16,
-                open_mode: u32,
-                pipe_mode: u32,
-                max_instances: u32,
-                out_buf: u32,
-                in_buf: u32,
-                default_timeout: u32,
-                sec_attrs: *mut c_void,
-            ) -> Handle;
-            fn ConnectNamedPipe(pipe: Handle, overlapped: *mut c_void) -> i32;
-            fn CloseHandle(h: Handle) -> i32;
-        }
-
         let pipe_name = format!(r"\\.\pipe\combine-pcm-tap-test-{}", std::process::id());
-        let wname: Vec<u16> = std::ffi::OsStr::new(&pipe_name)
-            .encode_wide()
-            .chain(Some(0))
-            .collect();
-
-        let hpipe = unsafe {
-            CreateNamedPipeW(
-                wname.as_ptr(),
-                PIPE_ACCESS_OUTBOUND,
-                PIPE_TYPE_BYTE | PIPE_WAIT,
-                1,
-                16384,
-                16384,
-                0,
-                std::ptr::null_mut(),
-            )
-        };
-        assert_ne!(hpipe, INVALID_HANDLE);
-        let h_usize = hpipe as usize;
+        let server = PcmTapPipeServer::create(&pipe_name, 4).unwrap();
 
         let dir = std::env::temp_dir().join(format!("console-pcm-pipe-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
@@ -729,17 +929,9 @@ mod tests {
         let wav_path = dir.join("pipe-capture.wav");
 
         let server_thread = std::thread::spawn(move || {
-            let h = h_usize as Handle;
-            let connected = unsafe { ConnectNamedPipe(h, std::ptr::null_mut()) };
-            if connected == 0 {
-                // ERROR_PIPE_CONNECTED (535) is also valid if client connected before ConnectNamedPipe
-                let err = std::io::Error::last_os_error().raw_os_error().unwrap_or(0);
-                if err != 535 {
-                    unsafe { CloseHandle(h) };
-                    return;
-                }
-            }
-            let mut pipe_file = unsafe { File::from_raw_handle(h) };
+            let Ok(mut pipe_file) = server.accept() else {
+                return;
+            };
             let mut payload = Vec::with_capacity(240 * 8);
             for i in 0..240 {
                 let s = (i as f32 * 0.04).sin() * 0.4;
@@ -775,8 +967,32 @@ mod tests {
         let wav = fs::read(&wav_path).unwrap();
         assert_eq!(wav.len(), 44 + 240 * 6);
         assert_eq!(u16::from_le_bytes(wav[34..36].try_into().unwrap()), 24);
+        let info = read_wav_info(&wav_path).unwrap();
+        assert_eq!(info.sample_rate, 48_000);
+        assert_eq!(info.channels, 2);
+        assert_eq!(info.bits_per_sample, 24);
+        assert_eq!(info.data_bytes, 240 * 6);
         assert!(dir.join("pipe-capture.cue").is_file());
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn chapters_txt_formats_youtube_timestamps_with_zero_intro() {
+        let txt = format_chapters_txt(&[
+            CueMarker {
+                performer: "DJ A".into(),
+                title: "Drop".into(),
+                offset_secs: 75.0,
+            },
+            CueMarker {
+                performer: "".into(),
+                title: "Encore".into(),
+                offset_secs: 3665.0,
+            },
+        ]);
+        assert!(txt.starts_with("00:00:00 Intro\n"));
+        assert!(txt.contains("00:01:15 DJ A - Drop\n"));
+        assert!(txt.contains("01:01:05 Encore\n"));
     }
 }

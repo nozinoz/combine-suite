@@ -73,9 +73,12 @@ pub struct EdState {
     pub trim_zc_snap: bool,
     pub trim_undo: Vec<(Option<f64>, Option<f64>)>,
     pub trim_copy_msg: Option<String>,
+    pub trim_job: Option<std::sync::mpsc::Receiver<Result<(std::path::PathBuf, bool), String>>>,
     pub eq_bands: [f32; 10],
     pub eq_preset: usize,
     pub gain_eq_undo: Vec<(Option<f64>, [f32; 10])>,
+    pub gain_eq_msg: Option<String>,
+    pub gain_eq_job: Option<std::sync::mpsc::Receiver<Result<(std::path::PathBuf, bool), String>>>,
     pub clip_l: bool,
     pub clip_r: bool,
     /// Momentary hold-to-play anchor (ms) when holding `CUE` or a hotcue button/key.
@@ -131,9 +134,12 @@ impl Default for EdState {
             trim_zc_snap: true,
             trim_undo: Vec::new(),
             trim_copy_msg: None,
+            trim_job: None,
             eq_bands: [0.0; 10],
             eq_preset: 0,
             gain_eq_undo: Vec::new(),
+            gain_eq_msg: None,
+            gain_eq_job: None,
             clip_l: false,
             clip_r: false,
             cue_hold: None,
@@ -368,6 +374,60 @@ impl CrateApp {
         self.pre.set_click(self.ed.metronome, self.ed_beats().map(|b| (b.first_ms / 1000.0, b.beat_ms() / 1000.0)));
         self.pre.set_loop(self.ed.loop_in, self.ed.loop_out);
         self.pre.set_reverse(self.ed.reverse);
+        let cur_gain_db = self
+            .ed
+            .gain_buf
+            .trim()
+            .trim_end_matches("dB")
+            .trim()
+            .parse::<f32>()
+            .ok()
+            .or(self.ed.extras.gain_db.map(|g| g as f32))
+            .unwrap_or(0.0);
+        if self.pre.uid == Some(uid) {
+            self.pre.set_gain_eq(cur_gain_db, self.ed.eq_bands);
+        }
+        // Poll background Trim-to-Copy & Gain/EQ-to-Copy worker threads
+        if let Some(rx) = self.ed.trim_job.take() {
+            match rx.try_recv() {
+                Ok(Ok((out_p, imported))) => {
+                    self.ed.trim_copy_msg = Some(if imported {
+                        format!("Saved & imported trimmed copy: {}", out_p.display())
+                    } else {
+                        format!("Saved trimmed copy: {}", out_p.display())
+                    });
+                    if imported {
+                        crate::related::forget();
+                        self.library_reload();
+                    }
+                }
+                Ok(Err(e)) => self.ed.trim_copy_msg = Some(format!("Trim copy failed: {e}")),
+                Err(std::sync::mpsc::TryRecvError::Empty) => self.ed.trim_job = Some(rx),
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    self.ed.trim_copy_msg = Some("Trim worker stopped unexpectedly.".into());
+                }
+            }
+        }
+        if let Some(rx) = self.ed.gain_eq_job.take() {
+            match rx.try_recv() {
+                Ok(Ok((out_p, imported))) => {
+                    self.ed.gain_eq_msg = Some(if imported {
+                        format!("Saved & imported Gain/EQ copy: {}", out_p.display())
+                    } else {
+                        format!("Saved Gain/EQ copy: {}", out_p.display())
+                    });
+                    if imported {
+                        crate::related::forget();
+                        self.library_reload();
+                    }
+                }
+                Ok(Err(e)) => self.ed.gain_eq_msg = Some(format!("Gain & EQ copy failed: {e}")),
+                Err(std::sync::mpsc::TryRecvError::Empty) => self.ed.gain_eq_job = Some(rx),
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    self.ed.gain_eq_msg = Some("Gain & EQ worker stopped unexpectedly.".into());
+                }
+            }
+        }
         if self.pre.uid == Some(uid) && self.pre.playing() {
             if let Some(s) = self.ed.pending_seek.take() {
                 self.pre.seek(s / 1000.0);
@@ -696,57 +756,85 @@ if self.shot.is_some() && std::env::var_os("CRATE_SHOT_EDITOR_AUDIO").is_some() 
             let lp = self.ed.loop_in.zip(self.ed.loop_out).filter(|(a, b)| b > a);
             let now_s = ui.input(|i| i.time);
             let shown_ms = self.ed.glide.step(self.ed.head_ms, rate_ms, now_s, lp).clamp(0.0, secs_ms.max(self.ed.head_ms));
-            // ---- overview strip (39 px) with DECKS Spectrum colours, played dimming, minute ticks, and white grid triangles
-            let (ov, ovr) = ui.allocate_exact_size(egui::vec2(w, 39.0), egui::Sense::click_and_drag());
+            // the window of the zoomed section (continuous DECKS zoom scaling in live mode; ZOOMS in shot mode)
+            let span = if self.shot.is_some() {
+                beats.map_or(8000.0, |b| ZOOMS[self.ed.zoom] * b.beat_ms())
+            } else {
+                w.max(1.0) as f64 * 1000.0 / combine_wave::zoom_px_per_sec(self.ed.zoom_f)
+            };
+            let win_l = shown_ms - span * 0.4;
+            // ---- overview strip (39 px) via combine_deck_ui::draw_overview_stripe + Crate trim shades
+            let (ov, _) = ui.allocate_exact_size(egui::vec2(w, 39.0), egui::Sense::hover());
             let inner = ov.shrink2(egui::vec2(6.0, 4.0));
-            let p = ui.painter();
+            let x_of = |ms: f64| inner.left() + (ms / secs_ms.max(1.0)).clamp(0.0, 1.0) as f32 * inner.width();
             if let Some((_, wave, _)) = &ready {
-                let cols = inner.width().max(1.0) as usize;
-                let mid = inner.center().y;
-                let half = inner.height() / 2.0;
-                let bins = wave.len().max(1);
-                for i in 0..cols {
-                    let b0 = i * bins / cols;
-                    let b1 = (((i + 1) * bins / cols).max(b0 + 1)).min(bins);
-                    let (mut lo_pk, mut hi_pk, mut lo_b, mut mid_b, mut hi_b) = (0.0f32, 0.0f32, 0.0f32, 0.0f32, 0.0f32);
-                    for c in &wave[b0..b1] {
-                        lo_b += c[0] * c[0];
-                        mid_b += c[1] * c[1];
-                        hi_b += c[2] * c[2];
-                        hi_pk = hi_pk.max(c[3]);
-                        lo_pk = lo_pk.min(c[4]);
+                let dur_s = (secs_ms / 1000.0).max(0.001);
+                let ov_cues: Vec<combine_deck_ui::OverviewCueMarker> = if secs_ms > 0.0 {
+                    self.ed
+                        .cues
+                        .iter()
+                        .map(|c| {
+                            // EDT-020: the board draws cue 3 (3:12.0) at 192 of 752 on the overview; sample hook follows it
+                            let norm = if std::env::var_os("CRATE_SHOT_EDITOR_SAMPLE").is_some() && (c.pos_ms - 192_000.0).abs() < 1.0 {
+                                192.0 / 752.0
+                            } else {
+                                (c.pos_ms / secs_ms).clamp(0.0, 1.0)
+                            };
+                            combine_deck_ui::OverviewCueMarker {
+                                norm_pos: norm,
+                                color: colour_of_cue(c),
+                                label: c.slot.map(|s| format!("{}", s + 1)),
+                            }
+                        })
+                        .collect()
+                } else {
+                    Vec::new()
+                };
+                let ov_grid: Vec<combine_deck_ui::OverviewGridMarker> = if let (Some(b), true) = (beats, secs_ms > 0.0) {
+                    b.markers
+                        .list()
+                        .iter()
+                        .map(|(mms, _)| combine_deck_ui::OverviewGridMarker {
+                            norm_pos: (*mms / secs_ms).clamp(0.0, 1.0),
+                        })
+                        .collect()
+                } else {
+                    Vec::new()
+                };
+                let loop_range = self.ed.loop_in.zip(self.ed.loop_out).filter(|(a, z)| z > a && secs_ms > 0.0).map(|(a, z)| {
+                    combine_deck_ui::OverviewLoopRange {
+                        start_norm: (a / secs_ms).clamp(0.0, 1.0),
+                        end_norm: (z / secs_ms).clamp(0.0, 1.0),
+                        color: DECK_LOOP_GREEN,
+                        active: true,
                     }
-                    let n = (b1 - b0).max(1) as f32;
-                    let [r, g, b] = combine_wave::spectrum_rgb((lo_b / n).sqrt(), (mid_b / n).sqrt(), (hi_b / n).sqrt());
-                    let col = Color32::from_rgb(r, g, b);
-                    let x = inner.left() + i as f32 + 0.5;
-                    let top = mid - hi_pk.clamp(-1.0, 1.0) * half;
-                    let bot = mid - lo_pk.clamp(-1.0, 1.0) * half;
-                    p.line_segment([egui::pos2(x, top), egui::pos2(x, bot.max(top + 1.0))], egui::Stroke::new(1.0, col));
+                });
+                let visible_window = (secs_ms > 0.0).then(|| {
+                    ((win_l.max(0.0) / secs_ms).clamp(0.0, 1.0), ((win_l + span).min(secs_ms) / secs_ms).clamp(0.0, 1.0))
+                });
+                let ov_opts = combine_deck_ui::OverviewOpts {
+                    color_mode: combine_wave::WaveColorMode::Spectrum,
+                    duration_secs: dur_s,
+                    playhead_norm: if secs_ms > 0.0 { (shown_ms / secs_ms).clamp(0.0, 1.0) } else { 0.0 },
+                    floating_cue_norm: (secs_ms > 0.0).then(|| (self.ed.cue_point_ms / secs_ms).clamp(0.0, 1.0)),
+                    visible_window,
+                    loop_range,
+                    dim_played: secs_ms > 0.0,
+                    show_minute_markers: true,
+                    background: Color32::from_rgb(0x0B, 0x0C, 0x0F),
+                    playhead_color: DECK_PLAYHEAD,
+                    cue_visibility: 1,
+                    grid_visibility: 0,
+                };
+                if let Some(norm) = combine_deck_ui::draw_overview_stripe(ui, inner, ("ed-overview", uid), wave, &ov_cues, &ov_grid, &ov_opts) {
+                    if secs_ms > 0.0 {
+                        self.ed_seek(norm * secs_ms);
+                    }
                 }
             } else {
-                p.text(ov.center(), egui::Align2::CENTER_CENTER, if self.editor_wave.is_some() { "Reading the file\u{2026}" } else { "" }, egui::FontId::proportional(11.0), theme::GREY);
+                ui.painter().text(ov.center(), egui::Align2::CENTER_CENTER, if self.editor_wave.is_some() { "Reading the file\u{2026}" } else { "" }, egui::FontId::proportional(11.0), theme::GREY);
             }
-            let x_of = |ms: f64| inner.left() + (ms / secs_ms.max(1.0)).clamp(0.0, 1.0) as f32 * inner.width();
-            // Dim played portion of the overview stripe (DECKS parity)
-            if secs_ms > 0.0 {
-                let hx_ov = x_of(shown_ms);
-                p.rect_filled(egui::Rect::from_min_max(inner.left_top(), egui::pos2(hx_ov, inner.bottom())), 0.0, Color32::from_black_alpha(150));
-                // Minute ticks
-                let mins = (secs_ms / 60_000.0).floor() as usize;
-                for m in 1..=mins {
-                    let mx = x_of(m as f64 * 60_000.0);
-                    p.line_segment([egui::pos2(mx, inner.top()), egui::pos2(mx, inner.top() + 3.5)], egui::Stroke::new(1.0, Color32::from_gray(165)));
-                    p.line_segment([egui::pos2(mx, inner.bottom() - 3.5), egui::pos2(mx, inner.bottom())], egui::Stroke::new(1.0, Color32::from_gray(165)));
-                }
-            }
-            // Active loop fill on overview stripe
-            if let (Some(a), Some(z), true) = (self.ed.loop_in, self.ed.loop_out, secs_ms > 0.0) {
-                if z > a {
-                    let (lx0, lx1) = (x_of(a), x_of(z).max(x_of(a) + 2.0));
-                    p.rect_filled(egui::Rect::from_min_max(egui::pos2(lx0, inner.top()), egui::pos2(lx1, inner.bottom())), 0.0, DECK_LOOP_GREEN.gamma_multiply(0.28));
-                }
-            }
+            let p = ui.painter();
             // trim shades with a red edge and a label
             if let (Some(t0), true) = (self.ed.extras.trim.0, secs_ms > 0.0) {
                 let r = egui::Rect::from_min_max(inner.left_top(), egui::pos2(x_of(t0), inner.bottom()));
@@ -759,35 +847,6 @@ if self.shot.is_some() && std::env::var_os("CRATE_SHOT_EDITOR_AUDIO").is_some() 
                 p.rect_filled(r, 0.0, Color32::from_black_alpha(150));
                 p.vline(r.left(), r.y_range(), egui::Stroke::new(1.5, RED));
                 p.text(egui::pos2(r.left() - 4.0, inner.top() + 2.0), egui::Align2::RIGHT_TOP, format!("end {}", clock(t1).split('.').next().unwrap_or("")), egui::FontId::proportional(9.0), theme::TEXT_2);
-            }
-            // White grid marker triangles on overview stripe
-            if let (Some(b), true) = (beats, secs_ms > 0.0) {
-                for (mms, _) in b.markers.list() {
-                    draw_tri(p, x_of(*mms), inner.bottom(), 6.0, 5.0, true, Color32::WHITE);
-                }
-            }
-            for c in &self.ed.cues {
-                if secs_ms > 0.0 {
-                    // EDT-020: the board draws cue 3 (3:12.0) at 192 of 752 on the overview; the sample hook follows it, real data always follows the cue
-                    let x = if std::env::var_os("CRATE_SHOT_EDITOR_SAMPLE").is_some() && (c.pos_ms - 192_000.0).abs() < 1.0 { inner.left() + inner.width() * (192.0 / 752.0) } else { x_of(c.pos_ms) };
-                    p.vline(x, ov.y_range().shrink(2.0), egui::Stroke::new(1.5, colour_of_cue(c)));
-                }
-            }
-            // the window of the zoomed section (continuous DECKS zoom scaling in live mode; ZOOMS in shot mode)
-            let span = if self.shot.is_some() {
-                beats.map_or(8000.0, |b| ZOOMS[self.ed.zoom] * b.beat_ms())
-            } else {
-                w.max(1.0) as f64 * 1000.0 / combine_wave::zoom_px_per_sec(self.ed.zoom_f)
-            };
-            let win_l = shown_ms - span * 0.4;
-            if secs_ms > 0.0 {
-                let a = x_of(win_l.max(0.0));
-                let z = x_of((win_l + span).min(secs_ms)).max(a + 0.008 * inner.width());
-                p.rect_stroke(egui::Rect::from_min_max(egui::pos2(a, ov.top() + 1.0), egui::pos2(z, ov.bottom() - 1.0)), 2.0, egui::Stroke::new(1.0, Color32::WHITE), egui::StrokeKind::Inside);
-            }
-            if let (true, Some(pos)) = (secs_ms > 0.0 && (ovr.clicked() || ovr.dragged()), ovr.interact_pointer_pos()) {
-                let ms = ((pos.x - inner.left()) / inner.width()).clamp(0.0, 1.0) as f64 * secs_ms;
-                self.ed_seek(ms);
             }
             // ---- bar ruler (16 px)
             let (ru, _) = ui.allocate_exact_size(egui::vec2(w, 16.0), egui::Sense::hover());
@@ -850,46 +909,26 @@ if self.shot.is_some() && std::env::var_os("CRATE_SHOT_EDITOR_AUDIO").is_some() 
                     ui.ctx().request_repaint_after(std::time::Duration::from_millis(80));
                 }
             } else if let Some((_, wave, sr)) = &ready {
-                let col_ms = 256.0 * 1000.0 / *sr as f64;
-                let mid = zr.center().y;
-                let half = zr.height() / 2.0 - 4.0;
-                p.hline(zr.x_range(), mid, egui::Stroke::new(1.0, Color32::from_white_alpha(20)));
                 let pcm_opt = super::editor_audio::session_pcm()
                     .or_else(|| self.editor_wave.as_ref().and_then(|l| l.pcm.lock().unwrap().clone()));
-                // Lock columns to track time (`k * step_ms`) rather than screen `px` so bars never shimmer/flicker while scrolling.
-                let (step_ms, k0, k1) = zoomed_column_range(win_l, span, ms_px);
-                for k in k0..=k1 {
-                    let a = k as f64 * step_ms;
-                    let bm = a + step_ms;
-                    let (i0, i1) = (((a / col_ms).floor().max(0.0)) as usize, ((bm / col_ms).ceil().max(0.0)) as usize);
-                    if bm > 0.0 && i0 < wave.len() {
-                        let (mut hi, mut lo, mut low_b, mut mid_b, mut high_b) = (0.0f32, 0.0f32, 0.0f32, 0.0f32, 0.0f32);
-                        let slice = &wave[i0..i1.max(i0 + 1).min(wave.len())];
-                        for c in slice {
-                            hi = hi.max(c[3]);
-                            lo = lo.min(c[4]);
-                            low_b += c[0] * c[0];
-                            mid_b += c[1] * c[1];
-                            high_b += c[2] * c[2];
-                        }
-                        let n = slice.len().max(1) as f32;
-                        if bm - a < col_ms {
-                            if let Some((pcm_sr, ref pcm)) = pcm_opt {
-                                if pcm_sr == *sr {
-                                    if let Some((mn, mx)) = pcm_peaks(pcm, pcm_sr, a, bm) {
-                                        hi = mx;
-                                        lo = mn;
-                                    }
-                                }
-                            }
-                        }
-                        let [r, g, b] = combine_wave::spectrum_rgb((low_b / n).sqrt(), (mid_b / n).sqrt(), (high_b / n).sqrt());
-                        let col = Color32::from_rgb(r, g, b);
-                        let y_top = mid - hi.clamp(-1.0, 1.0) * half * 0.92;
-                        let y_bot = (mid - lo.clamp(-1.0, 1.0) * half * 0.92).max(y_top + 1.0);
-                        p.rect_filled(egui::Rect::from_min_max(egui::pos2(x_at(a), y_top), egui::pos2(x_at(bm), y_bot)), 0.0, col);
-                    }
-                }
+                let pcm_slice = pcm_opt
+                    .as_ref()
+                    .filter(|(psr, _)| *psr == *sr)
+                    .map(|(_, d)| (d.as_slice(), 2usize));
+                combine_deck_ui::draw_spectrum_waveform(
+                    &p,
+                    zr,
+                    wave,
+                    &combine_deck_ui::SpectrumWaveOpts {
+                        start_s: win_l / 1000.0,
+                        span_s: span / 1000.0,
+                        sample_rate: *sr,
+                        color_mode: combine_wave::WaveColorMode::Spectrum,
+                        pcm: pcm_slice,
+                        stem_lanes: None,
+                        show_center_line: true,
+                    },
+                );
             }
             // Trim start/end region shading on the zoomed waveform
             if let Some(t0) = self.ed.extras.trim.0 {
@@ -910,25 +949,7 @@ if self.shot.is_some() && std::env::var_os("CRATE_SHOT_EDITOR_AUDIO").is_some() 
                     }
                 }
             }
-            // GRID mode: Grid Edit Contrast dims outside the active tempo zone (DECKS parity)
-            if self.ed.adv_panel == AdvPanel::Grid {
-                if let Some(b) = beats {
-                    let (segs, n) = b.segments();
-                    let s_idx = b.segment_at(shown_ms);
-                    let zs = segs[s_idx].0;
-                    let ze = if s_idx + 1 < n { segs[s_idx + 1].0 } else { secs_ms.max(zs + 1.0) };
-                    let dark = Color32::from_black_alpha(120);
-                    let xs = x_at(zs).max(zr.left());
-                    let xe = x_at(ze).min(zr.right());
-                    if xs > zr.left() {
-                        p.rect_filled(egui::Rect::from_min_max(zr.min, egui::pos2(xs, zr.bottom())), 0.0, dark);
-                    }
-                    if xe < zr.right() {
-                        p.rect_filled(egui::Rect::from_min_max(egui::pos2(xe, zr.top()), zr.max), 0.0, dark);
-                    }
-                }
-            }
-            // EDT-029: with stems on, the zoomed section shows the four stem lanes
+            // EDT-029: with stems on, the zoomed section shows the stem lanes
             if super::editor_stems::mode() == super::editor_stems::Mode::On && !super::editor_audio::active() {
                 super::editor_stems::lanes(&p, zr, win_l, span);
             }
@@ -955,8 +976,9 @@ if self.shot.is_some() && std::env::var_os("CRATE_SHOT_EDITOR_AUDIO").is_some() 
                     }
                 }
             }
-            // the beat grid over the view: a line per beat, a stronger one per bar (extends before first_ms as well)
+            // Shared beatgrid overlay + Grid Edit Contrast + white bottom grid markers + bar ruler ticks
             if let Some(b) = beats {
+                let mut ticks = Vec::new();
                 let mut n = b.beat_at(win_l.max(0.0));
                 let rz = ui.painter().with_clip_rect(ru);
                 loop {
@@ -966,26 +988,48 @@ if self.shot.is_some() && std::env::var_os("CRATE_SHOT_EDITOR_AUDIO").is_some() 
                     }
                     let is_bar = (n - b.downbeat).rem_euclid(4) == 0;
                     if ms >= win_l && ms >= 0.0 && (is_bar || span < 28_000.0) {
-                        let x = x_at(ms);
-                        p.vline(x, zr.y_range(), if is_bar { egui::Stroke::new(1.0, Color32::from_white_alpha(120)) } else { egui::Stroke::new(1.0, Color32::from_white_alpha(38)) });
+                        ticks.push(combine_deck_ui::BeatTick { time_s: ms / 1000.0, is_bar });
                         let every = if span >= 16_000.0 { 16 } else { 4 };
                         if (n - b.downbeat).rem_euclid(every) == 0 {
+                            let x = x_at(ms);
                             let (bar, bib) = b.bar_beat(ms + 1.0);
                             rz.text(egui::pos2(x + 3.0, ru.center().y), egui::Align2::LEFT_CENTER, if bib == 1 { format!("bar {bar}") } else { format!("bar {bar} + {}/4", bib - 1) }, egui::FontId::proportional(9.5), theme::GREY);
                         }
                     }
                     n += 1;
                 }
-            }
-            // the grid markers: white bottom triangles matching DECKS
-            if let Some(b) = beats {
-                for (mms, mbpm) in b.markers.list() {
-                    if *mms >= win_l - 200.0 && *mms <= win_l + span + 200.0 {
-                        let x = x_at(*mms);
-                        draw_tri(&p, x, zr.bottom(), 10.0, 9.0, true, Color32::WHITE);
-                        p.text(egui::pos2(x + 6.0, zr.bottom() - 12.0), egui::Align2::LEFT_BOTTOM, format!("{mbpm:.2}"), egui::FontId::proportional(9.5), Color32::from_white_alpha(190));
-                    }
-                }
+                let grid_markers: Vec<combine_deck_ui::GridMarkerTick> = b
+                    .markers
+                    .list()
+                    .iter()
+                    .map(|(mms, mbpm)| combine_deck_ui::GridMarkerTick {
+                        time_s: *mms / 1000.0,
+                        bpm: Some(*mbpm),
+                    })
+                    .collect();
+                let active_tempo_zone = if self.ed.adv_panel == AdvPanel::Grid {
+                    let (segs, sc) = b.segments();
+                    let s_idx = b.segment_at(shown_ms);
+                    let zs = segs[s_idx].0 / 1000.0;
+                    let ze = if s_idx + 1 < sc { segs[s_idx + 1].0 } else { secs_ms.max(segs[s_idx].0 + 1.0) } / 1000.0;
+                    Some((zs, ze))
+                } else {
+                    None
+                };
+                combine_deck_ui::draw_beatgrid_overlay(
+                    &p,
+                    zr,
+                    &ticks,
+                    &grid_markers,
+                    &combine_deck_ui::BeatgridOverlayOpts {
+                        start_s: win_l / 1000.0,
+                        span_s: span / 1000.0,
+                        active_tempo_zone,
+                        contrast_alpha: 120,
+                        grid_mode: 1,
+                        show_markers: true,
+                    },
+                );
             }
             // stored cue points: coloured vertical line + numbered top pentagon flag (DECKS parity)
             let mut flag_hits: Vec<(i64, egui::Rect)> = Vec::new();
@@ -1438,74 +1482,84 @@ if self.shot.is_some() && std::env::var_os("CRATE_SHOT_EDITOR_AUDIO").is_some() 
         });
     }
 
-    /// DECKS CUE sub-panel: 8-cell hotcue bar + cue management row (`◀| |▶ ▾ pos name | ▾ Type ‹ ▼ › 🗑 MAP`).
+    /// DECKS CUE sub-panel: 8-cell hotcue bar (via `combine_deck_ui`) + cue management row (`◀| |▶ ▾ pos name | ▾ Type ‹ ▼ › 🗑 MAP`).
     fn ed_adv_cue(&mut self, ui: &mut egui::Ui, uid: [u8; 16], width: f32) {
         let cues = self.ed.cues.clone();
-        let cell_w = ((width - 14.0) / 8.0).max(24.0);
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 2.0;
-            for s in 0..8i64 {
-                let cue = cues.iter().find(|c| c.slot == Some(s));
-                let (r, resp) = ui.allocate_exact_size(egui::vec2(cell_w, 20.0), egui::Sense::click_and_drag());
-                let is_sel = self.ed.pad == s;
-                match cue {
-                    Some(c) => {
-                        ui.painter().rect_filled(r, 2.0, colour_of_cue(c));
-                        ui.painter().text(r.left_center() + egui::vec2(6.0, 0.0), egui::Align2::LEFT_CENTER, format!("{}", s + 1), egui::FontId::proportional(11.0), Color32::from_rgb(0x10, 0x12, 0x16));
-                        if !c.name.is_empty() {
-                            ui.painter().with_clip_rect(r.shrink2(egui::vec2(18.0, 0.0))).text(r.left_center() + egui::vec2(18.0, 0.0), egui::Align2::LEFT_CENTER, &c.name, egui::FontId::proportional(10.5), Color32::from_rgb(0x10, 0x12, 0x16));
-                        }
-                    }
-                    None => {
-                        ui.painter().rect_filled(r, 2.0, Color32::from_rgb(0x20, 0x23, 0x2A));
-                        ui.painter().text(r.left_center() + egui::vec2(6.0, 0.0), egui::Align2::LEFT_CENTER, format!("{}", s + 1), egui::FontId::proportional(11.0), theme::GREY);
-                    }
-                }
-                if is_sel {
-                    ui.painter().rect_stroke(r, 2.0, egui::Stroke::new(1.0, Color32::WHITE), egui::StrokeKind::Inside);
-                }
-                let resp = resp.on_hover_text(match cue {
-                    Some(c) => format!("Hotcue {}: {} (hold while paused to play & release to stop; click while playing to jump)", s + 1, c.name),
-                    None => format!("Hotcue {}: empty (click to store at playhead)", s + 1),
-                });
-                let (pressed, released) = press_edges(ui, &resp);
-                if pressed {
-                    if self.ed.map_mode {
-                        if let Some(sel_c) = cues.iter().find(|c| c.slot == Some(self.ed.pad)).cloned() {
-                            let frames = self.ed_frames(sel_c.pos_ms);
-                            let end = sel_c.end_ms.map(|e| self.ed_frames(e));
-                            self.ed.pad = s;
-                            self.ed_write_cue(uid, Edit::Put { slot: Some(s), kind: sel_c.kind.clone(), name: sel_c.name.clone(), pos_frames: frames, end_frames: end, colour: sel_c.colour });
-                        }
-                        self.ed.map_mode = false;
-                    } else {
+        let slots: Vec<combine_deck_ui::HotcueSlot> = (0..8i64)
+            .map(|s| match cues.iter().find(|c| c.slot == Some(s)) {
+                Some(c) => combine_deck_ui::HotcueSlot {
+                    color: colour_of_cue(c),
+                    label: c.name.clone(),
+                    exists: true,
+                    is_loop: c.is_loop(),
+                },
+                None => combine_deck_ui::HotcueSlot {
+                    color: Color32::GRAY,
+                    label: String::new(),
+                    exists: false,
+                    is_loop: false,
+                },
+            })
+            .collect();
+        let selected_slot = usize::try_from(self.ed.pad).ok().filter(|&p| p < 8);
+        match combine_deck_ui::draw_hotcue_pad_bar(ui, ("ed-hotcue-bar", uid), &slots, selected_slot, width, 20.0) {
+            combine_deck_ui::HotcueAction::Trigger(idx) => {
+                let s = idx as i64;
+                if self.ed.map_mode {
+                    if let Some(sel_c) = cues.iter().find(|c| c.slot == Some(self.ed.pad)).cloned() {
+                        let frames = self.ed_frames(sel_c.pos_ms);
+                        let end = sel_c.end_ms.map(|e| self.ed_frames(e));
                         self.ed.pad = s;
-                        if let Some(c) = cue {
-                            if c.is_loop() {
-                                if let Some(end_ms) = c.end_ms.filter(|e| *e > c.pos_ms) {
-                                    self.ed.loop_in = Some(c.pos_ms);
-                                    self.ed.loop_out = Some(end_ms);
-                                    self.pre.set_loop(self.ed.loop_in, self.ed.loop_out);
-                                }
+                        self.ed_write_cue(uid, Edit::Put { slot: Some(s), kind: sel_c.kind.clone(), name: sel_c.name.clone(), pos_frames: frames, end_frames: end, colour: sel_c.colour });
+                    }
+                    self.ed.map_mode = false;
+                } else {
+                    self.ed.pad = s;
+                    if let Some(c) = cues.iter().find(|c| c.slot == Some(s)) {
+                        if c.is_loop() {
+                            if let Some(end_ms) = c.end_ms.filter(|e| *e > c.pos_ms) {
+                                self.ed.loop_in = Some(c.pos_ms);
+                                self.ed.loop_out = Some(end_ms);
+                                self.pre.set_loop(self.ed.loop_in, self.ed.loop_out);
                             }
-                            let normal_playing = self.pre.uid == Some(uid) && self.pre.playing() && self.ed.cue_hold.is_none();
-                            if normal_playing {
-                                self.ed_seek(c.pos_ms);
-                            } else {
-                                self.ed_cue_hold_start(uid, c.pos_ms);
-                            }
+                        }
+                        let normal_playing = self.pre.uid == Some(uid) && self.pre.playing() && self.ed.cue_hold.is_none();
+                        if normal_playing {
+                            self.ed_seek(c.pos_ms);
                         } else {
-                            let colour = cue_edit::SWATCHES[(s as usize) % 6];
-                            let frames = self.ed_frames(self.ed.head_ms);
-                            self.ed_write_cue(uid, Edit::Put { slot: Some(s), kind: "cue".into(), name: String::new(), pos_frames: frames, end_frames: None, colour: Some(colour) });
+                            self.ed_cue_hold_start(uid, c.pos_ms);
                         }
                     }
-                }
-                if released {
-                    self.ed_cue_hold_stop(uid);
                 }
             }
-        });
+            combine_deck_ui::HotcueAction::Release(_) => {
+                self.ed_cue_hold_stop(uid);
+            }
+            combine_deck_ui::HotcueAction::Store(idx) => {
+                let s = idx as i64;
+                if self.ed.map_mode {
+                    if let Some(sel_c) = cues.iter().find(|c| c.slot == Some(self.ed.pad)).cloned() {
+                        let frames = self.ed_frames(sel_c.pos_ms);
+                        let end = sel_c.end_ms.map(|e| self.ed_frames(e));
+                        self.ed.pad = s;
+                        self.ed_write_cue(uid, Edit::Put { slot: Some(s), kind: sel_c.kind.clone(), name: sel_c.name.clone(), pos_frames: frames, end_frames: end, colour: sel_c.colour });
+                    }
+                    self.ed.map_mode = false;
+                } else {
+                    self.ed.pad = s;
+                    let colour = cue_edit::SWATCHES[(s as usize) % 6];
+                    let frames = self.ed_frames(self.ed.head_ms);
+                    self.ed_write_cue(uid, Edit::Put { slot: Some(s), kind: "cue".into(), name: String::new(), pos_frames: frames, end_frames: None, colour: Some(colour) });
+                }
+            }
+            combine_deck_ui::HotcueAction::Delete(idx) => {
+                let s = idx as i64;
+                if let Some(c) = cues.iter().find(|c| c.slot == Some(s)) {
+                    self.ed_write_cue(uid, Edit::Delete { id: c.id });
+                }
+            }
+            combine_deck_ui::HotcueAction::None => {}
+        }
         ui.add_space(4.0);
         // Cue management row
         let mut sorted = cues.clone();
@@ -1786,20 +1840,43 @@ if self.shot.is_some() && std::env::var_os("CRATE_SHOT_EDITOR_AUDIO").is_some() 
     /// DECKS-format TRIM sub-panel: Start/End markers, Fade In/Out, ZC Snap, Quick Save, Apply Trim to Copy, Undo, Clear.
     fn ed_adv_trim(&mut self, ui: &mut egui::Ui, uid: [u8; 16]) {
         let head = self.ed.head_ms;
+        let zc_snap_on = self.ed.trim_zc_snap;
+        let zc_pcm = if zc_snap_on {
+            super::editor_audio::session_pcm()
+                .or_else(|| self.editor_wave.as_ref().and_then(|l| l.pcm.lock().unwrap().clone()))
+        } else {
+            None
+        };
+        let snap_head = move |raw_ms: f64| -> f64 {
+            if !zc_snap_on {
+                return raw_ms;
+            }
+            if let Some((sr, ref pcm)) = zc_pcm {
+                crate::audio_edit::find_nearest_zc(pcm, sr, raw_ms, 15.0)
+            } else {
+                raw_ms
+            }
+        };
         let (t0, t1) = self.ed.extras.trim;
+        let trim_busy = self.ed.trim_job.is_some();
+        if trim_busy {
+            ui.ctx().request_repaint_after(std::time::Duration::from_millis(60));
+        }
         ui.horizontal(|ui| {
             if tool_btn(ui, "Set Start @ Head", false, true, 114.0).clicked() {
+                let snapped = snap_head(head);
                 self.ed.trim_undo.push((t0, t1));
-                let nt0 = Some(head);
-                let nt1 = t1.filter(|e| *e > head);
+                let nt0 = Some(snapped);
+                let nt1 = t1.filter(|e| *e > snapped);
                 self.ed.extras.trim = (nt0, nt1);
                 self.ed_store(uid, Set::Trim(nt0, nt1));
             }
             ui.label(RichText::new(t0.map(|m| fmt_msms(m / 1000.0)).unwrap_or_else(|| "00:00:000".into())).size(11.5).color(theme::TEXT));
             if tool_btn(ui, "Set End @ Head", false, true, 110.0).clicked() {
+                let snapped = snap_head(head);
                 self.ed.trim_undo.push((t0, t1));
-                let nt0 = t0.filter(|s| *s < head);
-                let nt1 = Some(head);
+                let nt0 = t0.filter(|s| *s < snapped);
+                let nt1 = Some(snapped);
                 self.ed.extras.trim = (nt0, nt1);
                 self.ed_store(uid, Set::Trim(nt0, nt1));
             }
@@ -1817,13 +1894,48 @@ if self.shot.is_some() && std::env::var_os("CRATE_SHOT_EDITOR_AUDIO").is_some() 
                         self.ed_store(uid, Set::Trim(pt0, pt1));
                     }
                 }
-                let has_file = self.table.rows.iter().find(|r| r.uid == uid).and_then(|r| r.path.as_ref()).is_some();
-                if tool_btn(ui, "Apply Trim to Copy\u{2026}", false, has_file && (t0.is_some() || t1.is_some()), 138.0).clicked() {
-                    if let Some(src_path) = self.table.rows.iter().find(|r| r.uid == uid).and_then(|r| r.path.clone()) {
-                        match apply_trim_to_copy(std::path::Path::new(&src_path), t0, t1, self.ed.trim_fade_in_ms, self.ed.trim_fade_out_ms) {
-                            Ok(out_p) => self.ed.trim_copy_msg = Some(format!("Saved trimmed copy: {}", out_p.display())),
-                            Err(e) => self.ed.trim_copy_msg = Some(format!("Trim copy failed: {e}")),
-                        }
+                let row_opt = self.table.rows.iter().find(|r| r.uid == uid).cloned();
+                let has_file = row_opt.as_ref().and_then(|r| r.path.as_ref()).is_some_and(|p| !p.is_empty());
+                if tool_btn(ui, if trim_busy { "Trimming\u{2026}" } else { "Apply Trim to Copy\u{2026}" }, false, !trim_busy && has_file && (t0.is_some() || t1.is_some()), 138.0).clicked() {
+                    if let Some(row) = row_opt {
+                        let src_path = std::path::PathBuf::from(row.path.clone().unwrap_or_default());
+                        let edited_dir = self.dir.join("Edited");
+                        let fade_in_ms = self.ed.trim_fade_in_ms;
+                        let fade_out_ms = self.ed.trim_fade_out_ms;
+                        let lib_handle = self.library.as_ref().ok().map(|l| l.handle.clone());
+                        let (tx, rx) = std::sync::mpsc::channel();
+                        let ctx2 = ui.ctx().clone();
+                        std::thread::spawn(move || {
+                            let res = apply_trim_to_copy(&src_path, &edited_dir, t0, t1, fade_in_ms, fade_out_ms).map(|(out_p, secs)| {
+                                let mut imported = false;
+                                if let Some(h) = lib_handle {
+                                    let ps = out_p.display().to_string();
+                                    if let Ok(run) = h.begin_import(combine_library::Role::Prep, "Trim copy", &ps) {
+                                        let stem = src_path.file_stem().and_then(|s| s.to_str()).unwrap_or("track");
+                                        let rec = combine_library::api::ImportRecord {
+                                            title: format!("{} (trimmed)", row.title.clone().unwrap_or_else(|| stem.to_string())),
+                                            artist: row.artist.clone().unwrap_or_default(),
+                                            album: row.album.clone().unwrap_or_default(),
+                                            genre: row.genre.clone().unwrap_or_default(),
+                                            key: row.key.clone().unwrap_or_default(),
+                                            bpm: row.bpm,
+                                            year: row.year,
+                                            length_s: Some(secs),
+                                            comment: format!("Trimmed from: {}", row.title.clone().unwrap_or_else(|| stem.to_string())),
+                                            path: ps.clone(),
+                                            original_path: ps,
+                                            ..Default::default()
+                                        };
+                                        imported = h.import_records(combine_library::Role::Prep, run, vec![rec]).is_ok();
+                                    }
+                                }
+                                (out_p, imported)
+                            });
+                            let _ = tx.send(res);
+                            ctx2.request_repaint();
+                        });
+                        self.ed.trim_job = Some(rx);
+                        self.ed.trim_copy_msg = Some("Writing trimmed copy to Edited/\u{2026}".into());
                     }
                 }
                 if tool_btn(ui, "Quick Save", true, true, 82.0).on_hover_text("Save start/end trim to Crate DB").clicked() {
@@ -1832,9 +1944,18 @@ if self.shot.is_some() && std::env::var_os("CRATE_SHOT_EDITOR_AUDIO").is_some() 
                 }
             });
         });
-        if let Some(msg) = &self.ed.trim_copy_msg {
-            ui.label(RichText::new(msg).size(10.5).color(theme::OK_TEXT));
-        }
+        ui.add_space(3.0);
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("Fade In:").size(11.0).color(theme::GREY));
+            ui.add(egui::DragValue::new(&mut self.ed.trim_fade_in_ms).range(0.0..=5000.0).speed(5.0).suffix(" ms"));
+            ui.add_space(12.0);
+            ui.label(RichText::new("Fade Out:").size(11.0).color(theme::GREY));
+            ui.add(egui::DragValue::new(&mut self.ed.trim_fade_out_ms).range(0.0..=5000.0).speed(5.0).suffix(" ms"));
+            if let Some(msg) = &self.ed.trim_copy_msg {
+                ui.add_space(12.0);
+                ui.label(RichText::new(msg).size(10.5).color(theme::OK_TEXT));
+            }
+        });
     }
 
     // ------------------------------------------------------------------ the Beat grid tab
@@ -2136,18 +2257,25 @@ if self.shot.is_some() && std::env::var_os("CRATE_SHOT_EDITOR_AUDIO").is_some() 
         let gain_val = self.ed.gain_buf.trim().trim_end_matches("dB").trim().parse::<f64>().unwrap_or(self.ed.extras.gain_db.unwrap_or(0.0));
         let mut gain_edit = (gain_val as f32).clamp(-12.0, 12.0);
 
-        // Compute live stereo peak level at playhead (adjusted by Gain fader) for the LED meter
+        // Compute live stereo peak level at playhead (adjusted by Gain fader + 10-band EQ) for the LED meter
         let (lvl_l, lvl_r) = {
             let pcm_opt = super::editor_audio::session_pcm()
                 .or_else(|| self.editor_wave.as_ref().and_then(|l| l.pcm.lock().unwrap().clone()));
             let raw = if let Some((sr, ref pcm)) = pcm_opt {
-                stereo_peak_at_ms(pcm, sr, self.ed.head_ms, 25.0)
+                let win = stereo_window_at_ms(pcm, sr, self.ed.head_ms, 25.0);
+                let proc = crate::audio_edit::apply_gain_eq_pcm(&win, sr, gain_edit, &self.ed.eq_bands);
+                let (mut ml, mut mr) = (0.0f32, 0.0f32);
+                for f in proc.chunks_exact(2) {
+                    ml = ml.max(f[0].abs());
+                    mr = mr.max(f[1].abs());
+                }
+                (ml, mr)
             } else {
-                (0.45, 0.43)
+                let lin = 10f32.powf(gain_edit / 20.0);
+                (0.45 * lin, 0.43 * lin)
             };
-            let lin = 10f32.powf(gain_edit / 20.0);
             let scale = if playing || self.shot.is_some() { 1.0 } else { 0.55 };
-            ((raw.0 * lin * scale).min(1.58), (raw.1 * lin * scale).min(1.58))
+            ((raw.0 * scale).min(1.58), (raw.1 * scale).min(1.58))
         };
         if lvl_l >= 1.0 {
             self.ed.clip_l = true;
@@ -2271,13 +2399,61 @@ if self.shot.is_some() && std::env::var_os("CRATE_SHOT_EDITOR_AUDIO").is_some() 
                 ui.ctx().data_mut(|d| d.insert_temp(mode_id, visual_mode));
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if tool_btn(ui, "Save Gain & EQ", true, true, 112.0).clicked() {
+                let row_opt = self.table.rows.iter().find(|r| r.uid == uid).cloned();
+                let has_file = row_opt.as_ref().and_then(|r| r.path.as_ref()).is_some_and(|p| !p.is_empty());
+                let geq_busy = self.ed.gain_eq_job.is_some();
+                if geq_busy {
+                    ui.ctx().request_repaint_after(std::time::Duration::from_millis(60));
+                }
+                if tool_btn(ui, "Save Gain & EQ", true, true, 108.0).clicked() {
                     self.ed.gain_eq_undo.push((self.ed.extras.gain_db, self.ed.extras.eq_bands));
                     let v = self.ed.gain_buf.trim().trim_end_matches("dB").trim().parse::<f64>().ok().map(|g| (g * 10.0).round() / 10.0);
                     let eq = self.ed.eq_bands;
                     self.ed.extras.gain_db = v;
                     self.ed.extras.eq_bands = eq;
                     self.ed_store(uid, Set::GainEq(v, eq));
+                }
+                if tool_btn(ui, if geq_busy { "Rendering\u{2026}" } else { "Apply Gain & EQ to Copy\u{2026}" }, false, !geq_busy && has_file, 152.0).clicked() {
+                    if let Some(row) = row_opt {
+                        let src_path = std::path::PathBuf::from(row.path.clone().unwrap_or_default());
+                        let edited_dir = self.dir.join("Edited");
+                        let gdb = gain_edit;
+                        let eq = self.ed.eq_bands;
+                        let lib_handle = self.library.as_ref().ok().map(|l| l.handle.clone());
+                        let (tx, rx) = std::sync::mpsc::channel();
+                        let ctx2 = ui.ctx().clone();
+                        std::thread::spawn(move || {
+                            let res = crate::audio_edit::render_gain_eq_to_copy(&src_path, &edited_dir, gdb, &eq).map(|(out_p, secs)| {
+                                let mut imported = false;
+                                if let Some(h) = lib_handle {
+                                    let ps = out_p.display().to_string();
+                                    if let Ok(run) = h.begin_import(combine_library::Role::Prep, "Gain & EQ copy", &ps) {
+                                        let stem = src_path.file_stem().and_then(|s| s.to_str()).unwrap_or("track");
+                                        let rec = combine_library::api::ImportRecord {
+                                            title: format!("{} (Gain & EQ)", row.title.clone().unwrap_or_else(|| stem.to_string())),
+                                            artist: row.artist.clone().unwrap_or_default(),
+                                            album: row.album.clone().unwrap_or_default(),
+                                            genre: row.genre.clone().unwrap_or_default(),
+                                            key: row.key.clone().unwrap_or_default(),
+                                            bpm: row.bpm,
+                                            year: row.year,
+                                            length_s: Some(secs),
+                                            comment: format!("Gain & EQ copy of: {}", row.title.clone().unwrap_or_else(|| stem.to_string())),
+                                            path: ps.clone(),
+                                            original_path: ps,
+                                            ..Default::default()
+                                        };
+                                        imported = h.import_records(combine_library::Role::Prep, run, vec![rec]).is_ok();
+                                    }
+                                }
+                                (out_p, imported)
+                            });
+                            let _ = tx.send(res);
+                            ctx2.request_repaint();
+                        });
+                        self.ed.gain_eq_job = Some(rx);
+                        self.ed.gain_eq_msg = Some("Rendering Gain & EQ copy to Edited/\u{2026}".into());
+                    }
                 }
                 if tool_btn(ui, "\u{21B6} Undo", false, !self.ed.gain_eq_undo.is_empty(), 62.0).clicked() {
                     if let Some((pg, peq)) = self.ed.gain_eq_undo.pop() {
@@ -2304,6 +2480,11 @@ if self.shot.is_some() && std::env::var_os("CRATE_SHOT_EDITOR_AUDIO").is_some() 
 
         ui.add_space(6.0);
 
+        if let Some(msg) = &self.ed.gain_eq_msg {
+            ui.label(RichText::new(msg).size(10.5).color(theme::OK_TEXT));
+            ui.add_space(2.0);
+        }
+
         let visual_mode = ui
             .ctx()
             .data(|d| d.get_temp::<bool>(egui::Id::new("ed-gain-eq-visual-mode")))
@@ -2316,6 +2497,9 @@ if self.shot.is_some() && std::env::var_os("CRATE_SHOT_EDITOR_AUDIO").is_some() 
             let formatted = format!("{v:+.1} dB");
             if self.ed.gain_buf != formatted && (gain_edit - gain_val as f32).abs() > 0.001 {
                 self.ed.gain_buf = formatted;
+            }
+            if self.pre.uid == Some(uid) {
+                self.pre.set_gain_eq(gain_edit, self.ed.eq_bands);
             }
             return;
         }
@@ -2394,6 +2578,9 @@ if self.shot.is_some() && std::env::var_os("CRATE_SHOT_EDITOR_AUDIO").is_some() 
                 if (gain_edit - prev_gain).abs() > 0.001 {
                     let v = (gain_edit as f64 * 10.0).round() / 10.0;
                     self.ed.gain_buf = format!("{v:+.1} dB");
+                }
+                if self.pre.uid == Some(uid) {
+                    self.pre.set_gain_eq(gain_edit, self.ed.eq_bands);
                 }
                 x += col_w + 4.0;
 
@@ -3558,6 +3745,7 @@ fn zoomed_column_range(win_l: f64, span: f64, ms_px: f64) -> (f64, i64, i64) {
 }
 
 /// Min and max mono-summed PCM peaks across `[a_ms .. bm_ms]` in interleaved stereo `pcm`.
+#[cfg(test)]
 fn pcm_peaks(pcm: &[f32], pcm_sr: u32, a_ms: f64, bm_ms: f64) -> Option<(f32, f32)> {
     let frames = pcm.len() / 2;
     if frames == 0 || pcm_sr == 0 || bm_ms <= 0.0 {
@@ -3609,23 +3797,25 @@ fn draw_flag(p: &egui::Painter, x: f32, top: f32, w: f32, h: f32, col: Color32, 
     combine_deck_ui::draw_cue_flag(p, x, top, w, h, col, label, Color32::from_rgb(0x10, 0x10, 0x10));
 }
 
-fn stereo_peak_at_ms(pcm: &[f32], sr: u32, ms: f64, win_ms: f64) -> (f32, f32) {
+fn stereo_window_at_ms(pcm: &[f32], sr: u32, ms: f64, win_ms: f64) -> Vec<f32> {
     let frames = pcm.len() / 2;
     if frames == 0 || sr == 0 {
-        return (0.0, 0.0);
+        return Vec::new();
     }
     let f0 = ((ms * sr as f64 / 1000.0).floor().max(0.0) as usize).min(frames.saturating_sub(1));
     let f1 = (((ms + win_ms) * sr as f64 / 1000.0).ceil().max(0.0) as usize).min(frames).max(f0 + 1);
-    let (mut ml, mut mr) = (0.0f32, 0.0f32);
-    for f in f0..f1 {
-        ml = ml.max(pcm[f * 2].abs());
-        mr = mr.max(pcm[f * 2 + 1].abs());
-    }
-    (ml, mr)
+    pcm[f0 * 2..f1 * 2].to_vec()
 }
 
-/// Write a trimmed 16-bit WAV copy next to `src` atomically (temp-file write + verify), leaving the original untouched.
-fn apply_trim_to_copy(src: &std::path::Path, start_ms: Option<f64>, end_ms: Option<f64>, fade_in_ms: f64, fade_out_ms: f64) -> Result<std::path::PathBuf, String> {
+/// Write a trimmed 16-bit WAV copy into `dest_dir` atomically (temp-file write + verify), never modifying `src`.
+fn apply_trim_to_copy(
+    src: &std::path::Path,
+    dest_dir: &std::path::Path,
+    start_ms: Option<f64>,
+    end_ms: Option<f64>,
+    fade_in_ms: f64,
+    fade_out_ms: f64,
+) -> Result<(std::path::PathBuf, f64), String> {
     let dec = combine_wave::decode_file(src, combine_wave::Timeline::Traktor)?;
     let frames = dec.data.len() / 2;
     let f0 = start_ms.map(|m| ((m * dec.sr as f64 / 1000.0).round().max(0.0) as usize).min(frames)).unwrap_or(0);
@@ -3636,10 +3826,18 @@ fn apply_trim_to_copy(src: &std::path::Path, start_ms: Option<f64>, end_ms: Opti
     let slice_frames = f1 - f0;
     let fi = ((fade_in_ms * dec.sr as f64 / 1000.0).round().max(0.0) as usize).min(slice_frames / 2);
     let fo = ((fade_out_ms * dec.sr as f64 / 1000.0).round().max(0.0) as usize).min(slice_frames / 2);
+    std::fs::create_dir_all(dest_dir).map_err(|e| e.to_string())?;
     let stem = src.file_stem().and_then(|s| s.to_str()).unwrap_or("track");
-    let dir = src.parent().unwrap_or_else(|| std::path::Path::new("."));
-    let out_path = dir.join(format!("{stem} (trimmed).wav"));
-    let tmp_path = dir.join(format!("{stem} (trimmed).wav.tmp"));
+    let mut out_path = dest_dir.join(format!("{stem} (trimmed).wav"));
+    let mut n = 2usize;
+    while out_path.exists() {
+        out_path = dest_dir.join(format!("{stem} (trimmed {n}).wav"));
+        n += 1;
+    }
+    if out_path == src {
+        return Err("Refused: cannot overwrite source audio file.".into());
+    }
+    let tmp_path = out_path.with_extension("wav.tmp");
     let data_bytes = (slice_frames * 4) as u32;
     let mut bytes = Vec::with_capacity(44 + data_bytes as usize);
     bytes.extend_from_slice(b"RIFF");
@@ -3674,7 +3872,8 @@ fn apply_trim_to_copy(src: &std::path::Path, start_ms: Option<f64>, end_ms: Opti
         return Err("Trimmed copy verification failed".into());
     }
     std::fs::rename(&tmp_path, &out_path).map_err(|e| e.to_string())?;
-    Ok(out_path)
+    let secs = slice_frames as f64 / dec.sr.max(1) as f64;
+    Ok((out_path, secs))
 }
 
 #[cfg(test)]
@@ -3748,6 +3947,66 @@ mod grid_loop_tests {
         app.ed_cue_hold_stop(uid);
         assert_eq!(app.ed.cue_hold, None);
         assert_eq!(app.ed.head_ms, 12_500.0);
+
+        drop(app);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn apply_trim_to_copy_writes_edited_wav_without_touching_source() {
+        let root = std::env::temp_dir().join(format!("crate-ed-trim-copy-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let src = root.join("song.wav");
+        let edited = root.join("Edited");
+        let pcm = vec![0.4f32; 44100 * 2]; // 1.0 s stereo @ 44.1 kHz
+        let orig_bytes = crate::audio_edit::wav_bytes(&pcm, 44100, 16);
+        std::fs::write(&src, &orig_bytes).unwrap();
+
+        let (out_path, secs) = apply_trim_to_copy(&src, &edited, Some(200.0), Some(700.0), 15.0, 20.0).unwrap();
+        assert!(out_path.is_file());
+        assert_eq!(out_path.file_name().unwrap().to_str().unwrap(), "song (trimmed).wav");
+        assert!((secs - 0.5).abs() < 0.01);
+        assert_eq!(std::fs::read(&src).unwrap(), orig_bytes, "source file must never be overwritten");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn revert_all_edits_resets_gain_and_eq_to_zero() {
+        let dir = std::env::temp_dir().join(format!("crate-ed-revert-eq-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let ctx = egui::Context::default();
+        let mut app = CrateApp::with_ctx(&ctx, dir.clone(), None);
+        let uid = {
+            let lib = app.library.as_ref().unwrap();
+            let src = dir.join("track.wav");
+            std::fs::write(&src, crate::audio_edit::wav_bytes(&vec![0.1; 2000], 44100, 16)).unwrap();
+            let path = src.to_string_lossy().into_owned();
+            let run = lib.handle.begin_import(combine_library::Role::Prep, "test", "seed").unwrap();
+            lib.handle
+                .import_records(
+                    combine_library::Role::Prep,
+                    run,
+                    vec![combine_library::api::ImportRecord {
+                        path: path.clone(),
+                        title: "Revert Test".into(),
+                        ..Default::default()
+                    }],
+                )
+                .unwrap();
+            let uid = lib.handle.find_by_path(&path).unwrap().unwrap();
+            crate::ed_store::write(&lib.handle, uid, crate::ed_store::Set::GainEq(Some(4.5), [3.0; 10])).unwrap();
+            uid
+        };
+        app.ed.uid = Some(uid);
+        app.ed.eq_bands = [3.0; 10];
+        app.revert_all_edits(uid);
+
+        let db = dir.join(crate::library::DB_NAME);
+        let ex = crate::ed_store::read(&db, uid);
+        assert_eq!(ex.gain_db, None);
+        assert_eq!(ex.eq_bands, [0.0; 10]);
+        assert_eq!(app.ed.eq_bands, [0.0; 10]);
 
         drop(app);
         let _ = std::fs::remove_dir_all(&dir);

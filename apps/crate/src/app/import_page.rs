@@ -351,6 +351,8 @@ impl CrateApp {
             ui.add_space(12.0);
             ui.spacing_mut().item_spacing.y = 4.0;
             let mut go: Option<Page> = None;
+            let mut drop_to_mashup: Option<combine_library::api::Row> = None;
+            let dnd_has_row = egui::DragAndDrop::payload::<combine_library::api::Row>(ui.ctx()).is_some();
             // Home first, the items that are on in their order, Preferences last (Home and Preferences are not kept in the saved choice)
             let mut items: Vec<(Option<Page>, Icon, String)> = vec![(Some(Page::Home), Icon::Home, "Home".to_string())];
             for n in &rail_on {
@@ -368,13 +370,20 @@ impl CrateApp {
                 items.push((page, super::rail_ui::icon_of(n), n.clone()));
             }
             items.push((Some(Page::Prefs), Icon::Gear, "Prefs".to_string()));
-            let item = |ui: &mut egui::Ui, page: Option<Page>, icon: Option<Icon>, label: &str, on: bool, handle: bool, go: &mut Option<Page>| {
+            let item = |ui: &mut egui::Ui, page: Option<Page>, icon: Option<Icon>, label: &str, on: bool, handle: bool, go: &mut Option<Page>, drop_to_mashup: &mut Option<combine_library::api::Row>| {
                 ui.vertical_centered(|ui| {
                     let live = page.is_some();
                     let (rect, resp) = ui.allocate_exact_size(egui::vec2(66.0, 58.0), if live { egui::Sense::click() } else { egui::Sense::hover() });
                     let p = ui.painter();
                     if on {
                         p.rect_filled(rect, 8.0, theme::SEL);
+                    }
+                    if dnd_has_row && page == Some(Page::Mashup) && resp.hovered() {
+                        p.rect_stroke(rect, 8.0, egui::Stroke::new(1.5, theme::ACCENT), egui::StrokeKind::Inside);
+                        *go = Some(Page::Mashup);
+                        if let Some(row_arc) = resp.dnd_release_payload::<combine_library::api::Row>() {
+                            *drop_to_mashup = Some((*row_arc).clone());
+                        }
                     }
                     let colour = dim(if on { Color32::WHITE } else { theme::TEXT_2 }, live);
                     if let Some(i) = icon {
@@ -401,12 +410,12 @@ impl CrateApp {
             egui::ScrollArea::vertical().id_salt("rail-scroll").max_height(room).auto_shrink([true, true]).show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 4.0;
                 for (_ix, (page, icon, label)) in items.iter().enumerate().take(last) {
-                    item(ui, *page, Some(*icon), label, page.is_some() && (*page == Some(self.page) || (*page == Some(Page::Library) && self.page == Page::Recordings && !rail_on.iter().any(|n| n == "Recordings"))), false, &mut go);
+                    item(ui, *page, Some(*icon), label, page.is_some() && (*page == Some(self.page) || (*page == Some(Page::Library) && self.page == Page::Recordings && !rail_on.iter().any(|n| n == "Recordings"))), false, &mut go, &mut drop_to_mashup);
                 }
             });
             {
                 let (page, icon, label) = &items[last];
-                item(ui, *page, Some(*icon), label, *page == Some(self.page), false, &mut go);
+                item(ui, *page, Some(*icon), label, *page == Some(self.page), false, &mut go, &mut drop_to_mashup);
             }
             // a right-click on the rail opens its menu
             if let Some(p) = ui.input(|i| i.pointer.secondary_clicked().then(|| i.pointer.interact_pos()).flatten()) {
@@ -416,10 +425,18 @@ impl CrateApp {
             }
             ui.with_layout(egui::Layout::bottom_up(egui::Align::Center), |ui| {
                 ui.add_space(12.0);
-                item(ui, None, None, RAIL_BOTTOM, false, false, &mut go);
+                item(ui, None, None, RAIL_BOTTOM, false, false, &mut go, &mut drop_to_mashup);
             });
+            if let Some(row) = drop_to_mashup {
+                self.open_mashup(Some(row));
+                go = None;
+            }
             if let Some(p) = go {
-                self.page = p;
+                if p == Page::Mashup {
+                    self.open_mashup(None);
+                } else {
+                    self.page = p;
+                }
             }
         });
     }
@@ -964,7 +981,9 @@ impl CrateApp {
                 ui.horizontal(|ui| {
                     ui.label(RichText::new("Check before import").size(14.0).color(theme::TEXT));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui.button("\u{203A}").on_hover_text("Collapse panel (Ctrl+B)").clicked() {
+                        let col_r = ui.button("\u{203A}").on_hover_text("Collapse panel (Ctrl+B)");
+                        super::shot_hover_tip(ui.ctx(), col_r.rect, "collapse", &["IMP-057"], "Collapse panel (Ctrl+B)");
+                        if col_r.clicked() {
                             self.toggle_panel();
                         }
                     });

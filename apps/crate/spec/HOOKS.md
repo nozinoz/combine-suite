@@ -36,7 +36,7 @@ All hooks work only with `crate.exe --screenshot <png>` (1440x800) on a throwawa
 | `CRATE_SHOT_EDITOR=cues` | opens on the Cue points tab |
 | `CRATE_SHOT_EDITOR_TAB=<track info\|beat grid\|cue points\|loops\|format>` | the tab |
 | `CRATE_SHOT_EDITOR_SPECTRAL=1` | the Spectral view on (EDT-028/038), with the synthetic waveform data |
-| `CRATE_SHOT_EDITOR_WAVE=1` | a finished synthetic 6 min waveform, so the grid, cue and loop tools are live (no "Reading the file…") |
+| `CRATE_SHOT_EDITOR_WAVE=1` | a finished synthetic 6 min waveform, so the grid, cue and loop tools are live (no "Reading the fileâ€¦") |
 | `CRATE_SHOT_TAGDLG=1` | the Write tags to file dialog with sample changes |
 
 ## Library views, selection bar, colours, import check (each line is the whole environment; an EMPTY library gets the repository's 267-song sample collection by itself, so no import step is needed)
@@ -134,7 +134,7 @@ All hooks work only with `crate.exe --screenshot <png>` (1440x800) on a throwawa
 | `CRATE_SHOT_EDITOR=loaded` | first song gets a sample grid and four sample cues (written into the throwaway library only) |
 | `CRATE_SHOT_EDITOR=cues` | opens on the Cue points tab |
 | `CRATE_SHOT_EDITOR_TAB=<track info\|beat grid\|cue points\|loops\|format>` | the tab |
-| `CRATE_SHOT_EDITOR_WAVE=1` | a finished synthetic 6 min waveform, so the grid, cue and loop tools are live (no "Reading the file…") |
+| `CRATE_SHOT_EDITOR_WAVE=1` | a finished synthetic 6 min waveform, so the grid, cue and loop tools are live (no "Reading the fileâ€¦") |
 | `CRATE_SHOT_TAGDLG=1` | the Write tags to file dialog with sample changes |
 
 ## Library views, selection bar, colours, import check (each line is the whole environment; an EMPTY library gets the repository's 267-song sample collection by itself, so no import step is needed)
@@ -238,12 +238,12 @@ The tests drive the same model functions the clicks and drags call (`Project::mo
 ## Batch 5 (DEV4)
 | Shows | Hook / test |
 |---|---|
-| Get music with the board's sample data: tabs "Search results · 5" / "Downloads · 5", the click-wording notes (GET-010/011), query "Sample track 12" and the green "Soulseek: connected" pill (GET-012), the five results with the first selected, green FLAC quality, checked / not checked pills (GET-014..020), the "Result options" menu next to the selected row, which follows a click and closes on an item (GET-021..024). Dimmed sample rows; nothing is real | `CRATE_SHOT_PAGE_GETMUSIC=1` `CRATE_SHOT_FIXTURE=1` (tab 0 is the default; `CRATE_SHOT_GM_ROW=<0..4>` picks the selected row) |
+| Get music with the board's sample data: tabs "Search results Â· 5" / "Downloads Â· 5", the click-wording notes (GET-010/011), query "Sample track 12" and the green "Soulseek: connected" pill (GET-012), the five results with the first selected, green FLAC quality, checked / not checked pills (GET-014..020), the "Result options" menu next to the selected row, which follows a click and closes on an item (GET-021..024). Dimmed sample rows; nothing is real | `CRATE_SHOT_PAGE_GETMUSIC=1` `CRATE_SHOT_FIXTURE=1` (tab 0 is the default; `CRATE_SHOT_GM_ROW=<0..4>` picks the selected row) |
 | Downloads tab: the five sample rows, the first selected, its "Download options" menu (Downloading rows 0 and 3, Queued row 1, Done row 2, Failed row 4 each have their own list, GET-032..036); the right panel "2 active" with the cards "Sample track 11 64%" and "Sample track 12 queued (place 3)" (GET-037..039) | as above plus `CRATE_SHOT_GM_TAB=1`; `CRATE_SHOT_GM_ROW=<0..4>` |
 | The System board's reference sheet: three cards Colour, Type space shape, Controls, built from theme.rs tokens and the app's own buttons, pills, switch and input; the main area only, no rail tile leads to it (SYS-003..040) | `CRATE_SHOT_VIEW=system` |
-| SYS-041 behaviours, each checked on the real screens | collapse to the 40 px strip: any page with a panel, `CRATE_SHOT_PANEL_CLOSED=1`; Ctrl+B and the "›" button: `CRATE_SHOT_PANEL_CLOSED=1` shows the result of either; rail order Home first and Prefs last with "Edit · View": any page's rail; right-click customise: `CRATE_SHOT_RAIL_MENU=1` / `CRATE_SHOT_RAIL_DLG=1` (CustomiseRail board) |
+| SYS-041 behaviours, each checked on the real screens | collapse to the 40 px strip: any page with a panel, `CRATE_SHOT_PANEL_CLOSED=1`; Ctrl+B and the "â€º" button: `CRATE_SHOT_PANEL_CLOSED=1` shows the result of either; rail order Home first and Prefs last with "Edit Â· View": any page's rail; right-click customise: `CRATE_SHOT_RAIL_MENU=1` / `CRATE_SHOT_RAIL_DLG=1` (CustomiseRail board) |
 ## Gigs, Export, Recordings: board-sample states (DEV1, 3 Dec)
-The made-up gig fixture now carries the board's night: "Sample wedding and party" (Upcoming · 6 Dec, Sample venue, From template: Wedding) with four timed slots Warm-up 12:00-15:00, Afternoon 15:00-19:00, Evening 19:00-23:00, Peak time 23:00-03:00 (15 h), list "Party opener" (and "Closer"); past gigs "Martin and Jenna's wedding" (22 Nov, Wedding) and "Sample venue night" (8 Nov, Club night). `CRATE_SHOT_PAGE_GIGS=1` alone makes the fixture and selects the past card ("Martin and Jenna's wedding") for the right panel; the open-gig hooks pick the upcoming gig.
+The made-up gig fixture now carries the board's night: "Sample wedding and party" (Upcoming Â· 6 Dec, Sample venue, From template: Wedding) with four timed slots Warm-up 12:00-15:00, Afternoon 15:00-19:00, Evening 19:00-23:00, Peak time 23:00-03:00 (15 h), list "Party opener" (and "Closer"); past gigs "Martin and Jenna's wedding" (22 Nov, Wedding) and "Sample venue night" (8 Nov, Club night). `CRATE_SHOT_PAGE_GIGS=1` alone makes the fixture and selects the past card ("Martin and Jenna's wedding") for the right panel; the open-gig hooks pick the upcoming gig.
 `CRATE_SHOT_FOOTER=1` / `CRATE_SHOT_LASTIMPORT=1` show the sample backup time "27 Nov 13:02" as written (no time-zone shift).
 | State | Environment |
 |---|---|
@@ -257,7 +257,7 @@ The made-up gig fixture now carries the board's night: "Sample wedding and party
 | Any screen at the boards' preview size (test renders only) | add `CRATE_SHOT_SIZE=1920x1080` (default 1440x800) |
 | Gigs library page with the board's two upcoming cards (wedding "5 to fix", Club night 6 h "ready"), saved templates Wedding / Club night / Birthday, the Gig check from real data | `CRATE_SHOT_PAGE_GIGS=1` (alone) |
 | New gig dialog on the board's choice: Wedding picked with its check mark, details "Sample party" / "20 Dec" / "Sample venue" | `CRATE_SHOT_GIG_DIALOG=new` (saved templates are seeded) or `CRATE_SHOT_GIG_TEMPLATES=1` |
-| Gig open with a second open gig tab (Club night · 13 Dec) | `CRATE_SHOT_GIG_TABS=1` |
+| Gig open with a second open gig tab (Club night Â· 13 Dec) | `CRATE_SHOT_GIG_TABS=1` |
 | From rules dialog on Evening, rule box with the board's rule (chips, canonical text, match pill) / with a bad rule | `CRATE_SHOT_GIG_DIALOG=rules` `CRATE_SHOT_GIG_RULE=1` / `=bad` |
 | Change times dialog with a bad time (field outlined) | `CRATE_SHOT_GIG_DIALOG=times` `CRATE_SHOT_GIG_TIMES=bad` |
 | Gig library copy card: copying 84 of 212 / copied 212 of 212 / copied 208 of 212, 4 not on disk | `CRATE_SHOT_GIGCOPY_STATE=mid` / `done` / `partial` |
@@ -271,15 +271,15 @@ GAD-016/030 `add_songs` + `gigs::tests::removing_and_moving_tracks_changes_the_g
 Hook states now on the board's slots (checker 2): `CRATE_SHOT_GIG_SLOTRENAME=1` renames Warm-up; `CRATE_SHOT_GIG_SLOTMENU=1` opens the Evening menu; `CRATE_SHOT_GIG_DIALOG=times` is Evening, ends 23:30; the tick hooks tick Sample tracks 11 and 12 in "Peak hour" (tracks 10 to 13); `CRATE_SHOT_EXPORT_TAG=1` is Traktor; `CRATE_SHOT_EXPORT_GIG=1` computes the Check panel at once (Tracks, Time, "fits" with the stick hook).
 
 ## DEV3: Stems and Look-up dimmed fixtures (EDT-029/034..036/040..043/045/049..051/073..080)
-- `CRATE_SHOT_EDITOR=1 CRATE_SHOT_EDITOR_STEMS=on` (stems made, view on): four stem lanes in the zoomed section, four 44 px stem strips (bleed, M/S, HP/LP/Gate/Level), "Stems: on" button, the "Stems" tab, the "Stems separated 27 Nov · HT-Demucs · 16-bit FLAC" line. Add `CRATE_SHOT_EDITOR_TAB=stems` for the five cards. `=off` shows "Stems: off" with the tab and the line; `=working` shows the 62 % progress and "skip ahead (mock)". Everything is dimmed and inert (no stem engine).
-- `CRATE_SHOT_EDITOR=1 CRATE_SHOT_EDITOR_TAB=info CRATE_SHOT_EDITOR_LOOKUP=discogs|beatport|musicbrainz`: the source buttons, "Accept all empty fields", the hint, and the dimmed green "✓ value" suggestions beside the fields. Dimmed and inert (no online source).
+- `CRATE_SHOT_EDITOR=1 CRATE_SHOT_EDITOR_STEMS=on` (stems made, view on): four stem lanes in the zoomed section, four 44 px stem strips (bleed, M/S, HP/LP/Gate/Level), "Stems: on" button, the "Stems" tab, the "Stems separated 27 Nov Â· HT-Demucs Â· 16-bit FLAC" line. Add `CRATE_SHOT_EDITOR_TAB=stems` for the five cards. `=off` shows "Stems: off" with the tab and the line; `=working` shows the 62 % progress and "skip ahead (mock)". Everything is dimmed and inert (no stem engine).
+- `CRATE_SHOT_EDITOR=1 CRATE_SHOT_EDITOR_TAB=info CRATE_SHOT_EDITOR_LOOKUP=discogs|beatport|musicbrainz`: the source buttons, "Accept all empty fields", the hint, and the dimmed green "âœ“ value" suggestions beside the fields. Dimmed and inert (no online source).
 
 ## DEV3: board sample song (EDT-003/022/025/033/067)
 - `CRATE_SHOT_EDITOR=1 CRATE_SHOT_EDITOR_SAMPLE=1 [CRATE_SHOT_EDITOR_TAB=cues]`: the song "Sample track 03" if the library has it (else the first song) gets the board's grid (124 BPM, first beat 0:02.0) and cues (1 Intro 0:02.0 bar 1.1, 2 First drop 1:04.0 bar 33.1, 3 Breakdown Fade out, 4 Loop 8 1:08.0 bar 35.1); the playhead goes to 1:06.4 (bar 34.2) and the ruler starts at "bar 33". Cue 3 reads 3:12.0 and the bar the grid gives (the board's "49.1" does not follow from its own 124 BPM grid).
 | Get music with the menu closed so every cell shows (GET-015..018) | add `CRATE_SHOT_GM_MENU=0` to the fixture hook |
 | GET-020/024 click behaviour | test `get_020_024_a_row_click_opens_its_menu_and_an_item_click_closes_it` (src/app/get_music_fixture.rs; the page calls the same `step`) |
-| GET-006 footer (the board's import line and backup) and GET-041 "Want list · 7" | the Get music fixture shows both |
-| GET-002 the red "Harvesta live · heavy jobs paused" pill | `CRATE_SHOT_LIVE=1` on any page (the shell, not DEV4) |
+| GET-006 footer (the board's import line and backup) and GET-041 "Want list Â· 7" | the Get music fixture shows both |
+| GET-002 the red "Harvesta live Â· heavy jobs paused" pill | `CRATE_SHOT_LIVE=1` on any page (the shell, not DEV4) |
 ## base-nc-DEV1 coverage (DEV1, 3 Dec): every row, hook or test
 | Rows | Hook or test |
 |---|---|
@@ -311,7 +311,7 @@ Hook states now on the board's slots (checker 2): `CRATE_SHOT_GIG_SLOTRENAME=1` 
 |---|---|
 | SYS-003, SYS-019..041 (not SYS-021) | test `sys_003_019_to_041_the_sheet_carries_every_board_text` renders the sheet headless and checks every board text; screenshot `CRATE_SHOT_VIEW=system` |
 | PRF-027..029 | `CRATE_SHOT_FIXTURE=1` on Preferences shows the three computers dimmed; real data lists none |
-| GET-041 | `CRATE_SHOT_FIXTURE=1` shows "WANT LIST � 7"; real data shows the label without a number, dimmed |
+| GET-041 | `CRATE_SHOT_FIXTURE=1` shows "WANT LIST · 7"; real data shows the label without a number, dimmed |
 ## Fixture states per board (DEV1, 4 Dec, Strategy ruling: two boards that differ only by state get two fixtures)
 | Board | Fixture | What it holds |
 |---|---|---|
@@ -335,12 +335,12 @@ send-DEV1 round (4 Dec): `CRATE_SHOT_GIG_TABS=1` opens the board's third tab (Ma
 The gig view's energy bars now follow the gig's own slots (name, times, colour, length); the board's four-slot look comes from the fixture's slots.
 
 - `CRATE_SHOT_EDITOR_SAMPLE=1` also sets the board's trim (start 0:02, end 5:58) so the overview shows the trim shades and their "start 0:02" / "end 5:58" labels (EDT-019).
-- `CRATE_LIBRARY_DIR=<empty dir> CRATE_SHOT_BOARD=1 CRATE_SHOT_PAGE_HOME=1`: Home with the board's Inbox "12 new arrivals", WANT LIST "7 tracks / 2 found, waiting to download / Soulseek search ready" and DEVICES "3 of 4 online / Mini PC 4,020 · Carbon 2,870 / Gig laptop offline", their buttons dimmed (HOM-011/013/014). Recently added row 1 is the board's mashup sample (HOM-017; Crate cannot render a mashup, so it is a sample row).
+- `CRATE_LIBRARY_DIR=<empty dir> CRATE_SHOT_BOARD=1 CRATE_SHOT_PAGE_HOME=1`: Home with the board's Inbox "12 new arrivals", WANT LIST "7 tracks / 2 found, waiting to download / Soulseek search ready" and DEVICES "3 of 4 online / Mini PC 4,020 Â· Carbon 2,870 / Gig laptop offline", their buttons dimmed (HOM-011/013/014). Recently added row 1 is the board's mashup sample (HOM-017; Crate cannot render a mashup, so it is a sample row).
 ### Real-data run
 
 `cargo test --release real_import_into -- --ignored` with CRATE_REAL_NML (a collection file, read only) and CRATE_REAL_LIB (a fresh library folder) fills a fresh library through write_import; then shoot any screen with CRATE_LIBRARY_DIR set to that folder and no CRATE_SHOT_FIXTURE.
 `cargo test --release real_scan_of -- --ignored --nocapture` with CRATE_REAL_SCAN=<folder> scans a music folder through setup_scan::scan (reads only) and prints the count, bytes and time. A folder added to a fresh library for a Setup screen shot: write `add<TAB><folder>` into <library>\setup.txt.
-- `CRATE_SHOT_BOARD=1` with `CRATE_SHOT_FIXTURE=gig` `CRATE_SHOT_PAGE_HOME=1`: NEXT GIG card shows the board figures "9 playlists · 212 tracks" and "4 things to fix before the gig" (HOM-012).
+- `CRATE_SHOT_BOARD=1` with `CRATE_SHOT_FIXTURE=gig` `CRATE_SHOT_PAGE_HOME=1`: NEXT GIG card shows the board figures "9 playlists Â· 212 tracks" and "4 things to fix before the gig" (HOM-012).
 
 ## Board-state hooks for the delta5 rows (DEV1, 4 Dec)
 | Row | Hook (shows what the board draws) |
@@ -353,7 +353,7 @@ The gig view's energy bars now follow the gig's own slots (name, times, colour, 
 | GIG-028, 029 | `CRATE_SHOT_PAGE_GIGS=1`: past cards 3 (Birthday, Sample hall, 25 Oct, 112 songs played) and 4 (Garden party, 11 Oct, 60 songs played); no play log yet, so the counts are the board's sample |
 | GIG-037 | `CRATE_SHOT_PAGE_GIGS=1`: the selected past card's panel shows "187 songs in 14 h", "Peak time, 71 songs", "8A" (no play log yet: board sample) |
 | GPR-030 | `CRATE_SHOT_GIG_PLAYED=1`: Want list "2 added from this gig", Missing at the time "1 track", Gig laptop "copy <day month>, 7.6 GB" (no source data yet: sample) |
-| GIG-015 | `CRATE_SHOT_GIG_TABS=1` (third tab Martin and Jenna's wedding · 22 Nov, as in earlier round) |
+| GIG-015 | `CRATE_SHOT_GIG_TABS=1` (third tab Martin and Jenna's wedding Â· 22 Nov, as in earlier round) |
 | EMP-019 | Recordings title row: in a narrow window the buttons that do not fit are dropped, the sub line is clipped |
 
 ## Not-checkable rows: hooks and named tests (DEV1, 4 Dec)
@@ -366,7 +366,7 @@ The gig view's energy bars now follow the gig's own slots (name, times, colour, 
 | EXP-047 | `CRATE_SHOT_EXPORT_GIG=1 CRATE_SHOT_EXPORT_COPY=1` (Serato selected, copy off: amber "Serato keeps cues inside the audio files..." under How; shot name e47, checked 4 Dec) |
 | EXP-069 | Traktor: `CRATE_SHOT_EXPORT_FORMAT=0 CRATE_SHOT_EXPORT_STEMS=1 CRATE_SHOT_EXPORT_GIG=1` (Won't-carry row Stems "exported as stem files"); Serato variant ("copied as audio files"): `CRATE_SHOT_EXPORT_FORMAT=1 CRATE_SHOT_EXPORT_STEMS=1 CRATE_SHOT_EXPORT_GIG=1` |
 | GIG-014 | `CRATE_SHOT_PAGE_GIGS=1 CRATE_SHOT_GIGS_TAB=1` (Library selected, the sample wedding's tab beside it, not selected) |
-| GRL-011 | `CRATE_SHOT_GIG_DIALOG=rules CRATE_SHOT_GIG_RULE=1` (pill "64 tracks · 4:10 match", the board's number) |
+| GRL-011 | `CRATE_SHOT_GIG_DIALOG=rules CRATE_SHOT_GIG_RULE=1` (pill "64 tracks Â· 4:10 match", the board's number) |
 | GAD-006/008 | `CRATE_SHOT_ADDGIG=1`: the dialog sits at the bottom so the rows (key, BPM, length) of Sample tracks 12 and 14 stay visible |
 
 ## Editor after-state hooks (DEV1, 4 Dec): `CRATE_SHOT_EDITOR_AFTER=<ops>` (src/app/editor_after.rs, one dispatch line in app.rs)
@@ -394,3 +394,15 @@ Base: `CRATE_SHOT_BOARD=1 CRATE_SHOT_EDITOR=1 CRATE_SHOT_EDITOR_SAMPLE=1 CRATE_S
 | LIB-064 | `CRATE_SHOT_BOARD=1 CRATE_SHOT_VIEW=grouped` (rows 3 and 12 selected) |
 | frame times | `CRATE_PERF=1` prints the first three frames' UI time and any frame over 100 ms ("SLOW") to stderr |
 | seams for tests (DEV1 writes them) | `CrateApp::with_ctx(&ctx, dir, shot)`, `CrateApp::close_editor()` (Done and Esc), `CrateApp::track_menu_items(..)` (Library menu items; the gig-list items are the Gigs page's own, LIB-RC-005) |
+
+## Phase B hooks (empty states, pre-listen, hover tooltips, editor ops, batch lookup, LAN export)
+| State | Hook |
+|---|---|
+| Empty states across Get music (`EMP-014..017`: `Search results · 0`, `Downloads · 0`, `WANT LIST · 0`, `"Soulseek: not connected"`, `"Search Soulseek for a song"`) and Editor (`CRATE_SHOT_EDITOR=empty`) | `CRATE_SHOT_EMPTY=1` (suppresses fixture seeding and auto-connect) |
+| Pre-listen footer bar states without opening an audio device | `CRATE_SHOT_PRELISTEN_STATE=playing` / `paused` / `error` / `locked` |
+| Editor `"Open in Audacity"` tooltip rendered at top-level `Order::Tooltip` (`EDT-006`) | `CRATE_SHOT_EDITOR=1 CRATE_SHOT_EDITOR_TIP=1` or `CRATE_SHOT_HOVER=audacity` / `EDT-006` |
+| Panel collapse tooltips (`GET-037`, `GCF-038`, `GIG-035`, `IMP-057`, `IS5-031`, `IS6-024`, `IS7-023`, `MSH-044`) | `CRATE_SHOT_HOVER=collapse` or `CRATE_SHOT_HOVER=<ROW_ID>` |
+| Editor after-state extensions (`EDT-OP-008`, `011`, `014..021`, `024..027`, `029`) | `CRATE_SHOT_EDITOR_AFTER=<ops>` supporting `drag[=<ms>]`, `reanalyse`, `pad=<1..8>`, `cue-add`, `cue-snap`, `cue-delete`, `cue-rename=<name>`, `cue-type=<cue\|fadein\|fadeout\|loop>`, `cue-colour=<0..5>`, `cue-drag=<ms>`, `loop-in`, `loop-out`, `loop-save`, `trim-start`, `trim-end`, `gain=<db>`, `autogain`, `zoom=<4\|8\|16\|32\|64>`, `zoom-in`, `zoom-out` |
+| Library batch metadata & art hunt progress banner + review/apply modal | `CRATE_SHOT_LOOKUP_BATCH=1` (seeds offline matched + ambiguous + art sample entries) |
+| Export page with `Where::LanDevice` selected, discovered peers (`YOGA`, `Studio-PC`), and right-panel LAN summary + `"Send to YOGA"` action | `CRATE_SHOT_EXPORT_LAN=1` |
+

@@ -4,12 +4,19 @@
 //! Enforces `combine_api::pipe_door` scope policy (`Observe` refuses `Do` with `-32001`).
 
 use combine_api::console::Scope;
-use combine_api::pipe_door::{is_method_allowed, DoorErrorCode, DoorMethod, DEFAULT_PIPE_NAME, ENV_PIPE_NAME};
+use combine_api::pipe_door::{
+    is_method_allowed, DoorErrorCode, DoorMethod, MasterControlCmd, DEFAULT_PIPE_NAME, ENV_PIPE_NAME,
+};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 
 struct SnapshotHub {
     state: Mutex<(u64, String)>,
     cv: Condvar,
+    gig_mode: AtomicBool,
+    pending_master_control: Mutex<Option<MasterControlCmd>>,
+    latest_master_control: Mutex<Option<MasterControlCmd>>,
+    master_control_seq: AtomicU64,
 }
 
 impl SnapshotHub {
@@ -17,16 +24,60 @@ impl SnapshotHub {
         Self {
             state: Mutex::new((0, String::new())),
             cv: Condvar::new(),
+            gig_mode: AtomicBool::new(false),
+            pending_master_control: Mutex::new(None),
+            latest_master_control: Mutex::new(None),
+            master_control_seq: AtomicU64::new(0),
         }
     }
 
     fn publish(&self, json: &str) {
+        if let Some(raw) = extract_json_field(json, "gig_mode") {
+            match raw {
+                "true" => self.set_gig_mode(true),
+                "false" => self.set_gig_mode(false),
+                _ => {}
+            }
+        }
         if let Ok(mut g) = self.state.lock() {
             g.0 = g.0.wrapping_add(1);
             g.1.clear();
             g.1.push_str(json);
             self.cv.notify_all();
         }
+    }
+
+    fn set_gig_mode(&self, v: bool) {
+        self.gig_mode.store(v, Ordering::Release);
+    }
+
+    fn is_gig_mode(&self) -> bool {
+        self.gig_mode.load(Ordering::Acquire)
+    }
+
+    fn queue_master_control(&self, cmd: MasterControlCmd) {
+        if let Ok(mut g) = self.latest_master_control.lock() {
+            *g = Some(cmd);
+        }
+        if let Ok(mut g) = self.pending_master_control.lock() {
+            *g = Some(cmd);
+        }
+        self.master_control_seq.fetch_add(1, Ordering::Release);
+    }
+
+    fn take_pending_master_control(&self) -> Option<MasterControlCmd> {
+        self.pending_master_control
+            .lock()
+            .ok()
+            .and_then(|mut g| g.take())
+    }
+
+    fn latest_master_control(&self) -> Option<MasterControlCmd> {
+        self.latest_master_control.lock().ok().and_then(|g| *g)
+    }
+
+    fn master_control_seq(&self) -> u64 {
+        self.master_control_seq.load(Ordering::Acquire)
     }
 
     fn latest(&self) -> (u64, String) {
@@ -56,9 +107,41 @@ fn hub() -> &'static Arc<SnapshotHub> {
     HUB.get_or_init(|| Arc::new(SnapshotHub::new()))
 }
 
-/// Publish the latest serialized telemetry JSON to all connected `Watch` / `Ask` clients.
+/// Publish the latest serialized telemetry JSON to all connected `Watch` / `Ask` clients,
+/// updating `gig_mode` when `"gig_mode":true|false` is present in the snapshot.
 pub fn publish_snapshot(json: &str) {
     hub().publish(json);
+}
+
+/// Set whether Gig Mode is currently active on the Stage 2 local door.
+pub fn set_gig_mode(v: bool) {
+    hub().set_gig_mode(v);
+}
+
+/// Return whether Gig Mode is currently active on the Stage 2 local door.
+pub fn is_gig_mode() -> bool {
+    hub().is_gig_mode()
+}
+
+/// Take the latest pending `MasterControlCmd` queued via `DoorMethod::Do`, if any.
+pub fn take_pending_master_control() -> Option<MasterControlCmd> {
+    hub().take_pending_master_control()
+}
+
+/// Return the most recently applied `MasterControlCmd` received via `DoorMethod::Do`.
+pub fn latest_master_control() -> Option<MasterControlCmd> {
+    hub().latest_master_control()
+}
+
+/// Monotonic sequence counter bumped whenever a `MasterControlCmd` is accepted via `Do`.
+#[allow(dead_code)]
+pub fn master_control_seq() -> u64 {
+    hub().master_control_seq()
+}
+
+#[cfg(test)]
+pub(crate) fn queue_master_control_for_test(cmd: MasterControlCmd) {
+    hub().queue_master_control(cmd);
 }
 
 /// Start the background named-pipe listener once (no-op on subsequent calls).
@@ -90,38 +173,155 @@ fn extract_json_field<'a>(line: &'a str, key: &str) -> Option<&'a str> {
         let end = s.find('"')?;
         Some(&s[..end])
     } else {
-        let end = rest.find([',', '}', ' ']).unwrap_or(rest.len());
+        let end = rest
+            .find([',', '}', ']', ' ', '\t', '\r', '\n'])
+            .unwrap_or(rest.len());
         Some(rest[..end].trim())
     }
 }
 
-fn handle_rpc_line(line: &str, hub: &SnapshotHub, watching: &mut bool) -> Option<String> {
+fn extract_json_object<'a>(line: &'a str, key: &str) -> Option<&'a str> {
+    let pat = format!("\"{key}\"");
+    let pos = line.find(&pat)?;
+    let rest = line[pos + pat.len()..].trim_start();
+    let rest = rest.strip_prefix(':')?.trim_start();
+    if !rest.starts_with('{') {
+        return None;
+    }
+    let mut depth = 0usize;
+    let mut in_string = false;
+    let mut escaped = false;
+    for (idx, ch) in rest.char_indices() {
+        if in_string {
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == '"' {
+                in_string = false;
+            }
+            continue;
+        }
+        match ch {
+            '"' => in_string = true,
+            '{' => depth += 1,
+            '}' => {
+                depth = depth.saturating_sub(1);
+                if depth == 0 {
+                    return Some(&rest[..=idx]);
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+fn parse_f32_field(params: &str, key: &str, seen_any: &mut bool) -> Result<Option<f32>, ()> {
+    let Some(raw) = extract_json_field(params, key) else {
+        return Ok(None);
+    };
+    let val = raw.parse::<f32>().map_err(|_| ())?;
+    if !val.is_finite() {
+        return Err(());
+    }
+    *seen_any = true;
+    Ok(Some(val))
+}
+
+fn parse_master_control_params(
+    params: &str,
+    prev: Option<MasterControlCmd>,
+) -> Option<MasterControlCmd> {
+    let base = prev.unwrap_or(MasterControlCmd {
+        eq_hi: 1.0,
+        eq_mid: 1.0,
+        eq_lo: 1.0,
+        comp_thresh_db: -6.0,
+        limiter_ceiling_db: -0.3,
+    });
+    let mut seen_any = false;
+    let eq_hi = parse_f32_field(params, "eq_hi", &mut seen_any).ok()?;
+    let eq_mid = parse_f32_field(params, "eq_mid", &mut seen_any).ok()?;
+    let eq_lo = parse_f32_field(params, "eq_lo", &mut seen_any).ok()?;
+    let comp_thresh_db = parse_f32_field(params, "comp_thresh_db", &mut seen_any).ok()?;
+    let limiter_ceiling_db = parse_f32_field(params, "limiter_ceiling_db", &mut seen_any).ok()?;
+    if !seen_any {
+        return None;
+    }
+    Some(MasterControlCmd {
+        eq_hi: eq_hi.unwrap_or(base.eq_hi),
+        eq_mid: eq_mid.unwrap_or(base.eq_mid),
+        eq_lo: eq_lo.unwrap_or(base.eq_lo),
+        comp_thresh_db: comp_thresh_db.unwrap_or(base.comp_thresh_db),
+        limiter_ceiling_db: limiter_ceiling_db.unwrap_or(base.limiter_ceiling_db),
+    })
+}
+
+fn rpc_error_with(id: &str, code: i32, message: &str) -> String {
+    format!("{{\"jsonrpc\":\"2.0\",\"id\":{id},\"error\":{{\"code\":{code},\"message\":\"{message}\"}}}}\n")
+}
+
+fn rpc_error(id: &str, err: DoorErrorCode) -> String {
+    rpc_error_with(id, err.code(), err.message())
+}
+
+fn handle_rpc_line(
+    line: &str,
+    hub: &SnapshotHub,
+    watching: &mut bool,
+    conn_scope: &mut Scope,
+) -> Option<String> {
     let id = extract_json_field(line, "id").unwrap_or("null");
     let method_str = extract_json_field(line, "method")?;
     let Some(method) = DoorMethod::parse(method_str) else {
-        return Some(format!(
-            "{{\"jsonrpc\":\"2.0\",\"id\":{id},\"error\":{{\"code\":{},\"message\":\"{}\"}}}}\n",
-            DoorErrorCode::MethodNotFound.code(),
-            DoorErrorCode::MethodNotFound.message()
-        ));
+        return Some(rpc_error(id, DoorErrorCode::MethodNotFound));
     };
 
-    if let Err(err) = is_method_allowed(Scope::Observe, method, false) {
-        return Some(format!(
-            "{{\"jsonrpc\":\"2.0\",\"id\":{id},\"error\":{{\"code\":{},\"message\":\"{}\"}}}}\n",
-            err.code(),
-            err.message()
-        ));
+    let mut requested_scope_label: Option<&'static str> = None;
+    if method == DoorMethod::Hello {
+        let params_src = extract_json_object(line, "params").unwrap_or(line);
+        if let Some(scope_raw) = extract_json_field(params_src, "scope") {
+            match scope_raw.trim().to_ascii_lowercase().as_str() {
+                "observe+control" => {
+                    *conn_scope = Scope::Control;
+                    requested_scope_label = Some("observe+control");
+                }
+                "control" => {
+                    *conn_scope = Scope::Control;
+                    requested_scope_label = Some("control");
+                }
+                "admin" => {
+                    *conn_scope = Scope::Admin;
+                    requested_scope_label = Some("admin");
+                }
+                _ => {
+                    *conn_scope = Scope::Observe;
+                    requested_scope_label = Some("observe");
+                }
+            }
+        }
+    }
+
+    if let Err(err) = is_method_allowed(*conn_scope, method, hub.is_gig_mode()) {
+        return Some(rpc_error(id, err));
     }
 
     match method {
-        DoorMethod::Hello => Some(format!(
-            "{{\"jsonrpc\":\"2.0\",\"id\":{id},\"result\":{{\"app\":\"decks\",\"version\":\"{}\",\"api_version\":{},\"scope\":\"observe\"}}}}\n",
-            env!("CARGO_PKG_VERSION"),
-            combine_api::API_VERSION
-        )),
+        DoorMethod::Hello => {
+            let scope_str = requested_scope_label.unwrap_or(match *conn_scope {
+                Scope::Observe => "observe",
+                Scope::Control => "observe+control",
+                Scope::Admin => "admin",
+            });
+            Some(format!(
+                "{{\"jsonrpc\":\"2.0\",\"id\":{id},\"result\":{{\"app\":\"decks\",\"version\":\"{}\",\"api_version\":{},\"scope\":\"{scope_str}\"}}}}\n",
+                env!("CARGO_PKG_VERSION"),
+                combine_api::API_VERSION
+            ))
+        }
         DoorMethod::Manifest => Some(format!(
-            "{{\"jsonrpc\":\"2.0\",\"id\":{id},\"result\":{{\"api_version\":{},\"stable\":true,\"methods\":[\"Hello\",\"Manifest\",\"Ask\",\"Watch\",\"Unwatch\"]}}}}\n",
+            "{{\"jsonrpc\":\"2.0\",\"id\":{id},\"result\":{{\"api_version\":{},\"stable\":true,\"methods\":[\"Hello\",\"Manifest\",\"Ask\",\"Watch\",\"Unwatch\",\"Do\"]}}}}\n",
             combine_api::API_VERSION
         )),
         DoorMethod::Ask => {
@@ -137,13 +337,30 @@ fn handle_rpc_line(line: &str, hub: &SnapshotHub, watching: &mut bool) -> Option
             *watching = false;
             Some(format!("{{\"jsonrpc\":\"2.0\",\"id\":{id},\"result\":{{\"watching\":false}}}}\n"))
         }
-        DoorMethod::Do => unreachable!("Scope::Observe refuses Do above"),
+        DoorMethod::Do => {
+            let Some(params) = extract_json_object(line, "params") else {
+                return Some(rpc_error(id, DoorErrorCode::InvalidRequest));
+            };
+            if let Some(target) = extract_json_field(params, "target")
+                && target != "master_bus"
+            {
+                return Some(rpc_error(id, DoorErrorCode::InvalidRequest));
+            }
+            let Some(cmd) = parse_master_control_params(params, hub.latest_master_control()) else {
+                return Some(rpc_error(id, DoorErrorCode::InvalidRequest));
+            };
+            hub.queue_master_control(cmd);
+            Some(format!(
+                "{{\"jsonrpc\":\"2.0\",\"id\":{id},\"result\":{{\"applied\":true,\"target\":\"master_bus\"}}}}\n"
+            ))
+        }
     }
 }
 
 #[cfg(windows)]
 mod win_pipe {
     use super::{handle_rpc_line, SnapshotHub};
+    use combine_api::console::Scope;
     use std::ffi::c_void;
     use std::sync::Arc;
     use std::time::Duration;
@@ -265,6 +482,7 @@ mod win_pipe {
         let mut buf = [0u8; 4096];
         let mut acc = String::new();
         let mut watching = false;
+        let mut conn_scope = Scope::Observe;
         let mut last_seq = 0u64;
 
         loop {
@@ -288,7 +506,7 @@ mod win_pipe {
                 if line.is_empty() {
                     continue;
                 }
-                if let Some(resp) = handle_rpc_line(&line, &hub, &mut watching) {
+                if let Some(resp) = handle_rpc_line(&line, &hub, &mut watching, &mut conn_scope) {
                     if !write_all(pipe.0, resp.as_bytes()) {
                         return;
                     }
@@ -317,15 +535,132 @@ mod tests {
         let h = SnapshotHub::new();
         h.publish(r#"{"api_version":1,"master_bpm":124.0}"#);
         let mut watching = false;
+        let mut scope = Scope::Observe;
 
-        let hello = handle_rpc_line(r#"{"jsonrpc":"2.0","id":1,"method":"Hello"}"#, &h, &mut watching).unwrap();
+        let hello = handle_rpc_line(
+            r#"{"jsonrpc":"2.0","id":1,"method":"Hello"}"#,
+            &h,
+            &mut watching,
+            &mut scope,
+        )
+        .unwrap();
         assert!(hello.contains("\"scope\":\"observe\""));
+        assert_eq!(scope, Scope::Observe);
 
-        let ask = handle_rpc_line(r#"{"jsonrpc":"2.0","id":2,"method":"Ask"}"#, &h, &mut watching).unwrap();
+        let ask = handle_rpc_line(
+            r#"{"jsonrpc":"2.0","id":2,"method":"Ask"}"#,
+            &h,
+            &mut watching,
+            &mut scope,
+        )
+        .unwrap();
         assert!(ask.contains("\"master_bpm\":124.0"));
 
-        let denied = handle_rpc_line(r#"{"jsonrpc":"2.0","id":3,"method":"Do"}"#, &h, &mut watching).unwrap();
+        let denied = handle_rpc_line(
+            r#"{"jsonrpc":"2.0","id":3,"method":"Do","params":{"target":"master_bus","eq_hi":1.2,"eq_mid":1.0,"eq_lo":0.8,"comp_thresh_db":-8.0,"limiter_ceiling_db":-0.3}}"#,
+            &h,
+            &mut watching,
+            &mut scope,
+        )
+        .unwrap();
         assert!(denied.contains("-32001"));
         assert!(denied.contains("NotPermitted"));
+        assert!(h.take_pending_master_control().is_none());
+    }
+
+    #[test]
+    fn hello_observe_plus_control_upgrades_scope_and_applies_do_when_not_gig_mode() {
+        let h = SnapshotHub::new();
+        h.publish(r#"{"api_version":1,"master_bpm":126.0,"gig_mode":false}"#);
+        assert!(!h.is_gig_mode());
+
+        let mut watching = false;
+        let mut scope = Scope::Observe;
+
+        let hello = handle_rpc_line(
+            r#"{"jsonrpc":"2.0","id":1,"method":"Hello","params":{"scope":"observe+control"}}"#,
+            &h,
+            &mut watching,
+            &mut scope,
+        )
+        .unwrap();
+        assert_eq!(scope, Scope::Control);
+        assert!(hello.contains("\"scope\":\"observe+control\""));
+
+        let reply = handle_rpc_line(
+            r#"{"jsonrpc":"2.0","id":10,"method":"Do","params":{"scope":"control","target":"master_bus","eq_hi":1.150,"eq_mid":0.950,"eq_lo":1.050,"comp_thresh_db":-8.50,"limiter_ceiling_db":-0.30}}"#,
+            &h,
+            &mut watching,
+            &mut scope,
+        )
+        .unwrap();
+        assert!(reply.contains("\"applied\":true"), "{reply}");
+        assert!(reply.contains("\"target\":\"master_bus\""), "{reply}");
+
+        let cmd = h.take_pending_master_control().expect("pending cmd queued");
+        assert!((cmd.eq_hi - 1.15).abs() < 1e-4);
+        assert!((cmd.eq_mid - 0.95).abs() < 1e-4);
+        assert!((cmd.eq_lo - 1.05).abs() < 1e-4);
+        assert!((cmd.comp_thresh_db + 8.5).abs() < 1e-3);
+        assert!((cmd.limiter_ceiling_db + 0.3).abs() < 1e-3);
+        assert!(h.take_pending_master_control().is_none());
+        assert_eq!(h.latest_master_control(), Some(cmd));
+        assert_eq!(h.master_control_seq(), 1);
+    }
+
+    #[test]
+    fn do_is_rejected_whenever_gig_mode_is_active() {
+        let h = SnapshotHub::new();
+        h.publish(r#"{"api_version":1,"master_bpm":128.0,"gig_mode":true}"#);
+        assert!(h.is_gig_mode());
+
+        // Observe-only connection in gig_mode still gets -32001 NotPermitted.
+        let mut obs_watching = false;
+        let mut obs_scope = Scope::Observe;
+        let obs_denied = handle_rpc_line(
+            r#"{"jsonrpc":"2.0","id":3,"method":"Do","params":{"eq_hi":1.2}}"#,
+            &h,
+            &mut obs_watching,
+            &mut obs_scope,
+        )
+        .unwrap();
+        assert!(obs_denied.contains("-32001"), "{obs_denied}");
+        assert!(obs_denied.contains("NotPermitted"), "{obs_denied}");
+
+        // Upgraded Control connection in gig_mode is blocked with GigModeBlocked (-32002).
+        let mut ctrl_watching = false;
+        let mut ctrl_scope = Scope::Observe;
+        let _ = handle_rpc_line(
+            r#"{"jsonrpc":"2.0","id":4,"method":"Hello","params":{"scope":"control"}}"#,
+            &h,
+            &mut ctrl_watching,
+            &mut ctrl_scope,
+        )
+        .unwrap();
+        assert_eq!(ctrl_scope, Scope::Control);
+
+        let gig_denied = handle_rpc_line(
+            r#"{"jsonrpc":"2.0","id":5,"method":"Do","params":{"target":"master_bus","eq_hi":1.2,"eq_mid":1.0,"eq_lo":1.0,"comp_thresh_db":-6.0,"limiter_ceiling_db":-0.3}}"#,
+            &h,
+            &mut ctrl_watching,
+            &mut ctrl_scope,
+        )
+        .unwrap();
+        assert!(gig_denied.contains("-32002"), "{gig_denied}");
+        assert!(gig_denied.contains("GigModeBlocked"), "{gig_denied}");
+        assert!(h.take_pending_master_control().is_none());
+
+        // Clearing gig_mode allows Control Do again.
+        h.set_gig_mode(false);
+        assert!(!h.is_gig_mode());
+        let ok_reply = handle_rpc_line(
+            r#"{"jsonrpc":"2.0","id":6,"method":"Do","params":{"target":"master_bus","eq_hi":1.1,"eq_mid":1.0,"eq_lo":0.9,"comp_thresh_db":-10.0,"limiter_ceiling_db":-0.5}}"#,
+            &h,
+            &mut ctrl_watching,
+            &mut ctrl_scope,
+        )
+        .unwrap();
+        assert!(ok_reply.contains("\"applied\":true"), "{ok_reply}");
+        assert!(h.take_pending_master_control().is_some());
     }
 }

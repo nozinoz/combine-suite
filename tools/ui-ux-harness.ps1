@@ -9,7 +9,7 @@
 #>
 param(
     [string]$OutDir = "C:\Users\nosta\.gemini\antigravity\brain\e6a1c41d-d5bc-4b7e-894e-31742ac285bc\scratch\ui-ux-run",
-    [ValidateSet("all", "package-manager", "crate", "decks", "console")]
+    [ValidateSet("all", "package-manager", "crate", "decks", "console", "link")]
     [string]$Component = "all"
 )
 
@@ -171,6 +171,26 @@ try {
                 $ok = ($proc.ExitCode -eq 0) -and (Test-Path $cPng) -and ((Get-Item $cPng).Length -gt 5000)
                 Add-Result "console-main" $ok $cPng "exit=$($proc.ExitCode)"
             }
+        }
+    }
+
+    # ---------------- 5. Combine Link ----------------
+    if ($Component -eq "all" -or $Component -eq "link") {
+        $linkZip = Get-ChildItem (Join-Path $RepoRoot "target\release\link-v*-win64.zip") -ErrorAction SilentlyContinue |
+            Sort-Object LastWriteTime -Descending | Select-Object -First 1
+        if (-not $linkZip) {
+            Add-Result "link-zip-locate" $false $null "No link-v*-win64.zip found in target/release"
+        } else {
+            $linkDir = Join-Path $TempRoot "link"
+            Expand-Archive -Path $linkZip.FullName -DestinationPath $linkDir -Force
+            $linkExe = Join-Path $linkDir "combine-link.exe"
+            $linkCfg = Join-Path $TempRoot "link-hc.json"
+
+            & $linkExe --build-info 2>&1 | Out-Null
+            Add-Result "link-build-info" ($LASTEXITCODE -eq 0) $null "exit=$LASTEXITCODE"
+
+            & $linkExe --headless-check --config $linkCfg 2>&1 | Out-Null
+            Add-Result "link-headless-check" ($LASTEXITCODE -eq 0) $null "exit=$LASTEXITCODE"
         }
     }
 } finally {

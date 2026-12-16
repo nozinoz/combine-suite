@@ -773,6 +773,14 @@ name = "combine-api"
 version = "0.1.0"
 
 [[package]]
+name = "combine-deck-ui"
+version = "0.1.0"
+dependencies = [
+ "combine-wave",
+ "egui",
+]
+
+[[package]]
 name = "combine-engine"
 version = "0.1.0"
 dependencies = [
@@ -790,6 +798,7 @@ dependencies = [
  "combine-api",
  "combine-engine",
  "cpal",
+ "flacenc",
  "rusqlite",
  "serde",
  "serde_json",
@@ -802,6 +811,13 @@ name = "combine-query"
 version = "0.1.0"
 dependencies = [
  "rusqlite",
+]
+
+[[package]]
+name = "combine-wave"
+version = "0.1.0"
+dependencies = [
+ "symphonia",
 ]
 
 [[package]]
@@ -1041,8 +1057,10 @@ version = "2.0.0"
 dependencies = [
  "cc",
  "combine-api",
+ "combine-deck-ui",
  "combine-engine",
  "combine-io",
+ "combine-wave",
  "combine_library",
  "cpal",
  "eframe",

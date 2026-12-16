@@ -52,6 +52,7 @@ mod library;
 mod live;
 mod mytag;
 mod nml;
+mod online_lookup;
 mod prelisten;
 mod prelisten_ui;
 mod quality;

@@ -1,6 +1,9 @@
+use crate::bridge_bus::{MidiDirection, PilotToneState, TalkLightState};
 use crate::daemon::{CombineLinkDaemon, TransferStatus};
+use crate::diagnostics::PeerReachability;
 use crate::tray::{TrayAction, TrayController};
 use eframe::egui::{self, Color32, RichText, Vec2};
+use std::collections::HashSet;
 use std::path::Path;
 use std::process::Command;
 
@@ -13,12 +16,103 @@ const TEXT_MUTED: Color32 = Color32::from_rgb(148, 163, 184);
 const TEXT_MAIN: Color32 = Color32::from_rgb(241, 245, 249);
 const DANGER: Color32 = Color32::from_rgb(239, 68, 68);
 
+const POPOVER_WIDTH: f32 = 480.0;
+const POPOVER_HEIGHT: f32 = 660.0;
+const POPOVER_MARGIN: f32 = 12.0;
+
+/// Computes the outer top-left position for a tray popover anchored near the bottom-right work area.
+pub fn compute_popover_outer_position(
+    work_area_min: [f32; 2],
+    work_area_size: [f32; 2],
+    window_size: [f32; 2],
+    margin: f32,
+) -> [f32; 2] {
+    let x = (work_area_min[0] + work_area_size[0] - window_size[0] - margin).max(work_area_min[0]);
+    let y = (work_area_min[1] + work_area_size[1] - window_size[1] - margin).max(work_area_min[1]);
+    [x, y]
+}
+
+#[cfg(windows)]
+fn query_windows_work_area(pixels_per_point: f32) -> Option<([f32; 2], [f32; 2])> {
+    #[repr(C)]
+    struct WinRect {
+        left: i32,
+        top: i32,
+        right: i32,
+        bottom: i32,
+    }
+    #[link(name = "user32")]
+    extern "system" {
+        fn SystemParametersInfoW(
+            ui_action: u32,
+            ui_param: u32,
+            pv_param: *mut WinRect,
+            f_win_ini: u32,
+        ) -> i32;
+    }
+    const SPI_GETWORKAREA: u32 = 0x0030;
+    let mut rect = WinRect {
+        left: 0,
+        top: 0,
+        right: 0,
+        bottom: 0,
+    };
+    let ok = unsafe { SystemParametersInfoW(SPI_GETWORKAREA, 0, &mut rect, 0) };
+    if ok == 0 {
+        return None;
+    }
+    let scale = pixels_per_point.max(0.5);
+    let min = [rect.left as f32 / scale, rect.top as f32 / scale];
+    let size = [
+        (rect.right - rect.left).max(0) as f32 / scale,
+        (rect.bottom - rect.top).max(0) as f32 / scale,
+    ];
+    if size[0] > 0.0 && size[1] > 0.0 {
+        Some((min, size))
+    } else {
+        None
+    }
+}
+
+#[cfg(not(windows))]
+fn query_windows_work_area(_pixels_per_point: f32) -> Option<([f32; 2], [f32; 2])> {
+    None
+}
+
+fn resolve_tray_popover_pos(ctx: &egui::Context) -> Option<egui::Pos2> {
+    let ppp = ctx.pixels_per_point();
+    let win_size = ctx
+        .input(|i| i.viewport().outer_rect.map(|r| [r.width(), r.height()]))
+        .unwrap_or([POPOVER_WIDTH, POPOVER_HEIGHT]);
+
+    if let Some((min, size)) = query_windows_work_area(ppp) {
+        let pos = compute_popover_outer_position(min, size, win_size, POPOVER_MARGIN);
+        return Some(egui::pos2(pos[0], pos[1]));
+    }
+    if let Some(mon) = ctx.input(|i| i.viewport().monitor_size) {
+        // Reserve ~48pt at bottom when falling back to full monitor dimensions.
+        let pos = compute_popover_outer_position(
+            [0.0, 0.0],
+            [mon.x, (mon.y - 48.0).max(win_size[1])],
+            win_size,
+            POPOVER_MARGIN,
+        );
+        return Some(egui::pos2(pos[0], pos[1]));
+    }
+    None
+}
+
 pub struct CombineLinkApp {
     daemon: CombineLinkDaemon,
     tray: Option<TrayController>,
     default_folder_input: String,
     device_name_input: String,
     assist_endpoint_input: String,
+    dlive_host_input: String,
+    dlive_port_input: String,
+    companion_port_input: String,
+    failover_scene_input: String,
+    scene_recall_input: String,
     window_visible: bool,
     quitting: bool,
 }
@@ -28,12 +122,21 @@ impl CombineLinkApp {
         let default_folder_input = daemon.config.default_dest_dir.display().to_string();
         let device_name_input = daemon.config.device_name.clone();
         let assist_endpoint_input = daemon.config.bridge.combine_assist_endpoint.clone();
+        let dlive_host_input = daemon.config.bridge_bus.dlive_host.clone();
+        let dlive_port_input = daemon.config.bridge_bus.dlive_port.to_string();
+        let companion_port_input = daemon.config.bridge_bus.companion_port.to_string();
+        let failover_scene_input = daemon.config.bridge_bus.pilot_tone.failover_scene.to_string();
         Self {
             daemon,
             tray,
             default_folder_input,
             device_name_input,
             assist_endpoint_input,
+            dlive_host_input,
+            dlive_port_input,
+            companion_port_input,
+            failover_scene_input,
+            scene_recall_input: "1".to_string(),
             window_visible: !minimized,
             quitting: false,
         }
@@ -46,6 +149,9 @@ impl CombineLinkApp {
 
     fn show_window(&mut self, ctx: &egui::Context) {
         self.window_visible = true;
+        if let Some(pos) = resolve_tray_popover_pos(ctx) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(pos));
+        }
         ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
         ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
         ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
@@ -54,6 +160,901 @@ impl CombineLinkApp {
     fn hide_window(&mut self, ctx: &egui::Context) {
         self.window_visible = false;
         ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+    }
+
+    fn render_pending_push_prompt(&mut self, ui: &mut egui::Ui) {
+        if self.daemon.pending_prompts.is_empty() {
+            return;
+        }
+        let pending_total = self.daemon.pending_prompts.len();
+        let library_db = self.daemon.config.library_db_path.clone();
+        let require_code = self.daemon.config.require_pairing_code_for_untrusted;
+        let sender_id = self.daemon.pending_prompts[0]
+            .request
+            .manifest
+            .sender_device_id
+            .clone();
+        let sender_trusted = self.daemon.config.trusted_device_ids.contains(&sender_id);
+
+        let mut accept_clicked = false;
+        let mut decline_clicked = false;
+        let mut confirm_code_clicked: Option<String> = None;
+        let mut confirm_match_clicked = false;
+
+        egui::Frame::NONE
+            .fill(Color32::from_rgb(24, 34, 46))
+            .stroke(egui::Stroke::new(1.3, ACCENT))
+            .corner_radius(8.0)
+            .inner_margin(12.0)
+            .show(ui, |ui| {
+                let prompt = &mut self.daemon.pending_prompts[0];
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new(prompt.title())
+                            .size(14.5)
+                            .strong()
+                            .color(TEXT_MAIN),
+                    );
+                    if pending_total > 1 {
+                        ui.label(
+                            RichText::new(format!("(1 of {pending_total} queued)"))
+                                .size(11.0)
+                                .color(WARN),
+                        );
+                    }
+                });
+                ui.add_space(4.0);
+                ui.label(
+                    RichText::new(format!("Scope: {}", prompt.scope_line()))
+                        .size(12.5)
+                        .color(TEXT_MAIN),
+                );
+                if let Some(details) = prompt.items_detail() {
+                    ui.label(RichText::new(details).size(11.5).color(TEXT_MUTED));
+                }
+                ui.label(
+                    RichText::new(prompt.size_line())
+                        .size(12.0)
+                        .color(TEXT_MUTED),
+                );
+                ui.add_space(6.0);
+
+                // Pairing verification row
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("Expected code:").size(11.5).color(TEXT_MUTED));
+                    ui.label(
+                        RichText::new(&prompt.expected_code)
+                            .size(12.5)
+                            .strong()
+                            .color(ACCENT),
+                    );
+                    if let Some(ref sent) = prompt.received_pairing_code {
+                        let matched = sent.trim() == prompt.expected_code.trim();
+                        ui.label(
+                            RichText::new(format!("(Sender sent: {sent})"))
+                                .size(11.0)
+                                .color(if matched { ACCENT } else { DANGER }),
+                        );
+                    }
+                });
+
+                if sender_trusted || !require_code {
+                    ui.label(
+                        RichText::new(if sender_trusted {
+                            "● Trusted peer — pairing verified"
+                        } else {
+                            "○ Pairing code check optional for this transfer"
+                        })
+                        .size(11.0)
+                        .color(ACCENT),
+                    );
+                } else if prompt.pairing_confirmed {
+                    ui.label(
+                        RichText::new("● 6-digit pairing code confirmed")
+                            .size(11.5)
+                            .color(ACCENT),
+                    );
+                } else {
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new("Verify 4–6 digits:").size(11.5).color(TEXT_MUTED));
+                        ui.add_sized(
+                            Vec2::new(90.0, 22.0),
+                            egui::TextEdit::singleline(&mut prompt.pairing_code_input)
+                                .hint_text("e.g. 482913"),
+                        );
+                        if ui.small_button("Confirm Code").clicked() {
+                            confirm_code_clicked = Some(prompt.pairing_code_input.clone());
+                        }
+                        if prompt.received_pairing_code.as_deref() == Some(prompt.expected_code.as_str())
+                            && ui.small_button("Confirm Match").clicked()
+                        {
+                            confirm_match_clicked = true;
+                        }
+                    });
+                }
+
+                if let Some(ref err) = prompt.pairing_error {
+                    ui.label(RichText::new(err).size(11.0).color(DANGER));
+                }
+
+                ui.checkbox(&mut prompt.trust_sender, "Always trust this device on LAN");
+                ui.add_space(4.0);
+
+                ui.label(
+                    RichText::new("Destination Folder")
+                        .size(11.5)
+                        .color(TEXT_MUTED),
+                );
+                ui.horizontal(|ui| {
+                    let edit_resp = ui.add_sized(
+                        Vec2::new(ui.available_width() - 88.0, 24.0),
+                        egui::TextEdit::singleline(&mut prompt.chosen_dest_dir),
+                    );
+                    if edit_resp.lost_focus()
+                        || (edit_resp.has_focus()
+                            && ui.input(|i| i.key_pressed(egui::Key::Enter)))
+                    {
+                        prompt.recompute_delta_if_dest_changed(Some(&library_db));
+                    }
+                    if ui.button("Browse...").clicked() {
+                        if let Some(dir) = rfd::FileDialog::new().pick_folder() {
+                            prompt.chosen_dest_dir = dir.display().to_string();
+                            prompt.recompute_delta_if_dest_changed(Some(&library_db));
+                        }
+                    }
+                });
+                ui.horizontal(|ui| {
+                    if ui
+                        .selectable_label(!prompt.set_as_default_dest, "Use once")
+                        .clicked()
+                    {
+                        prompt.set_as_default_dest = false;
+                    }
+                    if ui
+                        .selectable_label(prompt.set_as_default_dest, "Set as default")
+                        .clicked()
+                    {
+                        prompt.set_as_default_dest = true;
+                    }
+                });
+                if let Some(ref derr) = prompt.dest_error {
+                    ui.label(RichText::new(derr).size(11.0).color(DANGER));
+                }
+
+                ui.add_space(8.0);
+                ui.horizontal(|ui| {
+                    if ui
+                        .add(egui::Button::new(RichText::new("Decline").color(Color32::WHITE)).fill(DANGER))
+                        .clicked()
+                    {
+                        decline_clicked = true;
+                    }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui
+                            .add(
+                                egui::Button::new(
+                                    RichText::new("Accept & Download")
+                                        .strong()
+                                        .color(Color32::BLACK),
+                                )
+                                .fill(ACCENT),
+                            )
+                            .clicked()
+                        {
+                            accept_clicked = true;
+                        }
+                    });
+                });
+            });
+
+        if let Some(code) = confirm_code_clicked {
+            let _ = self.daemon.confirm_prompt_pairing(0, &code);
+        } else if confirm_match_clicked {
+            let _ = self.daemon.confirm_prompt_received_match(0);
+        }
+
+        if decline_clicked {
+            self.daemon.decline_prompt(0, "Declined by user");
+        } else if accept_clicked {
+            let was_default = self
+                .daemon
+                .pending_prompts
+                .first()
+                .map(|p| p.set_as_default_dest)
+                .unwrap_or(false);
+            if self.daemon.accept_prompt(0).is_ok() && was_default {
+                self.default_folder_input =
+                    self.daemon.config.default_dest_dir.display().to_string();
+            }
+        }
+        ui.add_space(8.0);
+    }
+
+    fn render_pending_pull_offers(&mut self, ui: &mut egui::Ui) {
+        if self.daemon.pending_pull_offers.is_empty() {
+            return;
+        }
+        let offer_count = self.daemon.pending_pull_offers.len();
+        let require_code = self.daemon.config.require_pairing_code_for_untrusted;
+        let sender_id = self.daemon.pending_pull_offers[0]
+            .notice
+            .sender_device_id
+            .clone();
+        let sender_trusted = self.daemon.config.trusted_device_ids.contains(&sender_id);
+
+        let mut accept_clicked = false;
+        let mut decline_clicked = false;
+        let mut confirm_code_clicked: Option<String> = None;
+
+        egui::Frame::NONE
+            .fill(Color32::from_rgb(28, 32, 44))
+            .stroke(egui::Stroke::new(1.3, WARN))
+            .corner_radius(8.0)
+            .inner_margin(12.0)
+            .show(ui, |ui| {
+                let offer = &mut self.daemon.pending_pull_offers[0];
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new(offer.title())
+                            .size(14.0)
+                            .strong()
+                            .color(TEXT_MAIN),
+                    );
+                    if offer_count > 1 {
+                        ui.label(
+                            RichText::new(format!("(1 of {offer_count} queued)"))
+                                .size(11.0)
+                                .color(WARN),
+                        );
+                    }
+                });
+                ui.label(
+                    RichText::new("Inbound push unavailable — pull directly from sender offer:")
+                        .size(11.0)
+                        .color(WARN),
+                );
+                ui.label(
+                    RichText::new(format!("Scope: {}", offer.scope_line()))
+                        .size(12.0)
+                        .color(TEXT_MAIN),
+                );
+                ui.label(
+                    RichText::new(offer.size_line())
+                        .size(11.5)
+                        .color(TEXT_MUTED),
+                );
+
+                if !sender_trusted && require_code && !offer.pairing_confirmed {
+                    ui.add_space(4.0);
+                    ui.horizontal(|ui| {
+                        ui.label(
+                            RichText::new(format!("Expected code {}:", offer.expected_code))
+                                .size(11.5)
+                                .color(TEXT_MUTED),
+                        );
+                        ui.add_sized(
+                            Vec2::new(86.0, 22.0),
+                            egui::TextEdit::singleline(&mut offer.pairing_code_input)
+                                .hint_text("4-6 digits"),
+                        );
+                        if ui.small_button("Confirm Code").clicked() {
+                            confirm_code_clicked = Some(offer.pairing_code_input.clone());
+                        }
+                    });
+                }
+                if let Some(ref err) = offer.pairing_error {
+                    ui.label(RichText::new(err).size(11.0).color(DANGER));
+                }
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new("Sender offer code (if needed):")
+                            .size(11.0)
+                            .color(TEXT_MUTED),
+                    );
+                    ui.add_sized(
+                        Vec2::new(86.0, 20.0),
+                        egui::TextEdit::singleline(&mut offer.sender_pairing_code_input)
+                            .hint_text("optional"),
+                    );
+                });
+
+                ui.checkbox(&mut offer.trust_sender, "Always trust this device on LAN");
+                ui.horizontal(|ui| {
+                    ui.add_sized(
+                        Vec2::new(ui.available_width() - 88.0, 24.0),
+                        egui::TextEdit::singleline(&mut offer.chosen_dest_dir),
+                    );
+                    if ui.button("Browse...").clicked() {
+                        if let Some(dir) = rfd::FileDialog::new().pick_folder() {
+                            offer.chosen_dest_dir = dir.display().to_string();
+                        }
+                    }
+                });
+                ui.horizontal(|ui| {
+                    if ui
+                        .selectable_label(!offer.set_as_default_dest, "Use once")
+                        .clicked()
+                    {
+                        offer.set_as_default_dest = false;
+                    }
+                    if ui
+                        .selectable_label(offer.set_as_default_dest, "Set as default")
+                        .clicked()
+                    {
+                        offer.set_as_default_dest = true;
+                    }
+                });
+                if let Some(ref derr) = offer.dest_error {
+                    ui.label(RichText::new(derr).size(11.0).color(DANGER));
+                }
+
+                ui.add_space(6.0);
+                ui.horizontal(|ui| {
+                    if ui
+                        .add(egui::Button::new(RichText::new("Decline").color(Color32::WHITE)).fill(DANGER))
+                        .clicked()
+                    {
+                        decline_clicked = true;
+                    }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui
+                            .add(
+                                egui::Button::new(
+                                    RichText::new("Accept & Pull").strong().color(Color32::BLACK),
+                                )
+                                .fill(ACCENT),
+                            )
+                            .clicked()
+                        {
+                            accept_clicked = true;
+                        }
+                    });
+                });
+            });
+
+        if let Some(code) = confirm_code_clicked {
+            let _ = self.daemon.confirm_pull_offer_pairing(0, &code);
+        }
+        if decline_clicked {
+            self.daemon.decline_pull_offer(0, "Declined by user");
+        } else if accept_clicked {
+            let was_default = self
+                .daemon
+                .pending_pull_offers
+                .first()
+                .map(|o| o.set_as_default_dest)
+                .unwrap_or(false);
+            if self.daemon.accept_pull_offer(0).is_ok() && was_default {
+                self.default_folder_input =
+                    self.daemon.config.default_dest_dir.display().to_string();
+            }
+        }
+        ui.add_space(8.0);
+    }
+
+    fn render_lan_and_trusted_peers(
+        &mut self,
+        ui: &mut egui::Ui,
+        online_peers: &[combine_sync::PeerDevice],
+    ) {
+        egui::Frame::NONE
+            .fill(BG_CARD)
+            .stroke(egui::Stroke::new(1.0, BORDER))
+            .corner_radius(8.0)
+            .inner_margin(10.0)
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new(format!(
+                            "LAN Devices ({} online)",
+                            online_peers.len()
+                        ))
+                        .size(13.0)
+                        .strong()
+                        .color(TEXT_MAIN),
+                    );
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let mut aa = self.daemon.config.auto_accept_trusted;
+                        if ui.checkbox(&mut aa, "Auto-accept trusted").changed() {
+                            self.daemon.toggle_auto_accept_trusted();
+                        }
+                    });
+                });
+                ui.add_space(4.0);
+
+                if online_peers.is_empty() {
+                    let listen_msg = if self.daemon.discovery_port_fallback {
+                        "Broadcasting on _combine-sync._tcp.local. (UDP 47421 shared with local Crate)"
+                    } else {
+                        "Listening on _combine-sync._tcp.local. (UDP 47421)..."
+                    };
+                    ui.label(RichText::new(listen_msg).size(11.5).color(TEXT_MUTED));
+                } else {
+                    let mut toggle_trust_for = None;
+                    let mut probe_peer: Option<combine_sync::PeerDevice> = None;
+
+                    for peer in online_peers {
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new("●").color(ACCENT));
+                            let tracks_note = if peer.track_count > 0 {
+                                format!(" · {} tracks", peer.track_count)
+                            } else {
+                                String::new()
+                            };
+                            ui.label(
+                                RichText::new(format!(
+                                    "{} — {}:{}{}",
+                                    peer.display_label(),
+                                    peer.addr,
+                                    peer.sync_port,
+                                    tracks_note
+                                ))
+                                .size(12.0)
+                                .color(TEXT_MAIN),
+                            );
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    let label = if peer.trusted { "Trusted" } else { "Trust" };
+                                    if ui.small_button(label).clicked() {
+                                        toggle_trust_for = Some(peer.device_id.clone());
+                                    }
+                                    let testing = self.daemon.peer_probing.contains(&peer.device_id);
+                                    if ui
+                                        .add_enabled(
+                                            !testing,
+                                            egui::Button::new(if testing {
+                                                "Testing..."
+                                            } else {
+                                                "Test Connection"
+                                            })
+                                            .small(),
+                                        )
+                                        .clicked()
+                                    {
+                                        probe_peer = Some(peer.clone());
+                                    }
+                                },
+                            );
+                        });
+                        if let Some(reach) = self.daemon.peer_probes.get(&peer.device_id) {
+                            let color = match reach {
+                                PeerReachability::Reachable { .. } => ACCENT,
+                                PeerReachability::InboundTcpBlockedByFirewall { .. } => WARN,
+                                PeerReachability::Offline { .. } => DANGER,
+                            };
+                            ui.label(
+                                RichText::new(format!("   ↳ {}", reach.label()))
+                                    .size(11.0)
+                                    .color(color),
+                            );
+                        }
+                    }
+                    if let Some(peer) = probe_peer {
+                        self.daemon.probe_peer_async(&peer);
+                    }
+                    if let Some(id) = toggle_trust_for {
+                        self.daemon.toggle_trust(&id);
+                    }
+                }
+
+                // Saved Trusted Peers (always manageable even when offline)
+                let saved_trusted = self.daemon.saved_trusted_peers();
+                if !saved_trusted.is_empty() {
+                    ui.add_space(6.0);
+                    ui.separator();
+                    ui.label(
+                        RichText::new(format!("Saved Trusted Peers ({})", saved_trusted.len()))
+                            .size(11.5)
+                            .strong()
+                            .color(TEXT_MUTED),
+                    );
+                    let online_ids: HashSet<&str> =
+                        online_peers.iter().map(|p| p.device_id.as_str()).collect();
+                    let mut revoke_id: Option<String> = None;
+                    let mut set_aa: Option<(String, bool)> = None;
+
+                    for rec in &saved_trusted {
+                        let is_online = online_ids.contains(rec.device_id.as_str());
+                        ui.horizontal(|ui| {
+                            ui.label(
+                                RichText::new(if is_online { "●" } else { "○" })
+                                    .color(if is_online { ACCENT } else { TEXT_MUTED }),
+                            );
+                            let ip_note = if rec.last_seen_ip.is_empty() {
+                                String::new()
+                            } else {
+                                format!(" ({})", rec.last_seen_ip)
+                            };
+                            let status_tag = if is_online { "online" } else { "offline" };
+                            ui.label(
+                                RichText::new(format!(
+                                    "{}{ip_note} · {status_tag}",
+                                    rec.friendly_name
+                                ))
+                                .size(11.5)
+                                .color(if is_online { TEXT_MAIN } else { TEXT_MUTED }),
+                            );
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    if ui
+                                        .small_button(RichText::new("Revoke").color(DANGER))
+                                        .clicked()
+                                    {
+                                        revoke_id = Some(rec.device_id.clone());
+                                    }
+                                    let mut aa = rec.auto_accept;
+                                    if ui.checkbox(&mut aa, "Auto-Accept").changed() {
+                                        set_aa = Some((rec.device_id.clone(), aa));
+                                    }
+                                },
+                            );
+                        });
+                    }
+
+                    if let Some((id, aa)) = set_aa {
+                        self.daemon.set_peer_auto_accept(&id, aa);
+                    }
+                    if let Some(id) = revoke_id {
+                        self.daemon.revoke_trust(&id);
+                    }
+                }
+            });
+    }
+
+    fn render_diagnostics_card(&mut self, ui: &mut egui::Ui) {
+        egui::Frame::NONE
+            .fill(BG_CARD)
+            .stroke(egui::Stroke::new(1.0, BORDER))
+            .corner_radius(8.0)
+            .inner_margin(10.0)
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new("Network & Firewall Diagnostics")
+                            .size(13.0)
+                            .strong()
+                            .color(TEXT_MAIN),
+                    );
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let running = self.daemon.diagnostics_running;
+                        if ui
+                            .add_enabled(
+                                !running,
+                                egui::Button::new(if running {
+                                    "Checking..."
+                                } else {
+                                    "Run Diagnostics"
+                                })
+                                .small(),
+                            )
+                            .clicked()
+                        {
+                            self.daemon.run_diagnostics_async();
+                        }
+                    });
+                });
+                ui.add_space(4.0);
+
+                if let Some(ref rep) = self.daemon.last_diagnostics {
+                    let ip_summary = if rep.local_ipv4_addrs.is_empty() {
+                        "No non-loopback LAN IPv4 detected".to_string()
+                    } else {
+                        rep.local_ipv4_addrs
+                            .iter()
+                            .map(|a| {
+                                if a.subnet_mask.is_empty() {
+                                    a.ipv4.clone()
+                                } else {
+                                    format!("{} ({})", a.ipv4, a.subnet_mask)
+                                }
+                            })
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    };
+                    status_row(ui, !rep.local_ipv4_addrs.is_empty(), "LAN IPv4:", &ip_summary);
+                    status_row(ui, !rep.discovery_port_fallback, "UDP Beacon:", &rep.discovery_status);
+                    status_row(ui, rep.tcp_loopback_ok, "TCP Loopback:", &rep.tcp_loopback_status);
+                    status_row(
+                        ui,
+                        rep.firewall.rule_found,
+                        "Firewall (read-only):",
+                        &format!("{} — {}", rep.firewall.profile_summary, rep.firewall.detail),
+                    );
+                } else {
+                    ui.label(
+                        RichText::new("Click 'Run Diagnostics' to inspect LAN IPv4, UDP 47421, TCP loopback, and Windows Firewall rules.")
+                            .size(11.0)
+                            .color(TEXT_MUTED),
+                    );
+                }
+            });
+    }
+
+    fn render_bridge_bus_card(&mut self, ui: &mut egui::Ui) {
+        let bus_status = self.daemon.bridge_bus_status();
+        let midi_log = self.daemon.bridge_bus_midi_log();
+        let mut restart_bus = false;
+        let mut update_thresholds = false;
+
+        egui::Frame::NONE
+            .fill(BG_CARD)
+            .stroke(egui::Stroke::new(1.0, BORDER))
+            .corner_radius(8.0)
+            .inner_margin(10.0)
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new("dLive MIDI Pipe · TLT · PTT · Companion")
+                            .size(13.0)
+                            .strong()
+                            .color(TEXT_MAIN),
+                    );
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let (tlt_bg, tlt_fg) = match bus_status.talk_light {
+                            TalkLightState::Off => (Color32::from_rgb(38, 45, 58), TEXT_MUTED),
+                            TalkLightState::TalkbackAmber => (WARN, Color32::BLACK),
+                            TalkLightState::OnAirRed => (DANGER, Color32::WHITE),
+                        };
+                        egui::Frame::NONE
+                            .fill(tlt_bg)
+                            .corner_radius(4.0)
+                            .inner_margin(egui::Margin::symmetric(6, 2))
+                            .show(ui, |ui| {
+                                ui.label(
+                                    RichText::new(format!("TLT: {}", bus_status.talk_light.badge_text()))
+                                        .size(10.5)
+                                        .strong()
+                                        .color(tlt_fg),
+                                );
+                            });
+                    });
+                });
+                ui.add_space(4.0);
+
+                // dLive TCP + Pipe summary
+                ui.horizontal(|ui| {
+                    if ui
+                        .checkbox(&mut self.daemon.config.bridge_bus.dlive_enabled, "dLive TCP")
+                        .changed()
+                    {
+                        restart_bus = true;
+                    }
+                    let host_resp = ui.add_sized(
+                        Vec2::new(105.0, 20.0),
+                        egui::TextEdit::singleline(&mut self.dlive_host_input),
+                    );
+                    let port_resp = ui.add_sized(
+                        Vec2::new(52.0, 20.0),
+                        egui::TextEdit::singleline(&mut self.dlive_port_input),
+                    );
+                    if host_resp.lost_focus() || port_resp.lost_focus() {
+                        let h = self.dlive_host_input.trim().to_string();
+                        if !h.is_empty() && h != self.daemon.config.bridge_bus.dlive_host {
+                            self.daemon.config.bridge_bus.dlive_host = h;
+                            restart_bus = true;
+                        }
+                        if let Ok(p) = self.dlive_port_input.trim().parse::<u16>() {
+                            if p != self.daemon.config.bridge_bus.dlive_port {
+                                self.daemon.config.bridge_bus.dlive_port = p;
+                                restart_bus = true;
+                            }
+                        }
+                    }
+                    let conn_color = if bus_status.dlive_connected { ACCENT } else { TEXT_MUTED };
+                    let scene_txt = bus_status
+                        .current_scene
+                        .map(|s| format!("SCN {s:03}"))
+                        .unwrap_or_else(|| "SCN ---".to_string());
+                    ui.label(
+                        RichText::new(format!(
+                            "{} {} · {scene_txt} · TX {} / RX {}",
+                            if bus_status.dlive_connected { "●" } else { "○" },
+                            if bus_status.dlive_connected { "Online" } else { "Offline" },
+                            bus_status.tx_count,
+                            bus_status.rx_count
+                        ))
+                        .size(11.0)
+                        .color(conn_color),
+                    );
+                });
+
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new(format!(
+                            "MIDI Pipe: {} ({}, {} clients)",
+                            bus_status.pipe_name,
+                            if bus_status.pipe_active { "listening" } else { "inactive" },
+                            bus_status.connected_pipe_clients
+                        ))
+                        .size(10.5)
+                        .color(if bus_status.pipe_active { ACCENT } else { TEXT_MUTED }),
+                    );
+                });
+
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("Scene:").size(11.0).color(TEXT_MUTED));
+                    ui.add_sized(
+                        Vec2::new(44.0, 20.0),
+                        egui::TextEdit::singleline(&mut self.scene_recall_input),
+                    );
+                    if ui.small_button("Recall").clicked() {
+                        if let Ok(sc) = self.scene_recall_input.trim().parse::<u16>() {
+                            let _ = self.daemon.bridge_bus().recall_scene(sc);
+                        }
+                    }
+                    if ui
+                        .small_button(if bus_status.talkback_active {
+                            "TB: LIVE"
+                        } else {
+                            "Talkback"
+                        })
+                        .clicked()
+                    {
+                        let _ = self.daemon.bridge_bus().toggle_talkback();
+                    }
+                    let mut on_air = bus_status.on_air_active;
+                    if ui.checkbox(&mut on_air, "On Air").changed() {
+                        self.daemon.bridge_bus().set_on_air(on_air);
+                    }
+                });
+
+                ui.separator();
+
+                // Pilot Tone Trigger (PTT)
+                ui.horizontal(|ui| {
+                    if ui
+                        .checkbox(
+                            &mut self.daemon.config.bridge_bus.pilot_tone.enabled,
+                            "PTT Failover",
+                        )
+                        .changed()
+                    {
+                        update_thresholds = true;
+                    }
+                    let ptt_color = match bus_status.pilot_tone {
+                        PilotToneState::Disabled => TEXT_MUTED,
+                        PilotToneState::ArmedHealthy { .. } => ACCENT,
+                        PilotToneState::DropWarning { .. } => WARN,
+                        PilotToneState::FailoverTriggered { .. } => DANGER,
+                    };
+                    ui.label(
+                        RichText::new(bus_status.pilot_tone.display_text())
+                            .size(11.0)
+                            .color(ptt_color),
+                    );
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.small_button("Re-Arm").clicked() {
+                            self.daemon.bridge_bus().rearm_pilot();
+                        }
+                        if ui.small_button("Sim Drop").clicked() {
+                            self.daemon.bridge_bus().simulate_pilot_drop();
+                        }
+                    });
+                });
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new(format!(
+                            "Tone {:.0} Hz · Thresh {:.0} dBFS · Holdover {} ms · Failover Scene:",
+                            self.daemon.config.bridge_bus.pilot_tone.target_freq_hz,
+                            self.daemon.config.bridge_bus.pilot_tone.threshold_dbfs,
+                            self.daemon.config.bridge_bus.pilot_tone.dropout_holdover_ms,
+                        ))
+                        .size(10.5)
+                        .color(TEXT_MUTED),
+                    );
+                    let f_resp = ui.add_sized(
+                        Vec2::new(40.0, 18.0),
+                        egui::TextEdit::singleline(&mut self.failover_scene_input),
+                    );
+                    if f_resp.lost_focus() {
+                        if let Ok(sc) = self.failover_scene_input.trim().parse::<u16>() {
+                            if (1..=500).contains(&sc)
+                                && sc != self.daemon.config.bridge_bus.pilot_tone.failover_scene
+                            {
+                                self.daemon.config.bridge_bus.pilot_tone.failover_scene = sc;
+                                update_thresholds = true;
+                            }
+                        }
+                    }
+                });
+
+                // Companion HTTP bus
+                ui.horizontal(|ui| {
+                    if ui
+                        .checkbox(
+                            &mut self.daemon.config.bridge_bus.companion_enabled,
+                            "Companion HTTP",
+                        )
+                        .changed()
+                    {
+                        restart_bus = true;
+                    }
+                    let cp_resp = ui.add_sized(
+                        Vec2::new(54.0, 20.0),
+                        egui::TextEdit::singleline(&mut self.companion_port_input),
+                    );
+                    if cp_resp.lost_focus() {
+                        if let Ok(p) = self.companion_port_input.trim().parse::<u16>() {
+                            if p != self.daemon.config.bridge_bus.companion_port {
+                                self.daemon.config.bridge_bus.companion_port = p;
+                                restart_bus = true;
+                            }
+                        }
+                    }
+                    let comp_txt = bus_status
+                        .companion_addr
+                        .as_deref()
+                        .map(|a| format!("http://{a}/api/state"))
+                        .unwrap_or_else(|| "Disabled".to_string());
+                    ui.label(
+                        RichText::new(comp_txt)
+                            .size(10.5)
+                            .color(if bus_status.companion_addr.is_some() {
+                                ACCENT
+                            } else {
+                                TEXT_MUTED
+                            }),
+                    );
+                });
+
+                ui.separator();
+
+                // Console-language MIDI monitor
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new(format!("MIDI Monitor ({})", midi_log.len()))
+                            .size(11.5)
+                            .strong()
+                            .color(TEXT_MUTED),
+                    );
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.small_button("Clear").clicked() {
+                            self.daemon.bridge_bus().clear_midi_log();
+                        }
+                    });
+                });
+                if midi_log.is_empty() {
+                    ui.label(
+                        RichText::new("No MIDI events yet.")
+                            .size(10.5)
+                            .color(TEXT_MUTED),
+                    );
+                } else {
+                    egui::ScrollArea::vertical()
+                        .id_salt("combine_link_midi_monitor")
+                        .max_height(96.0)
+                        .show(ui, |ui| {
+                            for entry in midi_log.iter().rev().take(30) {
+                                let dir_color = match entry.direction {
+                                    MidiDirection::Tx => ACCENT,
+                                    MidiDirection::Rx => WARN,
+                                    MidiDirection::System => TEXT_MUTED,
+                                };
+                                ui.horizontal(|ui| {
+                                    ui.label(
+                                        RichText::new(format!("[{}]", entry.direction.label()))
+                                            .size(10.5)
+                                            .strong()
+                                            .color(dir_color),
+                                    );
+                                    ui.label(
+                                        RichText::new(&entry.summary)
+                                            .size(10.5)
+                                            .color(TEXT_MAIN),
+                                    );
+                                });
+                            }
+                        });
+                }
+            });
+
+        if restart_bus {
+            self.daemon.apply_bridge_bus_config();
+        } else if update_thresholds {
+            self.daemon.update_bridge_bus_thresholds();
+        }
     }
 }
 
@@ -71,15 +1072,18 @@ impl eframe::App for CombineLinkApp {
 
         let online_peers = self.daemon.online_peers();
         let active_banner = self.daemon.active_transfer_banner();
-        let pending_count = self.daemon.pending_prompts.len();
+        let pending_count =
+            self.daemon.pending_prompts.len() + self.daemon.pending_pull_offers.len();
         let auto_accept = self.daemon.config.auto_accept_trusted;
+        let bridge_short = self.daemon.bridge_summary_short();
 
         if let Some(tray) = &mut self.tray {
-            tray.sync_state(
+            tray.sync_state_with_bridge(
                 online_peers.len(),
                 pending_count,
                 active_banner.as_deref(),
                 auto_accept,
+                &bridge_short,
             );
             for action in tray.poll_actions() {
                 match action {
@@ -145,229 +1149,35 @@ impl eframe::App for CombineLinkApp {
                         );
                     });
                 });
-                ui.label(
-                    RichText::new(
-                        "Audio Streams · MIDI · Telemetry/Clock · LAN Library Sync · Combine Assist",
-                    )
-                    .size(11.0)
-                    .color(TEXT_MUTED),
-                );
-                ui.add_space(10.0);
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new("Pairing Code:")
+                            .size(11.0)
+                            .color(TEXT_MUTED),
+                    );
+                    ui.label(
+                        RichText::new(&self.daemon.config.local_pairing_code)
+                            .size(12.5)
+                            .strong()
+                            .color(ACCENT),
+                    );
+                    if ui.small_button("Regenerate").clicked() {
+                        self.daemon.regenerate_pairing_code();
+                    }
+                    let mut req_code = self.daemon.config.require_pairing_code_for_untrusted;
+                    if ui
+                        .checkbox(&mut req_code, "Require for untrusted")
+                        .changed()
+                    {
+                        self.daemon.set_require_pairing_code_for_untrusted(req_code);
+                    }
+                });
+                ui.add_space(8.0);
 
                 egui::ScrollArea::vertical().show(ui, |ui| {
-                    // Incoming transfer confirmation modal card
-                    if !self.daemon.pending_prompts.is_empty() {
-                        let pending_total = self.daemon.pending_prompts.len();
-                        let library_db = self.daemon.config.library_db_path.clone();
-                        let mut action: Option<bool> = None;
-                        egui::Frame::NONE
-                            .fill(Color32::from_rgb(24, 34, 46))
-                            .stroke(egui::Stroke::new(1.3, ACCENT))
-                            .corner_radius(8.0)
-                            .inner_margin(12.0)
-                            .show(ui, |ui| {
-                                let prompt = &mut self.daemon.pending_prompts[0];
-                                ui.horizontal(|ui| {
-                                    ui.label(
-                                        RichText::new(prompt.title())
-                                            .size(14.5)
-                                            .strong()
-                                            .color(TEXT_MAIN),
-                                    );
-                                    if pending_total > 1 {
-                                        ui.label(
-                                            RichText::new(format!("(1 of {pending_total} queued)"))
-                                                .size(11.0)
-                                                .color(WARN),
-                                        );
-                                    }
-                                });
-                                ui.add_space(4.0);
-                                ui.label(
-                                    RichText::new(format!("Scope: {}", prompt.scope_line()))
-                                        .size(12.5)
-                                        .color(TEXT_MAIN),
-                                );
-                                if let Some(details) = prompt.items_detail() {
-                                    ui.label(
-                                        RichText::new(details)
-                                            .size(11.5)
-                                            .color(TEXT_MUTED),
-                                    );
-                                }
-                                ui.label(
-                                    RichText::new(prompt.size_line())
-                                        .size(12.0)
-                                        .color(TEXT_MUTED),
-                                );
-                                ui.add_space(6.0);
-                                ui.horizontal(|ui| {
-                                    ui.label(
-                                        RichText::new("Pairing code:")
-                                            .size(11.5)
-                                            .color(TEXT_MUTED),
-                                    );
-                                    ui.label(
-                                        RichText::new(&prompt.pairing_code)
-                                            .size(12.5)
-                                            .strong()
-                                            .color(ACCENT),
-                                    );
-                                    ui.checkbox(
-                                        &mut prompt.trust_sender,
-                                        "Always trust this device on LAN",
-                                    );
-                                });
-                                ui.add_space(6.0);
-                                ui.label(
-                                    RichText::new("Destination Folder")
-                                        .size(11.5)
-                                        .color(TEXT_MUTED),
-                                );
-                                ui.horizontal(|ui| {
-                                    let edit_resp = ui.add_sized(
-                                        Vec2::new(ui.available_width() - 88.0, 24.0),
-                                        egui::TextEdit::singleline(&mut prompt.chosen_dest_dir),
-                                    );
-                                    if edit_resp.lost_focus()
-                                        || (edit_resp.has_focus()
-                                            && ui.input(|i| i.key_pressed(egui::Key::Enter)))
-                                    {
-                                        prompt.recompute_delta_if_dest_changed(Some(&library_db));
-                                    }
-                                    if ui.button("Browse...").clicked() {
-                                        if let Some(dir) = rfd::FileDialog::new().pick_folder() {
-                                            prompt.chosen_dest_dir = dir.display().to_string();
-                                            prompt.recompute_delta_if_dest_changed(Some(&library_db));
-                                        }
-                                    }
-                                });
-                                ui.add_space(10.0);
-                                ui.horizontal(|ui| {
-                                    if ui
-                                        .add(
-                                            egui::Button::new(
-                                                RichText::new("Decline").color(Color32::WHITE),
-                                            )
-                                            .fill(DANGER),
-                                        )
-                                        .clicked()
-                                    {
-                                        action = Some(false);
-                                    }
-                                    ui.with_layout(
-                                        egui::Layout::right_to_left(egui::Align::Center),
-                                        |ui| {
-                                            if ui
-                                                .add(
-                                                    egui::Button::new(
-                                                        RichText::new("Accept & Download")
-                                                            .strong()
-                                                            .color(Color32::BLACK),
-                                                    )
-                                                    .fill(ACCENT),
-                                                )
-                                                .clicked()
-                                            {
-                                                action = Some(true);
-                                            }
-                                        },
-                                    );
-                                });
-                            });
-                        if let Some(accepted) = action {
-                            if accepted {
-                                self.daemon.accept_prompt(0);
-                                self.default_folder_input =
-                                    self.daemon.config.default_dest_dir.display().to_string();
-                            } else {
-                                self.daemon.decline_prompt(0, "Declined by user");
-                            }
-                        }
-                        ui.add_space(8.0);
-                    }
-
-                    // LAN Devices card
-                    egui::Frame::NONE
-                        .fill(BG_CARD)
-                        .stroke(egui::Stroke::new(1.0, BORDER))
-                        .corner_radius(8.0)
-                        .inner_margin(10.0)
-                        .show(ui, |ui| {
-                            ui.horizontal(|ui| {
-                                ui.label(
-                                    RichText::new(format!(
-                                        "LAN Devices ({} online)",
-                                        online_peers.len()
-                                    ))
-                                    .size(13.0)
-                                    .strong()
-                                    .color(TEXT_MAIN),
-                                );
-                                ui.with_layout(
-                                    egui::Layout::right_to_left(egui::Align::Center),
-                                    |ui| {
-                                        let mut aa = self.daemon.config.auto_accept_trusted;
-                                        if ui.checkbox(&mut aa, "Auto-accept trusted").changed() {
-                                            self.daemon.toggle_auto_accept_trusted();
-                                        }
-                                    },
-                                );
-                            });
-                            ui.add_space(4.0);
-                            if online_peers.is_empty() {
-                                let listen_msg = if self.daemon.discovery_port_fallback {
-                                    "Broadcasting on _combine-sync._tcp.local. (UDP 47421 shared with local Crate)"
-                                } else {
-                                    "Listening on _combine-sync._tcp.local. (UDP 47421)..."
-                                };
-                                ui.label(
-                                    RichText::new(listen_msg)
-                                        .size(11.5)
-                                        .color(TEXT_MUTED),
-                                );
-                            } else {
-                                let mut toggle_trust_for = None;
-                                for peer in &online_peers {
-                                    ui.horizontal(|ui| {
-                                        ui.label(RichText::new("●").color(ACCENT));
-                                        let tracks_note = if peer.track_count > 0 {
-                                            format!(" · {} tracks", peer.track_count)
-                                        } else {
-                                            String::new()
-                                        };
-                                        ui.label(
-                                            RichText::new(format!(
-                                                "{} — {}:{}{}",
-                                                peer.display_label(),
-                                                peer.addr,
-                                                peer.sync_port,
-                                                tracks_note
-                                            ))
-                                            .size(12.0)
-                                            .color(TEXT_MAIN),
-                                        );
-                                        ui.with_layout(
-                                            egui::Layout::right_to_left(egui::Align::Center),
-                                            |ui| {
-                                                let label = if peer.trusted {
-                                                    "Trusted"
-                                                } else {
-                                                    "Trust"
-                                                };
-                                                if ui.small_button(label).clicked() {
-                                                    toggle_trust_for =
-                                                        Some(peer.device_id.clone());
-                                                }
-                                            },
-                                        );
-                                    });
-                                }
-                                if let Some(id) = toggle_trust_for {
-                                    self.daemon.toggle_trust(&id);
-                                }
-                            }
-                        });
+                    self.render_pending_push_prompt(ui);
+                    self.render_pending_pull_offers(ui);
+                    self.render_lan_and_trusted_peers(ui, &online_peers);
 
                     ui.add_space(8.0);
 
@@ -441,6 +1251,10 @@ impl eframe::App for CombineLinkApp {
                         });
 
                     ui.add_space(8.0);
+                    self.render_diagnostics_card(ui);
+                    ui.add_space(8.0);
+                    self.render_bridge_bus_card(ui);
+                    ui.add_space(8.0);
 
                     // Live Suite Connectivity Panel (honest probed status, never fabricated)
                     egui::Frame::NONE
@@ -469,7 +1283,6 @@ impl eframe::App for CombineLinkApp {
 
                             let mut dirty = false;
 
-                            // Local Suite Apps, Library & IPC status
                             status_row(
                                 ui,
                                 snap.crate_running || snap.decks_running,
@@ -492,7 +1305,6 @@ impl eframe::App for CombineLinkApp {
 
                             ui.separator();
 
-                            // Audio Streams
                             ui.horizontal(|ui| {
                                 if ui
                                     .checkbox(
@@ -516,7 +1328,6 @@ impl eframe::App for CombineLinkApp {
                                 );
                             });
 
-                            // MIDI Bridge
                             ui.horizontal(|ui| {
                                 if ui
                                     .checkbox(
@@ -540,7 +1351,6 @@ impl eframe::App for CombineLinkApp {
                                 );
                             });
 
-                            // Telemetry & Clock + Role selector
                             ui.horizontal(|ui| {
                                 if ui
                                     .checkbox(
@@ -577,7 +1387,6 @@ impl eframe::App for CombineLinkApp {
                                 }
                             });
 
-                            // Combine Assist endpoint
                             ui.horizontal(|ui| {
                                 if ui
                                     .checkbox(
@@ -738,4 +1547,19 @@ fn status_row(ui: &mut egui::Ui, active: bool, label: &str, value: &str) {
         ui.label(RichText::new(label).size(11.5).color(TEXT_MUTED));
         ui.label(RichText::new(value).size(11.5).color(TEXT_MAIN));
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::compute_popover_outer_position;
+
+    #[test]
+    fn popover_anchors_cleanly_to_bottom_right_work_area() {
+        let pos = compute_popover_outer_position([0.0, 0.0], [1920.0, 1032.0], [480.0, 660.0], 12.0);
+        assert_eq!(pos, [1428.0, 360.0]);
+
+        // Small screen clamps safely to work_area_min
+        let small = compute_popover_outer_position([0.0, 0.0], [400.0, 500.0], [480.0, 660.0], 12.0);
+        assert_eq!(small, [0.0, 0.0]);
+    }
 }

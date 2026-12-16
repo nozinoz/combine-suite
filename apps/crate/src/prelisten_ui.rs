@@ -32,8 +32,12 @@ pub struct Pre {
     /// set from the library's performance flag every frame
     pub gig_lock: Arc<AtomicBool>,
     pending_seek: Option<f64>,
-    /// screenshot-only preview `(pos_s, len_s)` when `CRATE_SHOT_PRELISTEN` is set (never opens audio)
+    pending_loop: Option<(Option<f64>, Option<f64>)>,
+    pending_gain_eq: Option<(f32, [f32; 10])>,
+    /// screenshot-only preview `(pos_s, len_s)` when `CRATE_SHOT_PRELISTEN` / `CRATE_SHOT_PRELISTEN_STATE` is set (never opens audio)
     pub shot_preview: Option<(f32, f32)>,
+    /// screenshot-only playing/paused flag for `CRATE_SHOT_PRELISTEN_STATE=playing|paused`
+    pub shot_playing: bool,
 }
 
 impl Pre {
@@ -58,6 +62,12 @@ impl Pre {
         self.title = title;
         self.uid = Some(uid);
         self.pending_seek = None;
+        self.pending_loop = None;
+        self.pending_gain_eq = Some((0.0, [0.0; 10]));
+        if let Some(p) = &self.player {
+            p.set_loop(None, None);
+            p.set_gain_eq(0.0, [0.0; 10]);
+        }
         let (tx, rx) = channel();
         let (h, lock) = (h.clone(), self.gig_lock.clone());
         std::thread::spawn(move || {
@@ -75,6 +85,12 @@ impl Pre {
         self.title = title;
         self.uid = Some(uid);
         self.pending_seek = None;
+        self.pending_loop = None;
+        self.pending_gain_eq = Some((0.0, [0.0; 10]));
+        if let Some(p) = &self.player {
+            p.set_loop(None, None);
+            p.set_gain_eq(0.0, [0.0; 10]);
+        }
         let (tx, rx) = channel();
         let _ = tx.send(Ok((song, 0)));
         self.loading = Some(rx);
@@ -147,9 +163,23 @@ impl Pre {
             p.set_loop(loop_in_ms, loop_out_ms);
         }
     }
+    /// Set or clear loop bounds in milliseconds (queues if player/decode is not yet ready).
+    pub fn set_loop_ms(&mut self, loop_in_ms: Option<f64>, loop_out_ms: Option<f64>) {
+        self.pending_loop = Some((loop_in_ms, loop_out_ms));
+        if let Some(p) = &self.player {
+            p.set_loop(loop_in_ms, loop_out_ms);
+        }
+    }
     pub fn set_reverse(&self, rev: bool) {
         if let Some(p) = &self.player {
             p.set_reverse(rev);
+        }
+    }
+    /// Apply non-destructive Gain (dB) and 10-band EQ gains (dB) live on pre-listen output.
+    pub fn set_gain_eq(&mut self, gain_db: f32, eq_bands: [f32; 10]) {
+        self.pending_gain_eq = Some((gain_db, eq_bands));
+        if let Some(p) = &self.player {
+            p.set_gain_eq(gain_db, eq_bands);
         }
     }
     pub fn set_device(&mut self, device: Option<String>) {
@@ -190,6 +220,12 @@ impl Pre {
                 }
                 if let Some(p) = &self.player {
                     p.load(song);
+                    if let Some((lin, lout)) = self.pending_loop.take() {
+                        p.set_loop(lin, lout);
+                    }
+                    if let Some((gdb, eq)) = self.pending_gain_eq.take() {
+                        p.set_gain_eq(gdb, eq);
+                    }
                     if let Some(s) = self.pending_seek.take() {
                         p.seek_seconds(s);
                     }
@@ -282,7 +318,7 @@ impl Pre {
                 _ => {
                     if let Some((mut pos, len)) = self.shot_preview {
                         let mut v = self.volume;
-                        let _ = draw_playing_bar(ui, &self.title, &mut pos, len.max(1.0), false, &mut v);
+                        let _ = draw_playing_bar(ui, &self.title, &mut pos, len.max(1.0), self.shot_playing, &mut v);
                     } else if let Some(e) = &self.error {
                         ui.add(egui::Label::new(RichText::new(e).size(11.0).color(egui::Color32::from_rgb(0xE3, 0xA2, 0x4A))).truncate());
                     } else {

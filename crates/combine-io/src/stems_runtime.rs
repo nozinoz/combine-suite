@@ -7,14 +7,16 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use combine_engine::multitrack_ring::LinearSrc;
 use combine_engine::stems::{
     ModelDspProfile, StemAlgorithm, collapse_six_stems_to_four, compute_rest_stem,
     extract_blended_range, q8_0_pack, q8_0_unpack,
 };
 use rusqlite::{Connection, params};
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use crate::photon_ipc::{ForcedExecution, PhotonInstall, PhotonSession};
+use crate::photon_ipc::{ForcedExecution, PhotonDspOptions, PhotonInstall, PhotonSession};
 
 /// Execution backend selected for stem separation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -243,6 +245,90 @@ pub fn plan_chunks_around_playhead(
     items
 }
 
+/// Persisted metadata for an active or completed stem job in [`StemChunkCache`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StemJobInfo {
+    pub sample_rate: u32,
+    pub channels: usize,
+    pub total_frames: usize,
+    pub chunk_frames: usize,
+    pub overlap_frames: usize,
+}
+
+/// Resample interleaved multi-channel `f32` audio from `in_rate` to `out_rate` using
+/// `combine_engine::multitrack_ring::LinearSrc` per channel.
+pub fn resample_interleaved_linear(
+    interleaved: &[f32],
+    channels: usize,
+    in_rate: u32,
+    out_rate: u32,
+) -> Vec<f32> {
+    if channels == 0 || interleaved.is_empty() {
+        return Vec::new();
+    }
+    let frames = interleaved.len() / channels;
+    if frames == 0 {
+        return Vec::new();
+    }
+    if in_rate == out_rate || in_rate == 0 || out_rate == 0 {
+        return interleaved[..frames * channels].to_vec();
+    }
+    let mut planar_out: Vec<Vec<f32>> = Vec::with_capacity(channels);
+    let mut planar_in = Vec::with_capacity(frames);
+    let mut min_out_frames = usize::MAX;
+    for ch in 0..channels {
+        planar_in.clear();
+        for f in 0..frames {
+            planar_in.push(interleaved[f * channels + ch]);
+        }
+        let mut out_ch = Vec::new();
+        let mut src = LinearSrc::new(in_rate, out_rate);
+        src.process_vec(&planar_in, &mut out_ch);
+        min_out_frames = min_out_frames.min(out_ch.len());
+        planar_out.push(out_ch);
+    }
+    if min_out_frames == usize::MAX || min_out_frames == 0 {
+        return Vec::new();
+    }
+    let mut out = Vec::with_capacity(min_out_frames * channels);
+    for f in 0..min_out_frames {
+        for ch_buf in &planar_out {
+            out.push(ch_buf[f]);
+        }
+    }
+    out
+}
+
+/// Resample interleaved `f32` audio from `in_rate` to `out_rate`, optionally clamping or
+/// edge-extending the output frame count to `target_frames` so round-trip conversions match
+/// the source track's exact length.
+pub fn resample_interleaved_to_frames(
+    interleaved: &[f32],
+    channels: usize,
+    in_rate: u32,
+    out_rate: u32,
+    target_frames: Option<usize>,
+) -> Vec<f32> {
+    if channels == 0 || interleaved.is_empty() {
+        return Vec::new();
+    }
+    let mut out = resample_interleaved_linear(interleaved, channels, in_rate, out_rate);
+    if let Some(want_frames) = target_frames {
+        let want_samples = want_frames.saturating_mul(channels);
+        if out.len() > want_samples {
+            out.truncate(want_samples);
+        } else if out.len() < want_samples && out.len() >= channels {
+            let last_frame = out[out.len() - channels..].to_vec();
+            while out.len() < want_samples {
+                out.extend_from_slice(&last_frame);
+            }
+        } else if out.len() < want_samples {
+            out.resize(want_samples, 0.0);
+        }
+    }
+    out
+}
+
 /// Persistent SQLite WAL chunk cache & `Q8_0` print store for resumable, seek-prioritized
 /// stem separation.
 pub struct StemChunkCache {
@@ -371,6 +457,80 @@ impl StemChunkCache {
             }
         }
         Ok(out)
+    }
+
+    /// Return stored job metadata (`sample_rate`, `total_frames`, etc.) for `(track_key, algorithm)`.
+    pub fn job_info(
+        &self,
+        track_key: &str,
+        algorithm: StemAlgorithm,
+    ) -> Result<Option<StemJobInfo>, String> {
+        let algo = algo_cache_key(algorithm);
+        let mut stmt = self
+            .conn
+            .prepare(
+                "SELECT sample_rate, channels, total_frames, chunk_frames, overlap_frames
+                 FROM stem_jobs WHERE track_key = ?1 AND algorithm = ?2",
+            )
+            .map_err(|e| format!("job_info prepare: {e}"))?;
+        let mut rows = stmt
+            .query(params![track_key, algo])
+            .map_err(|e| format!("job_info query: {e}"))?;
+        let Some(row) = rows.next().map_err(|e| format!("job_info next: {e}"))? else {
+            return Ok(None);
+        };
+        Ok(Some(StemJobInfo {
+            sample_rate: row.get::<_, i64>(0).map_err(|e| e.to_string())?.max(0) as u32,
+            channels: row.get::<_, i64>(1).map_err(|e| e.to_string())?.max(0) as usize,
+            total_frames: row.get::<_, i64>(2).map_err(|e| e.to_string())?.max(0) as usize,
+            chunk_frames: row.get::<_, i64>(3).map_err(|e| e.to_string())?.max(0) as usize,
+            overlap_frames: row.get::<_, i64>(4).map_err(|e| e.to_string())?.max(0) as usize,
+        }))
+    }
+
+    /// Return the ordered list of distinct stem names stored for `(track_key, algorithm)`.
+    pub fn cached_stem_names(
+        &self,
+        track_key: &str,
+        algorithm: StemAlgorithm,
+    ) -> Result<Vec<String>, String> {
+        let algo = algo_cache_key(algorithm);
+        let mut stmt = self
+            .conn
+            .prepare(
+                "SELECT DISTINCT stem_name FROM stem_chunks WHERE track_key = ?1 AND algorithm = ?2",
+            )
+            .map_err(|e| format!("cached_stem_names prepare: {e}"))?;
+        let rows = stmt
+            .query_map(params![track_key, algo], |r| r.get::<_, String>(0))
+            .map_err(|e| format!("cached_stem_names query: {e}"))?;
+        let mut found = Vec::new();
+        for name in rows.flatten() {
+            found.push(name);
+        }
+        // Order canonical stems first (matching catalog / algorithm expectations), then any extras.
+        let mut preferred: Vec<&str> = match algorithm {
+            StemAlgorithm::DrumSep => vec!["kick", "snare", "toms", "hihat", "cymbals", "other"],
+            StemAlgorithm::Music4Stems | StemAlgorithm::Music4Ultra => {
+                vec!["drums", "bass", "vocals", "other"]
+            }
+            StemAlgorithm::Cinema4Stems => vec!["dialogue", "music", "effects", "other"],
+            _ => algorithm.stem_names().to_vec(),
+        };
+        for &n in algorithm.stem_names() {
+            if !preferred.contains(&n) {
+                preferred.push(n);
+            }
+        }
+        let mut ordered = Vec::with_capacity(found.len());
+        for canon in preferred {
+            if let Some(pos) = found.iter().position(|x| x == canon) {
+                ordered.push(found.remove(pos));
+            }
+        }
+        found.sort();
+        ordered.extend(found);
+        Ok(ordered)
     }
 
     /// Persist all separated stem PCM buffers for a single chunk atomically in one transaction.
@@ -558,12 +718,31 @@ pub struct ChunkJobProgress {
     pub chunk_fraction: f64,
 }
 
+/// Resolve `options.speaker_print_key` via [`StemChunkCache::get_print`] when
+/// `options.speaker_print_bytes` is not already populated.
+pub fn resolve_dsp_options_with_cache(
+    cache: &StemChunkCache,
+    options: &PhotonDspOptions,
+) -> Result<PhotonDspOptions, String> {
+    let mut resolved = options.clone();
+    if resolved.speaker_print_bytes.is_none()
+        && let Some(ref key) = resolved.speaker_print_key
+    {
+        let embedding = cache
+            .get_print(key)?
+            .ok_or_else(|| format!("speaker print '{key}' not found in stem cache"))?;
+        resolved = resolved.with_speaker_print_embedding(&embedding);
+    }
+    Ok(resolved)
+}
+
 /// Run playhead-prioritized, resumable stem separation via the authorized Photon daemon
 /// and persist every completed chunk into `StemChunkCache`.
 ///
-/// Automatically downmixes 6-stem `Music6Stems` (`stem5`) output to 4 DJ stems when
-/// `collapse_to_four_stems` is true, and guarantees lossless `other` reconstruction via
-/// `compute_rest_stem` whenever `other` is omitted or requested cleanly.
+/// Automatically resamples input audio to `ModelDspProfile::for_algorithm(algorithm).sample_rate`
+/// when needed, downmixes 6-stem `Music6Stems` output to 4 DJ stems when `collapse_to_four_stems`
+/// is true, and guarantees lossless `other` reconstruction via `compute_rest_stem` whenever
+/// `other` is omitted.
 #[allow(clippy::too_many_arguments)]
 pub fn separate_track_with_photon(
     install: &PhotonInstall,
@@ -576,17 +755,67 @@ pub fn separate_track_with_photon(
     playhead_frame: usize,
     collapse_to_four_stems: bool,
     cancel: &AtomicBool,
+    on_progress: impl FnMut(ChunkJobProgress),
+) -> Result<(), String> {
+    separate_track_with_photon_options(
+        install,
+        cache,
+        track_key,
+        algorithm,
+        interleaved,
+        channels,
+        sample_rate,
+        playhead_frame,
+        collapse_to_four_stems,
+        &PhotonDspOptions::default(),
+        cancel,
+        on_progress,
+    )
+}
+
+/// Same as [`separate_track_with_photon`], with explicit [`PhotonDspOptions`] and automatic
+/// `StemChunkCache` speaker-print lookup.
+#[allow(clippy::too_many_arguments)]
+pub fn separate_track_with_photon_options(
+    install: &PhotonInstall,
+    cache: &mut StemChunkCache,
+    track_key: &str,
+    algorithm: StemAlgorithm,
+    interleaved: &[f32],
+    channels: usize,
+    sample_rate: u32,
+    playhead_frame: usize,
+    collapse_to_four_stems: bool,
+    options: &PhotonDspOptions,
+    cancel: &AtomicBool,
     mut on_progress: impl FnMut(ChunkJobProgress),
 ) -> Result<(), String> {
-    if channels == 0 || interleaved.is_empty() {
+    if channels == 0 || sample_rate == 0 || interleaved.is_empty() {
         return Err("cannot separate empty audio buffer".to_string());
     }
+    let resolved_options = resolve_dsp_options_with_cache(cache, options)?;
     let profile: ModelDspProfile = algorithm.default_profile();
-    let total_frames = interleaved.len() / channels;
+    let model_sr = profile.sample_rate;
+
+    let resampled_buf: Vec<f32>;
+    let (work_audio, work_sr, work_playhead) = if sample_rate != model_sr {
+        resampled_buf = resample_interleaved_linear(interleaved, channels, sample_rate, model_sr);
+        let scaled_playhead = ((playhead_frame as u64).saturating_mul(model_sr as u64)
+            / sample_rate.max(1) as u64) as usize;
+        (resampled_buf.as_slice(), model_sr, scaled_playhead)
+    } else {
+        (interleaved, sample_rate, playhead_frame)
+    };
+
+    let total_frames = work_audio.len() / channels;
+    if total_frames == 0 {
+        return Err("cannot separate zero-frame audio buffer".to_string());
+    }
+
     cache.upsert_job(
         track_key,
         algorithm,
-        sample_rate,
+        work_sr,
         channels,
         total_frames,
         profile.chunk_frames,
@@ -598,7 +827,7 @@ pub fn separate_track_with_photon(
         total_frames,
         profile.chunk_frames,
         profile.overlap_frames,
-        playhead_frame,
+        work_playhead,
         &cached,
     );
     let total_chunks = cached.len() + pending.len();
@@ -621,15 +850,16 @@ pub fn separate_track_with_photon(
         }
         let s_off = item.start_frame * channels;
         let e_off = (item.start_frame + item.frame_count) * channels;
-        let chunk_slice = &interleaved[s_off..e_off];
+        let chunk_slice = &work_audio[s_off..e_off];
 
-        let mut res = session.separate_chunk(
+        let mut res = session.separate_chunk_with_options(
             algorithm,
             item.frame_count,
             channels,
-            sample_rate,
+            work_sr,
             chunk_slice,
             ForcedExecution::Auto,
+            &resolved_options,
             |p| {
                 on_progress(ChunkJobProgress {
                     completed_chunks: done_so_far,
@@ -721,9 +951,210 @@ pub fn encode_flac_16bit_stereo(interleaved: &[f32], sample_rate: u32) -> Result
     Ok(sink.as_slice().to_vec())
 }
 
+/// Metadata manifest written as `stems.json` inside multi-stem FLAC store entries.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StemStoreManifest {
+    pub schema: u32,
+    pub key: String,
+    pub engine: String,
+    pub algorithm: String,
+    pub sample_rate: u32,
+    pub model_sample_rate: u32,
+    pub channels: usize,
+    pub frames: usize,
+    pub format: String,
+    pub stems: Vec<String>,
+}
+
+/// Blend cached stem chunks from `cache`, resample back to `sample_rate` if separated at a
+/// different `ModelDspProfile::sample_rate`, encode `<stem>.flac` files, and atomically write
+/// `stems.json` + `stems.txt` into `dest_dir`.
+///
+/// When `stem_map` is `None`, exports every cached stem (`2`, `4`, `5`, `6`, etc.) natively as
+/// `<stem>.flac`.
+#[cfg(any(feature = "flac", feature = "stems"))]
+pub fn export_stem_flac_store_from_cache(
+    cache: &StemChunkCache,
+    dest_dir: &Path,
+    track_key: &str,
+    algorithm: StemAlgorithm,
+    sample_rate: u32,
+    orig_total_frames: usize,
+    stem_map: Option<&[(&str, &str)]>,
+) -> Result<StemStoreManifest, String> {
+    let profile = algorithm.default_profile();
+    let job = cache.job_info(track_key, algorithm)?;
+    let (model_sr, model_frames, overlap_frames) = match job {
+        Some(j) => (j.sample_rate.max(1), j.total_frames, j.overlap_frames),
+        None => (profile.sample_rate, orig_total_frames, profile.overlap_frames),
+    };
+
+    let pairs: Vec<(String, String)> = match stem_map {
+        Some(map) => map
+            .iter()
+            .map(|(out_n, cache_n)| ((*out_n).to_string(), (*cache_n).to_string()))
+            .collect(),
+        None => {
+            let mut names = cache.cached_stem_names(track_key, algorithm)?;
+            if names.is_empty() {
+                names = algorithm
+                    .stem_names()
+                    .iter()
+                    .map(|s| (*s).to_string())
+                    .collect();
+            }
+            names.into_iter().map(|n| (n.clone(), n)).collect()
+        }
+    };
+    if pairs.is_empty() {
+        return Err("no stems available to export".to_string());
+    }
+
+    let tmp_dir = dest_dir.with_extension("photon-tmp");
+    if tmp_dir.exists() {
+        let _ = std::fs::remove_dir_all(&tmp_dir);
+    }
+    std::fs::create_dir_all(&tmp_dir)
+        .map_err(|e| format!("create temp stems dir {}: {e}", tmp_dir.display()))?;
+
+    let mut exported_stems = Vec::with_capacity(pairs.len());
+    for (out_name, cache_stem) in &pairs {
+        let mut stem_pcm = cache.load_blended_stem_range(
+            track_key,
+            algorithm,
+            cache_stem,
+            0,
+            model_frames,
+            2,
+            overlap_frames,
+        )?;
+        if model_sr != sample_rate {
+            stem_pcm = resample_interleaved_to_frames(
+                &stem_pcm,
+                2,
+                model_sr,
+                sample_rate,
+                Some(orig_total_frames),
+            );
+        }
+        let flac_bytes = encode_flac_16bit_stereo(&stem_pcm, sample_rate)?;
+        std::fs::write(tmp_dir.join(format!("{out_name}.flac")), flac_bytes)
+            .map_err(|e| format!("write {out_name}.flac: {e}"))?;
+        exported_stems.push(out_name.clone());
+    }
+
+    let algo_id = algorithm.photon_id().unwrap_or("htdemucs").to_string();
+    let manifest = StemStoreManifest {
+        schema: 1,
+        key: track_key.to_string(),
+        engine: "photon".to_string(),
+        algorithm: algo_id.clone(),
+        sample_rate,
+        model_sample_rate: model_sr,
+        channels: 2,
+        frames: orig_total_frames,
+        format: "flac16".to_string(),
+        stems: exported_stems.clone(),
+    };
+    let manifest_json = serde_json::to_string_pretty(&manifest)
+        .map_err(|e| format!("serialize stems.json: {e}"))?;
+    std::fs::write(tmp_dir.join("stems.json"), manifest_json)
+        .map_err(|e| format!("write stems.json: {e}"))?;
+
+    let stem_list = exported_stems.join(",");
+    let meta = format!(
+        "key={track_key}\nengine=photon\nalgorithm={algo_id}\nsr={sample_rate}\nmodel_sr={model_sr}\nframes={orig_total_frames}\nstems={stem_list}\nformat=flac16\n",
+    );
+    std::fs::write(tmp_dir.join("stems.txt"), meta)
+        .map_err(|e| format!("write stems.txt: {e}"))?;
+
+    if dest_dir.exists() {
+        std::fs::remove_dir_all(dest_dir)
+            .map_err(|e| format!("replace existing stems dir {}: {e}", dest_dir.display()))?;
+    }
+    std::fs::rename(&tmp_dir, dest_dir)
+        .map_err(|e| format!("finalize stems dir {}: {e}", dest_dir.display()))?;
+    Ok(manifest)
+}
+
+/// Separate interleaved stereo audio with the authorized Photon runtime (supporting variable
+/// stem counts `2`, `4`, `5`, `6` and automatic sample-rate conversion), blend all cached chunks,
+/// and atomically write `<stem>.flac` files + `stems.json` + `stems.txt` into `dest_dir`.
+#[cfg(any(feature = "flac", feature = "stems"))]
+#[allow(clippy::too_many_arguments)]
+pub fn separate_to_stem_flac_store(
+    install: &PhotonInstall,
+    cache_db_path: &Path,
+    dest_dir: &Path,
+    track_key: &str,
+    algorithm: StemAlgorithm,
+    interleaved: &[f32],
+    sample_rate: u32,
+    playhead_frame: usize,
+    cancel: &AtomicBool,
+    on_progress: impl FnMut(ChunkJobProgress),
+) -> Result<StemStoreManifest, String> {
+    separate_to_stem_flac_store_with_options(
+        install,
+        cache_db_path,
+        dest_dir,
+        track_key,
+        algorithm,
+        interleaved,
+        sample_rate,
+        playhead_frame,
+        &PhotonDspOptions::default(),
+        cancel,
+        on_progress,
+    )
+}
+
+/// Same as [`separate_to_stem_flac_store`], with explicit [`PhotonDspOptions`].
+#[cfg(any(feature = "flac", feature = "stems"))]
+#[allow(clippy::too_many_arguments)]
+pub fn separate_to_stem_flac_store_with_options(
+    install: &PhotonInstall,
+    cache_db_path: &Path,
+    dest_dir: &Path,
+    track_key: &str,
+    algorithm: StemAlgorithm,
+    interleaved: &[f32],
+    sample_rate: u32,
+    playhead_frame: usize,
+    options: &PhotonDspOptions,
+    cancel: &AtomicBool,
+    on_progress: impl FnMut(ChunkJobProgress),
+) -> Result<StemStoreManifest, String> {
+    let mut cache = StemChunkCache::open(cache_db_path)?;
+    separate_track_with_photon_options(
+        install,
+        &mut cache,
+        track_key,
+        algorithm,
+        interleaved,
+        2,
+        sample_rate,
+        playhead_frame,
+        false,
+        options,
+        cancel,
+        on_progress,
+    )?;
+    let orig_frames = interleaved.len() / 2;
+    export_stem_flac_store_from_cache(
+        &cache,
+        dest_dir,
+        track_key,
+        algorithm,
+        sample_rate,
+        orig_frames,
+        None,
+    )
+}
+
 /// Separate interleaved stereo audio with the authorized Photon runtime, blend all cached chunks,
-/// and atomically write `[drums, bass, vocals, other].flac` + `stems.txt` into `dest_dir`
-/// (`<store>/<key>-standard` or `<key>-vocal-model`), matching Combine Crate & DECKS layouts.
+/// and atomically write `[drums, bass, vocals, other].flac` + `stems.txt` + `stems.json` into
+/// `dest_dir` (`<store>/<key>-standard` or `<key>-vocal-model`), matching Combine Crate & DECKS layouts.
 #[cfg(any(feature = "flac", feature = "stems"))]
 #[allow(clippy::too_many_arguments)]
 pub fn separate_to_four_stem_flac_store(
@@ -753,8 +1184,7 @@ pub fn separate_to_four_stem_flac_store(
         on_progress,
     )?;
 
-    let profile = algorithm.default_profile();
-    let total_frames = interleaved.len() / 2;
+    let orig_frames = interleaved.len() / 2;
     let map_names = match algorithm {
         StemAlgorithm::Voice2Stems => [
             ("drums", "instrumental"),
@@ -768,6 +1198,12 @@ pub fn separate_to_four_stem_flac_store(
             ("vocals", "dialogue"),
             ("other", "other"),
         ],
+        StemAlgorithm::VoiceSeparator => [
+            ("drums", "background"),
+            ("bass", "background"),
+            ("vocals", "voice"),
+            ("other", "background"),
+        ],
         _ => [
             ("drums", "drums"),
             ("bass", "bass"),
@@ -776,41 +1212,15 @@ pub fn separate_to_four_stem_flac_store(
         ],
     };
 
-    let tmp_dir = dest_dir.with_extension("photon-tmp");
-    if tmp_dir.exists() {
-        let _ = std::fs::remove_dir_all(&tmp_dir);
-    }
-    std::fs::create_dir_all(&tmp_dir)
-        .map_err(|e| format!("create temp stems dir {}: {e}", tmp_dir.display()))?;
-
-    for (out_name, cache_stem) in map_names {
-        let stem_pcm = cache.load_blended_stem_range(
-            track_key,
-            algorithm,
-            cache_stem,
-            0,
-            total_frames,
-            2,
-            profile.overlap_frames,
-        )?;
-        let flac_bytes = encode_flac_16bit_stereo(&stem_pcm, sample_rate)?;
-        std::fs::write(tmp_dir.join(format!("{out_name}.flac")), flac_bytes)
-            .map_err(|e| format!("write {out_name}.flac: {e}"))?;
-    }
-
-    let meta = format!(
-        "key={track_key}\nengine=photon\nalgorithm={}\nsr={sample_rate}\nformat=flac16\n",
-        algorithm.photon_id().unwrap_or("stem1")
-    );
-    std::fs::write(tmp_dir.join("stems.txt"), meta)
-        .map_err(|e| format!("write stems.txt: {e}"))?;
-
-    if dest_dir.exists() {
-        std::fs::remove_dir_all(dest_dir)
-            .map_err(|e| format!("replace existing stems dir {}: {e}", dest_dir.display()))?;
-    }
-    std::fs::rename(&tmp_dir, dest_dir)
-        .map_err(|e| format!("finalize stems dir {}: {e}", dest_dir.display()))?;
+    export_stem_flac_store_from_cache(
+        &cache,
+        dest_dir,
+        track_key,
+        algorithm,
+        sample_rate,
+        orig_frames,
+        Some(&map_names),
+    )?;
     Ok(())
 }
 
@@ -885,5 +1295,154 @@ mod tests {
 
         drop(cache);
         let _ = std::fs::remove_file(db);
+    }
+
+    #[test]
+    fn resolve_dsp_options_loads_speaker_print_from_cache() {
+        let db = temp_cache_path("print_lookup");
+        let cache = StemChunkCache::open(&db).unwrap();
+        let emb = vec![0.5f32, -0.25, 0.75, 0.125];
+        cache
+            .put_print("speaker-a", StemAlgorithm::VoiceSeparator, &emb)
+            .unwrap();
+
+        let opts = PhotonDspOptions::default().with_speaker_print_key("speaker-a");
+        let resolved = resolve_dsp_options_with_cache(&cache, &opts).unwrap();
+        let bytes = resolved.speaker_print_bytes.as_ref().unwrap();
+        assert_eq!(bytes.len(), emb.len() * 4);
+        for (i, chunk) in bytes.chunks_exact(4).enumerate() {
+            let v = f32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]);
+            assert!((v - emb[i]).abs() < 0.02);
+        }
+
+        let missing = PhotonDspOptions::default().with_speaker_print_key("missing");
+        assert!(resolve_dsp_options_with_cache(&cache, &missing).is_err());
+
+        drop(cache);
+        let _ = std::fs::remove_file(db);
+    }
+
+    #[test]
+    fn linear_src_stereo_roundtrip_preserves_phase_and_frame_count() {
+        let orig_sr = 48_000u32;
+        let model_sr = StemAlgorithm::Music4Ultra.default_profile().sample_rate;
+        assert_eq!(model_sr, 44_100);
+
+        let orig_frames = 4_800usize; // 100 ms @ 48 kHz
+        let mut stereo = Vec::with_capacity(orig_frames * 2);
+        for f in 0..orig_frames {
+            let t = f as f32 / orig_sr as f32;
+            stereo.push(0.5 * (std::f32::consts::TAU * 440.0 * t).sin());
+            stereo.push(0.3 * (std::f32::consts::TAU * 880.0 * t).cos());
+        }
+
+        let down = resample_interleaved_linear(&stereo, 2, orig_sr, model_sr);
+        let down_frames = down.len() / 2;
+        assert!((down_frames as isize - 4_410).abs() <= 2);
+
+        let back = resample_interleaved_to_frames(&down, 2, model_sr, orig_sr, Some(orig_frames));
+        assert_eq!(back.len(), orig_frames * 2);
+
+        // Interior samples (skipping edge interpolation boundary) must closely match the original waveform.
+        let mut max_err = 0.0f32;
+        for i in 20..(orig_frames - 20) * 2 {
+            max_err = max_err.max((back[i] - stereo[i]).abs());
+        }
+        assert!(max_err < 0.02, "SRC round-trip error too high: {max_err}");
+
+        // Upward round-trip (44.1 kHz -> 48 kHz -> 44.1 kHz for VoiceRestore/DrumSep).
+        let up = resample_interleaved_linear(&down, 2, 44_100, 48_000);
+        let up_back = resample_interleaved_to_frames(&up, 2, 48_000, 44_100, Some(down_frames));
+        assert_eq!(up_back.len(), down_frames * 2);
+    }
+
+    #[cfg(any(feature = "flac", feature = "stems"))]
+    #[test]
+    fn multi_stem_flac_store_exports_variable_stem_counts_and_manifest() {
+        let cases: &[(StemAlgorithm, &[&str], u32)] = &[
+            (StemAlgorithm::Voice2Stems, &["voice", "instrumental"], 44_100),
+            (
+                StemAlgorithm::Music4Ultra,
+                &["drums", "bass", "vocals", "other"],
+                48_000,
+            ),
+            (
+                StemAlgorithm::DrumSep,
+                &["kick", "snare", "toms", "hihat", "cymbals"],
+                44_100,
+            ),
+            (
+                StemAlgorithm::Music6Stems,
+                &["vocals", "drums", "bass", "guitar", "piano", "other"],
+                44_100,
+            ),
+        ];
+
+        for (idx, &(algo, stem_names, track_sr)) in cases.iter().enumerate() {
+            let db = temp_cache_path(&format!("multistem_{idx}"));
+            let dest_dir = std::env::temp_dir().join(format!(
+                "combine_io_multistem_out_{idx}_{}",
+                std::process::id()
+            ));
+            if dest_dir.exists() {
+                let _ = std::fs::remove_dir_all(&dest_dir);
+            }
+
+            let mut cache = StemChunkCache::open(&db).unwrap();
+            let profile = algo.default_profile();
+            let model_sr = profile.sample_rate;
+            let model_frames = 256usize;
+            let orig_frames =
+                ((model_frames as u64 * track_sr as u64) / model_sr as u64) as usize;
+            let key = format!("track-key-{idx}");
+
+            cache
+                .upsert_job(&key, algo, model_sr, 2, model_frames, model_frames, 0)
+                .unwrap();
+
+            let mut chunk = BTreeMap::new();
+            for (s_i, &name) in stem_names.iter().enumerate() {
+                let amp = 0.05 * (s_i as f32 + 1.0);
+                chunk.insert(name.to_string(), vec![amp; model_frames * 2]);
+            }
+            cache
+                .store_chunk_stems(&key, algo, 0, 0, model_frames, 2, &chunk)
+                .unwrap();
+
+            let manifest = export_stem_flac_store_from_cache(
+                &cache,
+                &dest_dir,
+                &key,
+                algo,
+                track_sr,
+                orig_frames,
+                None,
+            )
+            .unwrap();
+
+            assert_eq!(manifest.stems.len(), stem_names.len());
+            assert_eq!(manifest.sample_rate, track_sr);
+            assert_eq!(manifest.model_sample_rate, model_sr);
+            assert_eq!(manifest.frames, orig_frames);
+
+            for &name in stem_names {
+                let flac_path = dest_dir.join(format!("{name}.flac"));
+                assert!(flac_path.is_file(), "missing {}", flac_path.display());
+                let bytes = std::fs::read(&flac_path).unwrap();
+                assert!(bytes.starts_with(b"fLaC"), "invalid FLAC header in {name}.flac");
+            }
+            let json_text = std::fs::read_to_string(dest_dir.join("stems.json")).unwrap();
+            let parsed_manifest: StemStoreManifest = serde_json::from_str(&json_text).unwrap();
+            assert_eq!(parsed_manifest, manifest);
+
+            let txt = std::fs::read_to_string(dest_dir.join("stems.txt")).unwrap();
+            assert!(txt.contains(&format!("key={key}\n")));
+            assert!(txt.contains(&format!("sr={track_sr}\n")));
+            assert!(txt.contains(&format!("frames={orig_frames}\n")));
+
+            drop(cache);
+            let _ = std::fs::remove_file(db);
+            let _ = std::fs::remove_dir_all(dest_dir);
+        }
     }
 }

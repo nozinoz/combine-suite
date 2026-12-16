@@ -70,13 +70,25 @@ pub fn toggle(picked: &mut std::collections::BTreeSet<[u8; 16]>, uid: [u8; 16]) 
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SelectionBarAction {
+    pub add_to_gig: bool,
+    pub lookup_metadata: bool,
+}
+
 /// The Library page's selection bar: shown while songs are picked. It returns true when "Add to a gig list" was pressed.
 pub fn selection_bar(ui: &mut egui::Ui, picked: &mut std::collections::BTreeSet<[u8; 16]>, anchor: &mut Option<usize>, scope: &str) -> bool {
+    selection_bar_actions(ui, picked, anchor, scope).add_to_gig
+}
+
+/// The Library page's selection bar with batch actions ("Add to a gig list", "Look up metadata…", "Clear").
+pub fn selection_bar_actions(ui: &mut egui::Ui, picked: &mut std::collections::BTreeSet<[u8; 16]>, anchor: &mut Option<usize>, scope: &str) -> SelectionBarAction {
     if picked.is_empty() {
-        return false;
+        return SelectionBarAction::default();
     }
     let n = picked.len();
     let mut add = false;
+    let mut lookup = false;
     let mut clear = false;
     {
         let (band, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 44.0), egui::Sense::hover());
@@ -88,6 +100,8 @@ pub fn selection_bar(ui: &mut egui::Ui, picked: &mut std::collections::BTreeSet<
             });
             let b = egui::Button::new(RichText::new("Add to a gig list").size(12.0).color(theme::ACCENT_TEXT)).fill(theme::ACCENT_FILL).stroke(egui::Stroke::new(1.0, theme::ACCENT_LINE)).corner_radius(8.0);
             add = ui.add(b).clicked();
+            let lb = egui::Button::new(RichText::new("Look up metadata\u{2026}").size(12.0).color(theme::TEXT)).fill(theme::BOARD_RAISE).stroke(egui::Stroke::new(1.0, theme::LINE2)).corner_radius(8.0);
+            lookup = ui.add(lb).clicked();
             clear = ui.add(egui::Button::new(RichText::new("Clear").size(12.0)).corner_radius(8.0)).clicked();
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.label(RichText::new(format!("Library \u{00B7} {scope}")).size(11.5).color(theme::GREY));
@@ -98,7 +112,7 @@ pub fn selection_bar(ui: &mut egui::Ui, picked: &mut std::collections::BTreeSet<
         picked.clear();
         *anchor = None;
     }
-    add
+    SelectionBarAction { add_to_gig: add, lookup_metadata: lookup }
 }
 
 impl CrateApp {

@@ -17,6 +17,7 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::sync::atomic::Ordering::Relaxed;
 
+use combine_engine::stems::{DeBleedPreset, StemAlgorithm};
 #[cfg(feature = "stems")]
 use ort::session::Session;
 #[cfg(feature = "stems")]
@@ -416,6 +417,98 @@ fn reflect_pad(x: &[f64], left: usize, right: usize) -> Vec<f64> {
 pub trait Net {
     fn segment(&self) -> usize;
     fn run(&mut self, mix: &[f32]) -> Result<Vec<[Vec<f64>; 2]>, String>;
+}
+
+/// Preferred stem separation runtime backend (Preferences > Analyze Options > Stem Separation).
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum StemsBackend {
+    /// Automatically choose Photon when ready, falling back cleanly to ONNX HT-Demucs.
+    #[default]
+    Auto,
+    /// Prefer BorisFX / iZotope Photon (`--separate-photon`), falling back to ONNX if absent.
+    Photon,
+    /// Always use local ONNX Runtime HT-Demucs (`--separate`).
+    HtDemucsOnnx,
+}
+
+impl StemsBackend {
+    pub const ALL: [Self; 3] = [Self::Auto, Self::Photon, Self::HtDemucsOnnx];
+
+    pub const fn key(self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::Photon => "photon",
+            Self::HtDemucsOnnx => "htdemucs_onnx",
+        }
+    }
+
+    pub fn from_key(s: &str) -> Option<Self> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "auto" => Some(Self::Auto),
+            "photon" => Some(Self::Photon),
+            "htdemucs_onnx" | "onnx" | "htdemucs" => Some(Self::HtDemucsOnnx),
+            _ => None,
+        }
+    }
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Auto => "Auto (Photon when ready)",
+            Self::Photon => "Photon",
+            Self::HtDemucsOnnx => "HT-Demucs (ONNX)",
+        }
+    }
+}
+
+/// Selectable 4-stem music separation algorithms in DECKS preferences.
+pub const SELECTABLE_ALGORITHMS: [StemAlgorithm; 3] = [
+    StemAlgorithm::Music4Stems,
+    StemAlgorithm::Music4Ultra,
+    StemAlgorithm::HtDemucs4,
+];
+
+/// Canonical settings key for a [`StemAlgorithm`].
+pub const fn algorithm_key(algo: StemAlgorithm) -> &'static str {
+    match algo {
+        StemAlgorithm::Music4Stems => "music4stems",
+        StemAlgorithm::Music4Ultra => "music4ultra",
+        StemAlgorithm::HtDemucs4 => "htdemucs4",
+        _ => match algo.photon_id() {
+            Some(id) => id,
+            None => "htdemucs4",
+        },
+    }
+}
+
+/// Parse a [`StemAlgorithm`] from settings key or Photon catalog identifier.
+pub fn parse_algorithm(s: &str) -> Option<StemAlgorithm> {
+    match s.trim().to_ascii_lowercase().as_str() {
+        "music4stems" | "music4" | "stem1" => Some(StemAlgorithm::Music4Stems),
+        "music4ultra" | "music4hq" | "stem5" => Some(StemAlgorithm::Music4Ultra),
+        "htdemucs4" | "htdemucs" => Some(StemAlgorithm::HtDemucs4),
+        other => StemAlgorithm::from_id(other),
+    }
+}
+
+/// Canonical settings key for a [`DeBleedPreset`].
+pub const fn debleed_key(preset: DeBleedPreset) -> &'static str {
+    match preset {
+        DeBleedPreset::Off => "off",
+        DeBleedPreset::VocalFocus => "vocal_focus",
+        DeBleedPreset::Balanced4Stem => "balanced_4stem",
+        DeBleedPreset::InstrumentalClean => "instrumental_clean",
+    }
+}
+
+/// Parse a [`DeBleedPreset`] from a settings key or label.
+pub fn parse_debleed(s: &str) -> Option<DeBleedPreset> {
+    match s.trim().to_ascii_lowercase().as_str() {
+        "off" | "bypass" | "0" => Some(DeBleedPreset::Off),
+        "vocal_focus" | "vocalfocus" | "vocal focus" => Some(DeBleedPreset::VocalFocus),
+        "balanced_4stem" | "balanced4stem" | "balanced" | "balanced 4-stem" => Some(DeBleedPreset::Balanced4Stem),
+        "instrumental_clean" | "instrumentalclean" | "instrumental" | "instrumental clean" => Some(DeBleedPreset::InstrumentalClean),
+        _ => None,
+    }
 }
 
 /// Which models make the stems (Preferences, the user picks by ear).
@@ -838,7 +931,89 @@ pub fn cached(store: &Path, file: &Path, mode: Mode) -> Option<PathBuf> {
     let key = content_key(file)?;
     let dir = entry_of(store, &key, mode);
     let meta = std::fs::read_to_string(dir.join("stems.txt")).ok()?;
-    (field(&meta, "key") == Some(key.as_str()) && field(&meta, "mode") == Some(mode.name()) && field(&meta, "models") == Some(MODEL_VERSION)).then_some(dir)
+    let valid_models = field(&meta, "models").is_some_and(|m| m == MODEL_VERSION || m.starts_with("photon-"));
+    (field(&meta, "key") == Some(key.as_str()) && field(&meta, "mode") == Some(mode.name()) && valid_models).then_some(dir)
+}
+
+/// Write DECKS-compatible `stems.txt` metadata inside a Photon-separated store entry
+/// so `cached`, `ready`, `whole`, `remove`, `export`, `import`, and `read_cache_packed` all
+/// recognise it alongside `stems.json`, preserving variable-stem fields (`sr`, `model_sr`, `stems`).
+pub(crate) fn write_photon_stems_meta(dir: &Path, file: &Path, mode: Mode, algorithm: StemAlgorithm, frames: usize) -> Result<(), String> {
+    let existing = std::fs::read_to_string(dir.join("stems.txt")).unwrap_or_default();
+    let sr = field(&existing, "sr").map(str::to_string);
+    let model_sr = field(&existing, "model_sr").map(str::to_string);
+    let stems_list = field(&existing, "stems").map(str::to_string);
+    let format = field(&existing, "format").unwrap_or("flac16").to_string();
+    write_photon_stems_meta_fields(
+        dir,
+        file,
+        mode,
+        algorithm,
+        frames,
+        sr.as_deref(),
+        model_sr.as_deref(),
+        stems_list.as_deref(),
+        &format,
+    )
+}
+
+#[cfg(any(feature = "stems", test))]
+pub(crate) fn finalize_photon_stem_store(
+    dir: &Path,
+    file: &Path,
+    mode: Mode,
+    algorithm: StemAlgorithm,
+    manifest: &combine_io::stems_runtime::StemStoreManifest,
+) -> Result<(), String> {
+    let sr = manifest.sample_rate.to_string();
+    let model_sr = manifest.model_sample_rate.to_string();
+    let stems_list = manifest.stems.join(",");
+    write_photon_stems_meta_fields(
+        dir,
+        file,
+        mode,
+        algorithm,
+        manifest.frames,
+        Some(&sr),
+        Some(&model_sr),
+        Some(&stems_list),
+        &manifest.format,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn write_photon_stems_meta_fields(
+    dir: &Path,
+    file: &Path,
+    mode: Mode,
+    algorithm: StemAlgorithm,
+    frames: usize,
+    sr: Option<&str>,
+    model_sr: Option<&str>,
+    stems_list: Option<&str>,
+    format: &str,
+) -> Result<(), String> {
+    let key = content_key(file).ok_or("the song file cannot be read")?;
+    let size = std::fs::metadata(file).map_err(|e| e.to_string())?.len();
+    let name = file.file_name().ok_or("no file name")?.to_string_lossy().to_string();
+    let algo_id = algorithm.photon_id().unwrap_or("stem1");
+    let mut txt = format!(
+        "key={key}\nname={name}\nsize={size}\npath={}\nmode={}\nmodels=photon-{algo_id}\nengine=photon\nalgorithm={algo_id}\n",
+        file.display(),
+        mode.name(),
+    );
+    if let Some(sr) = sr.filter(|s| !s.is_empty()) {
+        txt.push_str(&format!("sr={sr}\n"));
+    }
+    if let Some(msr) = model_sr.filter(|s| !s.is_empty()) {
+        txt.push_str(&format!("model_sr={msr}\n"));
+    }
+    txt.push_str(&format!("frames={frames}\n"));
+    if let Some(stems) = stems_list.filter(|s| !s.is_empty()) {
+        txt.push_str(&format!("stems={stems}\n"));
+    }
+    txt.push_str(&format!("format={format}\n"));
+    crate::safe_write::write_atomic(&dir.join("stems.txt"), txt.as_bytes(), false).map_err(|e| e.to_string())
 }
 
 /// Stems in `store` were made from `file` at this path, but the song has changed since: they are
@@ -855,8 +1030,8 @@ pub fn stale(store: &Path, file: &Path, mode: Mode) -> bool {
         .any(|t| field(&t, "path") == Some(here.as_str()))
 }
 
-/// An entry folder is whole: its four stems (or, compact, its masks) and a `stems.txt` naming its
-/// key, mode and length, with the folder named after them.
+/// An entry folder is whole: its four stems (or variable stems listed in `stems.txt`, or compact masks)
+/// and a `stems.txt` naming its key, mode and length, with the folder named after them.
 fn whole(dir: &Path) -> Option<(String, Mode)> {
     let meta = std::fs::read_to_string(dir.join("stems.txt")).ok()?;
     let key = field(&meta, "key")?.to_string();
@@ -867,9 +1042,24 @@ fn whole(dir: &Path) -> Option<(String, Mode)> {
     (named && files).then_some((key, mode))
 }
 
-/// HV-084 phase C: the files an entry holds, by its `stems.txt` (`format=masks`: compact).
+/// HV-084 phase C: the files an entry holds, by its `stems.txt` (`format=masks`: compact;
+/// `stems=...`: variable named `.flac` stems; default: the 4 canonical `STEMS`).
 fn entry_files(meta: &str) -> Vec<String> {
-    if field(meta, "format") == Some("masks") { vec![MASKS_FILE.to_string()] } else { STEMS.iter().map(|n| format!("{n}.flac")).collect() }
+    if field(meta, "format") == Some("masks") {
+        return vec![MASKS_FILE.to_string()];
+    }
+    if let Some(list) = field(meta, "stems") {
+        let parsed: Vec<String> = list
+            .split(',')
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(|s| format!("{s}.flac"))
+            .collect();
+        if !parsed.is_empty() {
+            return parsed;
+        }
+    }
+    STEMS.iter().map(|n| format!("{n}.flac")).collect()
 }
 
 const MASKS_FILE: &str = "masks.bin";
@@ -1154,7 +1344,12 @@ fn copy_entry(src: &Path, dest: &Path) -> Result<PathBuf, String> {
     let copied = (|| -> Result<(), String> {
         // stems.txt last, as when the stems were made
         let meta = std::fs::read_to_string(src.join("stems.txt")).map_err(|e| format!("stems.txt: {e}"))?;
-        for n in entry_files(&meta).into_iter().chain(["stems.txt".to_string()]) {
+        let mut files = entry_files(&meta);
+        if src.join("stems.json").is_file() {
+            files.push("stems.json".to_string());
+        }
+        files.push("stems.txt".to_string());
+        for n in files {
             std::fs::copy(src.join(&n), part.join(&n)).map_err(|e| format!("{n}: {e}"))?;
         }
         Ok(())
@@ -1463,6 +1658,60 @@ impl Stored {
     }
 }
 
+/// Map stored `.flac` stems in `dir` onto DECKS's 4-stem deck mixer slots `[drums, bass, other, vocals]`.
+/// When `Music4Stems` / `Music4Ultra` / legacy ONNX stems are present, reads `drums/bass/other/vocals.flac`
+/// directly. Variable stem stores (`Music6Stems`, `Voice2Stems`, `Cinema4Stems`, `DrumSep`,
+/// `VoiceSeparator`, `VoiceEnhance*`) map/fold cleanly into the 4 mixer slots without altering disk files.
+fn four_stem_slot_sources(dir: &Path, meta: &str) -> [Vec<String>; 4] {
+    let has = |name: &str| dir.join(format!("{name}.flac")).is_file();
+    let collect = |names: &[&str]| -> Vec<String> {
+        names
+            .iter()
+            .filter(|n| has(n))
+            .map(|n| (*n).to_string())
+            .collect()
+    };
+
+    if has("guitar") || has("piano") {
+        return [
+            collect(&["drums"]),
+            collect(&["bass"]),
+            collect(&["other", "guitar", "piano"]),
+            collect(&["vocals"]),
+        ];
+    }
+    if STEMS.iter().all(|n| has(n)) {
+        return STEMS.map(|n| vec![n.to_string()]);
+    }
+    if has("voice") && has("instrumental") {
+        return [Vec::new(), Vec::new(), vec!["instrumental".into()], vec!["voice".into()]];
+    }
+    if has("voice") && has("background") {
+        return [Vec::new(), Vec::new(), vec!["background".into()], vec!["voice".into()]];
+    }
+    if has("voice") && (has("noise") || has("reverb")) {
+        return [Vec::new(), Vec::new(), collect(&["noise", "reverb"]), vec!["voice".into()]];
+    }
+    if has("dialogue") {
+        return [
+            collect(&["effects"]),
+            collect(&["music"]),
+            collect(&["other"]),
+            vec!["dialogue".into()],
+        ];
+    }
+    if ["kick", "snare", "toms", "hihat", "cymbals"].iter().any(|n| has(n)) {
+        return [
+            collect(&["kick", "snare", "toms", "hihat", "cymbals"]),
+            Vec::new(),
+            collect(&["other"]),
+            Vec::new(),
+        ];
+    }
+    let _ = field(meta, "stems");
+    STEMS.map(|n| vec![n.to_string()])
+}
+
 /// A cache entry, as stored.
 pub fn read_cache(dir: &Path) -> Result<Stored, String> {
     let meta = std::fs::read_to_string(dir.join("stems.txt")).map_err(|e| e.to_string())?;
@@ -1474,16 +1723,33 @@ pub fn read_cache(dir: &Path) -> Result<Stored, String> {
         }
         return Ok(Stored::Masks(m));
     }
+    let slots = four_stem_slot_sources(dir, &meta);
     let mut out: [Vec<f32>; 4] = Default::default();
-    let mut sr = 0;
-    for (k, name) in STEMS.iter().enumerate() {
-        let d = crate::track::decode_file(&dir.join(format!("{name}.flac")), crate::track::Timeline::Gapless)?;
-        sr = d.sr;
-        out[k] = d.data;
-        out[k].truncate(frames * 2);
-        if out[k].len() != frames * 2 {
-            return Err(format!("{name}.flac is shorter than its song"));
+    let mut sr = field(&meta, "sr").and_then(|v| v.parse().ok()).unwrap_or(0);
+    for (k, sources) in slots.iter().enumerate() {
+        if sources.is_empty() {
+            out[k] = vec![0.0; frames * 2];
+            continue;
         }
+        for (idx, name) in sources.iter().enumerate() {
+            let d = crate::track::decode_file(&dir.join(format!("{name}.flac")), crate::track::Timeline::Gapless)?;
+            sr = d.sr;
+            let mut buf = d.data;
+            buf.truncate(frames * 2);
+            if buf.len() != frames * 2 {
+                return Err(format!("{name}.flac is shorter than its song"));
+            }
+            if idx == 0 {
+                out[k] = buf;
+            } else {
+                for (acc, &v) in out[k].iter_mut().zip(&buf) {
+                    *acc += v;
+                }
+            }
+        }
+    }
+    if sr == 0 {
+        return Err("stems store has no audio files".into());
     }
     Ok(Stored::Audio(out, sr))
 }
@@ -1505,17 +1771,33 @@ pub fn read_cache_packed(dir: &Path) -> Result<([Vec<i16>; 4], u32), String> {
     if field(&meta, "format") == Some("masks") {
         return Err("compact stems have no audio files".into());
     }
+    let slots = four_stem_slot_sources(dir, &meta);
     let mut out: [Vec<i16>; 4] = Default::default();
-    let mut sr = 0;
-    for (k, name) in STEMS.iter().enumerate() {
-        // decoded in chunks straight into 16-bit: no 32-bit stem is ever held (HV-021, the load peak)
-        let (rate, mut d) = crate::track::decode_file_i16(&dir.join(format!("{name}.flac")))?;
-        sr = rate;
-        d.truncate(frames * 2);
-        if d.len() != frames * 2 {
-            return Err(format!("{name}.flac is shorter than its song"));
+    let mut sr = field(&meta, "sr").and_then(|v| v.parse().ok()).unwrap_or(0);
+    for (k, sources) in slots.iter().enumerate() {
+        if sources.is_empty() {
+            out[k] = vec![0i16; frames * 2];
+            continue;
         }
-        out[k] = d;
+        for (idx, name) in sources.iter().enumerate() {
+            // decoded in chunks straight into 16-bit: no 32-bit stem is ever held (HV-021, the load peak)
+            let (rate, mut d) = crate::track::decode_file_i16(&dir.join(format!("{name}.flac")))?;
+            sr = rate;
+            d.truncate(frames * 2);
+            if d.len() != frames * 2 {
+                return Err(format!("{name}.flac is shorter than its song"));
+            }
+            if idx == 0 {
+                out[k] = d;
+            } else {
+                for (acc, &v) in out[k].iter_mut().zip(&d) {
+                    *acc = acc.saturating_add(v);
+                }
+            }
+        }
+    }
+    if sr == 0 {
+        return Err("stems store has no audio files".into());
     }
     Ok((out, sr))
 }
@@ -1857,16 +2139,34 @@ pub fn runtime_plan() -> String {
     }
 }
 
+/// True when local ONNX Runtime (`onnxruntime.dll` + `htdemucs.onnx`) is present in `models_dir()`.
+pub fn onnx_models_ready() -> bool {
+    if !cfg!(feature = "stems") {
+        return false;
+    }
+    let dir = models_dir();
+    ["onnxruntime.dll", "htdemucs.onnx"].into_iter().all(|f| dir.join(f).exists())
+}
+
+/// True when the BorisFX / iZotope Photon runtime and models are installed.
+pub fn photon_ready() -> bool {
+    cfg!(feature = "stems")
+        && combine_io::stems_runtime::detect_backends(None, Some(&models_dir())).has_photon()
+}
+
 /// Why stems cannot be made here, in words for the log and the status line; None when they can:
-/// this build separates (the `stems` feature) and the models are in place. (rc.53 and rc.54 were
-/// built without the feature, so every live stems start said "rough only" and nothing said why.)
+/// this build separates (the `stems` feature) and either ONNX models or Photon are in place.
 pub fn separate_blocker() -> Option<String> {
     if !cfg!(feature = "stems") {
         return Some("this build was made without the stems feature (cargo build --features stems)".into());
     }
     let dir = models_dir();
     let missing: Vec<&str> = ["onnxruntime.dll", "htdemucs.onnx"].into_iter().filter(|f| !dir.join(f).exists()).collect();
-    if missing.is_empty() { None } else { Some(format!("{} not in {}", missing.join(" and "), dir.display())) }
+    if missing.is_empty() || photon_ready() {
+        None
+    } else {
+        Some(format!("{} not in {}", missing.join(" and "), dir.display()))
+    }
 }
 
 /// HV-098 (stems soak, 16 Nov): the longest song stems are made for. A recording or a mix of an
@@ -1912,6 +2212,154 @@ pub fn can_separate() -> bool {
     separate_blocker().is_none()
 }
 
+fn spawn_child_stdin_reader(playing: Arc<AtomicBool>, cancel: Arc<AtomicBool>, slow: Arc<AtomicBool>) {
+    use std::io::BufRead;
+    let _ = std::thread::Builder::new().name("stems input".into()).spawn(move || {
+        for line in std::io::stdin().lock().lines() {
+            match line.as_deref().map(str::trim) {
+                Ok("play") => playing.store(true, Relaxed),
+                Ok("idle") => playing.store(false, Relaxed),
+                Ok("slow") => slow.store(true, Relaxed),
+                Ok(l) if parse_deck_line(l).is_some() => STORE_PIN_WANT.store(parse_deck_line(l).unwrap_or(0), Relaxed),
+                Ok("full") => slow.store(false, Relaxed),
+                Ok("stop") | Err(_) => {
+                    cancel.store(true, Relaxed);
+                    break;
+                }
+                _ => {}
+            }
+        }
+        // the parent went away: stop as for "stop"
+        cancel.store(true, Relaxed);
+    });
+}
+
+/// Separate one song via BorisFX / iZotope Photon into the variable-stem FLAC store layout
+/// (`<store>/<key>-<mode>`, writing `stems.json`, `stems.txt`, and named `.flac` stems), emitting
+/// fractional progress `0.0..=1.0`.
+#[cfg(feature = "stems")]
+pub fn prepare_photon(
+    store: &Path,
+    file: &Path,
+    mode: Mode,
+    algorithm: StemAlgorithm,
+    mut progress: impl FnMut(f32),
+    cancel: &AtomicBool,
+) -> Result<PathBuf, String> {
+    recover_interrupted(store);
+    if let Some(dir) = cached(store, file, mode) {
+        if !(upgrading() && cache_is_masks(&dir).unwrap_or(false)) {
+            return Ok(dir);
+        }
+    }
+    let install = combine_io::photon_ipc::PhotonInstall::discover()
+        .ok_or_else(|| "Photon runtime or models not installed".to_string())?;
+    let algo = if algorithm.photon_id().is_some() { algorithm } else { StemAlgorithm::Music4Stems };
+    let t = crate::track::load_file_quiet(file, String::new(), String::new())?;
+    let key = content_key(file).ok_or("the song file cannot be read")?;
+    let dest_dir = entry_of(store, &key, mode);
+    let cache_db = store.join("photon_chunks.sqlite3");
+    let t0 = std::time::Instant::now();
+    let manifest = combine_io::stems_runtime::separate_to_stem_flac_store(
+        &install,
+        &cache_db,
+        &dest_dir,
+        &key,
+        algo,
+        &t.data,
+        t.sr,
+        0,
+        cancel,
+        |p| {
+            let frac = if p.total_chunks > 0 {
+                ((p.completed_chunks as f32 + p.chunk_fraction.clamp(0.0, 1.0) as f32) / p.total_chunks as f32).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            progress(frac);
+        },
+    )?;
+    finalize_photon_stem_store(&dest_dir, file, mode, algo, &manifest)?;
+    crate::health::event(
+        "stems",
+        &format!(
+            "{}: {} photon stems ({}, {:?}) in {:.0} s ({:.0} s of audio)",
+            file.display(),
+            mode.name(),
+            algorithm_key(algo),
+            manifest.stems,
+            t0.elapsed().as_secs_f64(),
+            t.frames as f64 / t.sr.max(1) as f64
+        ),
+    );
+    Ok(dest_dir)
+}
+
+/// Photon separation child (`decks --separate-photon <song> <mode> <algorithm> <store> [flags...]`),
+/// speaking the same line protocol (`progress`, `done`, `error`, `cancelled`) as `--separate`.
+pub fn photon_child_entry(args: &[String]) -> i32 {
+    crate::crash::install_child();
+    #[cfg(not(feature = "stems"))]
+    {
+        let _ = args;
+        println!("error this build of Harvesta cannot make stems");
+        3
+    }
+    #[cfg(feature = "stems")]
+    {
+        use std::io::Write;
+        let [file, mode, algo_str, store, rest @ ..] = args else {
+            println!("error usage: --separate-photon <song> <mode> <algorithm> <store> [--share-half] [--compact] [--upgrade] [--eco]");
+            return 3;
+        };
+        let flags = match parse_child_flags(rest) {
+            Ok(f) => f,
+            Err(e) => {
+                println!("error {e}");
+                return 3;
+            }
+        };
+        set_child_flags(flags);
+        let Some(mode) = Mode::parse(mode) else {
+            println!("error unknown mode {mode}");
+            return 3;
+        };
+        let algo = parse_algorithm(algo_str).unwrap_or(StemAlgorithm::Music4Stems);
+        let playing = Arc::new(AtomicBool::new(false));
+        let cancel = Arc::new(AtomicBool::new(false));
+        let slow = Arc::new(AtomicBool::new(false));
+        spawn_child_stdin_reader(playing.clone(), cancel.clone(), slow.clone());
+        let say = |m: String| {
+            let mut out = std::io::stdout().lock();
+            let _ = writeln!(out, "{m}");
+            let _ = out.flush();
+        };
+        say(format!("runtime photon algorithm={}", algorithm_key(algo)));
+        let mut last = -1i32;
+        let r = prepare_photon(Path::new(store), Path::new(file), mode, algo, |p| {
+            let pc = (p * 100.0) as i32;
+            if pc != last {
+                last = pc;
+                say(format!("progress {p:.3}"));
+            }
+        }, &cancel);
+        match r {
+            Ok(dir) => {
+                say(format!("done {}", dir.display()));
+                0
+            }
+            Err(e) if e == "cancelled" || e.contains("cancelled") => {
+                say("cancelled".into());
+                2
+            }
+            Err(e) => {
+                say(format!("error {e}"));
+                1
+            }
+        }
+    }
+}
+
 /// The separation child (`harvesta --separate <song> <mode> <models> <store>`), started by
 /// stemjobs.rs at below-normal priority in a job object. One line per message on its output:
 /// `progress <0..1>`, `paused`, `resumed`, `done <folder>`, `error <message>`, `cancelled`. Its
@@ -1927,7 +2375,7 @@ pub fn child_entry(args: &[String]) -> i32 {
     }
     #[cfg(feature = "stems")]
     {
-        use std::io::{BufRead, Write};
+        use std::io::Write;
         tmark("child_start");
         let [file, mode, models, store, rest @ ..] = args else {
             println!("error usage: --separate <song> <mode> <models> <store> [--share-half] [--compact] [--upgrade]");
@@ -1948,27 +2396,7 @@ pub fn child_entry(args: &[String]) -> i32 {
         let playing = Arc::new(AtomicBool::new(false));
         let cancel = Arc::new(AtomicBool::new(false));
         let slow = Arc::new(AtomicBool::new(false));
-        {
-            let (playing, cancel, slow) = (playing.clone(), cancel.clone(), slow.clone());
-            let _ = std::thread::Builder::new().name("stems input".into()).spawn(move || {
-                for line in std::io::stdin().lock().lines() {
-                    match line.as_deref().map(str::trim) {
-                        Ok("play") => playing.store(true, Relaxed),
-                        Ok("idle") => playing.store(false, Relaxed),
-                        Ok("slow") => slow.store(true, Relaxed),
-                        Ok(l) if parse_deck_line(l).is_some() => STORE_PIN_WANT.store(parse_deck_line(l).unwrap_or(0), Relaxed),
-                        Ok("full") => slow.store(false, Relaxed),
-                        Ok("stop") | Err(_) => {
-                            cancel.store(true, Relaxed);
-                            break;
-                        }
-                        _ => {}
-                    }
-                }
-                // the parent went away: stop as for "stop"
-                cancel.store(true, Relaxed);
-            });
-        }
+        spawn_child_stdin_reader(playing.clone(), cancel.clone(), slow.clone());
         let say = |m: String| {
             let mut out = std::io::stdout().lock();
             let _ = writeln!(out, "{m}");
@@ -2750,6 +3178,164 @@ mod tests {
             assert!(!can_separate());
         }
         assert_eq!(can_separate(), why.is_none());
+    }
+
+    #[cfg(feature = "stems")]
+    #[test]
+    fn photon_variable_stem_store_preserves_stems_json_and_loads_in_four_stem_mixer() {
+        use combine_io::stems_runtime::{export_stem_flac_store_from_cache, StemChunkCache};
+        use std::collections::BTreeMap;
+
+        let root = std::env::temp_dir().join(format!("decks-photon-varstems-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+
+        let cases: &[(StemAlgorithm, &[(&str, f32)], Mode)] = &[
+            (
+                StemAlgorithm::Music4Ultra,
+                &[("drums", 0.10), ("bass", 0.20), ("vocals", 0.30), ("other", 0.15)],
+                Mode::VocalModel,
+            ),
+            (
+                StemAlgorithm::Music6Stems,
+                &[
+                    ("vocals", 0.25),
+                    ("drums", 0.10),
+                    ("bass", 0.15),
+                    ("guitar", 0.08),
+                    ("piano", 0.12),
+                    ("other", 0.05),
+                ],
+                Mode::Standard,
+            ),
+            (
+                StemAlgorithm::Voice2Stems,
+                &[("voice", 0.35), ("instrumental", 0.20)],
+                Mode::Standard,
+            ),
+        ];
+
+        for (idx, &(algo, stems_spec, mode)) in cases.iter().enumerate() {
+            let case_dir = root.join(format!("case_{idx}"));
+            let store = case_dir.join("Stems");
+            let export_dir = case_dir.join("Export");
+            let import_store = case_dir.join("ImportStems");
+            std::fs::create_dir_all(&store).unwrap();
+
+            let song = case_dir.join("song.wav");
+            std::fs::write(&song, format!("photon test audio bytes {idx}")).unwrap();
+            let key = content_key(&song).unwrap();
+            let dest_dir = entry_of(&store, &key, mode);
+            let cache_db = store.join("photon_chunks.sqlite3");
+
+            let model_sr = algo.default_profile().sample_rate;
+            let track_sr = 44_100u32;
+            let model_frames = 256usize;
+            let orig_frames =
+                ((model_frames as u64 * track_sr as u64) / model_sr as u64) as usize;
+
+            let mut cache = StemChunkCache::open(&cache_db).unwrap();
+            cache
+                .upsert_job(&key, algo, model_sr, 2, model_frames, model_frames, 0)
+                .unwrap();
+            let mut chunk = BTreeMap::new();
+            for &(name, amp) in stems_spec {
+                chunk.insert(name.to_string(), vec![amp; model_frames * 2]);
+            }
+            cache
+                .store_chunk_stems(&key, algo, 0, 0, model_frames, 2, &chunk)
+                .unwrap();
+
+            let manifest = export_stem_flac_store_from_cache(
+                &cache,
+                &dest_dir,
+                &key,
+                algo,
+                track_sr,
+                orig_frames,
+                None,
+            )
+            .unwrap();
+            finalize_photon_stem_store(&dest_dir, &song, mode, algo, &manifest).unwrap();
+
+            assert!(dest_dir.join("stems.json").is_file(), "stems.json missing for {algo:?}");
+            let json_raw = std::fs::read_to_string(dest_dir.join("stems.json")).unwrap();
+            for &(name, _) in stems_spec {
+                assert!(dest_dir.join(format!("{name}.flac")).is_file(), "{name}.flac missing");
+                assert!(json_raw.contains(&format!("\"{name}\"")), "stems.json missing {name}: {json_raw}");
+            }
+
+            let txt = std::fs::read_to_string(dest_dir.join("stems.txt")).unwrap();
+            assert!(txt.contains(&format!("sr={track_sr}\n")), "{txt}");
+            assert!(txt.contains("stems="), "{txt}");
+            assert!(txt.contains("engine=photon\n"), "{txt}");
+            assert_eq!(cached(&store, &song, mode), Some(dest_dir.clone()));
+            assert_eq!(whole(&dest_dir), Some((key.clone(), mode)));
+
+            let (packed, sr) = read_cache_packed(&dest_dir).unwrap();
+            assert_eq!(sr, track_sr);
+            for slot in &packed {
+                assert_eq!(slot.len(), orig_frames * 2);
+            }
+            let Ok(Stored::Audio(audio, sr2)) = read_cache(&dest_dir) else {
+                panic!("expected audio stems for {algo:?}");
+            };
+            assert_eq!(sr2, track_sr);
+
+            match algo {
+                StemAlgorithm::Music6Stems => {
+                    // Slot 2 ("other") folds other (0.05) + guitar (0.08) + piano (0.12) = 0.25
+                    assert!((audio[2][0] - 0.25).abs() < 0.01, "folded other: {}", audio[2][0]);
+                }
+                StemAlgorithm::Voice2Stems => {
+                    assert!(audio[0].iter().all(|&v| v == 0.0));
+                    assert!(audio[1].iter().all(|&v| v == 0.0));
+                    assert!((audio[2][0] - 0.20).abs() < 0.01, "instrumental->other: {}", audio[2][0]);
+                    assert!((audio[3][0] - 0.35).abs() < 0.01, "voice->vocals: {}", audio[3][0]);
+                }
+                _ => {
+                    assert!((audio[0][0] - 0.10).abs() < 0.01);
+                    assert!((audio[3][0] - 0.30).abs() < 0.01);
+                }
+            }
+
+            // Export/import preserves stems.json + all variable stem FLACs.
+            let ex = export(&store, &[song.clone()], &export_dir).unwrap();
+            assert_eq!(ex.copied, 1);
+            let im = import(&export_dir, &import_store, &[song.clone()]).unwrap();
+            assert_eq!(im.copied, 1);
+            let imported_dir = cached(&import_store, &song, mode).unwrap();
+            assert!(imported_dir.join("stems.json").is_file());
+            for &(name, _) in stems_spec {
+                assert!(imported_dir.join(format!("{name}.flac")).is_file());
+            }
+        }
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn write_photon_stems_meta_preserves_existing_variable_stem_fields() {
+        let root = std::env::temp_dir().join(format!("decks-photon-meta-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let song = root.join("track.wav");
+        std::fs::write(&song, b"track bytes").unwrap();
+        let dir = entry_of(&root, &content_key(&song).unwrap(), Mode::Standard);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("stems.txt"),
+            "sr=48000\nmodel_sr=44100\nstems=vocals,drums,bass,guitar,piano,other\nformat=flac16\n",
+        )
+        .unwrap();
+
+        write_photon_stems_meta(&dir, &song, Mode::Standard, StemAlgorithm::Music6Stems, 1024).unwrap();
+        let updated = std::fs::read_to_string(dir.join("stems.txt")).unwrap();
+        assert!(updated.contains("sr=48000\n"), "{updated}");
+        assert!(updated.contains("model_sr=44100\n"), "{updated}");
+        assert!(updated.contains("stems=vocals,drums,bass,guitar,piano,other\n"), "{updated}");
+        assert!(updated.contains("models=photon-music-6-stems\n"), "{updated}");
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     /// HV-094: the packed reader gives the 16-bit values the 32-bit reader's stems turn into.

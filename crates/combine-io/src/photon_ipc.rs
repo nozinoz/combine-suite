@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
 use combine_engine::stems::StemAlgorithm;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use crate::msgpack::Value;
 
@@ -71,7 +71,7 @@ pub const DEFAULT_PHOTON_DATA_DIR: &str = r"C:\Users\Public\Documents\BorisFX\iZ
 pub const LEGACY_PHOTON_DATA_DIR: &str = r"C:\ProgramData\iZotope\Photon";
 
 /// Metadata parsed from `photon-models.json` when available.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PhotonCatalogEntry {
     pub id: String,
     #[serde(default)]
@@ -80,6 +80,132 @@ pub struct PhotonCatalogEntry {
     pub backend: String,
     #[serde(default)]
     pub version: Option<String>,
+    #[serde(default)]
+    pub package_name: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub badges: Vec<String>,
+    #[serde(default)]
+    pub files: Vec<String>,
+    #[serde(default)]
+    pub stem_count: Option<usize>,
+}
+
+impl PhotonCatalogEntry {
+    /// Resolve the matching [`StemAlgorithm`] from `id` or `algorithm` when known.
+    pub fn resolve_algorithm(&self) -> Option<StemAlgorithm> {
+        StemAlgorithm::from_id(&self.id).or_else(|| StemAlgorithm::from_id(&self.algorithm))
+    }
+}
+
+/// Parse model package entries from a `photon-models.json` JSON string.
+pub fn parse_catalog_models_str(json: &str) -> Vec<PhotonCatalogEntry> {
+    #[derive(Deserialize)]
+    struct RawReq {
+        #[serde(default)]
+        files: Vec<String>,
+    }
+    #[derive(Deserialize)]
+    struct RawPkg {
+        id: String,
+        #[serde(default)]
+        algorithm: String,
+        #[serde(default)]
+        backend: String,
+        #[serde(default, rename = "preferredBackend")]
+        preferred_backend: Option<String>,
+        #[serde(default)]
+        version: Option<String>,
+        #[serde(default)]
+        major: Option<u32>,
+        #[serde(default)]
+        minor: Option<u32>,
+        #[serde(default)]
+        package_name: String,
+        #[serde(default)]
+        description: String,
+        #[serde(default)]
+        badges: Vec<String>,
+        #[serde(default)]
+        files: Vec<String>,
+        #[serde(default)]
+        requirements: Vec<RawReq>,
+        #[serde(default)]
+        stem_count: Option<usize>,
+    }
+    #[derive(Deserialize)]
+    struct RawCatalog {
+        #[serde(default)]
+        packages: Vec<RawPkg>,
+    }
+
+    let Ok(parsed) = serde_json::from_str::<RawCatalog>(json) else {
+        return Vec::new();
+    };
+
+    parsed
+        .packages
+        .into_iter()
+        .map(|pkg| {
+            let version = pkg.version.or_else(|| match (pkg.major, pkg.minor) {
+                (Some(maj), Some(min)) => Some(format!("{maj}.{min}")),
+                _ => None,
+            });
+            let backend = if !pkg.backend.is_empty() {
+                pkg.backend
+            } else {
+                pkg.preferred_backend.unwrap_or_default()
+            };
+            let mut files = pkg.files;
+            for req in pkg.requirements {
+                for f in req.files {
+                    if !files.contains(&f) {
+                        files.push(f);
+                    }
+                }
+            }
+            let stem_count = pkg.stem_count.or_else(|| {
+                StemAlgorithm::from_id(&pkg.id)
+                    .or_else(|| StemAlgorithm::from_id(&pkg.algorithm))
+                    .map(StemAlgorithm::catalog_stem_count)
+                    .or_else(|| parse_stem_count_badge(&pkg.badges))
+            });
+            PhotonCatalogEntry {
+                id: pkg.id,
+                algorithm: pkg.algorithm,
+                backend,
+                version,
+                package_name: pkg.package_name,
+                description: pkg.description,
+                badges: pkg.badges,
+                files,
+                stem_count,
+            }
+        })
+        .collect()
+}
+
+fn parse_stem_count_badge(badges: &[String]) -> Option<usize> {
+    for badge in badges {
+        let lower = badge.trim().to_ascii_lowercase();
+        if let Some(num_str) = lower
+            .strip_suffix("stems")
+            .or_else(|| lower.strip_suffix("stem"))
+            && let Ok(n) = num_str.trim().parse::<usize>()
+        {
+            return Some(n);
+        }
+    }
+    None
+}
+
+/// Load and parse model package entries from `photon-models.json` at `path`.
+pub fn load_catalog_models(path: &Path) -> Vec<PhotonCatalogEntry> {
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return Vec::new();
+    };
+    parse_catalog_models_str(&text)
 }
 
 /// Discovered local installation of BorisFX / iZotope Photon inference engine and model store.
@@ -170,6 +296,14 @@ impl PhotonInstall {
     pub fn has_models(&self) -> bool {
         self.model_file_count > 0
     }
+
+    /// Load parsed model catalog entries from `catalog_json` (`photon-models.json`), if present.
+    pub fn catalog_models(&self) -> Vec<PhotonCatalogEntry> {
+        self.catalog_json
+            .as_deref()
+            .map(load_catalog_models)
+            .unwrap_or_default()
+    }
 }
 
 fn count_model4_files(dir: &Path) -> usize {
@@ -224,6 +358,89 @@ impl ForcedExecution {
     }
 }
 
+/// Optional per-algorithm DSP settings and conditioning inputs passed to Photon `Submit`.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+pub struct PhotonDspOptions {
+    /// `DrumSep` (`stem4`) input mix mode (defaults to `"full-dirty-mix"` when `None`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub drum_input: Option<String>,
+    /// `VoiceEnhance` (`ve`) environment preset (`"indoor"`, `"outdoor"`, `"indoor-noisy"`,
+    /// `"outdoor-traffic"`, `"outdoor-wind"`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub voice_enhance_preset: Option<String>,
+    /// `VoiceRestore` (`vehq`) / `VoiceEnhanceDesign` (`vehq-design`) mic color control.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mic_color: Option<f32>,
+    /// `VoiceRestore` / `VoiceEnhanceDesign` output level control.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub level: Option<f32>,
+    /// `VoiceRestore` / `VoiceEnhanceDesign` room / dereverb removal control.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub room: Option<f32>,
+    /// `VoiceRestore` / `VoiceEnhanceDesign` noise removal control.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub noise: Option<f32>,
+    /// Optional `VoiceSeparator` (`stem6`) speaker print key in `StemChunkCache`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub speaker_print_key: Option<String>,
+    /// Optional raw little-endian speaker print conditioning bytes for `VoiceSeparator` (`stem6`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub speaker_print_bytes: Option<Vec<u8>>,
+    /// Optional additional `algorithm.fields` string overrides serialized into `dsp-settings-v1:`.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub extra_fields: BTreeMap<String, String>,
+}
+
+impl PhotonDspOptions {
+    pub fn with_drum_input(mut self, input: impl Into<String>) -> Self {
+        self.drum_input = Some(input.into());
+        self
+    }
+
+    pub fn with_voice_enhance_preset(mut self, preset: impl Into<String>) -> Self {
+        self.voice_enhance_preset = Some(preset.into());
+        self
+    }
+
+    pub fn with_voice_restore(
+        mut self,
+        mic_color: Option<f32>,
+        level: Option<f32>,
+        room: Option<f32>,
+        noise: Option<f32>,
+    ) -> Self {
+        self.mic_color = mic_color;
+        self.level = level;
+        self.room = room;
+        self.noise = noise;
+        self
+    }
+
+    pub fn with_speaker_print_key(mut self, key: impl Into<String>) -> Self {
+        self.speaker_print_key = Some(key.into());
+        self
+    }
+
+    /// Encode an `f32` speaker embedding as little-endian bytes for `VoiceSeparator` conditioning.
+    pub fn with_speaker_print_embedding(mut self, embedding: &[f32]) -> Self {
+        let mut bytes = Vec::with_capacity(embedding.len() * 4);
+        for &v in embedding {
+            bytes.extend_from_slice(&v.to_le_bytes());
+        }
+        self.speaker_print_bytes = Some(bytes);
+        self
+    }
+}
+
+fn format_dsp_scalar(v: f32) -> String {
+    let rounded = (v * 10_000.0).round() / 10_000.0;
+    if rounded == 0.0 {
+        "0".to_string()
+    } else {
+        format!("{rounded}")
+    }
+}
+
 /// Encode canonical Photon `dsp-settings-v1:` binary field used inside `Submit.settings`.
 ///
 /// Format observed in `iZotope Photon 2027.exe` (`0x1407a95e0`):
@@ -234,6 +451,20 @@ pub fn encode_dsp_settings_v1(
     drum_input: Option<&str>,
     model_version: Option<&str>,
 ) -> Result<Vec<u8>, String> {
+    let mut opts = PhotonDspOptions::default();
+    if let Some(input) = drum_input {
+        opts.drum_input = Some(input.to_string());
+    }
+    encode_dsp_settings_v1_with_options(algorithm, &opts, model_version)
+}
+
+/// Encode canonical Photon `dsp-settings-v1:` binary field with full [`PhotonDspOptions`]
+/// (`DrumSep`, `VoiceEnhance`, `VoiceRestore`, `VoiceSeparator` speaker conditioning, etc.).
+pub fn encode_dsp_settings_v1_with_options(
+    algorithm: StemAlgorithm,
+    options: &PhotonDspOptions,
+    model_version: Option<&str>,
+) -> Result<Vec<u8>, String> {
     let algo_id = algorithm.photon_id().ok_or_else(|| {
         format!(
             "algorithm '{}' is a local ONNX fallback and has no Photon algorithm ID",
@@ -241,9 +472,54 @@ pub fn encode_dsp_settings_v1(
         )
     })?;
 
-    let mut algo_fields = BTreeMap::new();
-    if algorithm == StemAlgorithm::DrumSep {
-        algo_fields.insert("input".to_string(), drum_input.unwrap_or("full-dirty-mix"));
+    let mut algo_fields: BTreeMap<String, String> = BTreeMap::new();
+    match algorithm {
+        StemAlgorithm::DrumSep => {
+            algo_fields.insert(
+                "input".to_string(),
+                options
+                    .drum_input
+                    .clone()
+                    .unwrap_or_else(|| "full-dirty-mix".to_string()),
+            );
+        }
+        StemAlgorithm::VoiceEnhance => {
+            if let Some(ref preset) = options.voice_enhance_preset {
+                algo_fields.insert("preset".to_string(), preset.clone());
+            }
+        }
+        StemAlgorithm::VoiceRestore | StemAlgorithm::VoiceEnhanceDesign => {
+            if let Some(v) = options.mic_color.filter(|x| x.is_finite()) {
+                algo_fields.insert("micColor".to_string(), format_dsp_scalar(v));
+            }
+            if let Some(v) = options.level.filter(|x| x.is_finite()) {
+                algo_fields.insert("level".to_string(), format_dsp_scalar(v));
+            }
+            if let Some(v) = options.room.filter(|x| x.is_finite()) {
+                algo_fields.insert("room".to_string(), format_dsp_scalar(v));
+            }
+            if let Some(v) = options.noise.filter(|x| x.is_finite()) {
+                algo_fields.insert("noise".to_string(), format_dsp_scalar(v));
+            }
+        }
+        StemAlgorithm::VoiceSeparator => {
+            if options
+                .speaker_print_bytes
+                .as_ref()
+                .is_some_and(|b| !b.is_empty())
+                || options.speaker_print_key.is_some()
+            {
+                algo_fields.insert("speakerPrintMode".to_string(), "conditioned".to_string());
+            }
+            if let Some(ref key) = options.speaker_print_key {
+                algo_fields.insert("speakerPrintKey".to_string(), key.clone());
+            }
+        }
+        _ => {}
+    }
+
+    for (k, v) in &options.extra_fields {
+        algo_fields.insert(k.clone(), v.clone());
     }
 
     let mut out = Vec::with_capacity(128);
@@ -271,12 +547,44 @@ fn write_tagged_str(out: &mut Vec<u8>, s: &str) {
     out.extend_from_slice(format!("s{}:{s}", s.len()).as_bytes());
 }
 
-fn write_str_map(out: &mut Vec<u8>, entries: &BTreeMap<String, &str>) {
+fn write_str_map(out: &mut Vec<u8>, entries: &BTreeMap<String, String>) {
     out.extend_from_slice(format!("o{}:", entries.len()).as_bytes());
     for (k, v) in entries {
         write_tagged_str(out, k);
         write_tagged_str(out, v);
     }
+}
+
+/// Build the MessagePack `Submit` wire envelope with canonical `dsp-settings-v1:` settings
+/// and optional `speakerPrint` conditioning bytes.
+#[allow(clippy::too_many_arguments)]
+pub fn build_submit_message(
+    generation: u64,
+    operation: u64,
+    algorithm: StemAlgorithm,
+    model_version: Option<&str>,
+    win_frames: usize,
+    win_channels: usize,
+    sample_rate: u32,
+    input_samples: &[f32],
+    forced: ForcedExecution,
+    options: &PhotonDspOptions,
+) -> Result<Vec<u8>, String> {
+    let settings = encode_dsp_settings_v1_with_options(algorithm, options, model_version)?;
+    let audio_val = encode_audio_variant(win_frames, win_channels, sample_rate, input_samples);
+    let mut entries = vec![
+        ("settings", Value::Bin(settings)),
+        ("input", audio_val),
+        ("forcedExecution", Value::Str(forced.wire_str().to_string())),
+        ("priority", Value::Int(0)),
+    ];
+    if let Some(ref print_bytes) = options.speaker_print_bytes
+        && !print_bytes.is_empty()
+    {
+        entries.push(("speakerPrint", Value::Bin(print_bytes.clone())));
+    }
+    let submit_payload = Value::map(entries);
+    Ok(encode_wire_envelope(generation, operation, "Submit", submit_payload))
 }
 
 /// Encode Photon v2 outer envelope:
@@ -348,12 +656,15 @@ pub fn photon_host_window(algorithm: StemAlgorithm, sample_rate: u32) -> Result<
     }
     let sr = sample_rate as u64;
     match algorithm {
-        StemAlgorithm::Music4Stems => Ok((((sr * 486_400) / 44_100) as usize, 2)),
+        StemAlgorithm::Music4Stems | StemAlgorithm::Music4Ultra => {
+            Ok((((sr * 486_400) / 44_100) as usize, 2))
+        }
         StemAlgorithm::Voice2Stems
         | StemAlgorithm::Cinema4Stems
         | StemAlgorithm::DrumSep
         | StemAlgorithm::Music6Stems
         | StemAlgorithm::VoiceSeparator
+        | StemAlgorithm::VoiceEnhance
         | StemAlgorithm::VoiceRestore
         | StemAlgorithm::VoiceEnhanceDesign => Ok(((sr * 8) as usize, 2)),
         StemAlgorithm::HtDemucs4 => {
@@ -368,28 +679,33 @@ pub const fn default_photon_model_version(algorithm: StemAlgorithm) -> &'static 
         StemAlgorithm::DrumSep => "1.3",
         StemAlgorithm::VoiceSeparator | StemAlgorithm::VoiceRestore => "1.2",
         StemAlgorithm::Music4Stems
+        | StemAlgorithm::Music4Ultra
         | StemAlgorithm::Voice2Stems
         | StemAlgorithm::Cinema4Stems
         | StemAlgorithm::Music6Stems
+        | StemAlgorithm::VoiceEnhance
         | StemAlgorithm::VoiceEnhanceDesign
         | StemAlgorithm::HtDemucs4 => "1.1",
     }
 }
 
 /// Ordered stereo stem names per output channel pair from `photon-models.json`.
-fn photon_stem_names_for_channels(algorithm: StemAlgorithm, out_channels: usize) -> Vec<String> {
+pub fn photon_stem_names_for_channels(algorithm: StemAlgorithm, out_channels: usize) -> Vec<String> {
     let pairs = (out_channels / 2).max(1);
     let fixed: &[&str] = match (algorithm, pairs) {
-        (StemAlgorithm::Music4Stems, 4) | (StemAlgorithm::Music6Stems, 4) => {
-            &["drums", "bass", "vocals", "other"]
-        }
+        (StemAlgorithm::Music4Stems, 4)
+        | (StemAlgorithm::Music4Ultra, 4)
+        | (StemAlgorithm::Music6Stems, 4) => &["drums", "bass", "vocals", "other"],
         (StemAlgorithm::Music6Stems, 6) => &["vocals", "drums", "bass", "guitar", "piano", "other"],
         (StemAlgorithm::Voice2Stems, 2) => &["voice", "instrumental"],
         (StemAlgorithm::Cinema4Stems, 4) => &["dialogue", "music", "effects", "other"],
         (StemAlgorithm::DrumSep, 5) => &["kick", "snare", "toms", "hihat", "cymbals"],
         (StemAlgorithm::VoiceSeparator, 3) => &["voice", "speaker2", "background"],
         (StemAlgorithm::VoiceSeparator, 2) => &["voice", "background"],
-        (StemAlgorithm::VoiceRestore, _) => &["voice", "reverb", "room", "ambience", "residual", "noise"],
+        (StemAlgorithm::VoiceEnhance, 1 | 2) => &["voice", "noise"],
+        (StemAlgorithm::VoiceEnhance, _) | (StemAlgorithm::VoiceRestore, _) => {
+            &["voice", "reverb", "room", "ambience", "residual", "noise"]
+        }
         (StemAlgorithm::VoiceEnhanceDesign, _) => {
             &["voice", "reverb", "room", "ambience", "residual", "design", "noise"]
         }
@@ -410,25 +726,11 @@ fn load_catalog_versions(catalog_json: Option<&Path>) -> BTreeMap<String, String
     let Some(path) = catalog_json else {
         return versions;
     };
-    let Ok(text) = std::fs::read_to_string(path) else {
-        return versions;
-    };
-    #[derive(Deserialize)]
-    struct PkgVer {
-        algorithm: String,
-        major: u32,
-        minor: u32,
-    }
-    #[derive(Deserialize)]
-    struct Catalog {
-        #[serde(default)]
-        packages: Vec<PkgVer>,
-    }
-    if let Ok(parsed) = serde_json::from_str::<Catalog>(&text) {
-        for pkg in parsed.packages {
-            versions
-                .entry(pkg.algorithm)
-                .or_insert_with(|| format!("{}.{}", pkg.major, pkg.minor));
+    for entry in load_catalog_models(path) {
+        if !entry.algorithm.is_empty()
+            && let Some(ver) = entry.version
+        {
+            versions.entry(entry.algorithm).or_insert(ver);
         }
     }
     versions
@@ -1051,6 +1353,32 @@ mod win_transport {
             sample_rate: u32,
             interleaved: &[f32],
             forced: ForcedExecution,
+            on_progress: impl FnMut(PhotonProgress),
+        ) -> Result<PhotonSeparationResult, String> {
+            self.separate_chunk_with_options(
+                algorithm,
+                frames,
+                channels,
+                sample_rate,
+                interleaved,
+                forced,
+                &PhotonDspOptions::default(),
+                on_progress,
+            )
+        }
+
+        /// Submit an interleaved `f32` audio chunk with explicit [`PhotonDspOptions`] to Photon
+        /// for stem separation and await completion.
+        #[allow(clippy::too_many_arguments)]
+        pub fn separate_chunk_with_options(
+            &mut self,
+            algorithm: StemAlgorithm,
+            frames: usize,
+            channels: usize,
+            sample_rate: u32,
+            interleaved: &[f32],
+            forced: ForcedExecution,
+            options: &PhotonDspOptions,
             mut on_progress: impl FnMut(PhotonProgress),
         ) -> Result<PhotonSeparationResult, String> {
             if channels == 0 || frames == 0 || interleaved.len() < frames * channels {
@@ -1065,9 +1393,8 @@ mod win_transport {
             let model_ver = self
                 .catalog_versions
                 .get(algo_id)
-                .map(String::as_str)
-                .unwrap_or_else(|| default_photon_model_version(algorithm));
-            let settings = encode_dsp_settings_v1(algorithm, None, Some(model_ver))?;
+                .cloned()
+                .unwrap_or_else(|| default_photon_model_version(algorithm).to_string());
 
             let (win_frames, win_channels) = photon_host_window(algorithm, sample_rate)?;
             if frames > win_frames {
@@ -1092,14 +1419,18 @@ mod win_transport {
             }
 
             let op = self.alloc_op();
-            let audio_val = encode_audio_variant(win_frames, win_channels, sample_rate, &padded);
-            let submit_payload = Value::map(vec![
-                ("settings", Value::Bin(settings)),
-                ("input", audio_val),
-                ("forcedExecution", Value::Str(forced.wire_str().to_string())),
-                ("priority", Value::Int(0)),
-            ]);
-            let submit_frame = encode_wire_envelope(self.generation, op, "Submit", submit_payload);
+            let submit_frame = build_submit_message(
+                self.generation,
+                op,
+                algorithm,
+                Some(model_ver.as_str()),
+                win_frames,
+                win_channels,
+                sample_rate,
+                &padded,
+                forced,
+                options,
+            )?;
             if submit_frame.len() > PHOTON_SUBMIT_BULK_BYTES {
                 return Err(format!(
                     "Submit frame ({} bytes) exceeds 64 MiB SHM bulk region",
@@ -1419,12 +1750,175 @@ mod tests {
         assert!(text.contains("s2:ids5:stem1"));
         assert!(text.contains("s9:inferenceo0:"));
 
+        let ultra_bytes = encode_dsp_settings_v1(StemAlgorithm::Music4Ultra, None, Some("1.1")).unwrap();
+        let ultra_text = std::str::from_utf8(&ultra_bytes).unwrap();
+        assert!(ultra_text.contains("s2:ids5:stem5"));
+        assert!(ultra_text.contains("s7:versions3:1.1"));
+
         let drum_bytes = encode_dsp_settings_v1(StemAlgorithm::DrumSep, None, Some("v2")).unwrap();
         let drum_text = std::str::from_utf8(&drum_bytes).unwrap();
         assert!(drum_text.contains("s5:inputs14:full-dirty-mix"));
         assert!(drum_text.contains("s7:versions2:v2"));
 
         assert!(encode_dsp_settings_v1(StemAlgorithm::HtDemucs4, None, None).is_err());
+    }
+
+    #[test]
+    fn dsp_options_and_submit_msgpack_serialization() {
+        let vr_opts = PhotonDspOptions::default()
+            .with_voice_restore(Some(0.25), Some(0.8), Some(0.6), Some(0.9));
+        let json = serde_json::to_string(&vr_opts).unwrap();
+        let roundtrip: PhotonDspOptions = serde_json::from_str(&json).unwrap();
+        assert_eq!(roundtrip, vr_opts);
+
+        let vr_settings = encode_dsp_settings_v1_with_options(
+            StemAlgorithm::VoiceRestore,
+            &vr_opts,
+            Some("1.2"),
+        )
+        .unwrap();
+        let vr_text = std::str::from_utf8(&vr_settings).unwrap();
+        assert!(vr_text.contains("s2:ids4:vehq"));
+        assert!(vr_text.contains("s8:micColors4:0.25"));
+        assert!(vr_text.contains("s5:levels3:0.8"));
+        assert!(vr_text.contains("s4:rooms3:0.6"));
+        assert!(vr_text.contains("s5:noises3:0.9"));
+
+        let ve_opts = PhotonDspOptions::default().with_voice_enhance_preset("indoor-noisy");
+        let ve_settings = encode_dsp_settings_v1_with_options(
+            StemAlgorithm::VoiceEnhance,
+            &ve_opts,
+            Some("1.1"),
+        )
+        .unwrap();
+        let ve_text = std::str::from_utf8(&ve_settings).unwrap();
+        assert!(ve_text.contains("s2:ids2:ve"));
+        assert!(ve_text.contains("s6:presets12:indoor-noisy"));
+
+        let sep_opts = PhotonDspOptions::default()
+            .with_speaker_print_key("spk-1")
+            .with_speaker_print_embedding(&[0.25, -0.5, 0.75]);
+        let submit_bytes = build_submit_message(
+            1,
+            42,
+            StemAlgorithm::VoiceSeparator,
+            Some("1.2"),
+            4,
+            2,
+            48_000,
+            &[0.0; 8],
+            ForcedExecution::Gpu,
+            &sep_opts,
+        )
+        .unwrap();
+        let env = WireEnvelope::decode(&submit_bytes).unwrap();
+        assert_eq!(env.generation, 1);
+        assert_eq!(env.operation, 42);
+        assert_eq!(env.tag, "Submit");
+        let settings_bin = env.payload.get("settings").and_then(Value::as_bytes).unwrap();
+        let settings_str = std::str::from_utf8(settings_bin).unwrap();
+        assert!(settings_str.contains("s2:ids5:stem6"));
+        assert!(settings_str.contains("s16:speakerPrintModes11:conditioned"));
+        assert!(settings_str.contains("s15:speakerPrintKeys5:spk-1"));
+        let spk_bytes = env
+            .payload
+            .get("speakerPrint")
+            .and_then(Value::as_bytes)
+            .unwrap();
+        assert_eq!(spk_bytes.len(), 12);
+        assert_eq!(
+            env.payload.get("forcedExecution").and_then(Value::as_str),
+            Some("Gpu")
+        );
+    }
+
+    #[test]
+    fn catalog_models_parsing_and_algorithm_reconciliation() {
+        let sample_catalog = r#"{
+            "schema": 5,
+            "packages": [
+                {
+                    "id": "indoor",
+                    "major": 1,
+                    "minor": 1,
+                    "package_name": "Indoor",
+                    "algorithm": "ve",
+                    "badges": ["Denoise", "Enhance", "Dereverb", "Levels"],
+                    "requirements": [{ "files": ["indoor_dedup_v01.model4"] }]
+                },
+                {
+                    "id": "drumsep",
+                    "major": 1,
+                    "minor": 3,
+                    "package_name": "Drums - 5 Stems",
+                    "algorithm": "stem4",
+                    "badges": ["Demix", "5 Stems", "Drums"],
+                    "requirements": [{ "files": ["drumsep_1.3.model4", "music4stemhq_fp16c_t2.model4"] }]
+                },
+                {
+                    "id": "music4hq",
+                    "major": 1,
+                    "minor": 1,
+                    "package_name": "Music - 4 Stems Ultra",
+                    "algorithm": "stem5",
+                    "badges": ["Demix", "4 Stems", "Music"],
+                    "requirements": [{ "files": ["music4stemhq_fp16c_t2.model4"] }]
+                },
+                {
+                    "id": "voice-restore",
+                    "major": 1,
+                    "minor": 2,
+                    "package_name": "Voice Restore",
+                    "algorithm": "vehq",
+                    "badges": ["Denoise", "Enhance", "Dereverb", "Levels"],
+                    "requirements": [{ "files": ["voice_restore_adaptive_fp16.model4"] }]
+                }
+            ]
+        }"#;
+        let tmp_path = std::env::temp_dir().join(format!(
+            "combine_photon_catalog_{}.json",
+            std::process::id()
+        ));
+        std::fs::write(&tmp_path, sample_catalog).unwrap();
+        let entries = load_catalog_models(&tmp_path);
+        assert_eq!(entries.len(), 4);
+        assert_eq!(entries[0].resolve_algorithm(), Some(StemAlgorithm::VoiceEnhance));
+        assert_eq!(entries[1].version.as_deref(), Some("1.3"));
+        assert_eq!(entries[1].stem_count, Some(5));
+        assert_eq!(entries[1].files.len(), 2);
+        assert_eq!(entries[2].id, "music4hq");
+        assert_eq!(entries[2].algorithm, "stem5");
+        assert_eq!(entries[2].resolve_algorithm(), Some(StemAlgorithm::Music4Ultra));
+        assert_eq!(entries[2].stem_count, Some(4));
+        assert_eq!(entries[3].resolve_algorithm(), Some(StemAlgorithm::VoiceRestore));
+
+        let install = PhotonInstall {
+            inference_exe: PathBuf::from("photon_inference.exe"),
+            models_dir: PathBuf::from("models"),
+            database_path: PathBuf::from("model_manager.sqlite3"),
+            catalog_json: Some(tmp_path.clone()),
+            model_file_count: 1,
+            available_backends: vec!["GGML Vulkan".to_string()],
+        };
+        assert_eq!(install.catalog_models(), entries);
+        let _ = std::fs::remove_file(tmp_path);
+
+        assert_eq!(photon_host_window(StemAlgorithm::Music4Ultra, 44_100).unwrap(), (486_400, 2));
+        assert_eq!(photon_host_window(StemAlgorithm::VoiceEnhance, 48_000).unwrap(), (384_000, 2));
+        assert_eq!(default_photon_model_version(StemAlgorithm::Music4Ultra), "1.1");
+        assert_eq!(default_photon_model_version(StemAlgorithm::VoiceEnhance), "1.1");
+        assert_eq!(
+            photon_stem_names_for_channels(StemAlgorithm::Music4Ultra, 8),
+            vec!["drums", "bass", "vocals", "other"]
+        );
+        assert_eq!(
+            photon_stem_names_for_channels(StemAlgorithm::VoiceEnhance, 4),
+            vec!["voice", "noise"]
+        );
+        assert_eq!(
+            photon_stem_names_for_channels(StemAlgorithm::DrumSep, 10),
+            vec!["kick", "snare", "toms", "hihat", "cymbals"]
+        );
     }
 
     #[test]

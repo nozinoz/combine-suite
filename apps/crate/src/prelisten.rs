@@ -1,10 +1,76 @@
 //! Pre-listen: play a song on a chosen output (the headphones) without touching Harvesta's outputs. The file is opened read-only, decoded
 //! into memory, and played from there. While a gig is on (the gig lock) it is silent. The mixing is a plain function (`fill`) so it is
 //! tested without a sound device.
+use combine_engine::clean_dsp::Biquad;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::{Acquire, Relaxed, Release}};
 use std::sync::{Arc, Mutex};
+
+/// Center frequencies (Hz) for the 10-band peaking EQ bank.
+pub const EQ_BAND_FREQS: [f64; 10] = [31.5, 63.0, 125.0, 250.0, 500.0, 1000.0, 2000.0, 4000.0, 8000.0, 16000.0];
+
+struct EqFilterBank {
+    sr: u32,
+    bands: [f32; 10],
+    filters: [[Biquad; 10]; 2],
+    active: bool,
+}
+
+impl EqFilterBank {
+    fn new() -> Self {
+        Self {
+            sr: 0,
+            bands: [0.0; 10],
+            filters: [[Biquad::IDENTITY; 10]; 2],
+            active: false,
+        }
+    }
+
+    fn sync(&mut self, sr: u32, bands: [f32; 10]) {
+        let sr = sr.max(8_000);
+        if self.sr == sr && self.bands == bands {
+            return;
+        }
+        self.sr = sr;
+        self.bands = bands;
+        self.active = bands.iter().any(|g| g.abs() > 0.05);
+        for b in 0..10 {
+            let g = bands[b];
+            let coeff = if g.abs() > 0.05 && EQ_BAND_FREQS[b] < (sr as f64) * 0.49 {
+                Biquad::peaking(sr as f64, EQ_BAND_FREQS[b], 1.414, g as f64)
+            } else {
+                Biquad::IDENTITY
+            };
+            self.filters[0][b].set(coeff);
+            self.filters[1][b].set(coeff);
+        }
+    }
+
+    fn reset_state(&mut self) {
+        for ch in 0..2 {
+            for b in 0..10 {
+                self.filters[ch][b].reset();
+            }
+        }
+    }
+
+    #[inline]
+    fn process_stereo(&mut self, l: f32, r: f32) -> (f32, f32) {
+        if !self.active {
+            return (l, r);
+        }
+        let mut xl = l as f64;
+        let mut xr = r as f64;
+        for b in 0..10 {
+            if self.bands[b].abs() > 0.05 {
+                xl = self.filters[0][b].process(xl);
+                xr = self.filters[1][b].process(xr);
+            }
+        }
+        (xl as f32, xr as f32)
+    }
+}
 use symphonia::core::codecs::audio::AudioDecoderOptions;
 use symphonia::core::formats::probe::Hint;
 use symphonia::core::formats::{FormatOptions, TrackType};
@@ -114,6 +180,12 @@ pub struct Shared {
     loop_out_ms: AtomicU64,
     /// reverse playback direction (Traktor/DECKS REV)
     reverse: AtomicBool,
+    /// non-destructive Gain (dB) as f32 bits
+    gain_db: AtomicU32,
+    /// non-destructive 10-band EQ gains (dB) as f32 bits
+    eq_bands: [AtomicU32; 10],
+    eq_dirty: AtomicBool,
+    eq_bank: Mutex<EqFilterBank>,
 }
 
 impl Shared {
@@ -132,6 +204,10 @@ impl Shared {
             loop_in_ms: AtomicU64::new(0f64.to_bits()),
             loop_out_ms: AtomicU64::new(0f64.to_bits()),
             reverse: AtomicBool::new(false),
+            gain_db: AtomicU32::new(0.0f32.to_bits()),
+            eq_bands: std::array::from_fn(|_| AtomicU32::new(0.0f32.to_bits())),
+            eq_dirty: AtomicBool::new(false),
+            eq_bank: Mutex::new(EqFilterBank::new()),
         }
     }
 }
@@ -156,6 +232,16 @@ pub fn fill(sh: &Shared, out: &mut [f32], ch: usize, dev_sr: u32) -> bool {
     let loop_active = lout > lin;
     let (lin_f, lout_f) = if loop_active { (lin * song.sr as f64 / 1000.0, lout * song.sr as f64 / 1000.0) } else { (0.0, 0.0) };
     let rev = sh.reverse.load(Relaxed);
+    let gain_db = f32::from_bits(sh.gain_db.load(Relaxed));
+    let gain_lin = if gain_db.abs() > 1e-4 { 10f32.powf(gain_db / 20.0) } else { 1.0 };
+    let mut eq_guard = sh.eq_bank.try_lock().ok();
+    if let Some(ref mut bank) = eq_guard {
+        let dirty = sh.eq_dirty.swap(false, Acquire);
+        if dirty || bank.sr != dev_sr.max(8_000) {
+            let bands: [f32; 10] = std::array::from_fn(|b| f32::from_bits(sh.eq_bands[b].load(Relaxed)));
+            bank.sync(dev_sr, bands);
+        }
+    }
     let click = sh.click_on.load(Relaxed) && blen > 0.0;
     let (mut cbeat, mut cn) = (sh.click_beat.load(Relaxed), sh.click_n.load(Relaxed));
     const CLICK_LEN: u32 = 1200;
@@ -167,7 +253,12 @@ pub fn fill(sh: &Shared, out: &mut [f32], ch: usize, dev_sr: u32) -> bool {
         }
         let f = (pos - i as f64) as f32;
         let (l0, r0, l1, r1) = (song.data[2 * i], song.data[2 * i + 1], song.data[2 * i + 2], song.data[2 * i + 3]);
-        let (l, r) = (l0 + (l1 - l0) * f, r0 + (r1 - r0) * f);
+        let (mut l, mut r) = ((l0 + (l1 - l0) * f) * gain_lin, (r0 + (r1 - r0) * f) * gain_lin);
+        if let Some(ref mut bank) = eq_guard {
+            if bank.active {
+                (l, r) = bank.process_stereo(l, r);
+            }
+        }
         let mut add = 0.0f32;
         if click {
             let t = pos / song.sr as f64;
@@ -255,6 +346,9 @@ impl Player {
         self.shared.playing.store(false, Relaxed);
         *self.shared.data.lock().unwrap_or_else(|e| e.into_inner()) = Arc::new(song);
         self.shared.pos.store(0f64.to_bits(), Relaxed);
+        if let Ok(mut bank) = self.shared.eq_bank.lock() {
+            bank.reset_state();
+        }
     }
     /// Swap the decoded audio buffer seamlessly without stopping playback, resetting position, or clearing loop/reverse.
     pub fn swap_decoded(&self, song: Decoded) {
@@ -310,6 +404,13 @@ impl Player {
     }
     pub fn set_reverse(&self, rev: bool) {
         self.shared.reverse.store(rev, Relaxed);
+    }
+    pub fn set_gain_eq(&self, gain_db: f32, eq_bands: [f32; 10]) {
+        self.shared.gain_db.store(gain_db.clamp(-24.0, 24.0).to_bits(), Relaxed);
+        for (b, &v) in eq_bands.iter().enumerate() {
+            self.shared.eq_bands[b].store(v.clamp(-12.0, 12.0).to_bits(), Relaxed);
+        }
+        self.shared.eq_dirty.store(true, Release);
     }
     pub fn is_playing(&self) -> bool {
         self.shared.playing.load(Relaxed)
@@ -451,6 +552,36 @@ mod tests {
         let mut out = vec![0.0f32; 64];
         assert!(fill(&sh, &mut out, 2, 44100));
         assert!((out[0] - 0.25).abs() < 1e-5, "reads new buffer samples immediately");
+    }
+
+    #[test]
+    fn fill_applies_live_gain_and_10_band_eq_filters() {
+        let sr = 44100u32;
+        let frames = 4410usize;
+        let song_frames = frames + 64;
+        let sine: Vec<f32> = (0..song_frames)
+            .flat_map(|i| {
+                let s = 0.25 * (std::f32::consts::TAU * 1000.0 * i as f32 / sr as f32).sin();
+                [s, s]
+            })
+            .collect();
+        let sh = Shared::new();
+        *sh.data.lock().unwrap() = Arc::new(Decoded { sr, truncated: false, data: sine });
+        sh.volume.store(1.0f32.to_bits(), Relaxed);
+        sh.playing.store(true, Relaxed);
+        let mut flat = vec![0.0f32; frames * 2];
+        assert!(fill(&sh, &mut flat, 2, sr));
+        let rms = |v: &[f32]| (v.iter().skip(frames).map(|x| x * x).sum::<f32>() / (v.len() - frames) as f32).sqrt();
+        let flat_rms = rms(&flat);
+
+        // Apply +6 dB gain + 1 kHz (+6 dB) boost cleanly via Shared atomics
+        sh.pos.store(0, Relaxed);
+        sh.gain_db.store(6.0f32.to_bits(), Relaxed);
+        sh.eq_bands[5].store(6.0f32.to_bits(), Relaxed);
+        sh.eq_dirty.store(true, Relaxed);
+        let mut boosted = vec![0.0f32; frames * 2];
+        assert!(fill(&sh, &mut boosted, 2, sr));
+        assert!(rms(&boosted) > flat_rms * 2.5, "live gain+EQ should substantially boost 1 kHz");
     }
 }
 

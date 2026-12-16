@@ -139,6 +139,7 @@ synced!(
         volume: f32,
         stem: [StemCtl; 4],
         stems_off: bool,
+        stems_debleed: combine_engine::stems::DeBleedPreset,
         rmx: crate::remix::RemixCtl,
         rmx_st: [crate::remix::SlotState; crate::remix::NSLOTS],
         live: bool,

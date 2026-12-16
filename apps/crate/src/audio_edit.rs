@@ -586,6 +586,113 @@ fn de_click(x: &[f32], strength: Level) -> Vec<f32> {
     o
 }
 
+/// Center frequencies (Hz) for Crate's 10-band Gain & EQ peaking filter bank.
+pub const EQ_BAND_FREQS: [f64; 10] = [31.5, 63.0, 125.0, 250.0, 500.0, 1000.0, 2000.0, 4000.0, 8000.0, 16000.0];
+
+/// Snap a timestamp `ms` to the nearest zero-crossing frame within `±window_ms` in interleaved stereo `pcm`.
+pub fn find_nearest_zc(pcm: &[f32], sr: u32, ms: f64, window_ms: f64) -> f64 {
+    let frames = pcm.len() / 2;
+    if frames < 2 || sr == 0 || !ms.is_finite() {
+        return ms.max(0.0);
+    }
+    let sr_f = sr as f64;
+    let target = ((ms.max(0.0) * sr_f / 1000.0).round() as usize).min(frames - 1);
+    let win = ((window_ms.max(0.0) * sr_f / 1000.0).ceil() as usize).max(1);
+    let lo = target.saturating_sub(win);
+    let hi = (target + win).min(frames - 1);
+    let mono = |f: usize| 0.5 * (pcm[f * 2] + pcm[f * 2 + 1]);
+
+    let mut best_zc: Option<(usize, usize)> = None;
+    for f in lo..hi {
+        let a = mono(f);
+        let b = mono(f + 1);
+        if a == 0.0 || (a < 0.0 && b >= 0.0) || (a > 0.0 && b <= 0.0) {
+            let pick = if a.abs() <= b.abs() { f } else { f + 1 };
+            let dist = pick.abs_diff(target);
+            if best_zc.is_none_or(|(bd, _)| dist < bd) {
+                best_zc = Some((dist, pick));
+            }
+        }
+    }
+    let chosen = if let Some((_, f)) = best_zc {
+        f
+    } else {
+        let mut min_abs = f32::MAX;
+        let mut min_f = target;
+        for f in lo..=hi {
+            let v = mono(f).abs();
+            if v < min_abs || ((v - min_abs).abs() < 1e-6 && f.abs_diff(target) < min_f.abs_diff(target)) {
+                min_abs = v;
+                min_f = f;
+            }
+        }
+        min_f
+    };
+    chosen as f64 * 1000.0 / sr_f
+}
+
+/// Apply Gain (dB) + 10-band peaking EQ (`EQ_BAND_FREQS`) to interleaved stereo `data` at `sr`.
+pub fn apply_gain_eq_pcm(data: &[f32], sr: u32, gain_db: f32, eq_bands: &[f32; 10]) -> Vec<f32> {
+    use combine_engine::clean_dsp::Biquad;
+    let sr_f = sr.max(8_000) as f64;
+    let gain_lin = if gain_db.abs() > 1e-4 { 10f32.powf(gain_db / 20.0) } else { 1.0 };
+    let active: Vec<usize> = (0..10)
+        .filter(|&b| eq_bands[b].abs() > 0.05 && EQ_BAND_FREQS[b] < sr_f * 0.49)
+        .collect();
+    if active.is_empty() && (gain_lin - 1.0).abs() < 1e-5 {
+        return data.to_vec();
+    }
+    let mut fl: Vec<Biquad> = active
+        .iter()
+        .map(|&b| Biquad::peaking(sr_f, EQ_BAND_FREQS[b], 1.414, eq_bands[b] as f64))
+        .collect();
+    let mut fr = fl.clone();
+    let mut out = Vec::with_capacity(data.len());
+    for frame in data.chunks_exact(2) {
+        let mut l = (frame[0] * gain_lin) as f64;
+        let mut r = (frame[1] * gain_lin) as f64;
+        for (idx, bq) in fl.iter_mut().enumerate() {
+            l = bq.process(l);
+            r = fr[idx].process(r);
+        }
+        out.push((l as f32).clamp(-1.0, 1.0));
+        out.push((r as f32).clamp(-1.0, 1.0));
+    }
+    out
+}
+
+/// Decode `src` read-only, apply Gain + 10-band EQ, and write a new 16-bit WAV copy inside `dest_dir` atomically.
+pub fn render_gain_eq_to_copy(
+    src: &std::path::Path,
+    dest_dir: &std::path::Path,
+    gain_db: f32,
+    eq_bands: &[f32; 10],
+) -> Result<(std::path::PathBuf, f64), String> {
+    let dec = combine_wave::decode_file(src, combine_wave::Timeline::Traktor)?;
+    let processed = apply_gain_eq_pcm(&dec.data, dec.sr, gain_db, eq_bands);
+    let secs = (processed.len() / 2) as f64 / dec.sr.max(1) as f64;
+    std::fs::create_dir_all(dest_dir).map_err(|e| e.to_string())?;
+    let stem = src.file_stem().and_then(|s| s.to_str()).unwrap_or("track");
+    let mut out_path = dest_dir.join(format!("{stem} (gain-eq).wav"));
+    let mut n = 2usize;
+    while out_path.exists() {
+        out_path = dest_dir.join(format!("{stem} (gain-eq {n}).wav"));
+        n += 1;
+    }
+    if out_path == src {
+        return Err("Refused: cannot overwrite source audio file.".into());
+    }
+    let tmp_path = out_path.with_extension("wav.tmp");
+    let bytes = wav_bytes(&processed, dec.sr, 16);
+    std::fs::write(&tmp_path, &bytes).map_err(|e| e.to_string())?;
+    if std::fs::metadata(&tmp_path).map_err(|e| e.to_string())?.len() != bytes.len() as u64 {
+        let _ = std::fs::remove_file(&tmp_path);
+        return Err("Gain & EQ copy verification failed".into());
+    }
+    std::fs::rename(&tmp_path, &out_path).map_err(|e| e.to_string())?;
+    Ok((out_path, secs))
+}
+
 /// 16- or 24-bit stereo WAV bytes at `sr`, with TPDF dither at 16 bit; a song above full scale is turned down to 0.98 first.
 pub fn wav_bytes(m: &[f32], sr: u32, bits: u16) -> Vec<u8> {
     let pk = crate::mashup::peak(m);
@@ -845,5 +952,56 @@ mod spectrum_tests {
         let tallest = s.iter().enumerate().max_by(|a, b| a.1.partial_cmp(b.1).unwrap()).unwrap().0;
         assert!((tallest as i32 - 9).abs() <= 1, "bar {tallest}");
         assert!(s[30] < 0.5);
+    }
+
+    #[test]
+    fn find_nearest_zc_snaps_to_closest_zero_crossing() {
+        let sr = 1000u32;
+        // Signal crosses zero from negative to positive between frame 10 (-0.5) and 11 (+0.5)
+        let mut pcm = vec![0.5f32; 40];
+        for f in 5..=10 {
+            pcm[f * 2] = -0.5;
+            pcm[f * 2 + 1] = -0.5;
+        }
+        let snapped_ms = find_nearest_zc(&pcm, sr, 9.0, 5.0);
+        // Crossing is between frame 10 and 11 (10 or 11 ms) vs crossing at frame 4->5 (4/5 ms)
+        assert!((snapped_ms - 10.0).abs() <= 1.1, "expected snap near 10..11 ms, got {snapped_ms}");
+    }
+
+    #[test]
+    fn apply_gain_eq_and_copy_renderer_keep_source_untouched() {
+        let sr = 44100u32;
+        let frames = 4410usize;
+        let pcm: Vec<f32> = (0..frames)
+            .flat_map(|i| {
+                let s = 0.2 * (std::f32::consts::TAU * 1000.0 * i as f32 / sr as f32).sin();
+                [s, s]
+            })
+            .collect();
+        let rms = |v: &[f32]| (v.iter().skip(frames).map(|x| x * x).sum::<f32>() / (v.len() - frames) as f32).sqrt();
+
+        let mut boost_eq = [0.0f32; 10];
+        boost_eq[5] = 6.0; // 1 kHz peaking band +6 dB
+        let boosted = apply_gain_eq_pcm(&pcm, sr, 0.0, &boost_eq);
+        let mut cut_eq = [0.0f32; 10];
+        cut_eq[5] = -12.0; // 1 kHz peaking band -12 dB
+        let cut = apply_gain_eq_pcm(&pcm, sr, 0.0, &cut_eq);
+        assert!(rms(&boosted) > rms(&pcm) * 1.5, "1 kHz boost should raise RMS");
+        assert!(rms(&cut) < rms(&pcm) * 0.4, "1 kHz cut should lower RMS");
+
+        let root = std::env::temp_dir().join(format!("crate-gain-eq-copy-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let src = root.join("src_track.wav");
+        let edited = root.join("Edited");
+        let src_bytes = wav_bytes(&pcm, sr, 16);
+        std::fs::write(&src, &src_bytes).unwrap();
+
+        let (out_path, secs) = render_gain_eq_to_copy(&src, &edited, 3.0, &boost_eq).unwrap();
+        assert!(out_path.is_file());
+        assert!(out_path.file_name().unwrap().to_str().unwrap().contains("(gain-eq)"));
+        assert!((secs - 0.1).abs() < 0.01);
+        assert_eq!(std::fs::read(&src).unwrap(), src_bytes, "source WAV must remain untouched");
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

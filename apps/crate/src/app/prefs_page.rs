@@ -10,24 +10,35 @@ use eframe::egui::{self, Color32, RichText};
 /// The sections of the aside, in the board's order; each is the title of the card it leads to. PRF-042..
 const SECTIONS: [&str; 8] = ["DECKS and this library", "Pre-listen audio", "Stems storage", "Soulseek account", "Other devices", "External audio editor", "Import, export and mashups", "Library"];
 
-fn card(ui: &mut egui::Ui, w: f32, title: &str, sub: &str, body: impl FnOnce(&mut egui::Ui)) {
-    let shown = egui::Frame::new().fill(theme::BOARD_PANEL).stroke(egui::Stroke::new(1.0, theme::BOARD_LINE)).corner_radius(10.0).inner_margin(16.0).show(ui, |ui| {
-        ui.set_width(w - 34.0);
-        // PRF-052: the board's cards sit in a grid whose rows are 232, 282, 260 and 161 px high at 1920, in both columns
-        let h = match title {
-            "DECKS and this library" | "Pre-listen audio" => 232.0,
-            "Stems storage" | "Soulseek account" => 282.0,
-            "Other devices" | "Import, export and mashups" => 260.0,
-            _ => 161.0,
+fn card(ui: &mut egui::Ui, w: f32, compact: bool, title: &str, sub: &str, body: impl FnOnce(&mut egui::Ui)) {
+    let margin = if compact { 12 } else { 16 };
+    let inner_w = (w - (margin as f32 * 2.0 + 2.0)).max(240.0);
+    let shown = egui::Frame::new().fill(theme::BOARD_PANEL).stroke(egui::Stroke::new(1.0, theme::BOARD_LINE)).corner_radius(10.0).inner_margin(margin).show(ui, |ui| {
+        ui.set_width(inner_w);
+        ui.set_max_width(inner_w);
+        // PRF-052: 232/282/260/161 at 1920x1080; compact grid fits all 4 rows cleanly in 1440x800 (PRF-008)
+        let h = if compact {
+            match title {
+                "DECKS and this library" | "Pre-listen audio" => 150.0,
+                "Stems storage" | "Soulseek account" => 182.0,
+                "Other devices" | "Import, export and mashups" => 180.0,
+                _ => 120.0,
+            }
+        } else {
+            match title {
+                "DECKS and this library" | "Pre-listen audio" => 232.0,
+                "Stems storage" | "Soulseek account" => 282.0,
+                "Other devices" | "Import, export and mashups" => 260.0,
+                _ => 161.0,
+            }
         };
-        ui.set_min_height(h - 34.0);
-        ui.label(RichText::new(title).size(15.0).color(theme::TEXT));
+        ui.set_min_height((h - (margin as f32 * 2.0 + 2.0)).max(80.0));
+        ui.label(RichText::new(title).size(if compact { 14.0 } else { 15.0 }).color(theme::TEXT));
         ui.add_space(2.0);
-        ui.label(RichText::new(sub).size(12.0).color(theme::GREY));
-        ui.add_space(12.0);
-        // the board's rows are 34 px high with 12 px between them
-        ui.spacing_mut().item_spacing = egui::vec2(8.0, 12.0);
-        ui.spacing_mut().interact_size.y = 34.0;
+        ui.add(egui::Label::new(RichText::new(sub).size(if compact { 11.0 } else { 12.0 }).color(theme::GREY)).wrap());
+        ui.add_space(if compact { 6.0 } else { 12.0 });
+        ui.spacing_mut().item_spacing = egui::vec2(8.0, if compact { 5.0 } else { 12.0 });
+        ui.spacing_mut().interact_size.y = if compact { 26.0 } else { 34.0 };
         body(ui);
     });
     // a click on the aside's item scrolls to this card
@@ -36,13 +47,12 @@ fn card(ui: &mut egui::Ui, w: f32, title: &str, sub: &str, body: impl FnOnce(&mu
         ui.scroll_to_rect(shown.response.rect, Some(egui::Align::TOP));
         ui.ctx().data_mut(|d| d.remove::<String>(goto));
     }
-    ui.add_space(20.0);
+    ui.add_space(if compact { 12.0 } else { 20.0 });
 }
 
-fn label(ui: &mut egui::Ui, text: &str) {
-    // the board: every row's label sits in a fixed 208 px column (a long label wraps), so all the controls of a card start at the same x
-    ui.allocate_ui_with_layout(egui::vec2(208.0, 34.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
-        ui.set_width(208.0);
+fn label(ui: &mut egui::Ui, lw: f32, row_h: f32, text: &str) {
+    ui.allocate_ui_with_layout(egui::vec2(lw, row_h), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+        ui.set_width(lw);
         ui.add(egui::Label::new(RichText::new(text).size(12.5).color(theme::TEXT_2)).wrap());
     });
 }
@@ -78,13 +88,14 @@ pub(super) fn switch(ui: &mut egui::Ui, on: bool, id: &str) -> bool {
 }
 
 /// A drop-down row: the choice is kept under `key`; `options` are the values.
-fn pick(ui: &mut egui::Ui, p: &mut Prefs, name: &str, key: &str, width: f32, options: &[String]) {
+fn pick(ui: &mut egui::Ui, lw: f32, row_h: f32, p: &mut Prefs, name: &str, key: &str, width: f32, options: &[String]) {
     ui.horizontal(|ui| {
-        label(ui, name);
+        label(ui, lw, row_h, name);
         let now = p.get(key, &options[0]).to_string();
         let now = if options.contains(&now) { now } else { options[0].clone() };
         let mut chosen = now.clone();
-        egui::ComboBox::from_id_salt(key).selected_text(&now).width(width).show_ui(ui, |ui| {
+        let cb_w = width.min((ui.available_width() - 8.0).max(110.0));
+        egui::ComboBox::from_id_salt(key).selected_text(&now).truncate().width(cb_w).show_ui(ui, |ui| {
             for o in options {
                 ui.selectable_value(&mut chosen, o.clone(), o);
             }
@@ -163,9 +174,14 @@ impl CrateApp {
         if done {
             self.page = Page::Library;
         }
-        let area = egui::Rect::from_min_max(egui::pos2(head.left() + 24.0, head.bottom() + 24.0), egui::pos2(head.right() - 24.0, ui.max_rect().bottom() - 8.0));
-        let gap = 20.0;
-        let card_w = ((area.width() - gap - 36.0) / 2.0).max(280.0);
+        let area = egui::Rect::from_min_max(egui::pos2(head.left() + 24.0, head.bottom() + 16.0), egui::pos2(head.right() - 24.0, ui.max_rect().bottom() - 8.0));
+        let compact = area.height() < 880.0 && std::env::var_os("CRATE_SHOT_SCROLL").is_none();
+        let gap = if compact { 16.0 } else { 20.0 };
+        let scroll_pad = if compact { 18.0 } else { 36.0 };
+        let card_w = ((area.width() - gap - scroll_pad) / 2.0).max(280.0);
+        let card_inner_w = (card_w - if compact { 26.0 } else { 34.0 }).max(240.0);
+        let lw = if card_w < 560.0 { 172.0 } else { 208.0 };
+        let row_h = if compact { 26.0 } else { 34.0 };
         let mut p = Prefs::load(&self.dir);
         let before = p.clone();
         let lib_dir = self.dir.display().to_string();
@@ -175,46 +191,54 @@ impl CrateApp {
         let mut find = false;
         ui.scope_builder(egui::UiBuilder::new().max_rect(area), |ui| {
             ui.style_mut().spacing.scroll = egui::style::ScrollStyle::solid();
-            let mut area = egui::ScrollArea::vertical().auto_shrink([false, false]).scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible);
+            let mut scroll_area = egui::ScrollArea::vertical().auto_shrink([false, false]).scroll_bar_visibility(if compact {
+                egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded
+            } else {
+                egui::scroll_area::ScrollBarVisibility::AlwaysVisible
+            });
             // screenshot hook: CRATE_SHOT_SCROLL=<pixels> shows the page scrolled down
             if let Some(y) = std::env::var("CRATE_SHOT_SCROLL").ok().and_then(|v| v.parse::<f32>().ok()) {
-                area = area.vertical_scroll_offset(y);
+                scroll_area = scroll_area.vertical_scroll_offset(y);
             }
-            area.show(ui, |ui| {
+            scroll_area.show(ui, |ui| {
                 ui.horizontal_top(|ui| {
                     ui.spacing_mut().item_spacing.x = 0.0;
                     let x0 = ui.cursor().min;
                     // left column: Harvesta and this library, Stems storage, Other devices, External audio editor
                     ui.vertical(|ui| {
                         ui.set_width(card_w);
-                        card(ui, card_w, "DECKS and this library", "Crate builds and curates your library. DECKS loads the same library to play from, so a playlist, cue or grid changed in either one is the same everywhere.", |ui| {
+                        ui.set_max_width(card_w);
+                        card(ui, card_w, compact, "DECKS and this library", "Crate builds and curates your library. DECKS loads the same library to play from, so a playlist, cue or grid changed in either one is the same everywhere.", |ui| {
                             ui.horizontal(|ui| {
-                                label(ui, "Library");
+                                label(ui, lw, row_h, "Library");
                                 ui.add(egui::Label::new(RichText::new(&lib_dir).size(12.5).color(theme::TEXT)).truncate()).on_hover_text(&lib_dir);
                             });
                             ui.horizontal(|ui| {
-                                label(ui, "DECKS");
+                                label(ui, lw, row_h, "DECKS");
                                 // PRF-011: the version is read once from the installed program (its --build-info line)
                                 let ver = harvesta_version();
                                 let text = match &ver {
                                     Some(v) => format!("{v} on this laptop \u{00B7} uses this library"),
                                     None => "not found on this laptop".to_string(),
                                 };
-                                ui.label(RichText::new(text).size(12.5).color(theme::TEXT));
+                                let max_lbl = (card_inner_w - lw - 110.0).max(80.0);
+                                ui.allocate_ui_with_layout(egui::vec2(max_lbl, row_h), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                                    ui.add(egui::Label::new(RichText::new(text).size(12.5).color(theme::TEXT)).truncate());
+                                });
                                 pill(ui, if ver.is_some() { "connected" } else { "not installed" }, ver.is_some());
                             });
                             ui.horizontal(|ui| {
-                                label(ui, "While DECKS is playing");
+                                label(ui, lw, row_h, "While DECKS is playing");
                                 let on = p.on("while_playing", true);
                                 if switch(ui, on, "while-playing") {
                                     p.set("while_playing", if on { "0" } else { "1" });
                                 }
-                                ui.label(RichText::new("heavy jobs pause on their own").size(11.5).color(theme::GREY));
+                                ui.add(egui::Label::new(RichText::new("heavy jobs pause on their own").size(11.5).color(theme::GREY)).truncate());
                             });
                         });
                         let limit_gb: f64 = p.get("stems_limit", "60 GB").trim_end_matches(" GB").parse().unwrap_or(60.0);
                         let free = prefs_store::free_bytes("C:\\").map(crate::drives::free_text).unwrap_or_else(|| "unknown".into());
-                        card(ui, card_w, "Stems storage", "Stems are never made for every song. You make them yourself. Crate watches the space they use and warns you before C: fills up.", |ui| {
+                        card(ui, card_w, compact, "Stems storage", "Stems are never made for every song. You make them yourself. Crate watches the space they use and warns you before C: fills up.", |ui| {
                             let (bar, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 10.0), egui::Sense::hover());
                             ui.painter().rect_filled(bar, 5.0, theme::BOARD_RAISE);
                             // no stems exist yet, so nothing is filled; CRATE_SHOT_FIXTURE draws the board's sample reading (PRF-018), not a measurement
@@ -222,22 +246,24 @@ impl CrateApp {
                             if sample {
                                 ui.painter().rect_filled(egui::Rect::from_min_size(bar.min, egui::vec2(bar.width() * 0.64, bar.height())), 5.0, theme::ACCENT);
                             }
-                            ui.add_space(6.0);
+                            ui.add_space(if compact { 2.0 } else { 6.0 });
                             let line = if sample { "Stems use 38.6 GB of your 60 GB limit \u{00B7} 412 tracks have stems \u{00B7} C: has 410 GB free".to_string() } else { format!("Stems use 0 GB of your {limit_gb:.0} GB limit \u{00B7} 0 tracks have stems \u{00B7} C: has {free} free") };
-                            ui.label(RichText::new(line).size(11.5).color(theme::GREY));
-                            ui.add_space(1.0); // the board: 36 px from the reading to the first row's centre
-                            pick(ui, &mut p, "Make stems automatically", "stems_auto", 160.0, &opts(&["Never"]));
-                            pick(ui, &mut p, "Limit for stems", "stems_limit", 160.0, &opts(&["60 GB", "20 GB", "40 GB", "100 GB", "200 GB"]));
-                            pick(ui, &mut p, "Warn me at", "stems_warn", 200.0, &opts(&["80% of the limit", "70% of the limit", "90% of the limit"]));
+                            ui.add(egui::Label::new(RichText::new(line).size(11.5).color(theme::GREY)).wrap());
+                            if !compact {
+                                ui.add_space(1.0); // the board: 36 px from the reading to the first row's centre
+                            }
+                            pick(ui, lw, row_h, &mut p, "Make stems automatically", "stems_auto", 160.0, &opts(&["Never"]));
+                            pick(ui, lw, row_h, &mut p, "Limit for stems", "stems_limit", 160.0, &opts(&["60 GB", "20 GB", "40 GB", "100 GB", "200 GB"]));
+                            pick(ui, lw, row_h, &mut p, "Warn me at", "stems_warn", 200.0, &opts(&["80% of the limit", "70% of the limit", "90% of the limit"]));
                         });
-                        card(ui, card_w, "Other devices", "Open another computer's library over your own network, copy tracks between them, and keep chosen playlists in sync. Nothing goes through the internet.", |ui| {
+                        card(ui, card_w, compact, "Other devices", "Open another computer's library over your own network, copy tracks between them, and keep chosen playlists in sync. Nothing goes through the internet.", |ui| {
                             // PRF-027..029: feature not built, so the rows are drawn dimmed and inert; only the test fixture shows the board's three computers, real data lists none
                             if super::get_music_fixture::on() {
                                 for (name, pill_text, green, note) in [("Mini PC", "online", true, "4,020 tracks"), ("Carbon", "online", true, "2,870 tracks"), ("Gig laptop", "offline", false, "syncs when back on your network")] {
                                     ui.horizontal(|ui| {
-                                        label(ui, name);
+                                        label(ui, lw, row_h, name);
                                         pill(ui, pill_text, green);
-                                        ui.label(RichText::new(note).size(12.0).color(theme::GREY));
+                                        ui.add(egui::Label::new(RichText::new(note).size(12.0).color(theme::GREY)).truncate());
                                     });
                                 }
                             } else {
@@ -249,7 +275,7 @@ impl CrateApp {
                                 } else {
                                     for peer in peers {
                                         ui.horizontal(|ui| {
-                                            label(ui, &peer.name);
+                                            label(ui, lw, row_h, &peer.name);
                                             pill(ui, if peer.online { "online" } else { "offline" }, peer.online);
                                             ui.label(RichText::new(format!("{} tracks", peer.tracks)).size(12.0).color(theme::GREY));
                                         });
@@ -257,9 +283,9 @@ impl CrateApp {
                                 }
                             }
                         });
-                        card(ui, card_w, "External audio editor", "Used for \"Open in editor\" when a job is too big for Crate's built-in editing. Crate never bundles these apps.", |ui| {
-                            let ed_w = (ui.available_width() - 216.0).clamp(160.0, 300.0);
-                            pick(ui, &mut p, "After editing, bring the result back as", "editor_back", ed_w, &opts(&["A new file, linked \"edited from\"", "A new file, not linked"]));
+                        card(ui, card_w, compact, "External audio editor", "Used for \"Open in editor\" when a job is too big for Crate's built-in editing. Crate never bundles these apps.", |ui| {
+                            let ed_w = (card_inner_w - lw - 12.0).clamp(140.0, 300.0);
+                            pick(ui, lw, row_h, &mut p, "After editing, bring the result back as", "editor_back", ed_w, &opts(&["A new file, linked \"edited from\"", "A new file, not linked"]));
                             // the board: a 26 px button, 12 px under the row, 11 px side padding (card 161 px)
                             ui.spacing_mut().button_padding.x = 11.0;
                             ui.spacing_mut().interact_size.y = 26.0;
@@ -269,25 +295,26 @@ impl CrateApp {
                             let found = p.get("editors_found", "").to_string();
                             if !found.is_empty() {
                                 ui.add_space(4.0);
-                                ui.label(RichText::new(found).size(11.5).color(theme::GREY));
+                                ui.add(egui::Label::new(RichText::new(found).size(11.5).color(theme::GREY)).truncate());
                             }
                         });
                     });
                     // PRF-008: the right column starts exactly one card width and gap from the left edge, whatever the left column's content measured
-                    let right = egui::Rect::from_min_size(egui::pos2(x0.x + card_w + gap, x0.y), egui::vec2(card_w, 0.0));
+                    let right = egui::Rect::from_min_size(egui::pos2(x0.x + card_w + gap, x0.y), egui::vec2(card_w, area.height().max(700.0)));
                     ui.scope_builder(egui::UiBuilder::new().max_rect(right).layout(egui::Layout::top_down(egui::Align::Min)), |ui| {
                         ui.set_width(card_w);
                         ui.set_max_width(card_w);
                         let devices = crate::prelisten::devices();
-                        card(ui, card_w, "Pre-listen audio", "Where Crate plays a track when you press \u{25B6} in the table or the editor. Usually your headphones.", |ui| {
+                        card(ui, card_w, compact, "Pre-listen audio", "Where Crate plays a track when you press \u{25B6} in the table or the editor. Usually your headphones.", |ui| {
                             let mut options = vec![String::new()];
                             options.extend(devices.iter().cloned());
                             let now = p.get("pre_output", "").to_string();
                             let shown = |d: &str| if d.is_empty() { "System default output".to_string() } else { d.to_string() };
                             ui.horizontal(|ui| {
-                                label(ui, "Output");
+                                label(ui, lw, row_h, "Output");
                                 let mut chosen = if options.contains(&now) { now.clone() } else { String::new() };
-                                egui::ComboBox::from_id_salt("pre-output").selected_text(shown(&chosen)).truncate().width((ui.available_width() - 12.0).min(340.0).max(160.0)).show_ui(ui, |ui| {
+                                let out_w = (card_inner_w - lw - 16.0).clamp(120.0, 340.0);
+                                egui::ComboBox::from_id_salt("pre-output").selected_text(shown(&chosen)).truncate().width(out_w).show_ui(ui, |ui| {
                                     for o in &options {
                                         ui.selectable_value(&mut chosen, o.clone(), shown(o));
                                     }
@@ -298,9 +325,9 @@ impl CrateApp {
                                 }
                             });
                             ui.horizontal(|ui| {
-                                label(ui, "Volume");
+                                label(ui, lw, row_h, "Volume");
                                 let mut v: f32 = p.get("pre_volume", "0.8").parse().unwrap_or(0.8);
-                                ui.spacing_mut().slider_width = 200.0;
+                                ui.spacing_mut().slider_width = (card_inner_w - lw - 60.0).clamp(120.0, 200.0);
                                 let r = ui.add(egui::Slider::new(&mut v, 0.0..=1.0).show_value(false).trailing_fill(true));
                                 let db = if v <= 0.0001 { "-\u{221E} dB".to_string() } else { format!("{:.0} dB", 20.0 * v.log10()) };
                                 ui.label(RichText::new(db).size(12.0).color(theme::GREY));
@@ -310,16 +337,16 @@ impl CrateApp {
                                 }
                             });
                             ui.horizontal(|ui| {
-                                label(ui, "Check");
+                                label(ui, lw, row_h, "Check");
                                 if ui.add(egui::Button::new(RichText::new("Play a test sound").size(12.0)).fill(theme::BOARD_RAISE).stroke(egui::Stroke::new(1.0, theme::LINE2)).corner_radius(6.0)).clicked() {
                                     test_sound = true;
                                 }
                             });
                         });
-                        card(ui, card_w, "Soulseek account", "Sign in once and Crate stays connected for Get music. Your password is kept by Windows, not in Crate's files.", |ui| {
+                        card(ui, card_w, compact, "Soulseek account", "Sign in once and Crate stays connected for Get music. Your password is kept by Windows, not in Crate's files.", |ui| {
                             let saved_creds = crate::soulseek::load_credentials();
                             ui.horizontal(|ui| {
-                                label(ui, "User name");
+                                label(ui, lw, row_h, "User name");
                                 let mut name = p.get("slsk_user", "").to_string();
                                 if name.is_empty() {
                                     if let Some(c) = &saved_creds {
@@ -328,47 +355,47 @@ impl CrateApp {
                                         name = "sample_user".to_string(); // PRF-023: the board's sample name, only in the test render
                                     }
                                 }
-                                let w = (ui.available_width() - 8.0).min(220.0).max(120.0);
-                                let r = ui.add(egui::TextEdit::singleline(&mut name).desired_width(w).min_size(egui::vec2(w, 32.0)).vertical_align(egui::Align::Center));
+                                let w = (card_inner_w - lw - 16.0).clamp(120.0, 220.0);
+                                let r = ui.add(egui::TextEdit::singleline(&mut name).desired_width(w).min_size(egui::vec2(w, row_h.min(32.0))).vertical_align(egui::Align::Center));
                                 if r.changed() {
                                     p.set("slsk_user", &name);
                                 }
                             });
                             ui.horizontal(|ui| {
-                                label(ui, "Password");
+                                label(ui, lw, row_h, "Password");
                                 let mut pass = p.get("slsk_pass", "").to_string();
                                 if pass.is_empty() {
                                     if let Some(c) = &saved_creds {
                                         pass = c.password.clone();
                                     }
                                 }
-                                let w = (ui.available_width() - 8.0).min(220.0).max(120.0);
-                                let r = ui.add(egui::TextEdit::singleline(&mut pass).password(true).desired_width(w).min_size(egui::vec2(w, 32.0)).vertical_align(egui::Align::Center));
+                                let w = (card_inner_w - lw - 16.0).clamp(120.0, 220.0);
+                                let r = ui.add(egui::TextEdit::singleline(&mut pass).password(true).desired_width(w).min_size(egui::vec2(w, row_h.min(32.0))).vertical_align(egui::Align::Center));
                                 if r.changed() {
                                     p.set("slsk_pass", &pass);
                                 }
                             });
                             ui.horizontal(|ui| {
-                                label(ui, "Connect when Crate starts");
+                                label(ui, lw, row_h, "Connect when Crate starts");
                                 let on = p.on("slsk_connect", true);
                                 if switch(ui, on, "slsk-connect") {
                                     p.set("slsk_connect", if on { "0" } else { "1" });
                                 }
                             });
-                            pick(ui, &mut p, "Sharing", "slsk_share", 210.0, &opts(&["Share only what you choose", "Share nothing"]));
+                            pick(ui, lw, row_h, &mut p, "Sharing", "slsk_share", 210.0, &opts(&["Share only what you choose", "Share nothing"]));
                         });
-                        card(ui, card_w, "Import, export and mashups", "Defaults for Import, Export and Render. You can still change them each time.", |ui| {
-                            pick(ui, &mut p, "Music files on import", "imp_files", 210.0, &opts(&["Copy into the Crate library", "Leave where they are"]));
-                            pick(ui, &mut p, "Track already in Crate: cues", "imp_cues", 190.0, &opts(&["Keep both", "Keep mine", "Use the imported ones"]));
-                            pick(ui, &mut p, "Track already in Crate: grids", "imp_grids", 190.0, &opts(&["Keep mine", "Use the imported ones"]));
-                            pick(ui, &mut p, "Rendered mashups go to", "mashup_dir", 210.0, &[format!("{lib_dir}\\Mashups")]);
+                        card(ui, card_w, compact, "Import, export and mashups", "Defaults for Import, Export and Render. You can still change them each time.", |ui| {
+                            pick(ui, lw, row_h, &mut p, "Music files on import", "imp_files", 210.0, &opts(&["Copy into the Crate library", "Leave where they are"]));
+                            pick(ui, lw, row_h, &mut p, "Track already in Crate: cues", "imp_cues", 190.0, &opts(&["Keep both", "Keep mine", "Use the imported ones"]));
+                            pick(ui, lw, row_h, &mut p, "Track already in Crate: grids", "imp_grids", 190.0, &opts(&["Keep mine", "Use the imported ones"]));
+                            pick(ui, lw, row_h, &mut p, "Rendered mashups go to", "mashup_dir", 210.0, &[format!("{lib_dir}\\Mashups")]);
                         });
-                        card(ui, card_w, "Library", "How Crate shows things in the library. This changes only what you see: your files and tags are not touched.", |ui| {
+                        card(ui, card_w, compact, "Library", "How Crate shows things in the library. This changes only what you see: your files and tags are not touched.", |ui| {
                             ui.horizontal(|ui| {
-                                label(ui, "Key notation");
+                                label(ui, lw, row_h, "Key notation");
                                 let mut now = keys::current();
-                                let cb_w = (ui.available_width() - 8.0).clamp(160.0, 300.0);
-                                egui::ComboBox::from_id_salt("key-notation").selected_text(now.title()).width(cb_w).show_ui(ui, |ui| {
+                                let cb_w = (card_inner_w - lw - 16.0).clamp(140.0, 300.0);
+                                egui::ComboBox::from_id_salt("key-notation").selected_text(now.title()).truncate().width(cb_w).show_ui(ui, |ui| {
                                     for n in keys::ALL {
                                         ui.selectable_value(&mut now, n, n.title());
                                     }
@@ -379,10 +406,12 @@ impl CrateApp {
                                     ui.ctx().request_repaint();
                                 }
                             });
-                            ui.add_space(6.0);
+                            ui.add_space(if compact { 2.0 } else { 6.0 });
                             ui.label(RichText::new("The same key in each: Camelot 8A \u{00B7} Open Key 1m \u{00B7} Musical Am").size(11.0).color(theme::GREY));
                         });
-                        ui.add_space(16.0);
+                        if !compact {
+                            ui.add_space(16.0);
+                        }
                     });
                 });
             });

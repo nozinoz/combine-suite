@@ -247,6 +247,10 @@ fn main() -> eframe::Result<()> {
     if let Some(i) = args.iter().position(|a| a == "--separate") {
         std::process::exit(stems::child_entry(&args[i + 1..]));
     }
+    // Item #4: Photon backend stem separation child
+    if let Some(i) = args.iter().position(|a| a == "--separate-photon") {
+        std::process::exit(stems::photon_child_entry(&args[i + 1..]));
+    }
     // HV-084 phase D: and the live stems child (livestems.rs starts it while the song plays)
     // HV-103: the key lock engines' cost, without a sound card
     if let Some(i) = args.iter().position(|a| a == "--keylock-bench") {

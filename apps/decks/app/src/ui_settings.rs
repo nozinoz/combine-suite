@@ -77,6 +77,20 @@ const TITLE_BG: Color32 = Color32::from_rgb(75, 84, 89);
 /// (listing ASIO loads no driver, so they are known only from an open).
 pub const NOT_YET_OPENED: &str = "known after the first open";
 
+fn cached_stem_backends() -> combine_io::stems_runtime::BackendDetection {
+    static CACHE: std::sync::Mutex<Option<(std::time::Instant, combine_io::stems_runtime::BackendDetection)>> = std::sync::Mutex::new(None);
+    let mut guard = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    let refresh = guard
+        .as_ref()
+        .is_none_or(|(at, _)| at.elapsed() >= std::time::Duration::from_secs(3));
+    if refresh {
+        let det = crate::stemjobs::StemJobs::detect_stem_backends();
+        *guard = Some((std::time::Instant::now(), det.clone()));
+        return det;
+    }
+    guard.as_ref().map(|(_, d)| d.clone()).unwrap_or_else(crate::stemjobs::StemJobs::detect_stem_backends)
+}
+
 /// Sample rates of the chosen device, read once per device (enumerating devices is slow); an
 /// ASIO driver not opened yet has none, and is asked again.
 fn cached_rates(dev: Option<&str>) -> Vec<u32> {
@@ -2649,6 +2663,69 @@ impl App {
                 self.prefs.stems_dir = None;
                 *changed = true;
             }
+            sub_title(ui, "Backend & quality");
+            let det = cached_stem_backends();
+            let photon_line = match &det.photon {
+                Some(ph) if ph.has_models() => {
+                    let gpu = if ph.available_backends.is_empty() { "CPU".to_string() } else { ph.available_backends.join(", ") };
+                    format!("Photon: ready ({} models, {gpu})", ph.model_file_count)
+                }
+                Some(ph) => format!("Photon: runtime found ({}), awaiting models", ph.models_dir.display()),
+                None => "Photon: not installed".to_string(),
+            };
+            let onnx_line = if crate::stems::onnx_models_ready() {
+                "ONNX: HT-Demucs ready".to_string()
+            } else {
+                "ONNX: models not installed".to_string()
+            };
+            row(ui, "Detected Backends", |ui| {
+                ui.vertical(|ui| {
+                    ui.add(egui::Label::new(egui::RichText::new(photon_line).small()).wrap());
+                    ui.add(egui::Label::new(egui::RichText::new(onnx_line).small()).wrap());
+                });
+            });
+            row(ui, "Separation Backend", |ui| {
+                let cur = self.prefs.stems_backend;
+                egui::ComboBox::from_id_salt("stems_backend")
+                    .width(245.0 * scale())
+                    .selected_text(cur.label())
+                    .show_ui(ui, |ui| {
+                        for b in crate::stems::StemsBackend::ALL {
+                            if ui.selectable_label(cur == b, b.label()).clicked() && cur != b {
+                                self.prefs.stems_backend = b;
+                                *changed = true;
+                            }
+                        }
+                    });
+            });
+            row(ui, "Stem Model", |ui| {
+                let cur = self.prefs.stems_algorithm;
+                egui::ComboBox::from_id_salt("stems_algorithm")
+                    .width(245.0 * scale())
+                    .selected_text(cur.label())
+                    .show_ui(ui, |ui| {
+                        for algo in crate::stems::SELECTABLE_ALGORITHMS {
+                            if ui.selectable_label(cur == algo, algo.label()).clicked() && cur != algo {
+                                self.prefs.stems_algorithm = algo;
+                                *changed = true;
+                            }
+                        }
+                    });
+            });
+            row(ui, "Stem De-Bleed", |ui| {
+                let cur = self.prefs.stems_debleed;
+                egui::ComboBox::from_id_salt("stems_debleed")
+                    .width(245.0 * scale())
+                    .selected_text(cur.label())
+                    .show_ui(ui, |ui| {
+                        for &preset in combine_engine::stems::DeBleedPreset::ALL {
+                            if ui.selectable_label(cur == preset, preset.label()).clicked() && cur != preset {
+                                self.prefs.stems_debleed = preset;
+                                *changed = true;
+                            }
+                        }
+                    });
+            });
             // HV-145: two settings replace the old stem options (Make stems live, Keep stems compact)
             sub_title(ui, "Making stems");
             row(ui, "Speed while playing", |ui| {

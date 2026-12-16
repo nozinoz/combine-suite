@@ -120,24 +120,46 @@ type Row = (f64, &'static str, f64, &'static str, i64, i64, u8);
 /// The base fixture follows the Library board (Main). The GigAdd board draws Sample track 12 at 124 and adds Sample track 18 (9B, 125, 5:48);
 /// under CRATE_SHOT_ADDGIG only, those values replace the base (17 is not drawn there and is a plain filler row). Boards are never mixed.
 fn rows() -> Vec<Row> {
+    let on = |k: &str| std::env::var_os(k).is_some();
+    rows_with_flags(
+        on("CRATE_SHOT_ADDGIG"),
+        on("CRATE_SHOT_PAGE_ORGANISE"),
+        on("CRATE_SHOT_PAGE_GIGS") || on("CRATE_SHOT_GIGS"),
+    )
+}
+
+fn rows_with_flags(addgig: bool, organise: bool, gigs: bool) -> Vec<Row> {
     let mut v: Vec<Row> = ROWS.to_vec();
-    if std::env::var_os("CRATE_SHOT_ADDGIG").is_some() {
+    if addgig {
         v[11].0 = 124.0;
         v.push((126.0, "8A", 380.0, "Deep house", 3, 5, 0));
         v.push((125.0, "9B", 348.0, "Deep house", 3, 5, 0));
     }
-    let on = |k: &str| std::env::var_os(k).is_some();
     // Organise board: 11 = 122 7A, 12 = 125 9A, 16 = 127 9A
-    if on("CRATE_SHOT_PAGE_ORGANISE") {
+    if organise {
         v[10].0 = 122.0;
         v[11].1 = "9A";
         v[15].1 = "9A";
     }
-    // GigPrep board: 02 = 123 9A, 11 = 122 8A, 16 = 127 8B
-    if on("CRATE_SHOT_PAGE_GIGS") || on("CRATE_SHOT_GIGS") {
+    // GigPrep board: 02 = 123 9A, 11 = 122 8A, 16 = 127 8B (only when not on Organise)
+    if gigs && !organise {
         v[1].0 = 123.0;
         v[10] = (122.0, "8A", v[10].2, v[10].3, v[10].4, v[10].5, v[10].6);
         v[15].1 = "8B";
     }
     v
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn org_031_row4_sample_track_16_keeps_9a_on_organise_and_8b_only_for_gigs() {
+        assert_eq!(ROWS[15].1, "9A");
+        assert_eq!(rows_with_flags(false, false, false)[15].1, "9A");
+        assert_eq!(rows_with_flags(false, true, false)[15].1, "9A");
+        assert_eq!(rows_with_flags(false, true, true)[15].1, "9A");
+        assert_eq!(rows_with_flags(false, false, true)[15].1, "8B");
+    }
 }

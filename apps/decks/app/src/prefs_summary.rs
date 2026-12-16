@@ -183,6 +183,23 @@ fn build_with(app: &App, eng: &Engine, de: &Engine) -> HashMap<String, (String, 
     put("Analyze Options/Analyze Options", format!("{}, analyse on load {}", ["No markers", "Only grid marker", "Grid marker and cue point"][(bp.auto_markers as usize).min(2)], on(bp.analyze_on_load)), bp.auto_markers != bd.auto_markers || bp.analyze_on_load != bd.analyze_on_load);
     put("Analyze Options/Musical Key", format!("Shown as {}, written to exports as {}", crate::track::KEY_MODES[(crate::track::key_mode() as usize).min(2)], crate::track::KEY_MODES[(crate::track::key_export_mode() as usize).min(3)]), false);
     put("Analyze Options/Advanced", format!("Stem model: {}", if p.stems_vocal { "vocal model (slower)" } else { "standard" }), p.stems_vocal != d.stems_vocal || p.stems_eco != d.stems_eco);
-    put("Analyze Options/Stem Separation", format!("Speed while playing: {}, stems on load {}", p.stems_speed.label(), on(p.stems_load)), p.stems_load != d.stems_load || p.stems_library != d.stems_library || p.stems_compact != d.stems_compact || p.stems_speed != d.stems_speed || p.stems_vocal != d.stems_vocal);
+    put(
+        "Analyze Options/Stem Separation",
+        format!(
+            "Backend {}, model {}, de-bleed {}, speed {}",
+            p.stems_backend.label(),
+            p.stems_algorithm.label(),
+            p.stems_debleed.label(),
+            p.stems_speed.label()
+        ),
+        p.stems_load != d.stems_load
+            || p.stems_library != d.stems_library
+            || p.stems_compact != d.stems_compact
+            || p.stems_speed != d.stems_speed
+            || p.stems_vocal != d.stems_vocal
+            || p.stems_backend != d.stems_backend
+            || p.stems_algorithm != d.stems_algorithm
+            || p.stems_debleed != d.stems_debleed,
+    );
     m
 }

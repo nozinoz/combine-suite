@@ -299,8 +299,6 @@ dependencies = [
 [[package]]
 name = "asio-sys"
 version = "0.4.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "477f1cf5b65679fc2e5422af426f87becba79d1cfa2cd77eff3433e36c8021b9"
 dependencies = [
  "bindgen",
  "cc",
@@ -1031,11 +1029,15 @@ version = "0.1.0"
 
 [[package]]
 name = "combine-console"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "combine-api",
+ "combine-engine",
+ "combine-wave",
+ "cpal",
  "eframe",
  "image",
+ "rtrb",
  "serde",
  "serde_json",
 ]
@@ -1044,6 +1046,7 @@ dependencies = [
 name = "combine-deck-ui"
 version = "0.1.0"
 dependencies = [
+ "combine-wave",
  "egui",
 ]
 
@@ -1076,8 +1079,9 @@ dependencies = [
 
 [[package]]
 name = "combine-link"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
+ "combine-engine",
  "combine-sync",
  "eframe",
  "rfd",

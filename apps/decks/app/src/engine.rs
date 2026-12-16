@@ -371,6 +371,8 @@ pub struct Deck {
     /// plays the song though its stems are loaded. Off (the default): a deck with stems is a Stem
     /// Deck. It stays as set when another song is loaded.
     pub stems_off: bool,
+    /// Post-separation 4-stem de-bleed / dereverb preset.
+    pub stems_debleed: combine_engine::stems::DeBleedPreset,
     /// The audio deck's stems with their stretchers and buffers (made by rt::Link off the audio
     /// thread). A stem deck plays these instead of the song when they fit it.
     pub(crate) stem_pack: Option<Box<StemPack>>,
@@ -570,6 +572,7 @@ impl Deck {
             stems: None,
             stem: [StemCtl::default(); 4],
             stems_off: false,
+            stems_debleed: combine_engine::stems::DeBleedPreset::Off,
             stem_pack: None,
             split_dry: mixer::SplitEq::default(),
             classic_dry: orig_dsp::ClassicEq::default(),
@@ -1117,6 +1120,7 @@ impl Deck {
             }
         }
         let send: [f32; 4] = std::array::from_fn(|k| self.stem[k].send());
+        pack.set_debleed(self.stems_debleed);
         for k in 0..4 {
             pack.filt[k].set(self.stem[k].filter_on, self.stem[k].filter, out_sr as f32);
             // HV-096: the stem's gain moves there over a few ms (bit-identical while still)
@@ -1126,6 +1130,11 @@ impl Deck {
         let heard: [bool; 4] = std::array::from_fn(|k| pack.ramp[k].value() > 0.0 || pack.ramp[k].moving());
         let live = (0..4).any(|k| heard[k] && send[k] < 1.0);
         for n in 0..frames {
+            let raw = if self.stems_debleed != combine_engine::stems::DeBleedPreset::Off {
+                pack.process_debleed_frame([pack.bufs[0][n], pack.bufs[1][n], pack.bufs[2][n], pack.bufs[3][n]])
+            } else {
+                [pack.bufs[0][n], pack.bufs[1][n], pack.bufs[2][n], pack.bufs[3][n]]
+            };
             let (mut f, mut d) = ([0.0f32; 2], [0.0f32; 2]);
             for k in 0..4 {
                 if !heard[k] {
@@ -1134,7 +1143,7 @@ impl Deck {
                     continue;
                 }
                 let g = pack.ramp[k].next();
-                let s = pack.bufs[k][n];
+                let s = raw[k];
                 let mut xs = [0.0f32; 2];
                 for c in 0..2 {
                     let x = pack.filt[k].tick(c, s[c] * g);
@@ -5550,6 +5559,27 @@ impl Engine {
         while let Some(env) = rx.try_recv() {
             self.apply_controller_command(env.payload);
         }
+    }
+
+    /// Apply a `Scope::Control` master-bus conditioning command from the Stage 2 local door.
+    /// Converts linear EQ gains (`0.0..=2.0`, unity = `1.0`) to 3-band isolator knob values
+    /// (`0.0..=1.0`, centre = `0.5`) and updates `max_ceiling_db`.
+    pub fn apply_master_control(&mut self, cmd: combine_api::pipe_door::MasterControlCmd) {
+        let gain_to_iso = |g: f32| -> f32 {
+            let g = g.clamp(0.0, 2.0);
+            if g <= 1.0 {
+                0.5 * g.sqrt()
+            } else {
+                0.5 + (g - 1.0) * 0.5
+            }
+        };
+        self.iso = [
+            gain_to_iso(cmd.eq_lo),
+            gain_to_iso(cmd.eq_mid),
+            gain_to_iso(cmd.eq_hi),
+        ];
+        self.iso_on = self.iso.iter().any(|&v| (v - 0.5).abs() > 1e-4);
+        self.max_ceiling_db = cmd.limiter_ceiling_db.clamp(-24.0, 0.0);
     }
 }
 

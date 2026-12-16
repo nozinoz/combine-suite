@@ -25,6 +25,7 @@ pub(super) enum Pick {
     ResetPlayed,
     ImportCover,
     DeleteCover,
+    LookupMetadata,
     Relocate,
     Analyze,
     AnalysisLock,
@@ -60,7 +61,7 @@ const COLOR_CHOICES: [(&str, Color32); 7] = [
 
 impl CrateApp {
     /// The Library right-click menu's rows (LIB-RC-005: never carries Gigs-page list actions).
-    pub(super) fn track_menu_rows(one: bool, has_row: bool, has_path: bool, has_gig: bool, has_rows: bool, has_stems: bool, has_targets: bool) -> [MenuRow; 28] {
+    pub(super) fn track_menu_rows(one: bool, has_row: bool, has_path: bool, has_gig: bool, has_rows: bool, has_stems: bool, has_targets: bool) -> [MenuRow; 29] {
         [
             MenuRow::Item { label: "Edit grid and cues", enabled: one && has_row, pick: Pick::Edit, single_only: true },
             MenuRow::Item { label: "Preview", enabled: one && has_path, pick: Pick::PreListen, single_only: true },
@@ -72,6 +73,7 @@ impl CrateApp {
             MenuRow::Item { label: "Export\u{2026}", enabled: has_gig, pick: Pick::Export, single_only: false },
             MenuRow::Sep,
             MenuRow::Item { label: "Analyze", enabled: one && has_path, pick: Pick::Analyze, single_only: true },
+            MenuRow::Item { label: "Look up metadata\u{2026}", enabled: has_targets, pick: Pick::LookupMetadata, single_only: false },
             MenuRow::Item { label: "Enable/Disable Analysis Lock", enabled: has_targets, pick: Pick::AnalysisLock, single_only: false },
             MenuRow::Item { label: "BPM Lock", enabled: has_targets, pick: Pick::BpmLock, single_only: false },
             MenuRow::Item { label: "Restore AutoGain", enabled: has_targets, pick: Pick::RestoreAutoGain, single_only: false },
@@ -264,6 +266,9 @@ impl CrateApp {
             }
             Pick::DeleteCover => {
                 self.set_menu_status(format!("Cleared cover cache for {} track(s)", targets.len()));
+            }
+            Pick::LookupMetadata => {
+                self.start_batch_lookup(targets, true);
             }
             Pick::Relocate => {
                 self.set_menu_status("Relocate: use Import / Relink to update missing file path");

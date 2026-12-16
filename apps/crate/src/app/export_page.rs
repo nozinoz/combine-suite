@@ -934,6 +934,7 @@ pub struct LanSyncState {
     pub peers: Vec<PeerDevice>,
     pub selected_id: Option<String>,
     pub manual_addr: String,
+    pub last_manual_addr: String,
     pub status: LanTransferStatus,
     rx: Option<Receiver<LanTransferStatus>>,
     local_peers_rx: Option<Receiver<Vec<PeerDevice>>>,
@@ -952,6 +953,7 @@ impl Default for LanSyncState {
             peers: Vec::new(),
             selected_id: None,
             manual_addr: String::new(),
+            last_manual_addr: String::new(),
             status: LanTransferStatus::Idle,
             rx: None,
             local_peers_rx: None,
@@ -1023,7 +1025,7 @@ impl LanSyncState {
             .selected_id
             .as_ref()
             .is_some_and(|id| self.peers.iter().any(|p| &p.device_id == id));
-        if !valid {
+        if !valid && !self.peers.is_empty() {
             self.selected_id = self.peers.first().map(|p| p.device_id.clone());
         }
     }
@@ -1105,9 +1107,15 @@ impl LanSyncState {
             pairing_code: None,
         };
         self.registry.upsert_manual(peer);
+        self.last_manual_addr = addr_text.trim().to_string();
         self.selected_id = Some(id.clone());
         self.refresh_peers_now();
         Ok(id)
+    }
+
+    /// Surfaces bind/network discovery notes when no peers have been discovered yet.
+    pub fn location_note(&self) -> String {
+        lan_location_note(self.peers.len(), self.discovery_note.as_deref())
     }
 
     pub fn selected_peer(&self) -> Option<&PeerDevice> {
@@ -1326,6 +1334,8 @@ pub struct ExportState {
     lib_size: LibrarySizeProbe,
     /// LAN peer discovery & transfer state for Send to Device (LAN)
     pub lan: LanSyncState,
+    /// whether `loc` was loaded explicitly or picked by the user
+    loc_explicit: bool,
     /// where the last format and folder are kept (the library folder); None: not kept
     keep: Option<PathBuf>,
 }
@@ -1333,6 +1343,36 @@ pub struct ExportState {
 const FILE: &str = "export.txt";
 /// The format chosen the first time (the board has Serato selected).
 const FIRST: usize = 1;
+
+fn where_to_str(loc: Where) -> &'static str {
+    match loc {
+        Where::Folder => "folder",
+        Where::Stick => "stick",
+        Where::Both => "both",
+        Where::LanDevice => "lan",
+    }
+}
+
+fn where_from_str(s: &str) -> Option<Where> {
+    match s.trim() {
+        "folder" | "0" => Some(Where::Folder),
+        "stick" | "1" => Some(Where::Stick),
+        "both" | "2" => Some(Where::Both),
+        "lan" | "3" => Some(Where::LanDevice),
+        _ => None,
+    }
+}
+
+pub fn lan_location_note(peers_len: usize, discovery_note: Option<&str>) -> String {
+    match peers_len {
+        0 => match discovery_note.map(str::trim).filter(|s| !s.is_empty()) {
+            Some(note) => note.to_string(),
+            None => "Scanning LAN for Combine Link devices".to_string(),
+        },
+        1 => "1 device online".to_string(),
+        n => format!("{n} devices online"),
+    }
+}
 
 impl Default for ExportState {
     fn default() -> Self {
@@ -1354,28 +1394,70 @@ impl Default for ExportState {
             folder: None,
             lib_size: LibrarySizeProbe::default(),
             lan: LanSyncState::default(),
+            loc_explicit: false,
             keep: None,
         }
     }
 }
 
 impl ExportState {
-    /// The format and folder last used (Serato and no folder the first time), read from the library folder.
+    /// The format, folder, location kind, and LAN peer choices last used, read from the library folder.
     pub fn load(dir: &std::path::Path) -> ExportState {
         let mut s = ExportState { keep: Some(dir.to_path_buf()), presets: crate::export_presets::Presets::load(dir), ..Default::default() };
         if let Ok(t) = std::fs::read_to_string(dir.join(FILE)) {
             let mut l = t.lines();
             s.format = l.next().and_then(|v| v.trim().parse::<usize>().ok()).filter(|f| *f < FORMATS.len()).unwrap_or(FIRST);
             s.folder = l.next().map(str::trim).filter(|p| !p.is_empty()).map(PathBuf::from);
+            if let Some(w) = l.next().and_then(where_from_str) {
+                s.loc = w;
+                s.loc_explicit = true;
+            }
+            if let Some(pid) = l.next().map(str::trim).filter(|p| !p.is_empty()) {
+                s.lan.selected_id = Some(pid.to_string());
+            }
+            if let Some(addr) = l.next().map(str::trim).filter(|p| !p.is_empty()) {
+                s.lan.manual_addr = addr.to_string();
+                s.lan.last_manual_addr = addr.to_string();
+                if let Some(parsed) = parse_manual_peer_addr(addr) {
+                    let expected_id = format!("manual-{}-{}", parsed.ip(), parsed.port());
+                    let peer = PeerDevice {
+                        device_id: expected_id.clone(),
+                        name: parsed.ip().to_string(),
+                        apps: vec!["Combine Link".into()],
+                        addr: parsed.ip().to_string(),
+                        sync_port: parsed.port(),
+                        protocol_version: combine_sync::PROTOCOL_VERSION,
+                        track_count: 0,
+                        last_seen_ms: now_ms(),
+                        online: true,
+                        trusted: false,
+                        pairing_code: None,
+                    };
+                    s.lan.registry.upsert_manual(peer);
+                    if s.lan.selected_id.is_none() {
+                        s.lan.selected_id = Some(expected_id);
+                    }
+                    s.lan.refresh_peers_now();
+                }
+            }
         }
         s
     }
 
-    fn save(&self) {
+    pub fn save(&self) {
         if let Some(d) = &self.keep {
-            let _ = std::fs::write(d.join(FILE), format!("{}
-{}
-", self.format, self.folder.as_ref().map(|p| p.display().to_string()).unwrap_or_default()));
+            let folder = self.folder.as_ref().map(|p| p.display().to_string()).unwrap_or_default();
+            let where_kind = where_to_str(self.loc);
+            let selected_peer_id = self.lan.selected_id.as_deref().unwrap_or("");
+            let manual_peer_addr = if !self.lan.manual_addr.trim().is_empty() {
+                self.lan.manual_addr.trim()
+            } else {
+                self.lan.last_manual_addr.trim()
+            };
+            let _ = std::fs::write(
+                d.join(FILE),
+                format!("{}\n{}\n{}\n{}\n{}\n", self.format, folder, where_kind, selected_peer_id, manual_peer_addr),
+            );
         }
     }
 
@@ -1424,6 +1506,7 @@ impl ExportState {
         self.what.gig_lists = p.gig_lists.iter().copied().collect();
         let b = p.how;
         self.how = How { copy: b[0], convert: b[1], aiff: b[2], cues: b[3], mp3fix: b[4], stems: b[5], tag: b[6], pioneer: false };
+        self.loc_explicit = true;
         self.save();
     }
 
@@ -1433,6 +1516,7 @@ impl ExportState {
         self.how = How::default();
         self.format = FIRST;
         self.loc = default_where(FIRST, !self.sticks.is_empty());
+        self.loc_explicit = false;
         self.stick = 0;
         self.folder = None;
         if !self.lan.status.is_active() {
@@ -1458,7 +1542,7 @@ impl ExportState {
         if std::env::var_os("CRATE_SHOT_EXPORT_STICK").is_some() || std::env::var_os("CRATE_SHOT_EXPORT_FORMAT").is_some() {
             self.sticks = vec![drives::Stick { root: "E:\\".into(), label: "Gig stick".into(), fs: "exFAT".into(), free: 18 * 1024 * 1024 * 1024 }];
         }
-        if first && self.loc != Where::LanDevice {
+        if first && self.loc != Where::LanDevice && !self.loc_explicit {
             self.loc = default_where(self.format, !self.sticks.is_empty());
         }
         if self.stick >= self.sticks.len() {
@@ -1472,6 +1556,7 @@ impl ExportState {
     pub fn choose_format(&mut self, f: usize) {
         self.format = f;
         self.loc = default_where(f, !self.sticks.is_empty());
+        self.loc_explicit = false;
         self.save();
     }
 
@@ -1840,21 +1925,25 @@ impl CrateApp {
                         let both_ok = CDJ_WRITING && self.export.format == REKORDBOX && has_stick;
                         if option(ui, "A folder on this computer", "choose any folder", self.export.loc == Where::Folder, true) {
                             self.export.loc = Where::Folder;
+                            self.export.loc_explicit = true;
+                            self.export.save();
                         }
                         if option(ui, "A USB stick", &stick_line, self.export.loc == Where::Stick, has_stick) {
                             self.export.loc = Where::Stick;
+                            self.export.loc_explicit = true;
+                            self.export.save();
                         }
                         if option(ui, "A USB stick and a folder", "rekordbox / CDJ only: the stick for the booth, the folder as your copy", self.export.loc == Where::Both, both_ok) {
                             self.export.loc = Where::Both;
+                            self.export.loc_explicit = true;
+                            self.export.save();
                         }
-                        let lan_note = match self.export.lan.peers.len() {
-                            0 => "Scanning LAN for Combine Link devices".to_string(),
-                            1 => "1 device online".to_string(),
-                            n => format!("{n} devices online"),
-                        };
+                        let lan_note = self.export.lan.location_note();
                         if option(ui, "Send to Device (LAN)", &lan_note, self.export.loc == Where::LanDevice, true) {
                             self.export.loc = Where::LanDevice;
+                            self.export.loc_explicit = true;
                             self.export.lan.refresh_peers_now();
+                            self.export.save();
                         }
                         if matches!(self.export.loc, Where::Stick | Where::Both) && has_stick {
                             field_label(ui, "USB stick");
@@ -2119,6 +2208,7 @@ impl CrateApp {
                 let title = format!("\u{25CF} {}", peer.display_label());
                 if option(ui, &title, &line, selected, true) {
                     self.export.lan.selected_id = Some(peer.device_id.clone());
+                    self.export.save();
                 }
             }
         }
@@ -2130,11 +2220,14 @@ impl CrateApp {
         // Manual IP:port fallback when UDP multicast/broadcast is blocked
         ui.horizontal(|ui| {
             let w = (ui.available_width() - 56.0).max(60.0);
-            ui.add_sized(
+            let addr_edit = ui.add_sized(
                 egui::vec2(w, 26.0),
                 egui::TextEdit::singleline(&mut self.export.lan.manual_addr)
                     .hint_text("192.168.1.42"),
             );
+            if addr_edit.lost_focus() {
+                self.export.save();
+            }
             if ui
                 .add(
                     egui::Button::new(RichText::new("Add").size(11.5).color(theme::TEXT))
@@ -2150,6 +2243,7 @@ impl CrateApp {
                     self.export.lan.status = LanTransferStatus::Error(err);
                 } else {
                     self.export.lan.manual_addr.clear();
+                    self.export.save();
                 }
             }
         });
@@ -2232,30 +2326,8 @@ impl CrateApp {
             };
             resp.on_hover_text(why);
         } else if resp.clicked() {
-            if let (Some(peer), Some(db)) = (self.export.lan.selected_peer().cloned(), lib_db_path) {
-                let smart_playlists: Vec<SmartPlaylistSelection> = self
-                    .export
-                    .what
-                    .playlists
-                    .iter()
-                    .filter_map(|id| self.tree.iter().find(|n| n.id == *id))
-                    .filter(|n| n.kind == combine_library::api::PlaylistKind::Smart)
-                    .map(|n| SmartPlaylistSelection {
-                        id: n.id,
-                        name: n.name.clone(),
-                        rule: n.rule.clone().unwrap_or_default(),
-                    })
-                    .collect();
-                let lib_handle = self.library.as_ref().ok().map(|l| l.handle.clone());
-                self.export.lan.start_transfer(
-                    db.to_path_buf(),
-                    peer,
-                    &self.export.what,
-                    &self.export.gigs,
-                    &self.gig_list,
-                    smart_playlists,
-                    lib_handle,
-                );
+            if let Some(db) = lib_db_path {
+                self.trigger_lan_transfer(db);
             }
         }
 
@@ -2314,6 +2386,33 @@ impl CrateApp {
                     }
                 });
         }
+    }
+
+    pub(super) fn trigger_lan_transfer(&mut self, db_path: &std::path::Path) {
+        let Some(peer) = self.export.lan.selected_peer().cloned() else { return };
+        let smart_playlists: Vec<SmartPlaylistSelection> = self
+            .export
+            .what
+            .playlists
+            .iter()
+            .filter_map(|id| self.tree.iter().find(|n| n.id == *id))
+            .filter(|n| n.kind == combine_library::api::PlaylistKind::Smart)
+            .map(|n| SmartPlaylistSelection {
+                id: n.id,
+                name: n.name.clone(),
+                rule: n.rule.clone().unwrap_or_default(),
+            })
+            .collect();
+        let lib_handle = self.library.as_ref().ok().map(|l| l.handle.clone());
+        self.export.lan.start_transfer(
+            db_path.to_path_buf(),
+            peer,
+            &self.export.what,
+            &self.export.gigs,
+            &self.gig_list,
+            smart_playlists,
+            lib_handle,
+        );
     }
 }
 
@@ -3025,5 +3124,42 @@ mod tests {
         drop(server);
         lib.close();
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn export_state_persists_where_kind_peer_id_and_manual_addr() {
+        let d = std::env::temp_dir().join(format!("crate-export-lan-persist-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+
+        let mut s = ExportState::load(&d);
+        s.format = 2;
+        s.folder = Some(PathBuf::from("D:/Out"));
+        s.loc = Where::LanDevice;
+        s.loc_explicit = true;
+        s.lan.add_manual_peer("192.168.1.42:47422").unwrap();
+        s.save();
+
+        let loaded = ExportState::load(&d);
+        assert_eq!(loaded.format, 2);
+        assert_eq!(loaded.folder, Some(PathBuf::from("D:/Out")));
+        assert_eq!(loaded.loc, Where::LanDevice);
+        assert_eq!(loaded.lan.selected_id.as_deref(), Some("manual-192.168.1.42-47422"));
+        assert_eq!(loaded.lan.manual_addr, "192.168.1.42:47422");
+        assert_eq!(loaded.lan.selected_peer().map(|p| p.addr.as_str()), Some("192.168.1.42"));
+
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn lan_location_note_surfaces_discovery_error_when_no_peers_exist() {
+        assert_eq!(lan_location_note(0, None), "Scanning LAN for Combine Link devices");
+        assert_eq!(lan_location_note(0, Some("   ")), "Scanning LAN for Combine Link devices");
+        assert_eq!(
+            lan_location_note(0, Some("LAN beacon listener unavailable (bind failed)")),
+            "LAN beacon listener unavailable (bind failed)"
+        );
+        assert_eq!(lan_location_note(1, Some("ignored")), "1 device online");
+        assert_eq!(lan_location_note(2, None), "2 devices online");
     }
 }
