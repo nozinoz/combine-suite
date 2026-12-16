@@ -54,9 +54,9 @@ if ($SigningKey -and $ManifestPath) {
         throw "Refused: $pkgExe not found to sign manifest $ManifestPath"
     }
     Write-Host "Signing manifest $ManifestPath with Ed25519..."
-    & $pkgExe --sign-manifest $ManifestPath --key $SigningKey
-    if ($LASTEXITCODE -ne 0) {
-        throw "Refused: Ed25519 manifest signing failed with exit $LASTEXITCODE"
+    $signProc = Start-Process -FilePath $pkgExe -ArgumentList @("--sign-manifest", $ManifestPath, "--key", $SigningKey) -Wait -PassThru -NoNewWindow
+    if ($signProc.ExitCode -ne 0) {
+        throw "Refused: Ed25519 manifest signing failed with exit $($signProc.ExitCode)"
     }
 }
 
