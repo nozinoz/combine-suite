@@ -732,16 +732,16 @@ impl CrateApp {
     fn mashup_tracks_row(&mut self, ui: &mut egui::Ui, m: &mut Mashup) {
         ui.horizontal(|ui| {
             ui.set_min_height(42.0); // the board's strip is 42 px
-            ui.add_space(16.0);
-            ui.spacing_mut().item_spacing.x = 5.0;
-            ui.label(RichText::new("TRACKS").size(11.0).color(theme::GREY));
-            let pill_max = if m.p.tracks.len() > 2 { 100.0 } else { 114.0 };
+            ui.add_space(12.0);
+            ui.spacing_mut().item_spacing.x = 4.0;
+            ui.label(RichText::new("TRACKS").size(10.5).color(theme::GREY));
+            let pill_max = if m.p.tracks.len() > 2 { 82.0 } else { 96.0 };
             for (i, t) in m.p.tracks.iter().enumerate() {
                 let c = TRACK_COLOURS[i % TRACK_COLOURS.len()];
                 let busy = m.jobs.iter().find(|j| j.track == i).map(|j| j.state.lock().unwrap_or_else(|e| e.into_inner()).0);
-                egui::Frame::new().fill(theme::BOARD_RAISE).stroke(egui::Stroke::new(1.0, c)).corner_radius(11.0).inner_margin(egui::Margin::symmetric(7, 2)).show(ui, |ui| {
+                egui::Frame::new().fill(theme::BOARD_RAISE).stroke(egui::Stroke::new(1.0, c)).corner_radius(11.0).inner_margin(egui::Margin::symmetric(6, 2)).show(ui, |ui| {
                     ui.set_max_width(pill_max);
-                    ui.add(egui::Label::new(RichText::new(format!("\u{25CF} {}", t.title)).size(11.5).color(theme::TEXT_2)).wrap_mode(egui::TextWrapMode::Truncate));
+                    ui.add(egui::Label::new(RichText::new(format!("\u{25CF} {}", t.title)).size(11.0).color(theme::TEXT_2)).wrap_mode(egui::TextWrapMode::Truncate));
                 });
                 if let Some(p) = busy {
                     ui.label(RichText::new(format!("making stems {:.0}%", p * 100.0)).size(11.0).color(theme::WARN));
@@ -751,24 +751,24 @@ impl CrateApp {
                     ui.label(RichText::new("loading stems\u{2026}").size(11.0).color(theme::GREY));
                 }
             }
-            ui.spacing_mut().button_padding = vec2(8.0, 4.0);
-            if ui.add(egui::Button::new(RichText::new("+ Add track from the Library").size(11.5)).corner_radius(6.0)).clicked() {
+            ui.spacing_mut().button_padding = vec2(6.0, 3.0);
+            if ui.add(egui::Button::new(RichText::new("+ Add track from the Library").size(11.0)).corner_radius(6.0)).clicked() {
                 m.picker = Some(Picker { text: String::new(), asked: None, rows: Vec::new() });
             }
             let partners = self.mashup_partners(m);
             let sub = if partners.is_empty() { "or drag one in".to_string() } else { format!("or drag one in \u{00B7} {} partners suggested: {}", partners.len(), partners.iter().take(2).map(|(p, k)| format!("{p}% {k}")).collect::<Vec<_>>().join(", ") + "\u{2026}") };
-            // MSH-011/012: the legend keeps the right edge; the suggestion line gives way (cut with an ellipsis) so the two never overprint
+            // MSH-011/012: the legend keeps the right edge; the suggestion line gives way cleanly without cutting the first 2 suggested matches at 1440w
             let legend = "M mute \u{00B7} S solo \u{00B7} \u{21BB} loops \u{00B7} dashed = copy";
-            let font = egui::FontId::proportional(11.5);
+            let font = egui::FontId::proportional(11.0);
             let lw = ui.painter().layout_no_wrap(legend.to_string(), font.clone(), theme::GREY).size().x;
-            let room = ui.available_width() - lw - 18.0;
+            let room = ui.available_width() - lw - 12.0;
             if room > 40.0 {
                 let shown = super::setup_page::ellipsize(ui.painter(), &sub, &font, room).0;
-                ui.label(RichText::new(shown).size(11.5).color(theme::GREY));
+                ui.label(RichText::new(shown).size(11.0).color(theme::GREY));
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.add_space(12.0);
-                ui.label(RichText::new(legend).size(11.5).color(theme::GREY));
+                ui.add_space(10.0);
+                ui.label(RichText::new(legend).size(11.0).color(theme::GREY));
             });
         });
     }

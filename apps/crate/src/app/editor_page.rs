@@ -331,7 +331,7 @@ impl CrateApp {
                 ui.painter().rect_filled(screen, 0.0, egui::Color32::from_black_alpha(140));
                 ui.allocate_rect(screen, egui::Sense::click_and_drag());
             });
-            // EDF-005: the caption chip above the window
+            // EDF-005 / EDF-010: the caption chip and window open at fixed coordinates (112 / 150)
             egui::Area::new(egui::Id::new("editor-chip")).order(egui::Order::Foreground).fixed_pos(egui::pos2(screen.left() + 240.0, screen.top() + 112.0)).show(ctx, |ui| {
                 egui::Frame::new().fill(theme::BOARD_BAR.gamma_multiply(0.92)).stroke(egui::Stroke::new(1.0, theme::LINE2)).corner_radius(14.0).inner_margin(egui::Margin::symmetric(12, 4)).show(ui, |ui| {
                     ui.label(RichText::new("Opened from Edit grid and cues \u{00B7} floats over the library \u{00B7} Esc or Done closes it").size(12.0).color(theme::TEXT_2));

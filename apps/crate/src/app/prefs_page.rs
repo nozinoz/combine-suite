@@ -11,18 +11,18 @@ use eframe::egui::{self, Color32, RichText};
 const SECTIONS: [&str; 8] = ["DECKS and this library", "Pre-listen audio", "Stems storage", "Soulseek account", "Other devices", "External audio editor", "Import, export and mashups", "Library"];
 
 fn card(ui: &mut egui::Ui, w: f32, compact: bool, title: &str, sub: &str, body: impl FnOnce(&mut egui::Ui)) {
-    let margin = if compact { 12 } else { 16 };
+    let margin = if compact { 9 } else { 16 };
     let inner_w = (w - (margin as f32 * 2.0 + 2.0)).max(240.0);
     let shown = egui::Frame::new().fill(theme::BOARD_PANEL).stroke(egui::Stroke::new(1.0, theme::BOARD_LINE)).corner_radius(10.0).inner_margin(margin).show(ui, |ui| {
         ui.set_width(inner_w);
         ui.set_max_width(inner_w);
-        // PRF-052: 232/282/260/161 at 1920x1080; compact grid fits all 4 rows cleanly in 1440x800 (PRF-008)
+        // PRF-052: 232/282/260/161 at 1920x1080; compact grid fits all 4 rows cleanly inside 1440x800 without scroll clipping (PRF-008)
         let h = if compact {
             match title {
-                "DECKS and this library" | "Pre-listen audio" => 150.0,
-                "Stems storage" | "Soulseek account" => 182.0,
-                "Other devices" | "Import, export and mashups" => 180.0,
-                _ => 120.0,
+                "DECKS and this library" | "Pre-listen audio" => 116.0,
+                "Stems storage" | "Soulseek account" => 154.0,
+                "Other devices" | "Import, export and mashups" => 144.0,
+                _ => 92.0,
             }
         } else {
             match title {
@@ -32,13 +32,17 @@ fn card(ui: &mut egui::Ui, w: f32, compact: bool, title: &str, sub: &str, body: 
                 _ => 161.0,
             }
         };
-        ui.set_min_height((h - (margin as f32 * 2.0 + 2.0)).max(80.0));
-        ui.label(RichText::new(title).size(if compact { 14.0 } else { 15.0 }).color(theme::TEXT));
-        ui.add_space(2.0);
-        ui.add(egui::Label::new(RichText::new(sub).size(if compact { 11.0 } else { 12.0 }).color(theme::GREY)).wrap());
-        ui.add_space(if compact { 6.0 } else { 12.0 });
-        ui.spacing_mut().item_spacing = egui::vec2(8.0, if compact { 5.0 } else { 12.0 });
-        ui.spacing_mut().interact_size.y = if compact { 26.0 } else { 34.0 };
+        ui.set_min_height((h - (margin as f32 * 2.0 + 2.0)).max(64.0));
+        ui.label(RichText::new(title).size(if compact { 13.5 } else { 15.0 }).color(theme::TEXT));
+        ui.add_space(if compact { 1.0 } else { 2.0 });
+        if compact {
+            ui.add(egui::Label::new(RichText::new(sub).size(10.5).color(theme::GREY)).truncate()).on_hover_text(sub);
+        } else {
+            ui.add(egui::Label::new(RichText::new(sub).size(12.0).color(theme::GREY)).wrap());
+        }
+        ui.add_space(if compact { 4.0 } else { 12.0 });
+        ui.spacing_mut().item_spacing = egui::vec2(8.0, if compact { 3.0 } else { 12.0 });
+        ui.spacing_mut().interact_size.y = if compact { 21.0 } else { 34.0 };
         body(ui);
     });
     // a click on the aside's item scrolls to this card
@@ -47,7 +51,7 @@ fn card(ui: &mut egui::Ui, w: f32, compact: bool, title: &str, sub: &str, body: 
         ui.scroll_to_rect(shown.response.rect, Some(egui::Align::TOP));
         ui.ctx().data_mut(|d| d.remove::<String>(goto));
     }
-    ui.add_space(if compact { 12.0 } else { 20.0 });
+    ui.add_space(if compact { 6.0 } else { 20.0 });
 }
 
 fn label(ui: &mut egui::Ui, lw: f32, row_h: f32, text: &str) {
@@ -174,14 +178,14 @@ impl CrateApp {
         if done {
             self.page = Page::Library;
         }
-        let area = egui::Rect::from_min_max(egui::pos2(head.left() + 24.0, head.bottom() + 16.0), egui::pos2(head.right() - 24.0, ui.max_rect().bottom() - 8.0));
+        let area = egui::Rect::from_min_max(egui::pos2(head.left() + 24.0, head.bottom() + 10.0), egui::pos2(head.right() - 24.0, ui.max_rect().bottom() - 6.0));
         let compact = area.height() < 880.0 && std::env::var_os("CRATE_SHOT_SCROLL").is_none();
-        let gap = if compact { 16.0 } else { 20.0 };
-        let scroll_pad = if compact { 18.0 } else { 36.0 };
+        let gap = if compact { 14.0 } else { 20.0 };
+        let scroll_pad = if compact { 10.0 } else { 36.0 };
         let card_w = ((area.width() - gap - scroll_pad) / 2.0).max(280.0);
-        let card_inner_w = (card_w - if compact { 26.0 } else { 34.0 }).max(240.0);
-        let lw = if card_w < 560.0 { 172.0 } else { 208.0 };
-        let row_h = if compact { 26.0 } else { 34.0 };
+        let card_inner_w = (card_w - if compact { 20.0 } else { 34.0 }).max(240.0);
+        let lw = if card_w < 560.0 { 166.0 } else { 208.0 };
+        let row_h = if compact { 21.0 } else { 34.0 };
         let mut p = Prefs::load(&self.dir);
         let before = p.clone();
         let lib_dir = self.dir.display().to_string();
@@ -300,7 +304,7 @@ impl CrateApp {
                         });
                     });
                     // PRF-008: the right column starts exactly one card width and gap from the left edge, whatever the left column's content measured
-                    let right = egui::Rect::from_min_size(egui::pos2(x0.x + card_w + gap, x0.y), egui::vec2(card_w, area.height().max(700.0)));
+                    let right = egui::Rect::from_min_size(egui::pos2(x0.x + card_w + gap, x0.y), egui::vec2(card_w, if compact { area.height() } else { area.height().max(700.0) }));
                     ui.scope_builder(egui::UiBuilder::new().max_rect(right).layout(egui::Layout::top_down(egui::Align::Min)), |ui| {
                         ui.set_width(card_w);
                         ui.set_max_width(card_w);

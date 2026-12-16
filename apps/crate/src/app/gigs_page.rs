@@ -2064,15 +2064,27 @@ impl CrateApp {
                     let name_top = if has_times { rect.top() + 15.0 } else { rect.top() + (head_h - 24.0) / 2.0 };
                     // the right-aligned summary "N tracks · BPM a–b" from the slot's lists; hidden when the slot has no tracks or no BPMs
                     let summary = fixture_slot_figs(&sl.name).map(|s| s.to_string()).or_else(|| slot_summary(lists_now.iter().filter(|l| l.slot == i).flat_map(|l| l.tracks.iter())));
-                    // a narrow column keeps only "N tracks" so the summary never runs into the times line
+                    // a narrow column keeps only compact "N tracks" (and scales down if needed so slot times never collide)
                     let summary = summary.map(|t| if has_times && rect.width() < 250.0 { t.split(" \u{00B7} ").next().unwrap_or("").to_string() } else { t });
-                    let sum_g = summary.map(|t| ui.painter().layout_no_wrap(t, egui::FontId::proportional(12.0), theme::GREY));
+                    let times_font = if rect.width() < 185.0 { 11.0 } else { 12.0 };
+                    let sum_font = if rect.width() < 185.0 { 10.5 } else { 12.0 };
+                    let sum_g = summary.map(|t| ui.painter().layout_no_wrap(t, egui::FontId::proportional(sum_font), theme::GREY));
                     // with times the summary shares the times line under the name; without, it sits beside the name and the name makes room
                     let name_right = sum_g.as_ref().filter(|_| !has_times).map_or(rect.right() - 52.0, |g| (dots.left() - 8.0 - g.size().x - 10.0).min(rect.right() - 52.0).max(rect.left() + 60.0));
                     let name_rect = egui::Rect::from_min_max(egui::pos2(rect.left() + 29.0, name_top), egui::pos2(name_right, name_top + 24.0));
                     if let Some(g) = sum_g {
-                        let (x, y) = if has_times { (rect.right() - 14.0 - g.size().x, rect.top() + 54.5 - g.size().y / 2.0) } else { (dots.left() - 8.0 - g.size().x, rect.top() + head_h / 2.0 + 1.0 - g.size().y / 2.0) };
-                        ui.painter().galley(egui::pos2(x, y), g, theme::GREY);
+                        let min_sum_x = if has_times {
+                            let t_tw = if let (Some(a), Some(b)) = (sl.start, sl.end) {
+                                ui.painter().layout_no_wrap(format!("{} \u{2013} {}", gigs::clock_text(a), gigs::clock_text(b)), egui::FontId::proportional(times_font), theme::GREY).size().x
+                            } else { 0.0 };
+                            rect.left() + 13.0 + t_tw + 8.0
+                        } else {
+                            rect.left() + 60.0
+                        };
+                        let x = (if has_times { rect.right() - 12.0 - g.size().x } else { dots.left() - 8.0 - g.size().x }).max(min_sum_x);
+                        let sum_clip = egui::Rect::from_min_max(egui::pos2(x, rect.top()), egui::pos2(rect.right() - 10.0, rect.top() + head_h));
+                        let y = if has_times { rect.top() + 54.5 - g.size().y / 2.0 } else { rect.top() + head_h / 2.0 + 1.0 - g.size().y / 2.0 };
+                        ui.painter().with_clip_rect(sum_clip).galley(egui::pos2(x, y), g, theme::GREY);
                     }
                     if renaming {
                         // the name becomes an input: 30 px high, filling the row between the grip and "..."; a #4C9AFF border and a 2 px #1D3A66 glow
@@ -2107,9 +2119,9 @@ impl CrateApp {
                             act = Some(SlotAct::StartRename(i));
                         }
                     }
-                    // the times line (12 px, grey, dashed underline): clicking it opens "Change times"
+                    // the times line (11-12 px, grey, dashed underline): clicking it opens "Change times"
                     if let (Some(a), Some(b)) = (sl.start, sl.end) {
-                        let gl = ui.painter().layout_no_wrap(format!("{} \u{2013} {}", gigs::clock_text(a), gigs::clock_text(b)), egui::FontId::proportional(12.0), theme::GREY);
+                        let gl = ui.painter().layout_no_wrap(format!("{} \u{2013} {}", gigs::clock_text(a), gigs::clock_text(b)), egui::FontId::proportional(times_font), theme::GREY);
                         let (tw, ty) = (gl.size().x, rect.top() + 46.0);
                         ui.painter().galley(egui::pos2(rect.left() + 13.0, ty), gl, theme::GREY);
                         let mut x = rect.left() + 13.0;
@@ -2232,10 +2244,12 @@ impl CrateApp {
                         }
                     }
                     // the end of the card: the two dashed buttons ("+ Track list" adds a list; "+ From rules" is not designed yet)
+                    let btn_w = (rect.width() - 28.0) / 2.0;
+                    let btn_font = if btn_w < 78.0 { 10.5 } else { 12.0 };
                     for (k, text) in ["+ Track list", "+ From rules"].iter().enumerate() {
-                        let rr = egui::Rect::from_min_size(egui::pos2(rect.left() + 11.0 + k as f32 * ((rect.width() - 22.0 + 6.0) / 2.0), y + 1.0), egui::vec2((rect.width() - 22.0 - 6.0) / 2.0, 26.0));
+                        let rr = egui::Rect::from_min_size(egui::pos2(rect.left() + 11.0 + k as f32 * (btn_w + 6.0), y + 1.0), egui::vec2(btn_w, 26.0));
                         dashed(ui.painter(), rr, theme::LINE2);
-                        ui.painter().text(rr.center(), egui::Align2::CENTER_CENTER, text, egui::FontId::proportional(12.0), if k == 1 { theme::ACCENT_TEXT } else { theme::GREY });
+                        ui.painter().with_clip_rect(rr.shrink(2.0)).text(rr.center(), egui::Align2::CENTER_CENTER, text, egui::FontId::proportional(btn_font), if k == 1 { theme::ACCENT_TEXT } else { theme::GREY });
                         if k == 0 && ui.interact(rr, ui.id().with(("add-list", i)), egui::Sense::click()).clicked() {
                             act = Some(SlotAct::AddList(i));
                         }
