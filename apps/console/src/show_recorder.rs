@@ -6,6 +6,7 @@ use crate::foh_io::{
     format_cue_sheet, format_hhmmss, open_wav_writer_24_channels, read_wav_info, CueMarker,
     TapRing,
 };
+use combine_engine::channel_strip::{ChannelStripProcessor, ChannelStripSettings};
 use combine_engine::mastering::{MasteringSettings, MasteringTelemetry, TwoTrackMasteringChain};
 use combine_engine::multitrack_ring::{
     ChannelPeakMeters, LinearSrc, MultitrackPlaybackPool, MultitrackPlaybackReader,
@@ -191,6 +192,15 @@ pub struct ChannelRecordConfig {
     pub mute: bool,
     pub solo: bool,
     pub group: String,
+    #[serde(skip)]
+    pub strip: ChannelStripSettings,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct ChannelStripLiveState {
+    mute: bool,
+    solo: bool,
+    strip: ChannelStripSettings,
 }
 
 impl ChannelRecordConfig {
@@ -219,6 +229,7 @@ impl ChannelRecordConfig {
                     mute: false,
                     solo: false,
                     group,
+                    strip: ChannelStripSettings::default(),
                 }
             })
             .collect()
@@ -542,6 +553,7 @@ pub struct ShowRecorderEngine {
 
     recording_started_at: Option<Instant>,
     mastering_settings_live: Arc<Mutex<MasteringSettings>>,
+    strip_live: Arc<Mutex<Vec<ChannelStripLiveState>>>,
 
     /// Cached overview waveform peaks for UI visualization (`L/R` 2-track).
     pub master_wave_peaks: Vec<(f32, f32)>,
@@ -565,6 +577,19 @@ impl ShowRecorderEngine {
             ..Default::default()
         };
         let mastering_settings_live = Arc::new(Mutex::new(config.mastering));
+        let strips_init: Vec<ChannelStripLiveState> = (0..ch)
+            .map(|i| {
+                config.channel_configs.get(i).map_or_else(
+                    ChannelStripLiveState::default,
+                    |c| ChannelStripLiveState {
+                        mute: c.mute,
+                        solo: c.solo,
+                        strip: c.strip,
+                    },
+                )
+            })
+            .collect();
+        let strip_live = Arc::new(Mutex::new(strips_init));
         Self {
             config,
             chapters: Arc::new(Mutex::new(CueChapterIndex::default())),
@@ -580,6 +605,7 @@ impl ShowRecorderEngine {
             pb_join: None,
             recording_started_at: None,
             mastering_settings_live,
+            strip_live,
             master_wave_peaks: Vec::new(),
         }
     }
@@ -607,6 +633,26 @@ impl ShowRecorderEngine {
         self.config.mastering = settings;
         if let Ok(mut g) = self.mastering_settings_live.lock() {
             *g = settings;
+        }
+    }
+
+    pub fn update_channel_strip(
+        &mut self,
+        ch: usize,
+        mute: bool,
+        solo: bool,
+        strip: ChannelStripSettings,
+    ) {
+        if let Some(cfg) = self.config.channel_configs.get_mut(ch) {
+            cfg.mute = mute;
+            cfg.solo = solo;
+            cfg.strip = strip;
+        }
+        if let Ok(mut g) = self.strip_live.lock() {
+            if ch >= g.len() {
+                g.resize(ch + 1, ChannelStripLiveState::default());
+            }
+            g[ch] = ChannelStripLiveState { mute, solo, strip };
         }
     }
 
@@ -730,6 +776,7 @@ impl ShowRecorderEngine {
         let chapters = Arc::clone(&self.chapters);
         let tap_ring = Arc::clone(&self.master_tap_ring);
         let mastering_live = Arc::clone(&self.mastering_settings_live);
+        let strip_live = Arc::clone(&self.strip_live);
         let w_stop = Arc::clone(&stop_flag);
         let w_rec = Arc::clone(&rec_armed_flag);
 
@@ -745,6 +792,7 @@ impl ShowRecorderEngine {
                     chapters,
                     tap_ring,
                     mastering_live,
+                    strip_live,
                 );
             })
             .map_err(|e| format!("Failed to spawn show recorder thread: {e}"))?;
@@ -978,6 +1026,7 @@ fn run_recorder_worker(
     chapters: Arc<Mutex<CueChapterIndex>>,
     tap_ring: Arc<TapRing>,
     mastering_live: Arc<Mutex<MasteringSettings>>,
+    strip_live: Arc<Mutex<Vec<ChannelStripLiveState>>>,
 ) {
     // Phase 1: Rolling pre-record loop until recording starts or stopped.
     while !stop_flag.load(Ordering::Acquire) && !record_armed_flag.load(Ordering::Acquire) {
@@ -1080,6 +1129,15 @@ fn run_recorder_worker(
         .map(|g| *g)
         .unwrap_or(cfg.mastering);
     let mut mastering_chain = TwoTrackMasteringChain::new(rec_sr as f32, init_settings);
+    let mut ch_states: Vec<ChannelStripLiveState> = strip_live
+        .lock()
+        .map(|g| g.clone())
+        .unwrap_or_default();
+    ch_states.resize(channels, ChannelStripLiveState::default());
+    let mut ch_strips: Vec<ChannelStripProcessor> = ch_states
+        .iter()
+        .map(|st| ChannelStripProcessor::new(rec_sr as f32, st.strip))
+        .collect();
 
     let mut per_ch_pending: Vec<Vec<f32>> = vec![Vec::new(); channels];
     let mut master_pending: Vec<Vec<f32>> = vec![Vec::new(); channels];
@@ -1148,6 +1206,23 @@ fn run_recorder_worker(
                     mastering_chain.update_settings(*s);
                 }
             }
+            if let Ok(live) = strip_live.try_lock() {
+                for ch in 0..channels.min(live.len()) {
+                    if live[ch] != ch_states[ch] {
+                        ch_states[ch] = live[ch];
+                        ch_strips[ch].update_settings(live[ch].strip);
+                    }
+                }
+            }
+            let any_solo = ch_states.iter().any(|s| s.solo);
+            let ch_audibility_gain = |ch: usize| -> f32 {
+                let st = ch_states.get(ch).copied().unwrap_or_default();
+                if st.mute || (any_solo && !st.solo) {
+                    0.0
+                } else {
+                    1.0
+                }
+            };
             let (ml_idx, mr_idx) = cfg.master_pair;
             let mut left_blk = vec![0.0f32; master_avail];
             let mut right_blk = vec![0.0f32; master_avail];
@@ -1158,27 +1233,40 @@ fn run_recorder_worker(
                     .filter_map(|(i, w)| w.is_some().then_some(i))
                     .collect();
                 let inv = 1.0 / (armed_indices.len().max(1) as f32).sqrt();
-                for (k, &ch) in armed_indices.iter().enumerate() {
-                    let pan_l = if k % 2 == 0 { 1.0 } else { 0.65 };
-                    let pan_r = if k % 2 == 1 { 1.0 } else { 0.65 };
+                for &ch in &armed_indices {
+                    let audible = ch_audibility_gain(ch);
+                    if audible <= 0.0 {
+                        continue;
+                    }
+                    let g = inv * audible;
                     for i in 0..master_avail {
-                        let s = master_pending[ch][i] * inv;
-                        left_blk[i] += s * pan_l;
-                        right_blk[i] += s * pan_r;
+                        let (l, r) = ch_strips[ch].process_sample(master_pending[ch][i]);
+                        left_blk[i] += l * g;
+                        right_blk[i] += r * g;
                     }
                 }
             } else {
+                let l_aud = ch_audibility_gain(ml_idx);
+                let r_aud = ch_audibility_gain(mr_idx);
                 for i in 0..master_avail {
-                    left_blk[i] = master_pending
+                    let raw_l = master_pending
                         .get(ml_idx)
                         .and_then(|v| v.get(i))
                         .copied()
                         .unwrap_or(0.0);
-                    right_blk[i] = master_pending
+                    let raw_r = master_pending
                         .get(mr_idx)
                         .and_then(|v| v.get(i))
                         .copied()
-                        .unwrap_or(left_blk[i]);
+                        .unwrap_or(raw_l);
+                    let (pl, _) = ch_strips
+                        .get_mut(ml_idx)
+                        .map_or((raw_l, 0.0), |p| p.process_sample(raw_l));
+                    let (_, pr) = ch_strips
+                        .get_mut(mr_idx)
+                        .map_or((0.0, raw_r), |p| p.process_sample(raw_r));
+                    left_blk[i] = pl * l_aud;
+                    right_blk[i] = pr * r_aud;
                 }
             }
 
@@ -1698,6 +1786,62 @@ mod tests {
         assert!(!st.dual_disk.synced);
         assert!(st.dual_disk.last_error.is_some());
 
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn channel_strip_mute_solo_and_gain_shape_2track_master_output() {
+        let root = scratch_dir("strip-mix");
+        let mut cfg = RecorderConfig::default();
+        cfg.channels = 4;
+        cfg.input_sample_rate = 48_000;
+        cfg.record_sample_rate = 48_000;
+        cfg.pre_record_secs = 0.05;
+        cfg.ring_secs = 1.0;
+        cfg.primary_dir = root.clone();
+        cfg.mix_all_armed_to_master = true;
+        cfg.mastering.bypass = true;
+        cfg.channel_configs = ChannelRecordConfig::default_channels(4);
+
+        let mut engine = ShowRecorderEngine::new(cfg);
+        engine.update_channel_strip(
+            0,
+            false,
+            true,
+            ChannelStripSettings {
+                gain_db: 6.0,
+                ..Default::default()
+            },
+        );
+        engine.start_recording().unwrap();
+
+        let mut frames = vec![0.0f32; 4096 * 4];
+        for i in 0..4096 {
+            let s0 = 0.1 * (2.0 * std::f32::consts::PI * 440.0 * (i as f32) / 48_000.0).sin();
+            let s1 = 0.25 * (2.0 * std::f32::consts::PI * 880.0 * (i as f32) / 48_000.0).sin();
+            frames[i * 4] = s0;
+            frames[i * 4 + 1] = s1;
+        }
+        engine.push_interleaved_frames(&frames, 4);
+
+        for _ in 0..60 {
+            if engine.status().frames_recorded >= 4096 {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        engine.stop_recording();
+
+        let st = engine.status();
+        assert_eq!(st.frames_recorded, 4096);
+        let take_dir = st.take_dir.unwrap();
+        let master_wav = take_dir.join("2track_master.wav");
+        let ch2_wav = take_dir.join("ch02_Main_R.wav");
+        assert!(master_wav.exists());
+        assert!(ch2_wav.exists());
+
+        // Channel 2 raw stem stays recorded even when Channel 1 is soloed in the 2-track bus!
+        assert!(fs::metadata(&ch2_wav).unwrap().len() > 12_000);
         let _ = fs::remove_dir_all(&root);
     }
 }

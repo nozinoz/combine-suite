@@ -4,8 +4,10 @@
 
 pub mod audiolink;
 pub mod autogrid;
+pub mod channel_strip;
 pub mod clean_dsp;
 pub mod cmd_ring;
+pub mod console_protocols;
 pub mod deck_dsp;
 pub mod dlive_midi;
 pub mod dsp_pick;

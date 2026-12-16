@@ -15,21 +15,24 @@ pub use discovery::{
 };
 pub use hash::{atomic_write_verified, sanitize_rel_path, sha256_bytes, sha256_file};
 pub use protocol::{
-    format_bytes, DeltaReport, PeerDevice, SyncCueEntry, SyncError, SyncGigEntry, SyncGridEntry,
-    SyncManifest, SyncPlaylistEntry, SyncPlaylistNode, SyncScope, SyncTrackEntry, TransferPhase,
-    DEFAULT_DISCOVERY_PORT, DEFAULT_MULTICAST_ADDR, DEFAULT_TRANSFER_PORT, PROTOCOL_VERSION,
-    SERVICE_TYPE,
+    format_bytes, DeltaReport, LibraryBrowsePlaylist, LibraryBrowseResponse, LibraryBrowseTrack,
+    LibraryPullOfferRequest, LibraryPullOfferResponse, PeerDevice, SyncCueEntry, SyncError,
+    SyncGigEntry, SyncGridEntry, SyncManifest, SyncPlaylistEntry, SyncPlaylistNode, SyncScope,
+    SyncTrackEntry, TransferPhase, DEFAULT_DISCOVERY_PORT, DEFAULT_MULTICAST_ADDR,
+    DEFAULT_TRANSFER_PORT, PROTOCOL_VERSION, SERVICE_TYPE,
 };
 pub use sqlite_import::{
-    build_manifest_from_library, count_library_tracks, import_manifest_to_library,
-    read_ipc_refresh_signal, write_ipc_refresh_signal, IpcRefreshSignal, SqliteImportSummary,
+    browse_library_readonly, build_manifest_from_library, count_library_tracks,
+    import_manifest_to_library, read_ipc_refresh_signal, write_ipc_refresh_signal,
+    IpcRefreshSignal, SqliteImportSummary,
 };
 pub use transfer::{
-    fetch_sender_offer_manifest, pull_from_sender_offer, send_manifest_and_files,
-    send_pull_offer_notice, HandshakeRequest, HandshakeResponse, IncomingTransferRequest,
-    OfferServerHandle, PairingPolicy, PullOfferNotice, PullOfferOptions, ServerTransferEvent,
-    SyncServerConfig, SyncServerHandle, TransferCompleteResponse, TransferDecision,
-    MAX_CONTROL_BODY_BYTES, MAX_MANIFEST_BYTES, MAX_TRANSFER_FILE_BYTES,
+    fetch_remote_library, fetch_sender_offer_manifest, pull_from_sender_offer,
+    request_remote_pull_offer, send_manifest_and_files, send_pull_offer_notice, HandshakeRequest,
+    HandshakeResponse, IncomingTransferRequest, OfferServerHandle, PairingPolicy, PullOfferNotice,
+    PullOfferOptions, ServerTransferEvent, SyncServerConfig, SyncServerHandle,
+    TransferCompleteResponse, TransferDecision, MAX_CONTROL_BODY_BYTES, MAX_MANIFEST_BYTES,
+    MAX_TRANSFER_FILE_BYTES,
 };
 
 #[cfg(test)]
@@ -1568,6 +1571,130 @@ mod tests {
         let mut raw = String::new();
         sock.read_to_string(&mut raw).unwrap();
         assert!(raw.contains("413 Payload Too Large"));
+
+        server.stop();
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn remote_library_browse_and_pull_offer_roundtrip() {
+        let root = scratch_dir("browse-pull");
+        let sender_audio = root.join("sender_audio");
+        let sender_db_dir = root.join("sender_db");
+        let receiver_dest = root.join("receiver_incoming");
+        let receiver_db_dir = root.join("receiver_db");
+        std::fs::create_dir_all(&sender_audio).unwrap();
+        std::fs::create_dir_all(&sender_db_dir).unwrap();
+        std::fs::create_dir_all(&receiver_dest).unwrap();
+        std::fs::create_dir_all(&receiver_db_dir).unwrap();
+
+        let (_p1, mut t1) = write_sample_audio(&sender_audio, "sunset_groove.wav", b"AUDIO-SUNSET-123456");
+        let (_p2, mut t2) = write_sample_audio(&sender_audio, "midnight_acid.wav", b"AUDIO-ACID-654321");
+        t1.title = "Sunset Groove".into();
+        t1.artist = "Artist Alpha".into();
+        t1.genre = "Deep House".into();
+        t1.key = "8A".into();
+        t2.title = "Midnight Acid".into();
+        t2.artist = "Artist Beta".into();
+        t2.genre = "Techno".into();
+        t2.key = "6A".into();
+
+        let mut seed_manifest = SyncManifest::new("remote-dev", "Remote Studio", "Crate", SyncScope::Playlists);
+        seed_manifest.tracks = vec![t1.clone(), t2.clone()];
+        seed_manifest.playlists = vec![SyncPlaylistEntry {
+            name: "Warmup Crate".into(),
+            kind: "list".into(),
+            track_uids: vec![t1.uid_hex.clone()],
+        }];
+        seed_manifest.recompute_totals();
+
+        let s_db = sender_db_dir.join("library.db");
+        let s_sess = sender_db_dir.join("session.db");
+        import_manifest_to_library(&s_db, &s_sess, &sender_audio, &seed_manifest).unwrap();
+
+        let (prompt_tx, _prompt_rx) = channel();
+        let mut server = SyncServerHandle::start(
+            SyncServerConfig {
+                bind_addr: "127.0.0.1:0".parse().unwrap(),
+                default_dest_dir: receiver_dest.clone(),
+                library_db_path: Some(s_db),
+                session_db_path: Some(s_sess),
+                accept_timeout: Duration::from_secs(5),
+            },
+            prompt_tx,
+            None,
+        )
+        .unwrap();
+        server.set_pairing_policy(PairingPolicy {
+            require_pairing_code_for_untrusted: true,
+            expected_pairing_code: Some("424242".to_string()),
+            local_device_id: Some("remote-dev".to_string()),
+        });
+        let addr = server.local_addr();
+
+        // Untrusted requester without code is rejected cleanly (403).
+        let unauth = fetch_remote_library(addr, "local-dev", None, None, None, 0, 50);
+        assert!(matches!(unauth, Err(SyncError::Declined(_))));
+
+        // Valid pairing code returns full catalog + search + playlist filters.
+        let all = fetch_remote_library(addr, "local-dev", Some("424242"), None, None, 0, 50).unwrap();
+        assert!(all.available);
+        assert_eq!(all.total_tracks, 2);
+        assert_eq!(all.tracks.len(), 2);
+        assert_eq!(all.playlists.len(), 1);
+        assert_eq!(all.playlists[0].name, "Warmup Crate");
+
+        let filtered = fetch_remote_library(addr, "local-dev", Some("424242"), Some("acid"), None, 0, 50).unwrap();
+        assert_eq!(filtered.total_matched, 1);
+        assert_eq!(filtered.tracks[0].title, "Midnight Acid");
+
+        let by_pl = fetch_remote_library(
+            addr,
+            "local-dev",
+            Some("424242"),
+            None,
+            Some(all.playlists[0].id),
+            0,
+            50,
+        )
+        .unwrap();
+        assert_eq!(by_pl.total_matched, 1);
+        assert_eq!(by_pl.tracks[0].uid_hex, t1.uid_hex);
+
+        // Request an offer for the filtered track and pull it into a fresh local library DB.
+        let offer_resp = request_remote_pull_offer(
+            addr,
+            Some("424242"),
+            &LibraryPullOfferRequest {
+                requester_device_id: "local-dev".into(),
+                requester_name: "Yoga".into(),
+                scope: SyncScope::Tracks,
+                playlist_ids: Vec::new(),
+                track_uids: vec![t2.uid_hex.clone()],
+            },
+        )
+        .unwrap();
+        assert!(offer_resp.accepted);
+        assert_eq!(offer_resp.track_count, 1);
+
+        let r_db = receiver_db_dir.join("library.db");
+        let r_sess = receiver_db_dir.join("session.db");
+        let pull_done = pull_from_sender_offer(
+            addr,
+            &offer_resp.offer_id,
+            PullOfferOptions {
+                dest_dir: receiver_dest.clone(),
+                library_db_path: Some(r_db.clone()),
+                session_db_path: Some(r_sess.clone()),
+                pairing_code: Some("424242".into()),
+                ..Default::default()
+            },
+            &mut |_| {},
+        )
+        .unwrap();
+        assert_eq!(pull_done.imported_created, 1);
+        assert!(receiver_dest.join("midnight_acid.wav").is_file());
+        assert_eq!(count_library_tracks(&r_db), Some(1));
 
         server.stop();
         let _ = std::fs::remove_dir_all(&root);

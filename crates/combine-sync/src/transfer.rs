@@ -1,10 +1,14 @@
 use crate::delta::compute_missing;
-use crate::discovery::{derive_pairing_code, PeerRegistry};
+use crate::discovery::{default_device_id, default_device_name, derive_pairing_code, PeerRegistry};
 use crate::hash::{atomic_write_verified, sanitize_rel_path};
 use crate::protocol::{
-    now_ms, DeltaReport, SyncError, SyncManifest, SyncScope, TransferPhase, PROTOCOL_VERSION,
+    now_ms, DeltaReport, LibraryBrowseResponse, LibraryPullOfferRequest, LibraryPullOfferResponse,
+    SyncError, SyncManifest, SyncScope, TransferPhase, PROTOCOL_VERSION,
 };
-use crate::sqlite_import::{import_manifest_to_library, write_ipc_refresh_signal, SqliteImportSummary};
+use crate::sqlite_import::{
+    browse_library_readonly, build_manifest_from_library, import_manifest_to_library,
+    write_ipc_refresh_signal, SqliteImportSummary,
+};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::fs::File;
@@ -1143,6 +1147,152 @@ fn handle_connection(
         return Ok(());
     }
 
+    if method == "GET" && (target == "/v1/library/browse" || target.starts_with("/v1/library/browse?")) {
+        let (_path, query_str) = target.split_once('?').unwrap_or((target.as_str(), ""));
+        let params = parse_query_params(query_str);
+        let sender_id = headers
+            .get("x-device-id")
+            .map(String::as_str)
+            .or_else(|| params.get("device_id").map(String::as_str))
+            .unwrap_or("");
+        let pairing = headers
+            .get("x-pairing-code")
+            .map(String::as_str)
+            .or_else(|| params.get("pairing_code").map(String::as_str));
+        if let Err(reason) = verify_pairing_for_sender(trust_state, registry, sender_id, pairing) {
+            write_http_json(
+                &mut stream,
+                403,
+                &LibraryBrowseResponse {
+                    available: false,
+                    device_name: default_device_name(),
+                    error: Some(reason),
+                    ..Default::default()
+                },
+            )?;
+            return Ok(());
+        }
+        let paths_snapshot = runtime_paths.lock().unwrap().clone();
+        let db_path = match paths_snapshot.library_db_path {
+            Some(ref p) => p.clone(),
+            None => {
+                write_http_json(
+                    &mut stream,
+                    200,
+                    &LibraryBrowseResponse {
+                        available: false,
+                        device_name: default_device_name(),
+                        error: Some("No local Crate library configured on this peer".to_string()),
+                        ..Default::default()
+                    },
+                )?;
+                return Ok(());
+            }
+        };
+        let q = params.get("q").map(|v| percent_decode(v));
+        let playlist_id = params.get("playlist_id").and_then(|v| v.parse::<i64>().ok());
+        let offset = params.get("offset").and_then(|v| v.parse::<usize>().ok()).unwrap_or(0);
+        let limit = params.get("limit").and_then(|v| v.parse::<usize>().ok()).unwrap_or(100);
+        let dev_name = default_device_name();
+        let catalog = browse_library_readonly(&db_path, &dev_name, q.as_deref(), playlist_id, offset, limit);
+        write_http_json(&mut stream, 200, &catalog)?;
+        return Ok(());
+    }
+
+    if method == "POST" && target == "/v1/library/offer" {
+        let body = match read_bounded_body(&mut reader, &headers, MAX_CONTROL_BODY_BYTES) {
+            Ok(b) => b,
+            Err((status, msg)) => {
+                write_http_json(&mut stream, status, &serde_json::json!({ "error": msg }))?;
+                return Ok(());
+            }
+        };
+        let req: LibraryPullOfferRequest = match serde_json::from_slice(&body) {
+            Ok(v) => v,
+            Err(e) => {
+                write_http_json(&mut stream, 400, &serde_json::json!({ "error": e.to_string() }))?;
+                return Ok(());
+            }
+        };
+        let sender_id = headers
+            .get("x-device-id")
+            .map(String::as_str)
+            .filter(|s| !s.is_empty())
+            .unwrap_or(req.requester_device_id.as_str());
+        if let Err(reason) = verify_pairing_for_sender(
+            trust_state,
+            registry,
+            sender_id,
+            headers.get("x-pairing-code").map(String::as_str),
+        ) {
+            write_http_json(
+                &mut stream,
+                403,
+                &LibraryPullOfferResponse {
+                    accepted: false,
+                    reason: Some(reason),
+                    ..Default::default()
+                },
+            )?;
+            return Ok(());
+        }
+        let paths_snapshot = runtime_paths.lock().unwrap().clone();
+        let Some(db_path) = paths_snapshot.library_db_path else {
+            write_http_json(
+                &mut stream,
+                404,
+                &LibraryPullOfferResponse {
+                    accepted: false,
+                    reason: Some("No local Crate library configured on this peer".to_string()),
+                    ..Default::default()
+                },
+            )?;
+            return Ok(());
+        };
+        let uid_filter = (!req.track_uids.is_empty()).then_some(req.track_uids.as_slice());
+        let dev_name = default_device_name();
+        let dev_id = default_device_id(&dev_name);
+        match build_manifest_from_library(
+            &db_path,
+            &dev_id,
+            &dev_name,
+            "Combine Link",
+            req.scope,
+            &req.playlist_ids,
+            &[],
+            uid_filter,
+        ) {
+            Ok((manifest, source_files)) => {
+                let track_count = manifest.tracks.len();
+                let total_bytes = manifest.total_bytes;
+                let offer_id = register_offer_in_map(offers, manifest, &source_files)?;
+                write_http_json(
+                    &mut stream,
+                    200,
+                    &LibraryPullOfferResponse {
+                        accepted: true,
+                        offer_id,
+                        track_count,
+                        total_bytes,
+                        reason: None,
+                    },
+                )?;
+            }
+            Err(e) => {
+                write_http_json(
+                    &mut stream,
+                    500,
+                    &LibraryPullOfferResponse {
+                        accepted: false,
+                        reason: Some(e.to_string()),
+                        ..Default::default()
+                    },
+                )?;
+            }
+        }
+        return Ok(());
+    }
+
     if try_handle_offer_request(
         &mut stream,
         &method,
@@ -1813,6 +1963,118 @@ fn parse_query_params(query: &str) -> HashMap<String, String> {
         out.insert(k.to_string(), v.to_string());
     }
     out
+}
+
+fn percent_encode(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    for b in raw.bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
+}
+
+fn percent_decode(raw: &str) -> String {
+    let mut out = Vec::with_capacity(raw.len());
+    let bytes = raw.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            if let Ok(hex_str) = std::str::from_utf8(&bytes[i + 1..i + 3]) {
+                if let Ok(val) = u8::from_str_radix(hex_str, 16) {
+                    out.push(val);
+                    i += 3;
+                    continue;
+                }
+            }
+        } else if bytes[i] == b'+' {
+            out.push(b' ');
+            i += 1;
+            continue;
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).to_string()
+}
+
+/// Fetches a paginated, read-only library catalog snapshot from a peer (`GET /v1/library/browse`).
+pub fn fetch_remote_library(
+    addr: SocketAddr,
+    requester_device_id: &str,
+    pairing_code: Option<&str>,
+    query: Option<&str>,
+    playlist_id: Option<i64>,
+    offset: usize,
+    limit: usize,
+) -> Result<LibraryBrowseResponse, SyncError> {
+    let mut qs = vec![format!("offset={offset}"), format!("limit={}", limit.clamp(1, 250))];
+    if let Some(q) = query.map(str::trim).filter(|s| !s.is_empty()) {
+        qs.push(format!("q={}", percent_encode(q)));
+    }
+    if let Some(pid) = playlist_id {
+        qs.push(format!("playlist_id={pid}"));
+    }
+    let path = format!("/v1/library/browse?{}", qs.join("&"));
+    let mut headers = vec![("X-Device-Id", requester_device_id)];
+    if let Some(code) = pairing_code.filter(|s| !s.trim().is_empty()) {
+        headers.push(("X-Pairing-Code", code));
+    }
+    let (status, body) =
+        http_request_bytes(addr, "GET", &path, &headers, &[], Duration::from_secs(10))?;
+    if status == 403 {
+        let resp: LibraryBrowseResponse = serde_json::from_slice(&body).unwrap_or_default();
+        return Err(SyncError::Declined(
+            resp.error.unwrap_or_else(|| "Pairing required".to_string()),
+        ));
+    }
+    if status != 200 {
+        return Err(SyncError::Protocol(format!(
+            "browse HTTP {status}: {}",
+            String::from_utf8_lossy(&body)
+        )));
+    }
+    serde_json::from_slice(&body).map_err(|e| SyncError::Protocol(e.to_string()))
+}
+
+/// Requests a peer to stage a pull-offer manifest for selected tracks or playlists (`POST /v1/library/offer`).
+pub fn request_remote_pull_offer(
+    addr: SocketAddr,
+    pairing_code: Option<&str>,
+    req: &LibraryPullOfferRequest,
+) -> Result<LibraryPullOfferResponse, SyncError> {
+    let payload = serde_json::to_vec(req).map_err(|e| SyncError::Protocol(e.to_string()))?;
+    let mut headers: Vec<(&str, &str)> = vec![
+        ("Content-Type", "application/json"),
+        ("X-Device-Id", req.requester_device_id.as_str()),
+    ];
+    if let Some(code) = pairing_code.filter(|s| !s.trim().is_empty()) {
+        headers.push(("X-Pairing-Code", code));
+    }
+    let (status, body) = http_request_bytes(
+        addr,
+        "POST",
+        "/v1/library/offer",
+        &headers,
+        &payload,
+        Duration::from_secs(30),
+    )?;
+    if status == 403 {
+        let resp: LibraryPullOfferResponse = serde_json::from_slice(&body).unwrap_or_default();
+        return Err(SyncError::Declined(
+            resp.reason.unwrap_or_else(|| "Pairing required".to_string()),
+        ));
+    }
+    if status != 200 {
+        return Err(SyncError::Protocol(format!(
+            "library offer HTTP {status}: {}",
+            String::from_utf8_lossy(&body)
+        )));
+    }
+    serde_json::from_slice(&body).map_err(|e| SyncError::Protocol(e.to_string()))
 }
 
 fn read_bounded_body(

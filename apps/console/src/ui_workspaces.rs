@@ -13,6 +13,7 @@ use crate::ui::{
     OK_GREEN, OK_LINE, PANEL, PANEL_RAISE, STEM_PURPLE, TEXT, TEXT_2, WARN_AMBER, WARN_FILL,
     WARN_LINE,
 };
+use combine_engine::console_protocols::ConsoleProtocol;
 use combine_engine::dlive_midi::{DliveMessage, DliveTarget};
 use combine_engine::show_automation::{CueEvent, CueKind, ShowMode, SnapMode};
 use combine_engine::timecode::{LtcLockState, Timecode, TimecodeRate};
@@ -656,17 +657,118 @@ pub fn render_show_recorder(
                 draw_waveform_lane(ui.painter(), wf_rect, &rec.master_wave_peaks, &[], 0.0);
 
                 ui.add_space(6.0);
-                ui.label(RichText::new("MULTITRACK INPUTS & SUB-MIXER").size(11.0).strong().color(TEXT));
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("MULTITRACK INPUTS & SUB-MIXER").size(11.0).strong().color(TEXT));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.selectable_value(&mut ui_state.recorder_view_mixer, true, "Strip & Mixer");
+                        ui.selectable_value(&mut ui_state.recorder_view_mixer, false, "Channel List");
+                    });
+                });
                 ui.add_space(4.0);
+
+                // Selected Channel Processing Strip (HPF, 3-Band EQ, Comp, Gain, Fader, Pan, Mute/Solo)
+                let ch_len = rec.config.channel_configs.len();
+                if ch_len > 0 {
+                    let sel = ui_state.recorder_selected_ch.min(ch_len - 1);
+                    ui_state.recorder_selected_ch = sel;
+                    let cfg_sel = rec.config.channel_configs[sel].clone();
+                    let mut strip = cfg_sel.strip;
+                    let mut mute = cfg_sel.mute;
+                    let mut solo = cfg_sel.solo;
+                    let mut dirty = false;
+                    egui::Frame::new()
+                        .fill(BG)
+                        .stroke(Stroke::new(1.0, DIVIDER))
+                        .corner_radius(3.0)
+                        .inner_margin(egui::Margin::symmetric(8, 5))
+                        .show(ui, |ui| {
+                            ui.set_width(ui.available_width());
+                            ui.horizontal_wrapped(|ui| {
+                                ui.label(
+                                    RichText::new(format!("STRIP {:02} {}", sel + 1, cfg_sel.name))
+                                        .size(10.5)
+                                        .strong()
+                                        .color(GOLD),
+                                );
+                                dirty |= ui.toggle_value(&mut mute, "M").changed();
+                                dirty |= ui.toggle_value(&mut solo, "S").changed();
+                                dirty |= ui.checkbox(&mut strip.hpf_enabled, "HPF").changed();
+                                if strip.hpf_enabled {
+                                    dirty |= ui
+                                        .add(
+                                            egui::DragValue::new(&mut strip.hpf_hz)
+                                                .range(20.0..=320.0)
+                                                .speed(2.0)
+                                                .suffix(" Hz"),
+                                        )
+                                        .changed();
+                                }
+                                dirty |= ui.checkbox(&mut strip.comp_enabled, "Comp").changed();
+                                if strip.comp_enabled {
+                                    dirty |= ui
+                                        .add(
+                                            egui::DragValue::new(&mut strip.comp_threshold_db)
+                                                .range(-48.0..=0.0)
+                                                .speed(0.5)
+                                                .suffix(" dB"),
+                                        )
+                                        .changed();
+                                }
+                                ui.label(RichText::new("Gain").size(10.0).color(MUTED));
+                                dirty |= ui
+                                    .add(
+                                        egui::DragValue::new(&mut strip.gain_db)
+                                            .range(-24.0..=24.0)
+                                            .speed(0.2)
+                                            .suffix(" dB"),
+                                    )
+                                    .changed();
+                                ui.label(RichText::new("Fader").size(10.0).color(MUTED));
+                                dirty |= ui
+                                    .add(
+                                        egui::DragValue::new(&mut strip.fader_db)
+                                            .range(-60.0..=10.0)
+                                            .speed(0.3)
+                                            .suffix(" dB"),
+                                    )
+                                    .changed();
+                            });
+                            if ui_state.recorder_view_mixer {
+                                ui.horizontal_wrapped(|ui| {
+                                    ui.label(RichText::new("EQ Low").size(10.0).color(MUTED));
+                                    dirty |= ui
+                                        .add(egui::DragValue::new(&mut strip.eq_low_db).range(-15.0..=15.0).speed(0.2).suffix(" dB"))
+                                        .changed();
+                                    ui.label(RichText::new("Mid").size(10.0).color(MUTED));
+                                    dirty |= ui
+                                        .add(egui::DragValue::new(&mut strip.eq_mid_db).range(-15.0..=15.0).speed(0.2).suffix(" dB"))
+                                        .changed();
+                                    ui.label(RichText::new("High").size(10.0).color(MUTED));
+                                    dirty |= ui
+                                        .add(egui::DragValue::new(&mut strip.eq_high_db).range(-15.0..=15.0).speed(0.2).suffix(" dB"))
+                                        .changed();
+                                    ui.label(RichText::new("Pan").size(10.0).color(MUTED));
+                                    dirty |= ui
+                                        .add(egui::DragValue::new(&mut strip.pan).range(-1.0..=1.0).speed(0.02))
+                                        .changed();
+                                });
+                            }
+                        });
+                    if dirty {
+                        rec.update_channel_strip(sel, mute, solo, strip);
+                    }
+                    ui.add_space(4.0);
+                }
 
                 egui::ScrollArea::vertical()
                     .id_salt("show-rec-channels")
                     .show(ui, |ui| {
                         let ch_len = rec.config.channel_configs.len();
                         let mut toggled: Option<(usize, bool)> = None;
+                        let mut strip_update: Option<(usize, bool, bool, combine_engine::channel_strip::ChannelStripSettings)> = None;
                         let mut last_group = String::new();
                         for idx in 0..ch_len {
-                            let cfg = &rec.config.channel_configs[idx];
+                            let cfg = rec.config.channel_configs[idx].clone();
                             if cfg.group != last_group {
                                 last_group = cfg.group.clone();
                                 ui.add_space(4.0);
@@ -683,13 +785,26 @@ pub fn render_show_recorder(
                                 if ui.checkbox(&mut armed, "").changed() {
                                     toggled = Some((idx, armed));
                                 }
-                                ui.allocate_ui(Vec2::new(82.0, 16.0), |ui| {
-                                    ui.label(
+                                let is_sel = ui_state.recorder_selected_ch == idx;
+                                if ui
+                                    .selectable_label(
+                                        is_sel,
                                         RichText::new(format!("{:02} {}", idx + 1, cfg.name))
                                             .size(11.0)
                                             .color(if armed { TEXT } else { MUTED }),
-                                    );
-                                });
+                                    )
+                                    .clicked()
+                                {
+                                    ui_state.recorder_selected_ch = idx;
+                                }
+                                let mut m = cfg.mute;
+                                if ui.toggle_value(&mut m, "M").changed() {
+                                    strip_update = Some((idx, m, cfg.solo, cfg.strip));
+                                }
+                                let mut s = cfg.solo;
+                                if ui.toggle_value(&mut s, "S").changed() {
+                                    strip_update = Some((idx, cfg.mute, s, cfg.strip));
+                                }
                                 ui.allocate_ui(Vec2::new(66.0, 16.0), |ui| {
                                     ui.label(RichText::new(&cfg.input_patch).size(10.0).color(MUTED));
                                 });
@@ -698,6 +813,9 @@ pub fn render_show_recorder(
                         }
                         if let Some((idx, armed)) = toggled {
                             rec.set_channel_armed(idx, armed);
+                        }
+                        if let Some((idx, m, s, stp)) = strip_update {
+                            rec.update_channel_strip(idx, m, s, stp);
                         }
                     });
             });
@@ -1047,7 +1165,21 @@ pub fn render_timecode_and_bridges(
 
                 let b_st = ctrl.bridge.status();
                 ui.horizontal_wrapped(|ui| {
-                    ui.label(RichText::new("MIDI BRIDGE — dLIVE").size(12.0).strong().color(TEXT));
+                    ui.label(
+                        RichText::new(format!("CONSOLE BRIDGE — {}", ctrl.bridge.config.protocol.short_label().to_uppercase()))
+                            .size(12.0)
+                            .strong()
+                            .color(TEXT),
+                    );
+                    for &proto in ConsoleProtocol::ALL {
+                        let active_proto = ctrl.bridge.config.protocol == proto;
+                        if ui
+                            .selectable_label(active_proto, RichText::new(proto.short_label()).size(10.5))
+                            .clicked()
+                        {
+                            ctrl.bridge.config.set_protocol(proto);
+                        }
+                    }
                     if b_st.connected {
                         match b_st.transport {
                             BridgeTransportMode::CombineLinkPipe => {

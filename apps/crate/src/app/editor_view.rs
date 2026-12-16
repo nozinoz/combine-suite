@@ -88,6 +88,10 @@ pub struct EdState {
     /// Ghost Flux timeline position (ms) while `flux` is active during momentary jump/loop/reverse.
     pub flux_ms: Option<f64>,
     pub flux_last_t: Option<f64>,
+    /// NB-012..014: derived 6-section phrases & candidate ghost markers (never replace user cues).
+    pub sections_uid: Option<[u8; 16]>,
+    pub sections: Vec<crate::phrase_cues::PhraseSection>,
+    pub ghost_cues: Vec<crate::phrase_cues::GhostCue>,
     #[cfg(test)]
     pub last_zoom_rect: egui::Rect,
 }
@@ -146,6 +150,9 @@ impl Default for EdState {
             cue_hold_key: None,
             flux_ms: None,
             flux_last_t: None,
+            sections_uid: None,
+            sections: Vec::new(),
+            ghost_cues: Vec::new(),
             #[cfg(test)]
             last_zoom_rect: egui::Rect::NOTHING,
         }
@@ -764,10 +771,18 @@ if self.shot.is_some() && std::env::var_os("CRATE_SHOT_EDITOR_AUDIO").is_some() 
             };
             let win_l = shown_ms - span * 0.4;
             // ---- overview strip (39 px) via combine_deck_ui::draw_overview_stripe + Crate trim shades
-            let (ov, _) = ui.allocate_exact_size(egui::vec2(w, 39.0), egui::Sense::hover());
+            let (ov, ov_resp) = ui.allocate_exact_size(egui::vec2(w, 39.0), egui::Sense::hover());
             let inner = ov.shrink2(egui::vec2(6.0, 4.0));
             let x_of = |ms: f64| inner.left() + (ms / secs_ms.max(1.0)).clamp(0.0, 1.0) as f32 * inner.width();
+            let show_sections = self.shot.is_none() || std::env::var_os("CRATE_SHOT_SECTIONS").is_some();
             if let Some((_, wave, _)) = &ready {
+                if secs_ms > 1000.0 && self.ed.sections_uid != Some(uid) {
+                    let (b_ms, b0) = beats.map_or((None, 0.0), |b| (Some(b.beat_ms()), b.first_ms));
+                    let (secs, ghosts) = crate::phrase_cues::detect_sections_from_wave(wave, secs_ms, b_ms, b0);
+                    self.ed.sections = secs;
+                    self.ed.ghost_cues = ghosts;
+                    self.ed.sections_uid = Some(uid);
+                }
                 let dur_s = (secs_ms / 1000.0).max(0.001);
                 let ov_cues: Vec<combine_deck_ui::OverviewCueMarker> = if secs_ms > 0.0 {
                     self.ed
@@ -826,11 +841,46 @@ if self.shot.is_some() && std::env::var_os("CRATE_SHOT_EDITOR_AUDIO").is_some() 
                     cue_visibility: 1,
                     grid_visibility: 0,
                 };
-                if let Some(norm) = combine_deck_ui::draw_overview_stripe(ui, inner, ("ed-overview", uid), wave, &ov_cues, &ov_grid, &ov_opts) {
+                let (wave_rect, strip_rect) = if show_sections && !self.ed.sections.is_empty() && inner.height() > 18.0 {
+                    (
+                        egui::Rect::from_min_max(inner.min, egui::pos2(inner.right(), inner.bottom() - 9.0)),
+                        Some(egui::Rect::from_min_max(egui::pos2(inner.left(), inner.bottom() - 9.0), inner.max)),
+                    )
+                } else {
+                    (inner, None)
+                };
+                if let Some(norm) = combine_deck_ui::draw_overview_stripe(ui, wave_rect, ("ed-overview", uid), wave, &ov_cues, &ov_grid, &ov_opts) {
                     if secs_ms > 0.0 {
                         self.ed_seek(norm * secs_ms);
                     }
                 }
+                if let Some(sr) = strip_rect {
+                    let mut sec_seek: Option<f64> = None;
+                    {
+                        let sp = ui.painter().with_clip_rect(sr);
+                        for sec in &self.ed.sections {
+                            let x0 = x_of(sec.start_ms);
+                            let x1 = x_of(sec.end_ms);
+                            if x1 <= x0 + 1.0 {
+                                continue;
+                            }
+                            let r = egui::Rect::from_min_max(egui::pos2(x0, sr.top() + 1.0), egui::pos2((x1 - 1.0).max(x0 + 1.0), sr.bottom()));
+                            sp.rect_filled(r, 1.5, sec.kind.color().gamma_multiply(0.55));
+                            if r.width() >= 28.0 {
+                                sp.text(r.left_center() + egui::vec2(3.0, 0.0), egui::Align2::LEFT_CENTER, sec.kind.short_label(), egui::FontId::proportional(8.5), Color32::WHITE);
+                            }
+                            let sresp = ui.interact(r, ui.id().with(("sec-strip", sec.start_ms as i64)), egui::Sense::click())
+                                .on_hover_text(format!("{} \u{00B7} {} (click to jump)", sec.kind.label(), clock(sec.start_ms)));
+                            if sresp.clicked() {
+                                sec_seek = Some(sec.start_ms);
+                            }
+                        }
+                    }
+                    if let Some(ms) = sec_seek {
+                        self.ed_seek(ms);
+                    }
+                }
+                let _ = ov_resp;
             } else {
                 ui.painter().text(ov.center(), egui::Align2::CENTER_CENTER, if self.editor_wave.is_some() { "Reading the file\u{2026}" } else { "" }, egui::FontId::proportional(11.0), theme::GREY);
             }
@@ -1030,6 +1080,29 @@ if self.shot.is_some() && std::env::var_os("CRATE_SHOT_EDITOR_AUDIO").is_some() 
                         show_markers: true,
                     },
                 );
+            }
+            // Candidate Ghost auto-cues (`NB-014`): translucent dashed flags on zoomed waveform until accepted
+            if self.shot.is_none() || std::env::var_os("CRATE_SHOT_SECTIONS").is_some() {
+                for g in &self.ed.ghost_cues {
+                    if g.accepted || g.pos_ms < win_l - 200.0 || g.pos_ms > win_l + span + 200.0 {
+                        continue;
+                    }
+                    let gx = x_at(g.pos_ms);
+                    let gc = g.kind.color().gamma_multiply(0.65);
+                    p.extend(egui::Shape::dashed_line(
+                        &[egui::pos2(gx, zr.top()), egui::pos2(gx, zr.bottom())],
+                        egui::Stroke::new(1.0, gc),
+                        3.0,
+                        3.0,
+                    ));
+                    p.text(
+                        egui::pos2(gx + 3.0, zr.bottom() - 4.0),
+                        egui::Align2::LEFT_BOTTOM,
+                        format!("~{}", g.kind.short_label()),
+                        egui::FontId::proportional(9.0),
+                        gc,
+                    );
+                }
             }
             // stored cue points: coloured vertical line + numbered top pentagon flag (DECKS parity)
             let mut flag_hits: Vec<(i64, egui::Rect)> = Vec::new();
@@ -2246,6 +2319,83 @@ if self.shot.is_some() && std::env::var_os("CRATE_SHOT_EDITOR_AUDIO").is_some() 
                 }
             }
         });
+        // NB-014: Ghost auto-cues derived from song phrase analysis (never replace existing user hotcues)
+        if !self.ed.ghost_cues.is_empty() {
+            ui.add_space(6.0);
+            let free_slots = crate::phrase_cues::free_hot_cue_slots(&cues);
+            let pending_count = self.ed.ghost_cues.iter().filter(|g| !g.accepted).count();
+            let mut fill_all = false;
+            let mut accept_idx: Option<usize> = None;
+            let mut dismiss_all = false;
+            ui.horizontal_wrapped(|ui| {
+                ui.label(RichText::new(format!("Ghost markers ({pending_count}):")).size(11.5).color(theme::GREY));
+                for (gi, g) in self.ed.ghost_cues.iter().enumerate() {
+                    if g.accepted {
+                        continue;
+                    }
+                    let txt = format!("{} {} +", g.kind.label(), clock(g.pos_ms));
+                    if ui
+                        .add_enabled(
+                            !free_slots.is_empty(),
+                            egui::Button::new(RichText::new(txt).size(11.0).color(g.kind.color()))
+                                .fill(theme::BOARD_RAISE)
+                                .stroke(egui::Stroke::new(1.0, g.kind.color().gamma_multiply(0.5)))
+                                .corner_radius(5.0),
+                        )
+                        .on_hover_text("Accept ghost marker into next empty hot cue slot")
+                        .clicked()
+                    {
+                        accept_idx = Some(gi);
+                    }
+                }
+                if pending_count > 0
+                    && ui
+                        .add_enabled(
+                            !free_slots.is_empty(),
+                            egui::Button::new(RichText::new(format!("Fill empty slots ({})", free_slots.len())).size(11.0))
+                                .fill(theme::ACCENT_FILL)
+                                .corner_radius(5.0),
+                        )
+                        .clicked()
+                {
+                    fill_all = true;
+                }
+                if pending_count > 0 && ui.add(egui::Button::new(RichText::new("Clear ghosts").size(11.0)).corner_radius(5.0)).clicked() {
+                    dismiss_all = true;
+                }
+            });
+            if dismiss_all {
+                for g in &mut self.ed.ghost_cues {
+                    g.accepted = true;
+                }
+            } else if fill_all {
+                let mut slots_iter = free_slots.into_iter();
+                let mut writes = Vec::new();
+                for g in &mut self.ed.ghost_cues {
+                    if g.accepted {
+                        continue;
+                    }
+                    if let Some(slot) = slots_iter.next() {
+                        g.accepted = true;
+                        writes.push((slot, g.name.clone(), g.pos_ms));
+                    }
+                }
+                for (slot, name, pos_ms) in writes {
+                    let colour = cue_edit::SWATCHES[(slot as usize) % 6];
+                    let frames = self.ed_frames(pos_ms);
+                    self.ed_write_cue(uid, Edit::Put { slot: Some(slot), kind: "cue".into(), name, pos_frames: frames, end_frames: None, colour: Some(colour) });
+                }
+            } else if let Some(gi) = accept_idx {
+                if let (Some(slot), Some(g)) = (free_slots.into_iter().next(), self.ed.ghost_cues.get_mut(gi)) {
+                    g.accepted = true;
+                    let name = g.name.clone();
+                    let pos_ms = g.pos_ms;
+                    let colour = cue_edit::SWATCHES[(slot as usize) % 6];
+                    let frames = self.ed_frames(pos_ms);
+                    self.ed_write_cue(uid, Edit::Put { slot: Some(slot), kind: "cue".into(), name, pos_frames: frames, end_frames: None, colour: Some(colour) });
+                }
+            }
+        }
     }
 
     // ------------------------------------------------------------------ the Gain & 10-Band EQ tab

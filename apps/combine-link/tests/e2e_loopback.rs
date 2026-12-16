@@ -513,6 +513,33 @@ fn daemon_bridge_bus_dlive_pipe_ptt_tlt_and_companion_roundtrip() {
         serde_json::from_str(raw1.split("\r\n\r\n").nth(1).unwrap()).unwrap();
     assert!(snap1.dlive_connected);
     assert_eq!(snap1.current_scene, Some(14));
+    assert!(snap1.buttons.len() >= 10);
+    assert!(snap1.buttons.iter().any(|b| b.id == "decks_play_a"));
+    assert!(snap1.buttons.iter().any(|b| b.id == "console_chase"));
+    assert!(snap1.buttons.iter().any(|b| b.id == "console_panic"));
+
+    // Companion suite-wide press: decks_play_pause_a -> updates state + broadcasts pipe JSON!
+    let decks_body = r#"{"action":"decks_play_pause_a"}"#;
+    let decks_req = format!(
+        "POST /api/press HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+        decks_body.len(),
+        decks_body
+    );
+    let mut s_decks = TcpStream::connect(comp_addr).unwrap();
+    s_decks.write_all(decks_req.as_bytes()).unwrap();
+    let mut raw_decks = String::new();
+    s_decks.read_to_string(&mut raw_decks).unwrap();
+    let resp_decks: serde_json::Value =
+        serde_json::from_str(raw_decks.split("\r\n\r\n").nth(1).unwrap()).unwrap();
+    assert_eq!(resp_decks["ok"], true);
+    assert_eq!(resp_decks["state"]["deck_a_playing"], true);
+
+    line.clear();
+    pipe_reader.read_line(&mut line).unwrap();
+    let decks_ev: serde_json::Value = serde_json::from_str(&line).unwrap();
+    assert_eq!(decks_ev["op"], "companion_action");
+    assert_eq!(decks_ev["action"], "decks_play_pause_a");
+    assert_eq!(decks_ev["playing"], true);
 
     let press_body = r#"{"action":"toggle_talkback"}"#;
     let press_req = format!(

@@ -298,6 +298,11 @@ fn build_photon_dsp_options(
 }
 
 fn start_separation_smart(st: &mut StemsState, ctx: &egui::Context) {
+    let budget = crate::stems_store::check_active_budget();
+    if let Some(reason) = budget.refusal_reason() {
+        st.status = Some(reason.to_string());
+        return;
+    }
     let (algo, active_print_key, dereverb_gain, photon) = PHOTON_EXT.with(|cell| {
         let ext = cell.borrow();
         (
@@ -715,6 +720,11 @@ fn start_load_stems(st: &mut StemsState, ctx: &egui::Context) {
 
 fn start_separation(st: &mut StemsState, ctx: &egui::Context) {
     if st.job.is_some() {
+        return;
+    }
+    let budget = crate::stems_store::check_active_budget();
+    if let Some(reason) = budget.refusal_reason() {
+        st.status = Some(reason.to_string());
         return;
     }
     st.engine = detect_engine();

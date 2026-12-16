@@ -515,6 +515,12 @@ pub struct CompanionStateSnapshot {
     pub talkback_active: bool,
     pub talk_light: TalkLightState,
     pub pilot_tone: PilotToneState,
+    #[serde(default)]
+    pub deck_a_playing: bool,
+    #[serde(default)]
+    pub deck_b_playing: bool,
+    #[serde(default)]
+    pub console_chase: bool,
     pub buttons: Vec<CompanionButtonState>,
 }
 
@@ -542,6 +548,9 @@ struct BridgeBusCore {
     next_pipe_client_id: u64,
     pipe_bound_name: Option<String>,
     companion_addr: Option<SocketAddr>,
+    deck_a_playing: bool,
+    deck_b_playing: bool,
+    console_chase: bool,
 }
 
 impl BridgeBusCore {
@@ -565,6 +574,9 @@ impl BridgeBusCore {
             next_pipe_client_id: 1,
             pipe_bound_name: None,
             companion_addr: None,
+            deck_a_playing: false,
+            deck_b_playing: false,
+            console_chase: false,
         }
     }
 
@@ -809,6 +821,58 @@ impl BridgeBusCore {
                 action: "recall_scene".to_string(),
                 value: scene.or(Some(1)),
             },
+            CompanionButtonState {
+                id: "decks_play_a".to_string(),
+                label: if self.deck_a_playing {
+                    "DECK A ▶".to_string()
+                } else {
+                    "DECK A ⏸".to_string()
+                },
+                color: if self.deck_a_playing { "#10B981" } else { "#334155" }.to_string(),
+                active: self.deck_a_playing,
+                action: "decks_play_pause_a".to_string(),
+                value: None,
+            },
+            CompanionButtonState {
+                id: "decks_play_b".to_string(),
+                label: if self.deck_b_playing {
+                    "DECK B ▶".to_string()
+                } else {
+                    "DECK B ⏸".to_string()
+                },
+                color: if self.deck_b_playing { "#10B981" } else { "#334155" }.to_string(),
+                active: self.deck_b_playing,
+                action: "decks_play_pause_b".to_string(),
+                value: None,
+            },
+            CompanionButtonState {
+                id: "console_chase".to_string(),
+                label: if self.console_chase {
+                    "CHASE ON".to_string()
+                } else {
+                    "CHASE OFF".to_string()
+                },
+                color: if self.console_chase { "#2EC4B6" } else { "#334155" }.to_string(),
+                active: self.console_chase,
+                action: "console_chase".to_string(),
+                value: None,
+            },
+            CompanionButtonState {
+                id: "console_conform".to_string(),
+                label: "CONFORM".to_string(),
+                color: "#0EA5E9".to_string(),
+                active: false,
+                action: "console_conform".to_string(),
+                value: None,
+            },
+            CompanionButtonState {
+                id: "console_panic".to_string(),
+                label: "PANIC".to_string(),
+                color: "#EF4444".to_string(),
+                active: false,
+                action: "console_panic".to_string(),
+                value: None,
+            },
         ];
 
         CompanionStateSnapshot {
@@ -817,6 +881,9 @@ impl BridgeBusCore {
             talkback_active: tb_active,
             talk_light: tlt,
             pilot_tone: ptt,
+            deck_a_playing: self.deck_a_playing,
+            deck_b_playing: self.deck_b_playing,
+            console_chase: self.console_chase,
             buttons,
         }
     }
@@ -844,6 +911,90 @@ impl BridgeBusCore {
             "rearm_ptt" => {
                 self.ptt.rearm();
                 self.push_log(MidiDirection::System, "PTT Re-Armed via Companion", &[]);
+                Ok(())
+            }
+            "decks_play_pause_a" => {
+                self.deck_a_playing = !self.deck_a_playing;
+                self.push_log(
+                    MidiDirection::System,
+                    format!(
+                        "[Companion -> DECKS] Deck A {}",
+                        if self.deck_a_playing { "PLAY" } else { "PAUSE" }
+                    ),
+                    &[],
+                );
+                let ev = serde_json::json!({
+                    "op": "companion_action",
+                    "target": "decks",
+                    "action": "decks_play_pause_a",
+                    "deck": "A",
+                    "playing": self.deck_a_playing,
+                });
+                self.broadcast_pipe_json(ev.to_string());
+                Ok(())
+            }
+            "decks_play_pause_b" => {
+                self.deck_b_playing = !self.deck_b_playing;
+                self.push_log(
+                    MidiDirection::System,
+                    format!(
+                        "[Companion -> DECKS] Deck B {}",
+                        if self.deck_b_playing { "PLAY" } else { "PAUSE" }
+                    ),
+                    &[],
+                );
+                let ev = serde_json::json!({
+                    "op": "companion_action",
+                    "target": "decks",
+                    "action": "decks_play_pause_b",
+                    "deck": "B",
+                    "playing": self.deck_b_playing,
+                });
+                self.broadcast_pipe_json(ev.to_string());
+                Ok(())
+            }
+            "console_chase" => {
+                self.console_chase = !self.console_chase;
+                self.push_log(
+                    MidiDirection::System,
+                    format!(
+                        "[Companion -> Console] Chase {}",
+                        if self.console_chase { "ON" } else { "OFF" }
+                    ),
+                    &[],
+                );
+                let ev = serde_json::json!({
+                    "op": "companion_action",
+                    "target": "console",
+                    "action": "console_chase",
+                    "chase": self.console_chase,
+                });
+                self.broadcast_pipe_json(ev.to_string());
+                Ok(())
+            }
+            "console_conform" => {
+                self.push_log(
+                    MidiDirection::System,
+                    "[Companion -> Console] Conform to Playhead",
+                    &[],
+                );
+                let ev = serde_json::json!({
+                    "op": "companion_action",
+                    "target": "console",
+                    "action": "console_conform",
+                });
+                self.broadcast_pipe_json(ev.to_string());
+                Ok(())
+            }
+            "console_panic" => {
+                self.console_chase = false;
+                self.push_log(MidiDirection::System, "[Companion -> Console] SHOW PANIC", &[]);
+                let ev = serde_json::json!({
+                    "op": "companion_action",
+                    "target": "console",
+                    "action": "console_panic",
+                });
+                self.broadcast_pipe_json(ev.to_string());
                 Ok(())
             }
             other => Err(format!("Unsupported Companion action '{other}'")),
@@ -1479,6 +1630,34 @@ fn handle_pipe_json_line(line: &str, core: &Arc<Mutex<BridgeBusCore>>) -> String
                 "op_for": "rearm_ptt",
                 "ok": true,
                 "pilot_tone": ptt,
+            })
+            .to_string()
+        }
+        "decks_state" => {
+            if let Some(a) = val.get("deck_a_playing").and_then(|v| v.as_bool()) {
+                g.deck_a_playing = a;
+            }
+            if let Some(b) = val.get("deck_b_playing").and_then(|v| v.as_bool()) {
+                g.deck_b_playing = b;
+            }
+            serde_json::json!({
+                "op": "ack",
+                "op_for": "decks_state",
+                "ok": true,
+                "deck_a_playing": g.deck_a_playing,
+                "deck_b_playing": g.deck_b_playing,
+            })
+            .to_string()
+        }
+        "console_state" => {
+            if let Some(c) = val.get("chase").and_then(|v| v.as_bool()) {
+                g.console_chase = c;
+            }
+            serde_json::json!({
+                "op": "ack",
+                "op_for": "console_state",
+                "ok": true,
+                "console_chase": g.console_chase,
             })
             .to_string()
         }

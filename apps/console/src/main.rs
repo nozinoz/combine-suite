@@ -18,7 +18,7 @@ use broadcast::BroadcastWorker;
 use eframe::egui;
 use foh_io::FohWorker;
 use lighting::LightingEngine;
-use show_control::{ShowControlEngine, TimecodeInputSource, TimecodeToolMode};
+use show_control::{ShowControlEngine, TimecodeToolMode};
 use show_recorder::ShowRecorderEngine;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -131,13 +131,7 @@ impl eframe::App for ConsoleApp {
         let audio_running = self.audio.status().running;
         if audio_running {
             self.audio.sync_from_recorder(&self.recorder);
-            if let Some(tc) = self.audio.poll_ltc_into(&mut self.show_ctrl.ltc_decoder) {
-                if self.show_ctrl.tc_mode == TimecodeToolMode::Read
-                    && self.show_ctrl.tc_source == TimecodeInputSource::LtcAudio
-                {
-                    self.show_ctrl.step_to_frame(tc.to_total_frames());
-                }
-            }
+            let _ = self.show_ctrl.tick_live_ltc_chase(&mut self.audio);
             let pt_active = self.audio.poll_pilot_tone();
             self.show_ctrl.bridge.set_local_ptt_active(pt_active);
             if self.show_ctrl.tc_mode == TimecodeToolMode::Generate
@@ -302,7 +296,7 @@ mod tests {
     fn build_info_reports_observe_scope_and_version() {
         assert_eq!(
             BUILD_INFO,
-            "app=combine-console version=0.3.1 scope=observe+control transport=pipe+file"
+            "app=combine-console version=0.3.2 scope=observe+control transport=pipe+file"
         );
     }
 }

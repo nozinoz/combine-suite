@@ -4,8 +4,18 @@
 use super::{CrateApp, Page};
 use crate::keys;
 use crate::prefs_store::{self, Prefs};
+use crate::stems_store::{self, BudgetLevel, StemsScanReport};
 use crate::theme;
 use eframe::egui::{self, Color32, RichText};
+use std::path::PathBuf;
+use std::sync::mpsc::Receiver;
+
+pub struct StemsManageDlg {
+    report: Option<StemsScanReport>,
+    scan_rx: Option<Receiver<StemsScanReport>>,
+    move_rx: Option<Receiver<Result<(PathBuf, usize, u64), String>>>,
+    status: Option<String>,
+}
 
 /// The sections of the aside, in the board's order; each is the title of the card it leads to. PRF-042..
 const SECTIONS: [&str; 8] = ["DECKS and this library", "Pre-listen audio", "Stems storage", "Soulseek account", "Other devices", "External audio editor", "Import, export and mashups", "Library"];
@@ -193,6 +203,8 @@ impl CrateApp {
         let mut pre_changed = false;
         let mut test_sound = false;
         let mut find = false;
+        let mut open_stems_manage = false;
+        let mut browse_peer: Option<combine_sync::PeerDevice> = None;
         ui.scope_builder(egui::UiBuilder::new().max_rect(area), |ui| {
             ui.style_mut().spacing.scroll = egui::style::ScrollStyle::solid();
             let mut scroll_area = egui::ScrollArea::vertical().auto_shrink([false, false]).scroll_bar_visibility(if compact {
@@ -240,28 +252,76 @@ impl CrateApp {
                                 ui.add(egui::Label::new(RichText::new("heavy jobs pause on their own").size(11.5).color(theme::GREY)).truncate());
                             });
                         });
-                        let limit_gb: f64 = p.get("stems_limit", "60 GB").trim_end_matches(" GB").parse().unwrap_or(60.0);
-                        let free = prefs_store::free_bytes("C:\\").map(crate::drives::free_text).unwrap_or_else(|| "unknown".into());
+                        let limit_gb: f64 = stems_store::parse_limit_gb(&p);
+                        let warn_pct: f64 = stems_store::parse_warn_pct(&p);
+                        let sample = std::env::var_os("CRATE_SHOT_FIXTURE").is_some();
+                        let store_dir = stems_store::effective_stems_store(&self.dir);
+                        let store_root = stems_store::drive_root_for(&store_dir);
+                        let free_bytes = prefs_store::free_bytes(&store_root);
+                        let budget = if sample {
+                            None
+                        } else {
+                            Some(stems_store::check_budget(&store_dir, limit_gb, warn_pct, free_bytes))
+                        };
+                        let free = free_bytes.map(crate::drives::free_text).unwrap_or_else(|| "unknown".into());
                         card(ui, card_w, compact, "Stems storage", "Stems are never made for every song. You make them yourself. Crate watches the space they use and warns you before C: fills up.", |ui| {
                             let (bar, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 10.0), egui::Sense::hover());
                             ui.painter().rect_filled(bar, 5.0, theme::BOARD_RAISE);
                             // no stems exist yet, so nothing is filled; CRATE_SHOT_FIXTURE draws the board's sample reading (PRF-018), not a measurement
-                            let sample = std::env::var_os("CRATE_SHOT_FIXTURE").is_some();
                             if sample {
                                 ui.painter().rect_filled(egui::Rect::from_min_size(bar.min, egui::vec2(bar.width() * 0.64, bar.height())), 5.0, theme::ACCENT);
+                            } else if let Some(ref b) = budget {
+                                let frac = ((b.used_bytes as f64) / ((limit_gb.max(1.0)) * 1024.0 * 1024.0 * 1024.0)).clamp(0.0, 1.0) as f32;
+                                if frac > 0.002 {
+                                    let fill_col = match b.level {
+                                        BudgetLevel::LimitReached | BudgetLevel::DiskLowFree => Color32::from_rgb(0xF2, 0x8B, 0x82),
+                                        BudgetLevel::Warning => theme::WARN_TEXT,
+                                        BudgetLevel::Ok => theme::ACCENT,
+                                    };
+                                    ui.painter().rect_filled(egui::Rect::from_min_size(bar.min, egui::vec2(bar.width() * frac, bar.height())), 5.0, fill_col);
+                                }
                             }
                             ui.add_space(if compact { 2.0 } else { 6.0 });
-                            let line = if sample { "Stems use 38.6 GB of your 60 GB limit \u{00B7} 412 tracks have stems \u{00B7} C: has 410 GB free".to_string() } else { format!("Stems use 0 GB of your {limit_gb:.0} GB limit \u{00B7} 0 tracks have stems \u{00B7} C: has {free} free") };
-                            ui.add(egui::Label::new(RichText::new(line).size(11.5).color(theme::GREY)).wrap());
+                            let line = if sample {
+                                "Stems use 38.6 GB of your 60 GB limit \u{00B7} 412 tracks have stems \u{00B7} C: has 410 GB free".to_string()
+                            } else if let Some(ref b) = budget {
+                                let used_gb = b.used_bytes as f64 / (1024.0 * 1024.0 * 1024.0);
+                                let drv = store_root.trim_end_matches('\\');
+                                format!(
+                                    "Stems use {used_gb:.1} GB of your {limit_gb:.0} GB limit \u{00B7} {} stem folders \u{00B7} {drv} has {free} free",
+                                    b.track_dirs
+                                )
+                            } else {
+                                format!("Stems use 0 GB of your {limit_gb:.0} GB limit \u{00B7} 0 tracks have stems \u{00B7} C: has {free} free")
+                            };
+                            ui.add(egui::Label::new(RichText::new(line).size(11.5).color(theme::GREY)).truncate());
                             if !compact {
                                 ui.add_space(1.0); // the board: 36 px from the reading to the first row's centre
                             }
                             pick(ui, lw, row_h, &mut p, "Make stems automatically", "stems_auto", 160.0, &opts(&["Never"]));
                             pick(ui, lw, row_h, &mut p, "Limit for stems", "stems_limit", 160.0, &opts(&["60 GB", "20 GB", "40 GB", "100 GB", "200 GB"]));
-                            pick(ui, lw, row_h, &mut p, "Warn me at", "stems_warn", 200.0, &opts(&["80% of the limit", "70% of the limit", "90% of the limit"]));
+                            ui.horizontal(|ui| {
+                                label(ui, lw, row_h, "Warn me at");
+                                let warn_opts = opts(&["80% of the limit", "70% of the limit", "90% of the limit"]);
+                                let now = p.get("stems_warn", &warn_opts[0]).to_string();
+                                let now = if warn_opts.contains(&now) { now } else { warn_opts[0].clone() };
+                                let mut chosen = now.clone();
+                                let cb_w = (card_inner_w - lw - 96.0).clamp(110.0, 200.0);
+                                egui::ComboBox::from_id_salt("stems_warn").selected_text(&now).truncate().width(cb_w).show_ui(ui, |ui| {
+                                    for o in &warn_opts {
+                                        ui.selectable_value(&mut chosen, o.clone(), o);
+                                    }
+                                });
+                                if chosen != now {
+                                    p.set("stems_warn", &chosen);
+                                }
+                                if ui.add(egui::Button::new(RichText::new("Clean / Move\u{2026}").size(11.0)).corner_radius(5.0)).clicked() {
+                                    open_stems_manage = true;
+                                }
+                            });
                         });
                         card(ui, card_w, compact, "Other devices", "Open another computer's library over your own network, copy tracks between them, and keep chosen playlists in sync. Nothing goes through the internet.", |ui| {
-                            // PRF-027..029: feature not built, so the rows are drawn dimmed and inert; only the test fixture shows the board's three computers, real data lists none
+                            // PRF-027..029: fixture shows the board's three sample rows; real runs show live Combine Link peers with Browse action (NB-010)
                             if super::get_music_fixture::on() {
                                 for (name, pill_text, green, note) in [("Mini PC", "online", true, "4,020 tracks"), ("Carbon", "online", true, "2,870 tracks"), ("Gig laptop", "offline", false, "syncs when back on your network")] {
                                     ui.horizontal(|ui| {
@@ -273,15 +333,17 @@ impl CrateApp {
                             } else {
                                 let tracks = self.library.as_ref().ok().and_then(|l| l.handle.status().ok()).map(|s| s.records).unwrap_or(0);
                                 crate::lan_peers::start_discovery("This laptop".to_string(), tracks as u64);
-                                let peers = crate::lan_peers::discovered_peers();
-                                if peers.is_empty() {
+                                if self.remote_browse.peers.is_empty() {
                                     ui.label(RichText::new("No other devices found on your network").size(12.0).color(theme::GREY));
                                 } else {
-                                    for peer in peers {
+                                    for peer in self.remote_browse.peers.iter().take(4) {
                                         ui.horizontal(|ui| {
-                                            label(ui, lw, row_h, &peer.name);
+                                            label(ui, (lw - 30.0).max(90.0), row_h, &peer.name);
                                             pill(ui, if peer.online { "online" } else { "offline" }, peer.online);
-                                            ui.label(RichText::new(format!("{} tracks", peer.tracks)).size(12.0).color(theme::GREY));
+                                            ui.label(RichText::new(format!("{} tracks", peer.track_count)).size(11.5).color(theme::GREY));
+                                            if peer.online && ui.add(egui::Button::new(RichText::new("Browse").size(11.0)).corner_radius(5.0)).clicked() {
+                                                browse_peer = Some(peer.clone());
+                                            }
                                         });
                                     }
                                 }
@@ -431,6 +493,18 @@ impl CrateApp {
             let text = if found.is_empty() { "No audio editors found on this computer".to_string() } else { format!("Found: {}", found.iter().map(|(n, _)| *n).collect::<Vec<_>>().join(", ")) };
             p.set("editors_found", &text);
         }
+        if open_stems_manage {
+            self.stems_dlg = Some(StemsManageDlg {
+                report: None,
+                scan_rx: None,
+                move_rx: None,
+                status: None,
+            });
+        }
+        if let Some(peer) = browse_peer {
+            self.remote_browse.open_peer(peer, ui.ctx());
+            self.page = Page::Library;
+        }
         if test_sound {
             let dev = Some(p.get("pre_output", "").to_string()).filter(|d| !d.is_empty());
             let vol: f32 = p.get("pre_volume", "0.8").parse().unwrap_or(0.8);
@@ -442,6 +516,220 @@ impl CrateApp {
                     std::thread::sleep(std::time::Duration::from_millis(2300));
                 }
             });
+        }
+    }
+
+    pub(super) fn stems_manage_dialog_ui(&mut self, ctx: &egui::Context) {
+        if self.stems_dlg.is_none() {
+            return;
+        }
+        let mut close = false;
+        let mut start_scan = false;
+        let mut clean_orphans = false;
+        let mut move_target: Option<PathBuf> = None;
+
+        if let Some(dlg) = self.stems_dlg.as_mut() {
+            if let Some(rx) = dlg.scan_rx.take() {
+                match rx.try_recv() {
+                    Ok(rep) => {
+                        dlg.status = Some(format!(
+                            "{} stem folders ({}) \u{00B7} {} unused ({})",
+                            rep.track_dirs,
+                            combine_sync::format_bytes(rep.total_bytes),
+                            rep.orphans.len(),
+                            combine_sync::format_bytes(rep.orphan_bytes)
+                        ));
+                        dlg.report = Some(rep);
+                    }
+                    Err(std::sync::mpsc::TryRecvError::Empty) => {
+                        dlg.scan_rx = Some(rx);
+                        ctx.request_repaint_after(std::time::Duration::from_millis(80));
+                    }
+                    Err(std::sync::mpsc::TryRecvError::Disconnected) => {}
+                }
+            }
+            if let Some(rx) = dlg.move_rx.take() {
+                match rx.try_recv() {
+                    Ok(Ok((dst, count, bytes))) => {
+                        let mut p = Prefs::load(&self.dir);
+                        p.set("stems_dir", &dst.to_string_lossy());
+                        stems_store::sync_active_stems_store(&self.dir);
+                        dlg.status = Some(format!(
+                            "Moved {count} stem folders ({}) to {}",
+                            combine_sync::format_bytes(bytes),
+                            dst.display()
+                        ));
+                        dlg.report = None;
+                    }
+                    Ok(Err(e)) => {
+                        dlg.status = Some(format!("Move failed: {e}"));
+                    }
+                    Err(std::sync::mpsc::TryRecvError::Empty) => {
+                        dlg.move_rx = Some(rx);
+                        ctx.request_repaint_after(std::time::Duration::from_millis(120));
+                    }
+                    Err(std::sync::mpsc::TryRecvError::Disconnected) => {}
+                }
+            }
+        }
+
+        let current_store = stems_store::effective_stems_store(&self.dir);
+        let dlg = self.stems_dlg.as_mut().unwrap();
+        egui::Window::new("Manage stems storage")
+            .id(egui::Id::new("stems-manage-modal"))
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+            .fixed_size([560.0, 360.0])
+            .frame(
+                egui::Frame::new()
+                    .fill(theme::BOARD_PANEL)
+                    .stroke(egui::Stroke::new(1.0, theme::LINE2))
+                    .corner_radius(10.0)
+                    .inner_margin(16),
+            )
+            .show(ctx, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("Stems storage cleanup & relocation").size(16.0).color(theme::TEXT));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.button("Close").clicked() {
+                            close = true;
+                        }
+                    });
+                });
+                ui.label(
+                    RichText::new(format!("Current stems folder: {}", current_store.display()))
+                        .size(11.5)
+                        .color(theme::GREY),
+                );
+                ui.add_space(10.0);
+
+                let busy = dlg.scan_rx.is_some() || dlg.move_rx.is_some();
+                ui.horizontal(|ui| {
+                    if ui.add_enabled(!busy, egui::Button::new("Scan unused stems")).clicked() {
+                        start_scan = true;
+                    }
+                    if ui.add_enabled(!busy, egui::Button::new("Move stems folder\u{2026}")).clicked() {
+                        if let Some(folder) = rfd::FileDialog::new().pick_folder() {
+                            move_target = Some(folder);
+                        }
+                    }
+                    if busy {
+                        ui.spinner();
+                    }
+                });
+                if let Some(ref st) = dlg.status {
+                    ui.add_space(6.0);
+                    ui.label(RichText::new(st).size(12.0).color(theme::TEXT_2));
+                }
+
+                ui.add_space(8.0);
+                egui::Frame::new()
+                    .fill(theme::BOARD_RAISE)
+                    .stroke(egui::Stroke::new(1.0, theme::BOARD_LINE))
+                    .corner_radius(6.0)
+                    .inner_margin(8)
+                    .show(ui, |ui| {
+                        ui.set_min_height(155.0);
+                        ui.set_max_height(155.0);
+                        egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+                            if let Some(ref rep) = dlg.report {
+                                if rep.orphans.is_empty() {
+                                    ui.label(
+                                        RichText::new("No unused stem folders found.")
+                                            .size(12.0)
+                                            .color(theme::OK_TEXT),
+                                    );
+                                } else {
+                                    for o in rep.orphans.iter().take(40) {
+                                        ui.label(
+                                            RichText::new(format!(
+                                                "{}  ({})",
+                                                o.name,
+                                                combine_sync::format_bytes(o.bytes)
+                                            ))
+                                            .size(11.5)
+                                            .color(theme::TEXT_2),
+                                        );
+                                    }
+                                }
+                            } else {
+                                ui.label(
+                                    RichText::new("Click \"Scan unused stems\" to find orphaned folders whose tracks are no longer in this library, or \"Move stems folder\u{2026}\" to relocate stems to another drive.")
+                                        .size(11.5)
+                                        .color(theme::GREY),
+                                );
+                            }
+                        });
+                    });
+
+                ui.add_space(8.0);
+                let orphan_count = dlg.report.as_ref().map(|r| r.orphans.len()).unwrap_or(0);
+                let orphan_bytes = dlg.report.as_ref().map(|r| r.orphan_bytes).unwrap_or(0);
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui
+                        .add_enabled(
+                            !busy && orphan_count > 0,
+                            egui::Button::new(format!(
+                                "Delete {orphan_count} unused ({})",
+                                combine_sync::format_bytes(orphan_bytes)
+                            )),
+                        )
+                        .clicked()
+                    {
+                        clean_orphans = true;
+                    }
+                });
+            });
+
+        if start_scan {
+            if let Some(dlg) = self.stems_dlg.as_mut() {
+                let db = self.dir.join(crate::library::DB_NAME);
+                let store = stems_store::effective_stems_store(&self.dir);
+                let (tx, rx) = std::sync::mpsc::channel();
+                let ctx_bg = ctx.clone();
+                dlg.scan_rx = Some(rx);
+                dlg.status = Some("Scanning stems storage\u{2026}".to_string());
+                std::thread::spawn(move || {
+                    let keys = stems_store::collect_active_content_keys_from_db(&db);
+                    let rep = stems_store::scan_unused_stems(&store, &keys);
+                    let _ = tx.send(rep);
+                    ctx_bg.request_repaint();
+                });
+            }
+        }
+        if clean_orphans {
+            if let Some(dlg) = self.stems_dlg.as_mut() {
+                if let Some(ref rep) = dlg.report {
+                    match stems_store::remove_orphan_dirs(&rep.orphans, &rep.store_dir) {
+                        Ok((removed, freed)) => {
+                            dlg.status = Some(format!(
+                                "Removed {removed} unused stem folders (freed {}).",
+                                combine_sync::format_bytes(freed)
+                            ));
+                            dlg.report = None;
+                        }
+                        Err(e) => dlg.status = Some(format!("Cleanup failed: {e}")),
+                    }
+                }
+            }
+        }
+        if let Some(dst) = move_target {
+            if let Some(dlg) = self.stems_dlg.as_mut() {
+                let src = stems_store::effective_stems_store(&self.dir);
+                let (tx, rx) = std::sync::mpsc::channel();
+                let ctx_bg = ctx.clone();
+                dlg.move_rx = Some(rx);
+                dlg.status = Some(format!("Moving stems to {}\u{2026}", dst.display()));
+                std::thread::spawn(move || {
+                    let res = stems_store::relocate_stems_store(&src, &dst).map(|(c, b)| (dst, c, b));
+                    let _ = tx.send(res);
+                    ctx_bg.request_repaint();
+                });
+            }
+        }
+        if close {
+            self.stems_dlg = None;
         }
     }
 }

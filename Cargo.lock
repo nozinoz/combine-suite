@@ -1029,7 +1029,7 @@ version = "0.1.0"
 
 [[package]]
 name = "combine-console"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "combine-api",
  "combine-engine",
@@ -1079,7 +1079,7 @@ dependencies = [
 
 [[package]]
 name = "combine-link"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "combine-engine",
  "combine-sync",

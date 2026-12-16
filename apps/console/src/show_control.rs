@@ -3,6 +3,9 @@
 
 use crate::foh_io::{encode_f32_to_i24_le, finalize_wav_writer, open_wav_writer_24_channels};
 use crate::telemetry::now_epoch_ms;
+use combine_engine::console_protocols::{
+    decode_console_packets, encode_console_packet, format_protocol_event, ConsoleProtocol,
+};
 use combine_engine::dlive_midi::{
     encode_dlive_message, format_console_event, DliveMessage, DliveMidiParser, DliveTarget,
     DLIVE_MIDI_TCP_PORT,
@@ -19,7 +22,7 @@ use serde_json::Value;
 use std::collections::VecDeque;
 use std::fs::{File, OpenOptions};
 use std::io::{Read, Write};
-use std::net::{SocketAddr, TcpStream};
+use std::net::{SocketAddr, TcpStream, UdpSocket};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Sender};
@@ -72,6 +75,7 @@ pub struct MidiLogEntry {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DliveBridgeConfig {
+    pub protocol: ConsoleProtocol,
     pub ip: String,
     pub port: u16,
     pub base_channel: u8,
@@ -83,6 +87,7 @@ pub struct DliveBridgeConfig {
 impl Default for DliveBridgeConfig {
     fn default() -> Self {
         Self {
+            protocol: ConsoleProtocol::DliveTcpMidi,
             ip: DEFAULT_DLIVE_IP.to_string(),
             port: DLIVE_MIDI_TCP_PORT,
             base_channel: 0,
@@ -97,6 +102,16 @@ impl DliveBridgeConfig {
     pub fn endpoint(&self) -> String {
         format!("{}:{}", self.ip.trim(), self.port)
     }
+
+    pub fn set_protocol(&mut self, protocol: ConsoleProtocol) {
+        if self.protocol == protocol {
+            return;
+        }
+        if self.port == self.protocol.default_port() {
+            self.port = protocol.default_port();
+        }
+        self.protocol = protocol;
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -109,6 +124,7 @@ pub enum BridgeTransportMode {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct DliveBridgeStatus {
+    pub protocol: ConsoleProtocol,
     pub running: bool,
     pub connected: bool,
     pub transport: BridgeTransportMode,
@@ -307,10 +323,11 @@ pub fn parse_link_pipe_rx_line(line: &str) -> Option<LinkPipeRxEvent> {
             companion_connected: val.get("companion_connected").and_then(|v| v.as_bool()),
             last_key: val.get("last_key").and_then(|v| v.as_str()).map(|s| s.to_string()),
         }),
-        "companion_press" | "companion_state" => {
+        "companion_press" | "companion_state" | "companion_action" => {
             let key = val
                 .get("key")
                 .or_else(|| val.get("label"))
+                .or_else(|| val.get("action"))
                 .and_then(|v| v.as_str())
                 .unwrap_or("Key")
                 .to_string();
@@ -427,10 +444,12 @@ pub struct DliveTcpBridge {
 impl DliveTcpBridge {
     pub fn new(live_console: Arc<Mutex<ConsoleState>>) -> Self {
         let cfg = DliveBridgeConfig::default();
+        let proto = cfg.protocol;
         let endpoint = cfg.endpoint();
         Self {
             config: cfg,
             status: Arc::new(Mutex::new(DliveBridgeStatus {
+                protocol: proto,
                 endpoint,
                 status_words: "Standby — bridge stopped".to_string(),
                 ..Default::default()
@@ -495,11 +514,15 @@ impl DliveTcpBridge {
 
         {
             let mut g = status.lock().unwrap();
+            g.protocol = cfg.protocol;
             g.running = true;
             g.connected = false;
             g.transport = BridgeTransportMode::Stopped;
             g.endpoint = endpoint.clone();
-            g.status_words = format!("Connecting to Combine Link or {endpoint}…");
+            g.status_words = format!(
+                "Connecting {} ({endpoint})…",
+                cfg.protocol.short_label()
+            );
             g.last_error = None;
         }
 
@@ -540,12 +563,10 @@ impl DliveTcpBridge {
         }
     }
 
-    /// Encodes and dispatches a [`DliveMessage`], logging in console language regardless of
-    /// whether the live desk TCP socket or Combine Link pipe is currently attached.
+    /// Encodes and dispatches a [`DliveMessage`] in the configured console protocol, logging in console language.
     pub fn send_message(&self, msg: &DliveMessage) -> Result<(), String> {
-        let bytes = encode_dlive_message(msg, self.config.base_channel)
-            .map_err(|e| e.to_string())?;
-        let text = format_console_event(msg);
+        let bytes = encode_console_packet(self.config.protocol, msg, self.config.base_channel)?;
+        let text = format_protocol_event(self.config.protocol, msg);
         push_midi_log(&self.log, MidiDirection::Tx, text, &bytes);
 
         if let Ok(mut console) = self.live_console.lock() {
@@ -637,6 +658,33 @@ pub fn probe_combine_link_pipe(pipe_name: &str) -> bool {
         .is_ok()
 }
 
+fn apply_rx_protocol_bytes(
+    protocol: ConsoleProtocol,
+    base_channel: u8,
+    slice: &[u8],
+    parser: &mut DliveMidiParser,
+    live_console: &Arc<Mutex<ConsoleState>>,
+    log: &Arc<Mutex<VecDeque<MidiLogEntry>>>,
+    rx_count: &Arc<AtomicU64>,
+) {
+    let events = match protocol {
+        ConsoleProtocol::DliveTcpMidi => parser.feed(slice),
+        _ => decode_console_packets(protocol, slice, base_channel),
+    };
+    for ev in events {
+        rx_count.fetch_add(1, Ordering::Relaxed);
+        if let Ok(mut c) = live_console.lock() {
+            c.apply_message(&ev);
+        }
+        push_midi_log(
+            log,
+            MidiDirection::Rx,
+            format_protocol_event(protocol, &ev),
+            slice,
+        );
+    }
+}
+
 fn apply_rx_midi_bytes(
     slice: &[u8],
     parser: &mut DliveMidiParser,
@@ -644,14 +692,15 @@ fn apply_rx_midi_bytes(
     log: &Arc<Mutex<VecDeque<MidiLogEntry>>>,
     rx_count: &Arc<AtomicU64>,
 ) {
-    let events = parser.feed(slice);
-    for ev in events {
-        rx_count.fetch_add(1, Ordering::Relaxed);
-        if let Ok(mut c) = live_console.lock() {
-            c.apply_message(&ev);
-        }
-        push_midi_log(log, MidiDirection::Rx, format_console_event(&ev), slice);
-    }
+    apply_rx_protocol_bytes(
+        ConsoleProtocol::DliveTcpMidi,
+        0,
+        slice,
+        parser,
+        live_console,
+        log,
+        rx_count,
+    );
 }
 
 fn handle_link_pipe_event(
@@ -827,7 +876,72 @@ fn run_dlive_bridge_loop(
             continue;
         }
 
-        // 2. Fallback seamlessly to direct dLive MIDI-over-TCP (`192.168.1.70:51325`).
+        // 2. UDP OSC direct path (Behringer X32 / Midas M32).
+        if cfg.protocol.is_udp() {
+            if let Ok(mut g) = status.lock() {
+                g.combine_link_available = false;
+            }
+            match UdpSocket::bind("0.0.0.0:0").and_then(|sock| {
+                sock.connect(&endpoint)?;
+                sock.set_read_timeout(Some(Duration::from_millis(25)))?;
+                Ok(sock)
+            }) {
+                Ok(sock) => {
+                    if let Ok(mut g) = status.lock() {
+                        g.connected = true;
+                        g.transport = BridgeTransportMode::DirectTcp;
+                        g.status_words =
+                            format!("UDP OSC ready -> {} ({endpoint})", cfg.protocol.short_label());
+                        g.last_error = None;
+                    }
+                    push_midi_log(
+                        &log,
+                        MidiDirection::System,
+                        format!("{} UDP OSC active ({endpoint})", cfg.protocol.short_label()),
+                        &[],
+                    );
+                    let mut read_buf = [0u8; 2048];
+                    while !stop.load(Ordering::Acquire) {
+                        while let Ok(item) = rx.try_recv() {
+                            if let BridgeTxItem::Dlive { raw, .. } = item {
+                                let _ = sock.send(&raw);
+                            }
+                        }
+                        if let Ok(n) = sock.recv(&mut read_buf) {
+                            apply_rx_protocol_bytes(
+                                cfg.protocol,
+                                cfg.base_channel,
+                                &read_buf[..n],
+                                &mut parser,
+                                &live_console,
+                                &log,
+                                &rx_count,
+                            );
+                        }
+                    }
+                }
+                Err(e) => {
+                    if let Ok(mut g) = status.lock() {
+                        g.connected = false;
+                        g.transport = BridgeTransportMode::Stopped;
+                        g.last_error = Some(format!("OSC UDP bind/connect failed: {e}"));
+                        g.status_words = format!("OSC UDP unavailable: {e}");
+                    }
+                    if !cfg.auto_reconnect {
+                        break;
+                    }
+                    for _ in 0..10 {
+                        if stop.load(Ordering::Acquire) {
+                            break;
+                        }
+                        std::thread::sleep(Duration::from_millis(50));
+                    }
+                }
+            }
+            continue;
+        }
+
+        // 3. Fallback seamlessly to direct TCP (`192.168.1.70:51325` dLive or A&H SQ).
         if let Ok(mut g) = status.lock() {
             g.combine_link_available = false;
         }
@@ -848,13 +962,14 @@ fn run_dlive_bridge_loop(
                 if let Ok(mut g) = status.lock() {
                     g.connected = true;
                     g.transport = BridgeTransportMode::DirectTcp;
-                    g.status_words = format!("Connected to dLive at {endpoint}");
+                    g.status_words =
+                        format!("Connected ({}) at {endpoint}", cfg.protocol.short_label());
                     g.last_error = None;
                 }
                 push_midi_log(
                     &log,
                     MidiDirection::System,
-                    format!("Connected to dLive MIDI-over-TCP ({endpoint})"),
+                    format!("Connected {} ({endpoint})", cfg.protocol.label()),
                     &[],
                 );
 
@@ -889,7 +1004,9 @@ fn run_dlive_bridge_loop(
                             break;
                         }
                         Ok(n) => {
-                            apply_rx_midi_bytes(
+                            apply_rx_protocol_bytes(
+                                cfg.protocol,
+                                cfg.base_channel,
                                 &read_buf[..n],
                                 &mut parser,
                                 &live_console,
@@ -1105,6 +1222,15 @@ impl ShowControlEngine {
             &[],
         );
         cmds
+    }
+
+    /// Drains incoming LTC audio from `ConsoleAudioEngine` and steps Show Control timeline in Chase mode.
+    pub fn tick_live_ltc_chase(&mut self, audio: &mut crate::audio_io::ConsoleAudioEngine) -> Option<Timecode> {
+        let tc = audio.poll_ltc_into(&mut self.ltc_decoder)?;
+        if self.tc_mode == TimecodeToolMode::Read && self.tc_source == TimecodeInputSource::LtcAudio {
+            self.step_to_frame(tc.to_total_frames());
+        }
+        Some(tc)
     }
 
     /// Feeds incoming mono LTC audio samples; if locked & Chase active, follows incoming timecode.
@@ -1712,6 +1838,97 @@ mod tests {
         assert_eq!(v2["op"], "companion_press");
         assert_eq!(v2["key"], "Scene 014");
 
+        ctrl.bridge.stop();
+    }
+
+    #[test]
+    fn x32_osc_udp_bridge_and_live_mock_audio_ltc_chase_roundtrip() {
+        use std::net::UdpSocket;
+
+        // 1. Live mock ConsoleAudioEngine -> ShowControlEngine::tick_live_ltc_chase drives automation.
+        let mut audio = crate::audio_io::ConsoleAudioEngine::default();
+        audio.config.ltc_input_channel = Some(5);
+        audio.enable_mock_mode(8, 48_000);
+
+        let mut ctrl = ShowControlEngine::default();
+        ctrl.populate_demo_show();
+        ctrl.tc_mode = TimecodeToolMode::Read;
+        ctrl.tc_source = TimecodeInputSource::LtcAudio;
+        ctrl.chase_enabled = true;
+
+        let target_tc = Timecode::new(0, 1, 20, 0, TimecodeRate::Fps25).unwrap();
+        let mut enc = LtcEncoder::new(48_000, target_tc);
+        let mut mono = Vec::new();
+        enc.encode_frames(6, &mut mono);
+        let mut interleaved = vec![0.0f32; mono.len() * 8];
+        for (i, &s) in mono.iter().enumerate() {
+            interleaved[i * 8 + 5] = s;
+        }
+        let mut decoded_tc = None;
+        for chunk in interleaved.chunks(256 * 8) {
+            audio.inject_mock_input_interleaved(chunk, 8);
+            if let Some(tc) = ctrl.tick_live_ltc_chase(&mut audio) {
+                decoded_tc = Some(tc);
+            }
+        }
+        assert!(decoded_tc.is_some());
+        assert!(ctrl.playhead_frame >= target_tc.to_total_frames());
+
+        // 2. X32/M32 OSC UDP bridge loopback TX & RX.
+        let osc_rx = UdpSocket::bind("127.0.0.1:0").unwrap();
+        osc_rx
+            .set_read_timeout(Some(Duration::from_millis(600)))
+            .unwrap();
+        let port = osc_rx.local_addr().unwrap().port();
+
+        ctrl.bridge.config.combine_link_pipe = r"\\.\pipe\combine-link-nonexistent-x32".into();
+        ctrl.bridge.config.set_protocol(ConsoleProtocol::OscX32M32);
+        ctrl.bridge.config.ip = "127.0.0.1".into();
+        ctrl.bridge.config.port = port;
+        ctrl.bridge.config.auto_reconnect = false;
+        ctrl.bridge.start().unwrap();
+
+        for _ in 0..50 {
+            if ctrl.bridge.status().connected {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(ctrl.bridge.status().connected);
+
+        let tx_msg = DliveMessage::Fader {
+            target: DliveTarget::Input(12),
+            level_db: -4.5,
+        };
+        ctrl.bridge.send_message(&tx_msg).unwrap();
+
+        let mut buf = [0u8; 512];
+        let (n, peer) = osc_rx.recv_from(&mut buf).unwrap();
+        let parsed = decode_console_packets(ConsoleProtocol::OscX32M32, &buf[..n], 0);
+        assert_eq!(parsed.len(), 1);
+        match parsed[0] {
+            DliveMessage::Fader { target, level_db } => {
+                assert_eq!(target, DliveTarget::Input(12));
+                assert!((level_db - (-4.5)).abs() < 0.05);
+            }
+            ref other => panic!("unexpected parsed OSC message: {other:?}"),
+        }
+
+        // Send OSC scene recall back from mixer -> Console updates active_scene.
+        let ack_pkt = encode_console_packet(
+            ConsoleProtocol::OscX32M32,
+            &DliveMessage::SceneRecall { scene_number: 33 },
+            0,
+        )
+        .unwrap();
+        osc_rx.send_to(&ack_pkt, peer).unwrap();
+        for _ in 0..50 {
+            if ctrl.live_console.lock().unwrap().active_scene == Some(33) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(ctrl.live_console.lock().unwrap().active_scene, Some(33));
         ctrl.bridge.stop();
     }
 }

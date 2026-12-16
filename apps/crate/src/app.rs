@@ -25,6 +25,8 @@ mod setup_page;
 mod track_panel;
 mod track_menu;
 mod library_lookup;
+mod relink_ui;
+mod remote_devices;
 mod vinyl_view;
 
 use crate::edits;
@@ -201,6 +203,12 @@ pub struct CrateApp {
     /// the Status column's word per song (0 none, 1 analysed, 2 unverified), looked up at most every 5 s
     row_state: std::collections::HashMap<[u8; 16], (u8, std::time::Instant)>,
     panel_cues: Option<([u8; 16], Vec<combine_library::api::CueView>)>,
+    /// Missing-file relink modal state (`relink_plan.rs`, Q-8 / Q-9)
+    relink_dlg: Option<relink_ui::RelinkDlg>,
+    /// Stems storage cleanup & drive relocation modal (`NB-003` / `NB-004`)
+    stems_dlg: Option<prefs_page::StemsManageDlg>,
+    /// Live remote peer library browser (`OTHER DEVICES`, `NB-010`)
+    remote_browse: remote_devices::RemoteDevicesState,
 }
 
 /// The page the rail shows: the library (the playlist tree, the table, the details) or the Import page.
@@ -242,6 +250,7 @@ impl CrateApp {
         theme::install(ctx);
         let library = Library::open(&dir).map_err(|e| e.to_string());
         crate::keys::set(crate::keys::load(&dir));
+        crate::stems_store::sync_active_stems_store(&dir);
         // test hook: CRATE_SHOT_IMPORT=<a COPY of a collection.nml> imports it before the first frame (screenshots and tests, never his own file)
         if let (Ok(lib), Some(nml)) = (&library, std::env::var_os("CRATE_SHOT_IMPORT")) {
             preimport(lib, std::path::Path::new(&nml));
@@ -375,7 +384,7 @@ impl CrateApp {
             if ["CRATE_SHOT_GIG_OPEN", "CRATE_SHOT_GIG_PLAYED", "CRATE_SHOT_GIG_PASTLIST", "CRATE_SHOT_GIG_TEMPLATE", "CRATE_SHOT_GIG_DIALOG"].iter().any(|k| on(k)) { std::env::set_var("CRATE_SHOT_GIGS", "1"); }
             if on("CRATE_SHOT_GIGS") || on("CRATE_SHOT_PAGE_GIGS") { std::env::set_var("CRATE_SHOT_GIGS", "1"); std::env::set_var("CRATE_SHOT_PAGE_GIGS", "1"); }
         }
-        let mut app = CrateApp { analysis: None, panel_wave: None, panel_spec: None, panel_glide: combine_wave::Glide::default(), vinyl: vinyl_view::VinylCache::default(), panel_source: None, rail: crate::rail::Rail::load(&dir), rail_menu: std::env::var_os("CRATE_SHOT_RAIL_MENU").is_some().then(|| egui::pos2(8.0, 8.0)), rail_dlg: std::env::var_os("CRATE_SHOT_RAIL_DLG").is_some(), smart_ed: organise_page::SmartEd::start(), gm_tab: std::env::var("CRATE_SHOT_GM_TAB").ok().and_then(|t| t.parse().ok()).unwrap_or(0), gm_query: String::new(), editor: None, editor_tab: Default::default(), editor_wave: None, browser: Default::default(), editor_grid: None, editor_run: None, ed: Default::default(), ed_reanalyse: None, tag_dlg: None, link_watcher: crate::sync_bridge::LinkImportWatcher::new(&dir_for_panel), link_notice: None, library, dir, stage: Stage::Idle, table, source, tree: Vec::new(), selected: None, shot, pre: crate::prelisten_ui::Pre::new(), play: None, editing: None, sel_row: picked_at_start.iter().next().copied(), poller, visible: (0, 40), picked: picked_at_start, anchor: None, tags: None, tag_text: String::new(), new_tag: None, tag_note: None, view, all_total: None, track_menu: None, quick: 0, footer: None, quick_counts: None, lookup_batch: None, lookup_ctx: Some(ctx.clone()), panel_open: crate::views::load_panel(&dir_for_panel) && std::env::var_os("CRATE_SHOT_PANEL_CLOSED").is_none(), tree_open: crate::views::load_tree(&dir_for_panel), covers: Default::default(), grouped: crate::grouped::Groups::new(), page: if std::env::var_os("CRATE_SHOT_PAGE_RECORDINGS").is_some() { Page::Recordings } else if std::env::var_os("CRATE_SHOT_PAGE_MASHUP").is_some() { Page::Mashup } else if std::env::var_os("CRATE_SHOT_PAGE_GETMUSIC").is_some() { Page::GetMusic } else if std::env::var_os("CRATE_SHOT_PAGE_ORGANISE").is_some() { Page::Organise } else if std::env::var_os("CRATE_SHOT_PAGE_HOME").is_some() { Page::Home } else if std::env::var_os("CRATE_SHOT_PAGE_IMPORT").is_some() { Page::Import } else if std::env::var_os("CRATE_SHOT_PAGE_PREFS").is_some() { Page::Prefs } else if std::env::var_os("CRATE_SHOT_PAGE_GIGS").is_some() { Page::Gigs } else if std::env::var_os("CRATE_SHOT_PAGE_EXPORT").is_some() { Page::Export } else if std::env::var_os("CRATE_SHOT_PAGE_SETUP").is_some() || (shot_is_none && first_run) { Page::Setup } else if shot_is_none { Page::Home } else { Page::Library }, traktor_found: import_page::traktor_found(), import_from: import_page::Src::Usb, mixxx_found: crate::mixxx_import::default_db().is_some(), mixxx_file: None, other_file: None, mixxx_opts: Default::default(), traktor_file: None, import_note: None, keep: Default::default(), gigs: None, gig_list: Vec::new(), gig_pick: None, gig_menu: None, open_gigs: Vec::new(), gig_view: None, new_gig: None, slot_name: String::new(), slot_focus: false, slot_rename: None, slot_menu: None, gig_lists: Vec::new(), open_lists: Default::default(), list_rename: None, list_name: String::new(), list_focus: false, gigs_list_view: false, add_to_gig: None, add_songs: None, add_request: false, times_dlg: None, export: export_page::ExportState::load(&dir_for_panel), setup: { let mut s = setup_page::SetupState::load(&dir_for_panel); if let Some(n) = std::env::var("CRATE_SHOT_SETUP_STEP").ok().and_then(|n| n.parse::<usize>().ok()) { s.step = n.min(6); } s }, rules_dlg: None, gig_copy: None, gig_tracks: Default::default(), list_sel: None, tick_menu: None, gig_fixes: None, gig_check: None, files: std::collections::HashMap::new(), row_state: Default::default(), panel_cues: None, last_import: std::env::var_os("CRATE_SHOT_FOOTER").map(|_| "Import done: 3,311 of 3,311 tracks, 0 skipped".to_string()) };
+        let mut app = CrateApp { analysis: None, panel_wave: None, panel_spec: None, panel_glide: combine_wave::Glide::default(), vinyl: vinyl_view::VinylCache::default(), panel_source: None, rail: crate::rail::Rail::load(&dir), rail_menu: std::env::var_os("CRATE_SHOT_RAIL_MENU").is_some().then(|| egui::pos2(8.0, 8.0)), rail_dlg: std::env::var_os("CRATE_SHOT_RAIL_DLG").is_some(), smart_ed: organise_page::SmartEd::start(), gm_tab: std::env::var("CRATE_SHOT_GM_TAB").ok().and_then(|t| t.parse().ok()).unwrap_or(0), gm_query: String::new(), editor: None, editor_tab: Default::default(), editor_wave: None, browser: Default::default(), editor_grid: None, editor_run: None, ed: Default::default(), ed_reanalyse: None, tag_dlg: None, link_watcher: crate::sync_bridge::LinkImportWatcher::new(&dir_for_panel), link_notice: None, library, dir, stage: Stage::Idle, table, source, tree: Vec::new(), selected: None, shot, pre: crate::prelisten_ui::Pre::new(), play: None, editing: None, sel_row: picked_at_start.iter().next().copied(), poller, visible: (0, 40), picked: picked_at_start, anchor: None, tags: None, tag_text: String::new(), new_tag: None, tag_note: None, view, all_total: None, track_menu: None, quick: 0, footer: None, quick_counts: None, lookup_batch: None, lookup_ctx: Some(ctx.clone()), panel_open: crate::views::load_panel(&dir_for_panel) && std::env::var_os("CRATE_SHOT_PANEL_CLOSED").is_none(), tree_open: crate::views::load_tree(&dir_for_panel), covers: Default::default(), grouped: crate::grouped::Groups::new(), page: if std::env::var_os("CRATE_SHOT_PAGE_RECORDINGS").is_some() { Page::Recordings } else if std::env::var_os("CRATE_SHOT_PAGE_MASHUP").is_some() { Page::Mashup } else if std::env::var_os("CRATE_SHOT_PAGE_GETMUSIC").is_some() { Page::GetMusic } else if std::env::var_os("CRATE_SHOT_PAGE_ORGANISE").is_some() { Page::Organise } else if std::env::var_os("CRATE_SHOT_PAGE_HOME").is_some() { Page::Home } else if std::env::var_os("CRATE_SHOT_PAGE_IMPORT").is_some() { Page::Import } else if std::env::var_os("CRATE_SHOT_PAGE_PREFS").is_some() { Page::Prefs } else if std::env::var_os("CRATE_SHOT_PAGE_GIGS").is_some() { Page::Gigs } else if std::env::var_os("CRATE_SHOT_PAGE_EXPORT").is_some() { Page::Export } else if std::env::var_os("CRATE_SHOT_PAGE_SETUP").is_some() || (shot_is_none && first_run) { Page::Setup } else if shot_is_none { Page::Home } else { Page::Library }, traktor_found: import_page::traktor_found(), import_from: import_page::Src::Usb, mixxx_found: crate::mixxx_import::default_db().is_some(), mixxx_file: None, other_file: None, mixxx_opts: Default::default(), traktor_file: None, import_note: None, keep: Default::default(), gigs: None, gig_list: Vec::new(), gig_pick: None, gig_menu: None, open_gigs: Vec::new(), gig_view: None, new_gig: None, slot_name: String::new(), slot_focus: false, slot_rename: None, slot_menu: None, gig_lists: Vec::new(), open_lists: Default::default(), list_rename: None, list_name: String::new(), list_focus: false, gigs_list_view: false, add_to_gig: None, add_songs: None, add_request: false, times_dlg: None, export: export_page::ExportState::load(&dir_for_panel), setup: { let mut s = setup_page::SetupState::load(&dir_for_panel); if let Some(n) = std::env::var("CRATE_SHOT_SETUP_STEP").ok().and_then(|n| n.parse::<usize>().ok()) { s.step = n.min(6); } s }, rules_dlg: None, gig_copy: None, gig_tracks: Default::default(), list_sel: None, tick_menu: None, gig_fixes: None, gig_check: None, files: std::collections::HashMap::new(), row_state: Default::default(), panel_cues: None, relink_dlg: None, stems_dlg: None, remote_browse: Default::default(), last_import: std::env::var_os("CRATE_SHOT_FOOTER").map(|_| "Import done: 3,311 of 3,311 tracks, 0 skipped".to_string()) };
         // CRATE_SHOT_RAIL_MOVED=1 (RAIL-020): the rail after a drag of the last movable item to the top of the movable ones, shown in the customise dialog
         if app.shot.is_some() && std::env::var_os("CRATE_SHOT_PRELISTEN").is_some() {
             app.pre.title = "Wish I Didn't Miss You (John Morales M+M Mix)".to_string();
@@ -407,6 +416,7 @@ impl CrateApp {
                     queue: Some(crate::online_lookup::BatchLookupQueue::sample_for_shot(&app.table.rows)),
                     modal_open: true,
                     note: None,
+                    confirm_uids: None,
                 });
             }
         }
@@ -1325,20 +1335,55 @@ impl CrateApp {
                 // LIB-017..019: other computers' libraries are not reachable yet; drawn as the board has them, dimmed, doing nothing
                 ui.add_space(6.0);
                 ui.label(RichText::new("OTHER DEVICES").size(11.0).extra_letter_spacing(0.4).color(theme::GREY));
-                // the numbers and green dots are the board's sample only (CRATE_SHOT_BOARD); on real data no other computer is reachable, so nothing is invented
                 let sample = self.shot.is_some() && crate::board_sample::on();
-                for (name, count, online) in [("Mini PC", Some("4,020"), sample), ("Carbon", Some("2,870"), sample), ("Gig laptop", None, false)] {
-                    let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 26.0), egui::Sense::hover());
-                    let p = ui.painter();
-                    p.circle_filled(egui::pos2(rect.left() + 12.0, rect.center().y), 3.5, if online { theme::OK } else { theme::GREY });
-                    p.text(egui::pos2(rect.left() + 26.0, rect.center().y), egui::Align2::LEFT_CENTER, name, egui::FontId::proportional(13.0), if online { theme::TEXT_2 } else { theme::GREY.gamma_multiply(0.7) });
-                    p.text(egui::pos2(rect.right() - 8.0, rect.center().y), egui::Align2::RIGHT_CENTER, if sample { count.unwrap_or("offline") } else { "" }, egui::FontId::proportional(11.0), if online { theme::GREY } else { theme::GREY.gamma_multiply(0.7) });
+                if sample {
+                    for (name, count, online) in [("Mini PC", Some("4,020"), true), ("Carbon", Some("2,870"), true), ("Gig laptop", None, false)] {
+                        let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 26.0), egui::Sense::hover());
+                        let p = ui.painter();
+                        p.circle_filled(egui::pos2(rect.left() + 12.0, rect.center().y), 3.5, if online { theme::OK } else { theme::GREY });
+                        p.text(egui::pos2(rect.left() + 26.0, rect.center().y), egui::Align2::LEFT_CENTER, name, egui::FontId::proportional(13.0), if online { theme::TEXT_2 } else { theme::GREY.gamma_multiply(0.7) });
+                        p.text(egui::pos2(rect.right() - 8.0, rect.center().y), egui::Align2::RIGHT_CENTER, count.unwrap_or("offline"), egui::FontId::proportional(11.0), if online { theme::GREY } else { theme::GREY.gamma_multiply(0.7) });
+                    }
+                } else if self.remote_browse.peers.is_empty() {
+                    let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 24.0), egui::Sense::hover());
+                    ui.painter().text(egui::pos2(rect.left() + 12.0, rect.center().y), egui::Align2::LEFT_CENTER, "No devices online", egui::FontId::proportional(11.5), theme::GREY.gamma_multiply(0.7));
+                } else {
+                    let mut open_remote: Option<combine_sync::PeerDevice> = None;
+                    for peer in &self.remote_browse.peers {
+                        let active = self.remote_browse.active_peer.as_ref().is_some_and(|a| a.device_id == peer.device_id);
+                        let (rect, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 26.0), egui::Sense::click());
+                        let p = ui.painter();
+                        if active {
+                            p.rect_filled(rect, 4.0, theme::SEL);
+                        } else if resp.hovered() {
+                            p.rect_filled(rect, 4.0, theme::BOARD_RAISE);
+                        }
+                        p.circle_filled(egui::pos2(rect.left() + 12.0, rect.center().y), 3.5, if peer.online { theme::OK } else { theme::GREY });
+                        p.text(egui::pos2(rect.left() + 26.0, rect.center().y), egui::Align2::LEFT_CENTER, &peer.name, egui::FontId::proportional(13.0), if peer.online { theme::TEXT_2 } else { theme::GREY.gamma_multiply(0.7) });
+                        let rtxt = if peer.online { format!("{}", peer.track_count) } else { "offline".to_string() };
+                        p.text(egui::pos2(rect.right() - 8.0, rect.center().y), egui::Align2::RIGHT_CENTER, rtxt, egui::FontId::proportional(11.0), theme::GREY);
+                        if resp.clicked() && peer.online {
+                            open_remote = Some(peer.clone());
+                        }
+                    }
+                    if let Some(peer) = open_remote {
+                        self.remote_browse.open_peer(peer, ui.ctx());
+                    }
                 }
             });
             match picked {
-                Some(Some(n)) => self.select(&n),
-                Some(None) => self.select_all(),
+                Some(Some(n)) => {
+                    self.remote_browse.close_browser();
+                    self.select(&n);
+                }
+                Some(None) => {
+                    self.remote_browse.close_browser();
+                    self.select_all();
+                }
                 None => {}
+            }
+            if quick.is_some() {
+                self.remote_browse.close_browser();
             }
         });
         }
@@ -1460,15 +1505,21 @@ impl CrateApp {
             } else if let Err(e) = &self.library {
                 ui.label(RichText::new(e).color(egui::Color32::from_rgb(0xE3, 0xA2, 0x4A)));
                 ui.label(format!("Default location: {DEFAULT_DIR}"));
+            } else if self.remote_browse.is_browsing() {
+                self.remote_library_panel_ui(ui);
             } else if self.source.is_some() {
                 self.table_ui(ui);
             } else {
                 ui.label(RichText::new("No tracks yet. The Import page on the left brings your songs in.").color(theme::GREY));
             }
         });
+        let allow_peer_poll = self.shot.is_none() && (self.page == Page::Library || self.page == Page::Prefs);
+        self.remote_browse.poll_background(ui.ctx(), allow_peer_poll);
         self.import_window(ui.ctx());
         self.add_to_gig_window(ui.ctx());
         self.lookup_review_modal_ui(ui.ctx());
+        self.relink_dialog_ui(ui.ctx());
+        self.stems_manage_dialog_ui(ui.ctx());
         self.track_menu_ui(ui.ctx());
         self.apply_prefs_once(ui.ctx());
         self.add_songs_window(ui.ctx());
@@ -1838,6 +1889,24 @@ impl CrateApp {
         });
         if hunt_unmatched {
             self.start_hunt_all_unmatched();
+        }
+        if self.quick == 1 {
+            ui.add_space(4.0);
+            egui::Frame::new()
+                .fill(theme::BOARD_PANEL)
+                .stroke(egui::Stroke::new(1.0, theme::BOARD_LINE))
+                .corner_radius(6.0)
+                .inner_margin(egui::Margin::symmetric(10, 6))
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new("Showing tracks whose audio files were moved or not found on disk.").size(12.0).color(theme::TEXT_2));
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if ui.add(egui::Button::new("Relink missing files\u{2026}").fill(theme::ACCENT).stroke(egui::Stroke::NONE)).clicked() {
+                                self.open_relink_dialog();
+                            }
+                        });
+                    });
+                });
         }
         // path A: the selection bar, while songs are picked
         {

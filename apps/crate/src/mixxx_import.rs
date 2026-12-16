@@ -223,7 +223,9 @@ fn copy_db(db: &Path, dir: &Path) -> Result<PathBuf, String> {
 
 /// Reads a Mixxx library (a copy of it). The live file and its folder are not changed.
 pub fn read(db: &Path) -> Result<Mixxx, String> {
-    let tmp = std::env::temp_dir().join(format!("crate-mixxx-{}-{}", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0)));
+    static NEXT_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    let seq = NEXT_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let tmp = std::env::temp_dir().join(format!("crate-mixxx-{}-{seq}-{}", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0)));
     let copy = copy_db(db, &tmp)?;
     let r = read_copy(&copy);
     let _ = std::fs::remove_dir_all(&tmp);

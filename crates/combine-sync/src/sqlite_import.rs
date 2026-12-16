@@ -1247,3 +1247,167 @@ pub fn count_library_tracks(db_path: &Path) -> Option<u64> {
         .ok()?;
     u64::try_from(count).ok()
 }
+
+/// Reads a paginated, searchable read-only catalog snapshot from `db_path` (`NB-010`).
+pub fn browse_library_readonly(
+    db_path: &Path,
+    device_name: &str,
+    query: Option<&str>,
+    playlist_id: Option<i64>,
+    offset: usize,
+    limit: usize,
+) -> crate::protocol::LibraryBrowseResponse {
+    use crate::protocol::{LibraryBrowsePlaylist, LibraryBrowseResponse, LibraryBrowseTrack};
+
+    let mut resp = LibraryBrowseResponse {
+        available: false,
+        device_name: device_name.to_string(),
+        ..Default::default()
+    };
+    if !db_path.is_file() {
+        resp.error = Some(format!("No Crate library database found at {}", db_path.display()));
+        return resp;
+    }
+    let conn = match Connection::open_with_flags(db_path, OpenFlags::SQLITE_OPEN_READ_ONLY) {
+        Ok(c) => c,
+        Err(e) => {
+            resp.error = Some(format!("Cannot open library read-only: {e}"));
+            return resp;
+        }
+    };
+    resp.available = true;
+    resp.total_tracks = conn
+        .query_row(
+            "SELECT count(*) FROM record WHERE state NOT IN ('hidden', 'removed')",
+            [],
+            |r| r.get::<_, i64>(0),
+        )
+        .ok()
+        .and_then(|n| u64::try_from(n).ok())
+        .unwrap_or(0);
+
+    if let Ok(mut pst) = conn.prepare(
+        "SELECT p.id, p.parent, coalesce(p.name, ''), coalesce(p.kind, 'list'),
+                (SELECT count(*) FROM playlist_item i JOIN record r ON r.id = i.record
+                 WHERE i.playlist = p.id AND r.state NOT IN ('hidden', 'removed'))
+         FROM playlist p
+         WHERE p.kind IN ('list', 'folder', 'smart')
+         ORDER BY coalesce(p.parent, 0), p.sort_order, p.id",
+    ) {
+        if let Ok(rows) = pst.query_map([], |r| {
+            Ok(LibraryBrowsePlaylist {
+                id: r.get(0)?,
+                parent_id: r.get(1)?,
+                name: r.get(2)?,
+                kind: r.get(3)?,
+                track_count: usize::try_from(r.get::<_, i64>(4).unwrap_or(0)).unwrap_or(0),
+            })
+        }) {
+            resp.playlists = rows.flatten().collect();
+        }
+    }
+
+    let q_lower = query
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| s.to_ascii_lowercase());
+    let capped_limit = limit.clamp(1, 250);
+
+    let sql = if playlist_id.is_some() {
+        "SELECT r.uid, coalesce(r.title, ''), coalesce(r.artist, ''), coalesce(r.album, ''),
+                coalesce(r.genre, ''), r.bpm, coalesce(r.key_text, ''), r.duration_ms,
+                r.rating, coalesce(p.rel_path, ''), coalesce(r.file_size, p.size, 0)
+         FROM playlist_item i
+         JOIN record r ON r.id = i.record
+         LEFT JOIN record_path p ON p.record = r.id AND p.is_primary = 1
+         WHERE i.playlist = ?1 AND r.state NOT IN ('hidden', 'removed')
+         ORDER BY i.position, r.id"
+    } else {
+        "SELECT r.uid, coalesce(r.title, ''), coalesce(r.artist, ''), coalesce(r.album, ''),
+                coalesce(r.genre, ''), r.bpm, coalesce(r.key_text, ''), r.duration_ms,
+                r.rating, coalesce(p.rel_path, ''), coalesce(r.file_size, p.size, 0)
+         FROM record r
+         LEFT JOIN record_path p ON p.record = r.id AND p.is_primary = 1
+         WHERE r.state NOT IN ('hidden', 'removed')
+         ORDER BY r.artist COLLATE NOCASE, r.title COLLATE NOCASE, r.id"
+    };
+
+    let mut st = match conn.prepare(sql) {
+        Ok(s) => s,
+        Err(e) => {
+            resp.error = Some(format!("Library browse query failed: {e}"));
+            return resp;
+        }
+    };
+
+    let mut matched = 0usize;
+    let map_row = |row: &rusqlite::Row<'_>| -> rusqlite::Result<(String, LibraryBrowseTrack)> {
+        let uid_bytes: Vec<u8> = row.get(0)?;
+        let title: String = row.get(1)?;
+        let artist: String = row.get(2)?;
+        let album: String = row.get(3)?;
+        let genre: String = row.get(4)?;
+        let bpm: Option<f64> = row.get(5)?;
+        let key: String = row.get(6)?;
+        let duration_ms: Option<i64> = row.get(7)?;
+        let rating: Option<i64> = row.get(8)?;
+        let path: String = row.get(9)?;
+        let size_i: i64 = row.get(10)?;
+        let file_name = Path::new(&path)
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or(&path)
+            .to_string();
+        let hay = format!(
+            "{} {} {} {} {} {}",
+            title, artist, album, genre, key, file_name
+        )
+        .to_ascii_lowercase();
+        Ok((
+            hay,
+            LibraryBrowseTrack {
+                uid_hex: crate::hash::hex_lower(&uid_bytes),
+                title,
+                artist,
+                album,
+                genre,
+                bpm,
+                key,
+                duration_s: duration_ms.map(|ms| ms as f64 / 1000.0),
+                rating,
+                file_name,
+                size_bytes: u64::try_from(size_i).unwrap_or(0),
+            },
+        ))
+    };
+
+    let mut rows_vec = Vec::new();
+    let mut collect_row = |item: (String, LibraryBrowseTrack)| {
+        let (hay, track) = item;
+        if let Some(ref needle) = q_lower {
+            if !hay.contains(needle) {
+                return;
+            }
+        }
+        if matched >= offset && rows_vec.len() < capped_limit {
+            rows_vec.push(track);
+        }
+        matched += 1;
+    };
+
+    if let Some(pid) = playlist_id {
+        if let Ok(iter) = st.query_map([pid], map_row) {
+            for item in iter.flatten() {
+                collect_row(item);
+            }
+        }
+    } else if let Ok(iter) = st.query_map([], map_row) {
+        for item in iter.flatten() {
+            collect_row(item);
+        }
+    }
+
+    resp.total_matched = matched;
+    resp.tracks = rows_vec;
+    resp
+}

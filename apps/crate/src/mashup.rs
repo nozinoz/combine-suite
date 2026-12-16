@@ -446,12 +446,31 @@ pub fn content_key(file: &Path) -> Option<String> {
     Some(format!("{h:016x}{:012x}", bytes.len() as u64 & 0xffff_ffff_ffff))
 }
 
+static CUSTOM_STEMS_STORE: std::sync::RwLock<Option<PathBuf>> = std::sync::RwLock::new(None);
+
+/// Override the active stems store directory at runtime (when the user moves stems to another drive).
+pub fn set_custom_stems_store(dir: Option<PathBuf>) {
+    if let Ok(mut g) = CUSTOM_STEMS_STORE.write() {
+        *g = dir.filter(|p| !p.as_os_str().is_empty());
+    }
+}
+
+/// Default Harvesta stems store (`%APPDATA%\Harvesta\Stems`) ignoring any user relocation override.
+pub fn default_stems_store() -> PathBuf {
+    std::env::var_os("APPDATA").map(|a| PathBuf::from(a).join("Harvesta").join("Stems")).unwrap_or_default()
+}
+
 /// Harvesta's stems store: its data folder's `Stems` (CRATE_STEMS_STORE overrides it, for tests).
 pub fn stems_store() -> PathBuf {
-    if let Some(p) = std::env::var_os("CRATE_STEMS_STORE") {
+    if let Some(p) = std::env::var_os("CRATE_STEMS_STORE").filter(|s| !s.is_empty()) {
         return PathBuf::from(p);
     }
-    std::env::var_os("APPDATA").map(|a| PathBuf::from(a).join("Harvesta").join("Stems")).unwrap_or_default()
+    if let Ok(g) = CUSTOM_STEMS_STORE.read() {
+        if let Some(ref custom) = *g {
+            return custom.clone();
+        }
+    }
+    default_stems_store()
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

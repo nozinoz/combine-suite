@@ -338,6 +338,69 @@ pub enum TransferPhase {
     },
 }
 
+/// Summary row returned when browsing a remote device's library read-only (`NB-010`).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LibraryBrowseTrack {
+    pub uid_hex: String,
+    pub title: String,
+    pub artist: String,
+    pub album: String,
+    pub genre: String,
+    pub bpm: Option<f64>,
+    pub key: String,
+    pub duration_s: Option<f64>,
+    pub rating: Option<i64>,
+    pub file_name: String,
+    pub size_bytes: u64,
+}
+
+/// Summary playlist/folder row returned by `GET /v1/library/browse`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LibraryBrowsePlaylist {
+    pub id: i64,
+    pub parent_id: Option<i64>,
+    pub name: String,
+    pub kind: String,
+    pub track_count: usize,
+}
+
+/// Read-only remote library catalog returned by `GET /v1/library/browse`.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LibraryBrowseResponse {
+    pub available: bool,
+    pub device_name: String,
+    pub total_tracks: u64,
+    pub total_matched: usize,
+    pub playlists: Vec<LibraryBrowsePlaylist>,
+    pub tracks: Vec<LibraryBrowseTrack>,
+    pub error: Option<String>,
+}
+
+/// Request sent to `POST /v1/library/offer` when a Crate peer wants to pull tracks or playlists.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LibraryPullOfferRequest {
+    pub requester_device_id: String,
+    pub requester_name: String,
+    pub scope: SyncScope,
+    pub playlist_ids: Vec<i64>,
+    pub track_uids: Vec<String>,
+}
+
+/// Response returned by `POST /v1/library/offer` pointing to `/v1/offer/<offer_id>/manifest`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LibraryPullOfferResponse {
+    pub accepted: bool,
+    pub offer_id: String,
+    pub track_count: usize,
+    pub total_bytes: u64,
+    pub reason: Option<String>,
+}
+
 /// Errors produced by `combine-sync`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SyncError {
