@@ -1104,7 +1104,7 @@ dependencies = [
 
 [[package]]
 name = "combine-link"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "combine-engine",
  "combine-sync",
@@ -1361,7 +1361,7 @@ dependencies = [
 
 [[package]]
 name = "crate"
-version = "0.4.24"
+version = "0.5.0"
 dependencies = [
  "aes",
  "cbc",

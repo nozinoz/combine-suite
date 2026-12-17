@@ -119,9 +119,9 @@ pub fn default_suite_manifest() -> Vec<ComponentRelease> {
         .map(|id| {
             let (ver, sha256, download_url) = match id {
                 ComponentId::Decks => (
-                    SemVer { major: 2, minor: 0, patch: 9 },
+                    SemVer { major: 2, minor: 1, patch: 0 },
                     String::new(),
-                    "https://github.com/nozinoz/combine-suite-releases/releases/download/decks-v2.0.9/decks-v2.0.9-win64.zip".to_string(),
+                    "https://github.com/nozinoz/combine-suite-releases/releases/download/decks-v2.1.0/decks-v2.1.0-win64.zip".to_string(),
                 ),
                 ComponentId::Crate => (
                     SemVer { major: 0, minor: 5, patch: 0 },
