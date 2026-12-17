@@ -5,6 +5,7 @@ edition = "2021"
 description = "LAN peer discovery, delta manifest check, atomic file streaming, and shared SQLite import for Combine Link and Crate"
 
 [dependencies]
+combine-api = { path = "../combine-api" }
 combine_library = { path = "../combine-library" }
 crate_schema = { path = "../trials/library/c4-crate-schema" }
 rusqlite = { version = "0.32", features = ["bundled"] }

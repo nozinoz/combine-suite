@@ -3,11 +3,13 @@ use crate::discovery::{default_device_id, default_device_name, derive_pairing_co
 use crate::hash::{atomic_write_verified, sanitize_rel_path};
 use crate::protocol::{
     now_ms, DeltaReport, LibraryBrowseResponse, LibraryPullOfferRequest, LibraryPullOfferResponse,
-    SyncError, SyncManifest, SyncScope, TransferPhase, PROTOCOL_VERSION,
+    SyncDelta, SyncDeltaExchangeResponse, SyncError, SyncManifest, SyncScope, TransferPhase,
+    PROTOCOL_VERSION,
 };
 use crate::sqlite_import::{
-    browse_library_readonly, build_manifest_from_library, import_manifest_to_library,
-    write_ipc_refresh_signal, SqliteImportSummary,
+    apply_sync_delta_to_library, browse_library_readonly, build_manifest_from_library,
+    build_sync_delta_from_library, import_manifest_to_library, write_ipc_refresh_signal,
+    SqliteImportSummary,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
@@ -1293,6 +1295,97 @@ fn handle_connection(
         return Ok(());
     }
 
+    if method == "POST" && target == "/v1/sync/delta" {
+        let body = match read_bounded_body(&mut reader, &headers, MAX_MANIFEST_BYTES) {
+            Ok(b) => b,
+            Err((status, msg)) => {
+                write_http_json(&mut stream, status, &serde_json::json!({ "error": msg }))?;
+                return Ok(());
+            }
+        };
+        let incoming: SyncDelta = match serde_json::from_slice(&body) {
+            Ok(v) => v,
+            Err(e) => {
+                write_http_json(&mut stream, 400, &serde_json::json!({ "error": e.to_string() }))?;
+                return Ok(());
+            }
+        };
+        if let Err(reason) = verify_pairing_for_sender(
+            trust_state,
+            registry,
+            &incoming.sender_device_id,
+            headers.get("x-pairing-code").map(String::as_str),
+        ) {
+            write_http_json(
+                &mut stream,
+                403,
+                &SyncDeltaExchangeResponse {
+                    accepted: false,
+                    reason: Some(reason),
+                    ..Default::default()
+                },
+            )?;
+            return Ok(());
+        }
+
+        let paths_snapshot = runtime_paths.lock().unwrap().clone();
+        let Some(db_path) = paths_snapshot.library_db_path else {
+            write_http_json(
+                &mut stream,
+                404,
+                &SyncDeltaExchangeResponse {
+                    accepted: false,
+                    reason: Some("No local Crate library configured on this peer".to_string()),
+                    ..Default::default()
+                },
+            )?;
+            return Ok(());
+        };
+        let sess_path = paths_snapshot
+            .session_db_path
+            .unwrap_or_else(|| db_path.with_file_name("session.db"));
+
+        let dev_name = default_device_name();
+        let dev_id = trust_state
+            .lock()
+            .unwrap()
+            .policy
+            .local_device_id
+            .clone()
+            .unwrap_or_else(|| default_device_id(&dev_name));
+
+        // Build our local counter-delta BEFORE applying incoming edits so we return our
+        // concurrent changes back to the initiator in the same round-trip.
+        let counter_delta = build_sync_delta_from_library(
+            &db_path,
+            &dev_id,
+            &dev_name,
+            &dev_name,
+            false,
+            incoming.policy,
+            0,
+        )?;
+        let report = apply_sync_delta_to_library(
+            &db_path,
+            &sess_path,
+            &dev_id,
+            &dev_name,
+            &dev_name,
+            &incoming,
+        )?;
+        write_http_json(
+            &mut stream,
+            200,
+            &SyncDeltaExchangeResponse {
+                accepted: true,
+                reason: None,
+                report,
+                counter_delta: Some(counter_delta),
+            },
+        )?;
+        return Ok(());
+    }
+
     if try_handle_offer_request(
         &mut stream,
         &method,
@@ -2075,6 +2168,70 @@ pub fn request_remote_pull_offer(
         )));
     }
     serde_json::from_slice(&body).map_err(|e| SyncError::Protocol(e.to_string()))
+}
+
+/// Performs a bidirectional timestamped `SyncDelta` exchange with a peer (`POST /v1/sync/delta`).
+///
+/// Sends `local_delta` to `peer_addr`, receives the peer's merge report and `counter_delta`,
+/// and (when `local_db_path` is provided) automatically merges the peer's `counter_delta`
+/// back into the local SQLite database.
+pub fn exchange_sync_delta(
+    peer_addr: SocketAddr,
+    pairing_code: Option<&str>,
+    local_delta: &SyncDelta,
+    local_db_path: Option<&std::path::Path>,
+    local_session_path: Option<&std::path::Path>,
+) -> Result<(SyncDeltaExchangeResponse, Option<crate::protocol::SyncDeltaMergeReport>), SyncError> {
+    let payload = serde_json::to_vec(local_delta).map_err(|e| SyncError::Protocol(e.to_string()))?;
+    let mut headers: Vec<(&str, &str)> = vec![
+        ("Content-Type", "application/json"),
+        ("X-Device-Id", local_delta.sender_device_id.as_str()),
+    ];
+    if let Some(code) = pairing_code.filter(|s| !s.trim().is_empty()) {
+        headers.push(("X-Pairing-Code", code));
+    }
+    let (status, body) = http_request_bytes(
+        peer_addr,
+        "POST",
+        "/v1/sync/delta",
+        &headers,
+        &payload,
+        Duration::from_secs(60),
+    )?;
+    if status == 403 {
+        let resp: SyncDeltaExchangeResponse = serde_json::from_slice(&body).unwrap_or_default();
+        return Err(SyncError::Declined(
+            resp.reason.unwrap_or_else(|| "Pairing required".to_string()),
+        ));
+    }
+    if status != 200 {
+        return Err(SyncError::Protocol(format!(
+            "sync delta HTTP {status}: {}",
+            String::from_utf8_lossy(&body)
+        )));
+    }
+    let resp: SyncDeltaExchangeResponse =
+        serde_json::from_slice(&body).map_err(|e| SyncError::Protocol(e.to_string()))?;
+
+    let local_report = match (local_db_path, resp.counter_delta.as_ref()) {
+        (Some(db_path), Some(counter)) => {
+            let sess = local_session_path
+                .map(|p| p.to_path_buf())
+                .unwrap_or_else(|| db_path.with_file_name("session.db"));
+            let r = apply_sync_delta_to_library(
+                db_path,
+                &sess,
+                &local_delta.sender_device_id,
+                &local_delta.sender_name,
+                &local_delta.sender_user,
+                counter,
+            )?;
+            Some(r)
+        }
+        _ => None,
+    };
+
+    Ok((resp, local_report))
 }
 
 fn read_bounded_body(

@@ -490,3 +490,287 @@ pub fn format_bytes(bytes: u64) -> String {
         format!("{bytes} B")
     }
 }
+
+// ---------------------------------------------------------------------------
+// Two-Way Crate Sync & Clash Resolution (`V3-010`, L12 / L16)
+// ---------------------------------------------------------------------------
+
+/// Conflict resolution policy for bidirectional Crate metadata sync (`V3-010`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum SyncDeltaPolicy {
+    #[default]
+    LastWriteWins,
+    MasterWins,
+    KeepBoth,
+    FlagManual,
+}
+
+impl From<combine_api::crate_sync::SyncConflictPolicy> for SyncDeltaPolicy {
+    fn from(value: combine_api::crate_sync::SyncConflictPolicy) -> Self {
+        match value {
+            combine_api::crate_sync::SyncConflictPolicy::LastWriteWins => Self::LastWriteWins,
+            combine_api::crate_sync::SyncConflictPolicy::MasterWins => Self::MasterWins,
+            combine_api::crate_sync::SyncConflictPolicy::KeepBoth => Self::KeepBoth,
+        }
+    }
+}
+
+impl From<SyncDeltaPolicy> for combine_api::crate_sync::SyncConflictPolicy {
+    fn from(value: SyncDeltaPolicy) -> Self {
+        match value {
+            SyncDeltaPolicy::LastWriteWins => Self::LastWriteWins,
+            SyncDeltaPolicy::MasterWins => Self::MasterWins,
+            SyncDeltaPolicy::KeepBoth | SyncDeltaPolicy::FlagManual => Self::KeepBoth,
+        }
+    }
+}
+
+/// Origin metadata attached to every Crate field/cue edit (`L16`: user, machine, time).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SyncEditOrigin {
+    pub user: String,
+    pub machine_id: String,
+    pub machine_name: String,
+    pub updated_at_ms: i64,
+}
+
+/// Track fields eligible for per-field two-way merge and clash detection.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Ord, PartialOrd, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SyncFieldId {
+    Title,
+    Artist,
+    Album,
+    Genre,
+    Label,
+    Bpm,
+    Key,
+    Rating,
+    Year,
+    Comment,
+    Grid,
+}
+
+impl SyncFieldId {
+    pub const ALL: [SyncFieldId; 11] = [
+        SyncFieldId::Title,
+        SyncFieldId::Artist,
+        SyncFieldId::Album,
+        SyncFieldId::Genre,
+        SyncFieldId::Label,
+        SyncFieldId::Bpm,
+        SyncFieldId::Key,
+        SyncFieldId::Rating,
+        SyncFieldId::Year,
+        SyncFieldId::Comment,
+        SyncFieldId::Grid,
+    ];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            SyncFieldId::Title => "title",
+            SyncFieldId::Artist => "artist",
+            SyncFieldId::Album => "album",
+            SyncFieldId::Genre => "genre",
+            SyncFieldId::Label => "label",
+            SyncFieldId::Bpm => "bpm",
+            SyncFieldId::Key => "key_text",
+            SyncFieldId::Rating => "rating",
+            SyncFieldId::Year => "year",
+            SyncFieldId::Comment => "comment",
+            SyncFieldId::Grid => "grid",
+        }
+    }
+
+    pub fn from_column_name(col: &str) -> Option<Self> {
+        match col.trim().to_ascii_lowercase().as_str() {
+            "title" => Some(Self::Title),
+            "artist" => Some(Self::Artist),
+            "album" => Some(Self::Album),
+            "genre" => Some(Self::Genre),
+            "label" => Some(Self::Label),
+            "bpm" => Some(Self::Bpm),
+            "key" | "key_text" => Some(Self::Key),
+            "rating" => Some(Self::Rating),
+            "year" => Some(Self::Year),
+            "comment" => Some(Self::Comment),
+            "grid" => Some(Self::Grid),
+            _ => None,
+        }
+    }
+}
+
+/// Typed field value carried in a [`SyncFieldPatch`] or [`SyncConflict`].
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", content = "val")]
+pub enum SyncFieldValue {
+    Text(String),
+    OptFloat(Option<f64>),
+    OptInt(Option<i64>),
+    Grid(Option<SyncGridEntry>),
+}
+
+impl SyncFieldValue {
+    pub fn values_equivalent(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Text(a), Self::Text(b)) => a == b,
+            (Self::OptInt(a), Self::OptInt(b)) => a == b,
+            (Self::OptFloat(a), Self::OptFloat(b)) => match (a, b) {
+                (Some(x), Some(y)) => (x - y).abs() < 1e-4,
+                (None, None) => true,
+                _ => false,
+            },
+            (Self::Grid(a), Self::Grid(b)) => match (a, b) {
+                (None, None) => true,
+                (Some(ga), Some(gb)) => {
+                    ga.kind == gb.kind
+                        && (ga.bpm - gb.bpm).abs() < 1e-4
+                        && (ga.offset_ms - gb.offset_ms).abs() < 0.5
+                        && ga.locked == gb.locked
+                        && ga.anchors.len() == gb.anchors.len()
+                }
+                _ => false,
+            },
+            _ => false,
+        }
+    }
+}
+
+/// Timestamped field-level edit carrying optional pre-edit base value for 3-way merge.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SyncFieldPatch {
+    pub field: SyncFieldId,
+    pub value: SyncFieldValue,
+    pub base_value: Option<SyncFieldValue>,
+    pub origin: SyncEditOrigin,
+}
+
+impl Default for SyncFieldPatch {
+    fn default() -> Self {
+        Self {
+            field: SyncFieldId::Title,
+            value: SyncFieldValue::Text(String::new()),
+            base_value: None,
+            origin: SyncEditOrigin::default(),
+        }
+    }
+}
+
+/// Timestamped delta for a single track matched by content SHA-256 + UID (`L12`).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SyncTrackDelta {
+    /// Stable 32-char hex Crate UID (`L12`).
+    pub uid_hex: String,
+    /// Lowercase hex SHA-256 of audio payload (`L12`).
+    pub sha256: String,
+    /// Informational track label (`Artist - Title` or filename; never used for matching).
+    pub label: String,
+    pub field_patches: Vec<SyncFieldPatch>,
+    pub cues: Vec<SyncCueEntry>,
+    pub origin: SyncEditOrigin,
+}
+
+/// Bidirectional timestamped library delta exchanged between two Crate/Link peers (`V3-010`).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SyncDelta {
+    pub delta_id: String,
+    pub protocol_version: u32,
+    pub sender_device_id: String,
+    pub sender_name: String,
+    pub sender_user: String,
+    pub sender_is_master: bool,
+    pub policy: SyncDeltaPolicy,
+    pub since_rev: i64,
+    pub to_rev: i64,
+    pub created_at_ms: i64,
+    pub tracks: Vec<SyncTrackDelta>,
+}
+
+impl SyncDelta {
+    pub fn new(
+        sender_device_id: impl Into<String>,
+        sender_name: impl Into<String>,
+        sender_user: impl Into<String>,
+        policy: SyncDeltaPolicy,
+    ) -> Self {
+        let now = now_ms();
+        Self {
+            delta_id: format!("delta-{now}-{}", rand_suffix()),
+            protocol_version: PROTOCOL_VERSION,
+            sender_device_id: sender_device_id.into(),
+            sender_name: sender_name.into(),
+            sender_user: sender_user.into(),
+            sender_is_master: false,
+            policy,
+            since_rev: 0,
+            to_rev: 0,
+            created_at_ms: now,
+            tracks: Vec::new(),
+        }
+    }
+}
+
+/// Explicit same-field clash record produced when two peers concurrently edit the same field.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SyncConflict {
+    pub conflict_id: String,
+    pub uid_hex: String,
+    pub sha256: String,
+    pub track_label: String,
+    pub field: SyncFieldId,
+    pub local_value: SyncFieldValue,
+    pub local_origin: SyncEditOrigin,
+    pub remote_value: SyncFieldValue,
+    pub remote_origin: SyncEditOrigin,
+    pub resolved_to: Option<SyncFieldValue>,
+    pub resolution_note: String,
+    pub detected_at_ms: i64,
+}
+
+impl Default for SyncConflict {
+    fn default() -> Self {
+        Self {
+            conflict_id: String::new(),
+            uid_hex: String::new(),
+            sha256: String::new(),
+            track_label: String::new(),
+            field: SyncFieldId::Title,
+            local_value: SyncFieldValue::Text(String::new()),
+            local_origin: SyncEditOrigin::default(),
+            remote_value: SyncFieldValue::Text(String::new()),
+            remote_origin: SyncEditOrigin::default(),
+            resolved_to: None,
+            resolution_note: String::new(),
+            detected_at_ms: 0,
+        }
+    }
+}
+
+/// Summary returned after applying an incoming [`SyncDelta`] to a Crate SQLite DB.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SyncDeltaMergeReport {
+    pub delta_id: String,
+    pub tracks_matched_by_sha256: usize,
+    pub tracks_matched_by_uid: usize,
+    pub tracks_unmatched: usize,
+    pub fields_merged: usize,
+    pub cues_merged: usize,
+    pub conflicts: Vec<SyncConflict>,
+    pub db_rev: i64,
+}
+
+/// Response returned by `POST /v1/sync/delta` containing both merge results and counter-delta.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SyncDeltaExchangeResponse {
+    pub accepted: bool,
+    pub reason: Option<String>,
+    pub report: SyncDeltaMergeReport,
+    pub counter_delta: Option<SyncDelta>,
+}

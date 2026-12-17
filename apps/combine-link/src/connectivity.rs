@@ -384,7 +384,7 @@ pub struct IpcTransferSummary {
 
 /// Live local IPC status snapshot written atomically to `<data_dir>/combine-link-status.json`
 /// so Crate and DECKS can inspect Combine Link reachability & transfers even when minimized.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct CombineLinkIpcStatus {
     pub version: u32,
@@ -414,6 +414,15 @@ pub struct CombineLinkIpcStatus {
     pub current_scene: Option<u16>,
     pub talk_light: TalkLightState,
     pub pilot_tone: String,
+    pub stage_clock_running: bool,
+    pub stage_clock_bpm: f64,
+    pub stage_clock_peers: usize,
+    pub stage_clock_drift_ppm: f64,
+    pub stage_audio_running: bool,
+    pub stage_audio_buffer_ms: f32,
+    pub guest_ws_listening: bool,
+    pub guest_ws_port: u16,
+    pub guest_ws_clients: u16,
     pub default_dest_dir: PathBuf,
 }
 
@@ -495,6 +504,15 @@ mod tests {
             current_scene: Some(14),
             talk_light: TalkLightState::TalkbackAmber,
             pilot_tone: "ArmedHealthy".into(),
+            stage_clock_running: false,
+            stage_clock_bpm: 124.0,
+            stage_clock_peers: 0,
+            stage_clock_drift_ppm: 0.0,
+            stage_audio_running: false,
+            stage_audio_buffer_ms: 0.0,
+            guest_ws_listening: false,
+            guest_ws_port: 0,
+            guest_ws_clients: 0,
             default_dest_dir: root.join("Incoming"),
         };
         write_ipc_status_file(&status_path, &status).unwrap();

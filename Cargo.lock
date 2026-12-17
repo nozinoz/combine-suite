@@ -1141,6 +1141,7 @@ dependencies = [
 name = "combine-sync"
 version = "0.1.0"
 dependencies = [
+ "combine-api",
  "combine_library",
  "crate_schema",
  "rusqlite",

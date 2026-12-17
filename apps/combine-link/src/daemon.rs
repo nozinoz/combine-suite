@@ -11,11 +11,14 @@ use crate::diagnostics::{
 };
 use combine_sync::{
     compute_missing, default_device_id, default_device_name, default_transfer_port,
-    derive_pairing_code, format_bytes, pull_from_sender_offer, send_pull_offer_notice, DeltaReport,
-    DiscoveryConfig, DiscoveryHandle, IncomingTransferRequest, PairingPolicy, PeerDevice,
-    PeerRegistry, PullOfferNotice, PullOfferOptions, ServerTransferEvent, SyncManifest,
+    derive_pairing_code, format_bytes, parse_audiolink_role, pull_from_sender_offer,
+    send_pull_offer_notice, DeltaReport, DiscoveryConfig, DiscoveryHandle,
+    IncomingTransferRequest, PairingPolicy, PeerDevice, PeerRegistry, PullOfferNotice,
+    PullOfferOptions, ServerTransferEvent, StageAudioConfig, StageAudioJitterStats,
+    StageAudioStreamHandle, StageClockConfig, StageClockHandle, StageClockStatus, SyncManifest,
     SyncServerConfig, SyncServerHandle, TransferCompleteResponse, TransferPhase,
-    DEFAULT_DISCOVERY_PORT,
+    WsGuestServerConfig, WsGuestServerHandle, DEFAULT_DISCOVERY_PORT, DEFAULT_STAGE_AUDIO_PORT,
+    DEFAULT_STAGE_CLOCK_PORT, DEFAULT_WS_GUEST_PORT,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
@@ -166,6 +169,37 @@ impl Default for TrustedPeerRecord {
     }
 }
 
+/// Persistent settings for Link-compatible network clock, wired stage audio, and Guest WS.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct StageLinkSettings {
+    pub clock_enabled: bool,
+    pub clock_port: u16,
+    pub clock_role: String,
+    pub clock_bpm: f64,
+    pub stage_audio_enabled: bool,
+    pub stage_audio_port: u16,
+    pub jitter_buffer_ms: f32,
+    pub guest_ws_enabled: bool,
+    pub guest_ws_port: u16,
+}
+
+impl Default for StageLinkSettings {
+    fn default() -> Self {
+        Self {
+            clock_enabled: false,
+            clock_port: DEFAULT_STAGE_CLOCK_PORT,
+            clock_role: "Watch".to_string(),
+            clock_bpm: 124.0,
+            stage_audio_enabled: false,
+            stage_audio_port: DEFAULT_STAGE_AUDIO_PORT,
+            jitter_buffer_ms: 3.0,
+            guest_ws_enabled: false,
+            guest_ws_port: DEFAULT_WS_GUEST_PORT,
+        }
+    }
+}
+
 /// Persistent settings for the Combine Link tray daemon (`%LOCALAPPDATA%\Combine\combine-link.json`).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -186,6 +220,8 @@ pub struct CombineLinkConfig {
     pub bridge: BridgeSettings,
     #[serde(default)]
     pub bridge_bus: BridgeBusConfig,
+    #[serde(default)]
+    pub stage_link: StageLinkSettings,
 }
 
 impl Default for CombineLinkConfig {
@@ -213,6 +249,7 @@ impl Default for CombineLinkConfig {
             advertised_apps: detect_installed_apps(&crate_dir),
             bridge: BridgeSettings::default(),
             bridge_bus: BridgeBusConfig::default(),
+            stage_link: StageLinkSettings::default(),
         }
     }
 }
@@ -545,6 +582,10 @@ pub struct CombineLinkDaemon {
     server: Option<SyncServerHandle>,
     connectivity: ConnectivityMonitor,
     bridge_bus: BridgeBusHandle,
+    stage_clock: StageClockHandle,
+    stage_audio: StageAudioStreamHandle,
+    ws_guest: Option<WsGuestServerHandle>,
+    loopback_only: bool,
     last_bus_sig: (bool, Option<u16>, TalkLightState, &'static str),
     prompt_rx: Receiver<IncomingTransferRequest>,
     event_rx: Receiver<ServerTransferEvent>,
@@ -654,6 +695,9 @@ impl CombineLinkDaemon {
             }
         }
         let bridge_bus = BridgeBusHandle::start(bus_cfg);
+        let stage_clock = start_stage_clock(&config, loopback_only);
+        let stage_audio = start_stage_audio(&config, loopback_only);
+        let ws_guest = start_ws_guest(&config, loopback_only);
         let initial_bus_st = bridge_bus.status();
         let last_bus_sig = (
             initial_bus_st.dlive_connected,
@@ -680,6 +724,10 @@ impl CombineLinkDaemon {
             server: Some(server),
             connectivity,
             bridge_bus,
+            stage_clock,
+            stage_audio,
+            ws_guest,
+            loopback_only,
             last_bus_sig,
             prompt_rx,
             event_rx,
@@ -1067,6 +1115,63 @@ impl CombineLinkDaemon {
             self.config.bridge_bus.talk_light.clone(),
         );
         self.save_config();
+        self.write_ipc_status(true);
+    }
+
+    pub fn stage_clock_status(&self) -> StageClockStatus {
+        self.stage_clock.status()
+    }
+
+    pub fn stage_clock_addr(&self) -> Option<SocketAddr> {
+        self.stage_clock.local_addr()
+    }
+
+    pub fn add_stage_clock_target(&self, addr: SocketAddr) {
+        self.stage_clock.add_target(addr);
+    }
+
+    pub fn set_stage_clock_transport(&self, bpm: f64, playing: bool, phase: Option<f64>) {
+        self.stage_clock.set_transport(bpm, playing, phase);
+    }
+
+    pub fn stage_audio_stats(&self) -> StageAudioJitterStats {
+        self.stage_audio.stats()
+    }
+
+    pub fn stage_audio_addr(&self) -> Option<SocketAddr> {
+        self.stage_audio.local_addr()
+    }
+
+    pub fn stage_audio_stream(&self) -> &StageAudioStreamHandle {
+        &self.stage_audio
+    }
+
+    pub fn set_stage_audio_delay_ms(&mut self, ms: f32) {
+        self.config.stage_link.jitter_buffer_ms = ms.clamp(0.5, 50.0);
+        self.stage_audio
+            .set_target_delay_ms(self.config.stage_link.jitter_buffer_ms);
+        self.save_config();
+        self.write_ipc_status(true);
+    }
+
+    pub fn ws_guest_addr(&self) -> Option<SocketAddr> {
+        self.ws_guest.as_ref().map(|w| w.local_addr())
+    }
+
+    pub fn ws_guest(&self) -> Option<&WsGuestServerHandle> {
+        self.ws_guest.as_ref()
+    }
+
+    pub fn apply_stage_link_settings(&mut self) {
+        self.save_config();
+        self.stage_clock.stop();
+        self.stage_audio.stop();
+        if let Some(mut ws) = self.ws_guest.take() {
+            ws.stop();
+        }
+        self.stage_clock = start_stage_clock(&self.config, self.loopback_only);
+        self.stage_audio = start_stage_audio(&self.config, self.loopback_only);
+        self.ws_guest = start_ws_guest(&self.config, self.loopback_only);
         self.write_ipc_status(true);
     }
 
@@ -1788,6 +1893,19 @@ impl CombineLinkDaemon {
             current_scene: bus_st.current_scene,
             talk_light: bus_st.talk_light,
             pilot_tone: bus_st.pilot_tone.short_label().to_string(),
+            stage_clock_running: self.stage_clock.status().running,
+            stage_clock_bpm: self.stage_clock.status().bpm,
+            stage_clock_peers: self.stage_clock.status().peer_count,
+            stage_clock_drift_ppm: self.stage_clock.status().drift_ppm,
+            stage_audio_running: self.stage_audio.local_addr().is_some(),
+            stage_audio_buffer_ms: self.stage_audio.stats().buffer_fill_ms,
+            guest_ws_listening: self.ws_guest.as_ref().map(|w| w.state().listening).unwrap_or(false),
+            guest_ws_port: self.ws_guest.as_ref().map(|w| w.state().port).unwrap_or(0),
+            guest_ws_clients: self
+                .ws_guest
+                .as_ref()
+                .map(|w| w.state().connected_clients)
+                .unwrap_or(0),
             default_dest_dir: self.config.default_dest_dir.clone(),
         }
     }
@@ -1815,6 +1933,11 @@ impl CombineLinkDaemon {
 
     pub fn shutdown(&mut self) {
         self.write_ipc_status(false);
+        self.stage_clock.stop();
+        self.stage_audio.stop();
+        if let Some(mut ws) = self.ws_guest.take() {
+            ws.stop();
+        }
         self.bridge_bus.stop();
         self.connectivity.stop();
         if let Some(mut d) = self.discovery.take() {
@@ -1839,6 +1962,77 @@ impl CombineLinkDaemon {
             }
         }
     }
+}
+
+fn start_stage_clock(config: &CombineLinkConfig, loopback_only: bool) -> StageClockHandle {
+    let bind_ip = if loopback_only {
+        IpAddr::V4(Ipv4Addr::LOCALHOST)
+    } else {
+        IpAddr::V4(Ipv4Addr::UNSPECIFIED)
+    };
+    let port = if loopback_only {
+        0
+    } else {
+        config.stage_link.clock_port
+    };
+    let clk_cfg = StageClockConfig {
+        enabled: config.stage_link.clock_enabled,
+        bind_addr: SocketAddr::new(bind_ip, port),
+        targets: Vec::new(),
+        device_id: config.device_id.clone(),
+        role: parse_audiolink_role(&config.stage_link.clock_role),
+        session_id: 1,
+        bpm: config.stage_link.clock_bpm,
+        quantum: 4.0,
+        playing: false,
+        beacon_interval: Duration::from_millis(25),
+    };
+    StageClockHandle::start(clk_cfg.clone()).unwrap_or_else(|_| StageClockHandle::disabled(&clk_cfg))
+}
+
+fn start_stage_audio(config: &CombineLinkConfig, loopback_only: bool) -> StageAudioStreamHandle {
+    let bind_ip = if loopback_only {
+        IpAddr::V4(Ipv4Addr::LOCALHOST)
+    } else {
+        IpAddr::V4(Ipv4Addr::UNSPECIFIED)
+    };
+    let port = if loopback_only {
+        0
+    } else {
+        config.stage_link.stage_audio_port
+    };
+    let aud_cfg = StageAudioConfig {
+        enabled: config.stage_link.stage_audio_enabled,
+        bind_addr: SocketAddr::new(bind_ip, port),
+        sample_rate: 48_000,
+        channels: 2,
+        target_delay_ms: config.stage_link.jitter_buffer_ms,
+        stream_id: 1,
+    };
+    StageAudioStreamHandle::start(aud_cfg.clone())
+        .unwrap_or_else(|_| StageAudioStreamHandle::disabled(&aud_cfg))
+}
+
+fn start_ws_guest(config: &CombineLinkConfig, loopback_only: bool) -> Option<WsGuestServerHandle> {
+    if !config.stage_link.guest_ws_enabled {
+        return None;
+    }
+    let bind_ip = if loopback_only {
+        IpAddr::V4(Ipv4Addr::LOCALHOST)
+    } else {
+        IpAddr::V4(Ipv4Addr::UNSPECIFIED)
+    };
+    let port = if loopback_only {
+        0
+    } else {
+        config.stage_link.guest_ws_port
+    };
+    WsGuestServerHandle::start(WsGuestServerConfig {
+        bind_addr: SocketAddr::new(bind_ip, port),
+        device_name: config.device_name.clone(),
+        ..WsGuestServerConfig::default()
+    })
+    .ok()
 }
 
 fn build_pairing_policy(config: &CombineLinkConfig) -> PairingPolicy {
@@ -1906,6 +2100,7 @@ mod tests {
                 ..BridgeSettings::default()
             },
             bridge_bus: BridgeBusConfig::default(),
+            stage_link: StageLinkSettings::default(),
         };
         cfg.trusted_device_ids.insert("dev-mini".into());
         cfg.save(&cfg_path).unwrap();

@@ -602,3 +602,97 @@ fn daemon_bridge_bus_dlive_pipe_ptt_tlt_and_companion_roundtrip() {
     let _ = server_handle.join();
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[test]
+fn daemon_stage_clock_audio_and_guest_ws_loopback() {
+    use combine_sync::{NowPlayingTrack, WsLoopbackClient};
+
+    let root = scratch_dir("stage-link-ws-e2e");
+    let (mut cfg_master, cfg_path_m) =
+        make_daemon_config(&root, "master", "dev-stage-master", "Booth-Master", "111222");
+    cfg_master.stage_link.clock_enabled = true;
+    cfg_master.stage_link.clock_role = "Master".into();
+    cfg_master.stage_link.clock_bpm = 128.0;
+    cfg_master.stage_link.stage_audio_enabled = true;
+    cfg_master.stage_link.guest_ws_enabled = true;
+    cfg_master.save(&cfg_path_m).unwrap();
+
+    let (mut cfg_dj, cfg_path_d) =
+        make_daemon_config(&root, "dj2", "dev-stage-dj2", "Booth-DJ2", "333444");
+    cfg_dj.stage_link.clock_enabled = true;
+    cfg_dj.stage_link.clock_role = "Dj".into();
+    cfg_dj.stage_link.clock_bpm = 120.0;
+    cfg_dj.stage_link.stage_audio_enabled = true;
+    cfg_dj.stage_link.jitter_buffer_ms = 2.0;
+    cfg_dj.save(&cfg_path_d).unwrap();
+
+    let mut d_master = CombineLinkDaemon::start(cfg_master, cfg_path_m, true).unwrap();
+    let mut d_dj = CombineLinkDaemon::start(cfg_dj, cfg_path_d, true).unwrap();
+
+    d_master.set_stage_clock_transport(128.0, true, Some(1.0));
+    d_master.add_stage_clock_target(d_dj.stage_clock_addr().unwrap());
+
+    assert!(
+        poll_until(&mut d_dj, Duration::from_secs(3), |d| {
+            let st = d.stage_clock_status();
+            st.peer_count >= 1 && (st.bpm - 128.0).abs() < 1e-6 && st.playing
+        }),
+        "DJ2 daemon should follow Master UDP beat-clock"
+    );
+
+    // Stream stereo PCM over Wired Stage Audio UDP loopback
+    let dj_audio_addr = d_dj.stage_audio_addr().unwrap();
+    let samples = [1200i16, -1200i16].repeat(96); // 96 stereo frames (2 ms @ 48 kHz)
+    d_master
+        .stage_audio_stream()
+        .send_stereo_i16(dj_audio_addr, &samples)
+        .unwrap();
+    assert!(
+        poll_until(&mut d_dj, Duration::from_secs(3), |d| {
+            d.stage_audio_stats().packets_received >= 1
+        }),
+        "DJ2 daemon should receive stereo PCM stage audio packet"
+    );
+    let popped = d_dj.stage_audio_stream().pop_frames_i16(96);
+    assert_eq!(popped, samples);
+
+    // Guest WebSocket Companion door on Master daemon
+    let ws = d_master.ws_guest().expect("guest WS should be enabled");
+    ws.set_now_playing(NowPlayingTrack {
+        deck: "A".into(),
+        title: "Loopback Anthem".into(),
+        artist: "Combine".into(),
+        bpm: Some(128.0),
+        key: "8A".into(),
+        uid_hex: "00112233445566778899aabbccddeeff".into(),
+        started_at_ms: 1_700_000_000_000,
+    });
+    let mut client = WsLoopbackClient::connect(d_master.ws_guest_addr().unwrap(), "/ws?scope=request")
+        .unwrap();
+    let snap: serde_json::Value = serde_json::from_str(&client.recv_text().unwrap()).unwrap();
+    assert_eq!(snap["snapshot"]["now_playing"]["title"], "Loopback Anthem");
+    client
+        .send_text(r#"{"type":"enqueue","title":"Next Track","artist":"Guest"}"#)
+        .unwrap();
+    assert!(
+        poll_until(&mut d_master, Duration::from_secs(2), |d| {
+            d.ws_guest()
+                .map(|w| w.pending_guest_requests().len() == 1)
+                .unwrap_or(false)
+        }),
+        "enqueue over WS should appear in GuestRequest queue"
+    );
+
+    d_master.poll();
+    d_master.write_ipc_status(true);
+    let ipc = read_ipc_status_file(&d_master.ipc_status_path()).unwrap();
+    assert!(ipc.stage_clock_running);
+    assert!(ipc.stage_audio_running);
+    assert!(ipc.guest_ws_listening);
+    assert!(ipc.guest_ws_clients >= 1);
+
+    client.close();
+    d_master.shutdown();
+    d_dj.shutdown();
+    let _ = std::fs::remove_dir_all(&root);
+}

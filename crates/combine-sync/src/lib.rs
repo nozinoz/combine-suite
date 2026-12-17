@@ -6,7 +6,9 @@ pub mod discovery;
 pub mod hash;
 pub mod protocol;
 pub mod sqlite_import;
+pub mod stage_link;
 pub mod transfer;
+pub mod ws_guest;
 
 pub use delta::compute_missing;
 pub use discovery::{
@@ -16,23 +18,37 @@ pub use discovery::{
 pub use hash::{atomic_write_verified, sanitize_rel_path, sha256_bytes, sha256_file};
 pub use protocol::{
     format_bytes, DeltaReport, LibraryBrowsePlaylist, LibraryBrowseResponse, LibraryBrowseTrack,
-    LibraryPullOfferRequest, LibraryPullOfferResponse, PeerDevice, SyncCueEntry, SyncError,
-    SyncGigEntry, SyncGridEntry, SyncManifest, SyncPlaylistEntry, SyncPlaylistNode, SyncScope,
-    SyncTrackEntry, TransferPhase, DEFAULT_DISCOVERY_PORT, DEFAULT_MULTICAST_ADDR,
-    DEFAULT_TRANSFER_PORT, PROTOCOL_VERSION, SERVICE_TYPE,
+    LibraryPullOfferRequest, LibraryPullOfferResponse, PeerDevice, SyncConflict, SyncCueEntry,
+    SyncDelta, SyncDeltaExchangeResponse, SyncDeltaMergeReport, SyncDeltaPolicy, SyncEditOrigin,
+    SyncError, SyncFieldId, SyncFieldPatch, SyncFieldValue, SyncGigEntry, SyncGridEntry,
+    SyncManifest, SyncPlaylistEntry, SyncPlaylistNode, SyncScope, SyncTrackDelta, SyncTrackEntry,
+    TransferPhase, DEFAULT_DISCOVERY_PORT, DEFAULT_MULTICAST_ADDR, DEFAULT_TRANSFER_PORT,
+    PROTOCOL_VERSION, SERVICE_TYPE,
 };
 pub use sqlite_import::{
-    browse_library_readonly, build_manifest_from_library, count_library_tracks,
-    import_manifest_to_library, read_ipc_refresh_signal, write_ipc_refresh_signal,
-    IpcRefreshSignal, SqliteImportSummary,
+    apply_local_field_edits, apply_sync_delta_to_library, browse_library_readonly,
+    build_manifest_from_library, build_sync_delta_from_library, clear_sync_conflict,
+    count_library_tracks, import_manifest_to_library, read_ipc_refresh_signal,
+    read_sync_conflicts, write_ipc_refresh_signal, IpcRefreshSignal, SqliteImportSummary,
+};
+pub use stage_link::{
+    audiolink_role_str, parse_audiolink_role, ClockBeaconPacket, ClockDriftEstimator,
+    StageAudioConfig, StageAudioJitterBuffer, StageAudioJitterStats, StageAudioPacket,
+    StageAudioPacketHeader, StageAudioStreamHandle, StageClockConfig, StageClockHandle,
+    StageClockPeerInfo, StageClockStatus, StageSampleFormat, DEFAULT_STAGE_AUDIO_PORT,
+    DEFAULT_STAGE_CLOCK_PORT,
 };
 pub use transfer::{
-    fetch_remote_library, fetch_sender_offer_manifest, pull_from_sender_offer,
-    request_remote_pull_offer, send_manifest_and_files, send_pull_offer_notice, HandshakeRequest,
-    HandshakeResponse, IncomingTransferRequest, OfferServerHandle, PairingPolicy, PullOfferNotice,
-    PullOfferOptions, ServerTransferEvent, SyncServerConfig, SyncServerHandle,
-    TransferCompleteResponse, TransferDecision, MAX_CONTROL_BODY_BYTES, MAX_MANIFEST_BYTES,
-    MAX_TRANSFER_FILE_BYTES,
+    exchange_sync_delta, fetch_remote_library, fetch_sender_offer_manifest,
+    pull_from_sender_offer, request_remote_pull_offer, send_manifest_and_files,
+    send_pull_offer_notice, HandshakeRequest, HandshakeResponse, IncomingTransferRequest,
+    OfferServerHandle, PairingPolicy, PullOfferNotice, PullOfferOptions, ServerTransferEvent,
+    SyncServerConfig, SyncServerHandle, TransferCompleteResponse, TransferDecision,
+    MAX_CONTROL_BODY_BYTES, MAX_MANIFEST_BYTES, MAX_TRANSFER_FILE_BYTES,
+};
+pub use ws_guest::{
+    CompanionSnapshot, GuestQueueEntry, GuestRequestStatus, NowPlayingTrack, WsGuestServerConfig,
+    WsGuestServerHandle, WsLoopbackClient, DEFAULT_WS_GUEST_PORT,
 };
 
 #[cfg(test)]
@@ -1697,6 +1713,232 @@ mod tests {
         assert_eq!(count_library_tracks(&r_db), Some(1));
 
         server.stop();
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn two_db_bidirectional_delta_sync_merges_fields_cues_and_flags_conflicts() {
+        use combine_library::api::{CueMode, ImportCue};
+
+        let root = scratch_dir("two-way-sync");
+        let dir_a = root.join("machine_a");
+        let dir_b = root.join("machine_b");
+        std::fs::create_dir_all(&dir_a).unwrap();
+        std::fs::create_dir_all(&dir_b).unwrap();
+
+        // Write identical audio payload at TWO DIFFERENT paths on Machine A and Machine B (L12: path != identity)
+        let audio_bytes = b"IDENTICAL-WAV-AUDIO-PAYLOAD-FOR-L12-MATCHING";
+        let (path_a, _) = write_sample_audio(&dir_a, "crate_a/folder_one/anthem.wav", audio_bytes);
+        let (path_b, _) = write_sample_audio(&dir_b, "yoga_b/renamed_anthem.wav", audio_bytes);
+        let (shared_sha, shared_size) = sha256_file(&path_a).unwrap();
+
+        let db_a = dir_a.join("library.db");
+        let sess_a = dir_a.join("session.db");
+        let db_b = dir_b.join("library.db");
+        let sess_b = dir_b.join("session.db");
+
+        // Import independently into DB A and DB B (different generated UIDs, same content SHA-256)
+        let uid_a = {
+            let (svc, h) = LibraryService::start(&db_a, &sess_a).unwrap();
+            let run = h.begin_import(combine_library::Role::Prep, "Seed A", "Crate").unwrap();
+            h.import_records(
+                combine_library::Role::Prep,
+                run,
+                vec![combine_library::api::ImportRecord {
+                    title: "Anthem".into(),
+                    artist: "Original Artist".into(),
+                    path: path_a.to_string_lossy().to_string(),
+                    ..Default::default()
+                }],
+            )
+            .unwrap();
+            let uid = h.find_by_path(&path_a.to_string_lossy()).unwrap().unwrap();
+            h.add_cues(
+                combine_library::Role::Prep,
+                uid,
+                vec![ImportCue {
+                    kind: "cue".into(),
+                    slot: Some(1),
+                    name: "Intro".into(),
+                    pos_ms: 4_000.0,
+                    len_ms: None,
+                }],
+                CueMode::Replace,
+                true,
+            )
+            .unwrap();
+            h.finish_import(combine_library::Role::Prep, run, "{}").unwrap();
+            let _ = h.close();
+            svc.join();
+            crate::hash::hex_lower(&uid)
+        };
+
+        let uid_b = {
+            let (svc, h) = LibraryService::start(&db_b, &sess_b).unwrap();
+            let run = h.begin_import(combine_library::Role::Prep, "Seed B", "Crate").unwrap();
+            h.import_records(
+                combine_library::Role::Prep,
+                run,
+                vec![combine_library::api::ImportRecord {
+                    title: "Anthem".into(),
+                    artist: "Original Artist".into(),
+                    path: path_b.to_string_lossy().to_string(),
+                    ..Default::default()
+                }],
+            )
+            .unwrap();
+            let uid = h.find_by_path(&path_b.to_string_lossy()).unwrap().unwrap();
+            h.add_cues(
+                combine_library::Role::Prep,
+                uid,
+                vec![ImportCue {
+                    kind: "cue".into(),
+                    slot: Some(2),
+                    name: "Drop".into(),
+                    pos_ms: 32_000.0,
+                    len_ms: None,
+                }],
+                CueMode::Replace,
+                true,
+            )
+            .unwrap();
+            h.finish_import(combine_library::Role::Prep, run, "{}").unwrap();
+            let _ = h.close();
+            svc.join();
+            crate::hash::hex_lower(&uid)
+        };
+        assert_ne!(uid_a, uid_b, "independent imports have distinct UIDs");
+
+        // Make non-conflicting edits + one same-field clash (`Comment`):
+        // Machine A edits: Bpm = 128.0, Comment = "A warmup note" @ t=1000
+        // Machine B edits: Rating = 5, Genre = "Techno", Comment = "B peak note" @ t=2000
+        apply_local_field_edits(
+            &db_a,
+            &sess_a,
+            &uid_a,
+            SyncEditOrigin {
+                user: "dj".into(),
+                machine_id: "dev-a".into(),
+                machine_name: "Mini-PC".into(),
+                updated_at_ms: 1_000,
+            },
+            vec![
+                (SyncFieldId::Bpm, SyncFieldValue::OptFloat(Some(128.0))),
+                (SyncFieldId::Comment, SyncFieldValue::Text("A warmup note".into())),
+            ],
+        )
+        .unwrap();
+
+        apply_local_field_edits(
+            &db_b,
+            &sess_b,
+            &uid_b,
+            SyncEditOrigin {
+                user: "dj".into(),
+                machine_id: "dev-b".into(),
+                machine_name: "YOGA".into(),
+                updated_at_ms: 2_000,
+            },
+            vec![
+                (SyncFieldId::Rating, SyncFieldValue::OptInt(Some(5))),
+                (SyncFieldId::Genre, SyncFieldValue::Text("Techno".into())),
+                (SyncFieldId::Comment, SyncFieldValue::Text("B peak note".into())),
+            ],
+        )
+        .unwrap();
+
+        // Start SyncServerHandle on Machine B and exchange SyncDelta bidirectionally over TCP loopback.
+        let (prompt_tx, _prompt_rx) = channel();
+        let mut server_b = SyncServerHandle::start(
+            SyncServerConfig {
+                bind_addr: "127.0.0.1:0".parse().unwrap(),
+                default_dest_dir: dir_b.clone(),
+                library_db_path: Some(db_b.clone()),
+                session_db_path: Some(sess_b.clone()),
+                accept_timeout: Duration::from_secs(5),
+            },
+            prompt_tx,
+            None,
+        )
+        .unwrap();
+
+        let delta_a = build_sync_delta_from_library(
+            &db_a,
+            "dev-a",
+            "Mini-PC",
+            "dj",
+            true,
+            SyncDeltaPolicy::LastWriteWins,
+            0,
+        )
+        .unwrap();
+        assert_eq!(delta_a.tracks.len(), 1);
+        assert_eq!(delta_a.tracks[0].sha256, shared_sha);
+        assert_eq!(shared_size, audio_bytes.len() as u64);
+
+        let (resp_from_b, local_merge_a) = exchange_sync_delta(
+            server_b.local_addr(),
+            None,
+            &delta_a,
+            Some(&db_a),
+            Some(&sess_a),
+        )
+        .unwrap();
+        server_b.stop();
+
+        assert!(resp_from_b.accepted);
+        // Server B matched by content SHA-256, merged Bpm + Cue 1, and detected the Comment clash!
+        assert_eq!(resp_from_b.report.tracks_matched_by_sha256, 1);
+        assert!(resp_from_b.report.cues_merged >= 1);
+        assert_eq!(resp_from_b.report.conflicts.len(), 1);
+        assert_eq!(resp_from_b.report.conflicts[0].field, SyncFieldId::Comment);
+
+        // Client A merged Server B's counter-delta (Rating, Genre, Cue 2, and B's newer Comment via LastWriteWins)
+        let report_a = local_merge_a.expect("local merge report on A");
+        assert_eq!(report_a.tracks_matched_by_sha256, 1);
+        assert!(report_a.cues_merged >= 1);
+        assert_eq!(report_a.conflicts.len(), 1);
+        assert_eq!(report_a.conflicts[0].field, SyncFieldId::Comment);
+        assert_eq!(
+            report_a.conflicts[0].resolved_to,
+            Some(SyncFieldValue::Text("B peak note".into()))
+        );
+
+        // Verify both DBs now have identical merged metadata AND both cues (1: Intro + 2: Drop)!
+        for (db_path, sess_path) in [(&db_a, &sess_a), (&db_b, &sess_b)] {
+            let (svc, h) = LibraryService::start(db_path, sess_path).unwrap();
+            let page = h
+                .list_page(ListQuery {
+                    sort: SortKey::Title,
+                    dir: Dir::Asc,
+                    after: None,
+                    limit: Some(10),
+                    filter: Filter::default(),
+                    columns: ColumnSet(vec![
+                        Column::Title,
+                        Column::Bpm,
+                        Column::Rating,
+                        Column::Genre,
+                        Column::Comment,
+                        Column::Cues,
+                    ]),
+                })
+                .unwrap();
+            assert_eq!(page.rows.len(), 1);
+            let r = &page.rows[0];
+            assert_eq!(r.bpm, Some(128.0));
+            assert_eq!(r.rating, Some(5));
+            assert_eq!(r.genre.as_deref(), Some("Techno"));
+            assert_eq!(r.comment.as_deref(), Some("B peak note"));
+            assert_eq!(r.cues, Some(2));
+            let _ = h.close();
+            svc.join();
+        }
+
+        // Verify SyncConflict records were persisted on disk on both sides.
+        assert_eq!(read_sync_conflicts(&dir_a).len(), 1);
+        assert_eq!(read_sync_conflicts(&dir_b).len(), 1);
+
         let _ = std::fs::remove_dir_all(&root);
     }
 }

@@ -1,11 +1,13 @@
 use crate::hash::{sanitize_rel_path, sha256_file};
 use crate::protocol::{
-    now_ms, SyncCueEntry, SyncError, SyncGigEntry, SyncGridEntry, SyncManifest, SyncPlaylistEntry,
-    SyncPlaylistNode, SyncScope, SyncTrackEntry,
+    now_ms, SyncConflict, SyncCueEntry, SyncDelta, SyncDeltaMergeReport, SyncDeltaPolicy,
+    SyncEditOrigin, SyncError, SyncFieldId, SyncFieldPatch, SyncFieldValue, SyncGigEntry,
+    SyncGridEntry, SyncManifest, SyncPlaylistEntry, SyncPlaylistNode, SyncScope, SyncTrackDelta,
+    SyncTrackEntry,
 };
 use combine_library::api::{
-    ColumnSet, Dir, Filter, ImportCue, ImportGrid, ImportRecord, ListQuery, PlaylistKind, SortKey,
-    Uid,
+    ColumnSet, Dir, Field, FieldEdit, FieldValue, Filter, ImportCue, ImportGrid, ImportRecord,
+    ListQuery, PlaylistKind, SortKey, Uid,
 };
 use combine_library::{LibraryHandle, LibraryService, Role};
 use crate_schema as cs;
@@ -1410,4 +1412,1029 @@ pub fn browse_library_readonly(
     resp.total_matched = matched;
     resp.tracks = rows_vec;
     resp
+}
+
+// ---------------------------------------------------------------------------
+// Two-Way Crate Sync & Clash Resolution (`V3-010`, L12 / L16)
+// ---------------------------------------------------------------------------
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+struct FieldOriginEntry {
+    field: SyncFieldId,
+    value: SyncFieldValue,
+    base_value: Option<SyncFieldValue>,
+    origin: SyncEditOrigin,
+    local_edited: bool,
+}
+
+impl Default for SyncFieldId {
+    fn default() -> Self {
+        SyncFieldId::Title
+    }
+}
+
+impl Default for SyncFieldValue {
+    fn default() -> Self {
+        SyncFieldValue::Text(String::new())
+    }
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+struct SyncOriginLedger {
+    /// Keyed by lowercase sha256 (or `uid:<uid_hex>` when sha256 is absent) -> field_name -> entry.
+    tracks: HashMap<String, HashMap<String, FieldOriginEntry>>,
+}
+
+fn ledger_key(sha256: &str, uid_hex: &str) -> String {
+    let s = sha256.trim().to_ascii_lowercase();
+    if s.len() == 64 {
+        s
+    } else {
+        format!("uid:{}", uid_hex.trim().to_ascii_lowercase())
+    }
+}
+
+fn sync_ledger_path(db_path: &Path) -> Option<PathBuf> {
+    db_path.parent().map(|p| p.join("sync").join("sync-origins.json"))
+}
+
+fn sync_conflicts_path(library_dir: &Path) -> PathBuf {
+    library_dir.join("sync").join("sync-conflicts.json")
+}
+
+fn load_origin_ledger(db_path: &Path) -> SyncOriginLedger {
+    let Some(path) = sync_ledger_path(db_path) else {
+        return SyncOriginLedger::default();
+    };
+    let Ok(raw) = std::fs::read_to_string(path) else {
+        return SyncOriginLedger::default();
+    };
+    serde_json::from_str(&raw).unwrap_or_default()
+}
+
+fn save_origin_ledger(db_path: &Path, ledger: &SyncOriginLedger) -> Result<(), SyncError> {
+    let Some(path) = sync_ledger_path(db_path) else {
+        return Ok(());
+    };
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let tmp = path.with_extension("json.tmp");
+    let bytes = serde_json::to_vec_pretty(ledger).map_err(|e| SyncError::Protocol(e.to_string()))?;
+    std::fs::write(&tmp, &bytes)?;
+    std::fs::rename(&tmp, &path)?;
+    Ok(())
+}
+
+/// Reads persisted same-field sync conflicts from `<library_dir>/sync/sync-conflicts.json`.
+pub fn read_sync_conflicts(library_dir: &Path) -> Vec<SyncConflict> {
+    let path = sync_conflicts_path(library_dir);
+    let Ok(raw) = std::fs::read_to_string(path) else {
+        return Vec::new();
+    };
+    serde_json::from_str(&raw).unwrap_or_default()
+}
+
+/// Removes a resolved conflict by `conflict_id` from `<library_dir>/sync/sync-conflicts.json`.
+pub fn clear_sync_conflict(library_dir: &Path, conflict_id: &str) -> Result<bool, SyncError> {
+    let mut all = read_sync_conflicts(library_dir);
+    let before = all.len();
+    all.retain(|c| c.conflict_id != conflict_id);
+    if all.len() == before {
+        return Ok(false);
+    }
+    save_sync_conflicts(library_dir, &all)?;
+    Ok(true)
+}
+
+fn save_sync_conflicts(library_dir: &Path, conflicts: &[SyncConflict]) -> Result<(), SyncError> {
+    let path = sync_conflicts_path(library_dir);
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let tmp = path.with_extension("json.tmp");
+    let bytes =
+        serde_json::to_vec_pretty(conflicts).map_err(|e| SyncError::Protocol(e.to_string()))?;
+    std::fs::write(&tmp, &bytes)?;
+    std::fs::rename(&tmp, &path)?;
+    Ok(())
+}
+
+/// Applies local field edits to `uid_hex` in Crate's SQLite DB and records timestamped `L16`
+/// edit origins (with pre-edit `base_value`) for accurate two-way sync and clash detection.
+pub fn apply_local_field_edits(
+    db_path: &Path,
+    session_path: &Path,
+    uid_hex: &str,
+    origin: SyncEditOrigin,
+    edits: Vec<(SyncFieldId, SyncFieldValue)>,
+) -> Result<i64, SyncError> {
+    let uid = parse_uid_hex(uid_hex)
+        .ok_or_else(|| SyncError::Protocol(format!("invalid uid_hex '{uid_hex}'")))?;
+
+    // Read current values & sha256 prior to applying edits so we capture `base_value`.
+    let (sha256_hex, mut old_values) = {
+        let conn = Connection::open_with_flags(db_path, OpenFlags::SQLITE_OPEN_READ_ONLY)
+            .map_err(|e| SyncError::Database(e.to_string()))?;
+        let row: (i64, Option<Vec<u8>>) = conn
+            .query_row(
+                "SELECT id, audio_hash FROM record WHERE uid = ?1",
+                [&uid[..]],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .map_err(|e| SyncError::Database(e.to_string()))?;
+        let sha = row
+            .1
+            .filter(|b| b.len() == 32)
+            .map(|b| crate::hash::hex_lower(&b))
+            .unwrap_or_default();
+        let vals = load_record_field_values(&conn, row.0)?;
+        (sha, vals)
+    };
+
+    let (service, handle) =
+        LibraryService::start(db_path, session_path).map_err(|e| SyncError::Database(e.plain))?;
+
+    let mut db_rev = 0i64;
+    let mut bpm_edit: Option<Option<f64>> = None;
+    let apply_res = (|| -> Result<(), SyncError> {
+        let mut field_edits = Vec::new();
+        let mut grid_edit: Option<SyncGridEntry> = None;
+
+        for (fid, val) in &edits {
+            match (fid, val) {
+                (SyncFieldId::Grid, SyncFieldValue::Grid(Some(g))) => {
+                    grid_edit = Some(g.clone());
+                }
+                (SyncFieldId::Bpm, SyncFieldValue::OptFloat(b)) => {
+                    bpm_edit = Some(*b);
+                }
+                _ => {
+                    if let Some(fe) = to_library_field_edit(*fid, val) {
+                        field_edits.push(fe);
+                    }
+                }
+            }
+        }
+
+        if !field_edits.is_empty() {
+            let saved = handle
+                .edit_fields(Role::Prep, uid, None, field_edits)
+                .map_err(|e| SyncError::Database(e.plain))?;
+            db_rev = saved.saved.rev;
+        }
+        if let Some(g) = grid_edit {
+            let run = handle
+                .begin_import(Role::Prep, "Local Grid Edit", "Combine Link")
+                .map_err(|e| SyncError::Database(e.plain))?;
+            let _ = handle
+                .set_grid(
+                    Role::Prep,
+                    run,
+                    uid,
+                    ImportGrid {
+                        kind: g.kind,
+                        bpm: g.bpm,
+                        offset_ms: g.offset_ms,
+                        locked: g.locked,
+                        anchors: g.anchors,
+                    },
+                    true,
+                )
+                .map_err(|e| SyncError::Database(e.plain))?;
+            let _ = handle.finish_import(Role::Prep, run, "{}");
+        }
+        if db_rev == 0 {
+            db_rev = handle
+                .status()
+                .map_err(|e| SyncError::Database(e.plain))?
+                .rev;
+        }
+        Ok(())
+    })();
+
+    let _ = handle.close();
+    service.join();
+    apply_res?;
+
+    if let Some(bpm_val) = bpm_edit {
+        let lib = cs::open(db_path).map_err(|e| SyncError::Database(format!("{e:?}")))?;
+        let tx = lib
+            .conn
+            .unchecked_transaction()
+            .map_err(|e| SyncError::Database(e.to_string()))?;
+        let rev = cs::next_rev(&tx).map_err(|e| SyncError::Database(e.to_string()))?;
+        tx.execute(
+            "UPDATE record SET bpm = ?1, modified_at = ?2, rev = ?3 WHERE uid = ?4",
+            params![bpm_val, now_ms(), rev, &uid[..]],
+        )
+        .map_err(|e| SyncError::Database(e.to_string()))?;
+        tx.commit().map_err(|e| SyncError::Database(e.to_string()))?;
+        db_rev = rev;
+    }
+
+    // Update L16 origin ledger
+    let mut ledger = load_origin_ledger(db_path);
+    let key = ledger_key(&sha256_hex, uid_hex);
+    let entry_map = ledger.tracks.entry(key).or_default();
+    for (fid, val) in edits {
+        let field_key = fid.as_str().to_string();
+        let base_val = entry_map
+            .get(&field_key)
+            .and_then(|e| e.base_value.clone())
+            .or_else(|| old_values.remove(&fid));
+        entry_map.insert(
+            field_key,
+            FieldOriginEntry {
+                field: fid,
+                value: val,
+                base_value: base_val,
+                origin: origin.clone(),
+                local_edited: true,
+            },
+        );
+    }
+    save_origin_ledger(db_path, &ledger)?;
+    Ok(db_rev)
+}
+
+/// Builds a bidirectional timestamped [`SyncDelta`] from `db_path` for changes since `since_rev`.
+pub fn build_sync_delta_from_library(
+    db_path: &Path,
+    sender_device_id: &str,
+    sender_name: &str,
+    sender_user: &str,
+    sender_is_master: bool,
+    policy: SyncDeltaPolicy,
+    since_rev: i64,
+) -> Result<SyncDelta, SyncError> {
+    let mut delta = SyncDelta::new(sender_device_id, sender_name, sender_user, policy);
+    delta.sender_is_master = sender_is_master;
+    delta.since_rev = since_rev;
+
+    if !db_path.is_file() {
+        return Ok(delta);
+    }
+
+    let conn = Connection::open_with_flags(db_path, OpenFlags::SQLITE_OPEN_READ_ONLY)
+        .map_err(|e| SyncError::Database(e.to_string()))?;
+    let ledger = load_origin_ledger(db_path);
+
+    let max_rev: i64 = cs::meta_get(&conn, "rev")
+        .ok()
+        .flatten()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(0);
+    delta.to_rev = max_rev;
+
+    let mut st = conn
+        .prepare(
+            "SELECT r.id, r.uid, r.audio_hash, coalesce(r.title, ''), coalesce(r.artist, ''),
+                    coalesce(r.edited_fields, '[]'), r.modified_at, r.rev, p.rel_path
+             FROM record r
+             LEFT JOIN record_path p ON p.record = r.id AND p.is_primary = 1
+             WHERE r.state NOT IN ('hidden', 'removed')
+             ORDER BY r.id",
+        )
+        .map_err(|e| SyncError::Database(e.to_string()))?;
+
+    let rows = st
+        .query_map([], |r| {
+            Ok((
+                r.get::<_, i64>(0)?,
+                r.get::<_, Vec<u8>>(1)?,
+                r.get::<_, Option<Vec<u8>>>(2)?,
+                r.get::<_, String>(3)?,
+                r.get::<_, String>(4)?,
+                r.get::<_, String>(5)?,
+                r.get::<_, i64>(6)?,
+                r.get::<_, i64>(7)?,
+                r.get::<_, Option<String>>(8)?,
+            ))
+        })
+        .map_err(|e| SyncError::Database(e.to_string()))?;
+
+    for row in rows.flatten() {
+        let (rec_id, uid_bytes, audio_hash_opt, title, artist, edited_json, modified_at, rev, rel_path_opt) =
+            row;
+        let uid_hex = crate::hash::hex_lower(&uid_bytes);
+        let mut sha256 = audio_hash_opt
+            .filter(|b| b.len() == 32)
+            .map(|b| crate::hash::hex_lower(&b))
+            .unwrap_or_default();
+        if sha256.is_empty() {
+            if let Some(ref rel) = rel_path_opt {
+                let p = resolve_source_path(db_path, rel);
+                if p.is_file() {
+                    if let Ok((h, _)) = sha256_file(&p) {
+                        sha256 = h;
+                    }
+                }
+            }
+        }
+
+        let key = ledger_key(&sha256, &uid_hex);
+        let uid_only_key = format!("uid:{}", uid_hex);
+        let track_ledger = ledger.tracks.get(&key).or_else(|| ledger.tracks.get(&uid_only_key));
+
+        let cues = load_cues(&conn, rec_id)?;
+        let cue_max_rev: i64 = conn
+            .query_row(
+                "SELECT coalesce(max(rev), 0) FROM cue WHERE record = ?1",
+                [rec_id],
+                |r| r.get(0),
+            )
+            .unwrap_or(0);
+        let grid_rev: i64 = conn
+            .query_row(
+                "SELECT coalesce(rev, 0) FROM grid WHERE record = ?1",
+                [rec_id],
+                |r| r.get(0),
+            )
+            .unwrap_or(0);
+        let has_rev_change = rev > since_rev || cue_max_rev > since_rev || grid_rev > since_rev;
+        let has_ledger_edits = track_ledger
+            .map(|m| m.values().any(|e| e.local_edited))
+            .unwrap_or(false);
+        if !has_rev_change && !has_ledger_edits && since_rev > 0 {
+            continue;
+        }
+
+        let values = load_record_field_values(&conn, rec_id)?;
+        let edited_cols: Vec<String> = serde_json::from_str(&edited_json).unwrap_or_default();
+        let mut patches = Vec::new();
+        let mut covered_fields = HashSet::new();
+
+        if let Some(tl) = track_ledger {
+            for entry in tl.values() {
+                if !entry.local_edited {
+                    continue;
+                }
+                let current_val = values
+                    .get(&entry.field)
+                    .cloned()
+                    .unwrap_or_else(|| entry.value.clone());
+                covered_fields.insert(entry.field);
+                patches.push(SyncFieldPatch {
+                    field: entry.field,
+                    value: current_val,
+                    base_value: entry.base_value.clone(),
+                    origin: entry.origin.clone(),
+                });
+            }
+        }
+
+        for col in &edited_cols {
+            if let Some(fid) = SyncFieldId::from_column_name(col) {
+                if covered_fields.insert(fid) {
+                    if let Some(val) = values.get(&fid) {
+                        patches.push(SyncFieldPatch {
+                            field: fid,
+                            value: val.clone(),
+                            base_value: None,
+                            origin: SyncEditOrigin {
+                                user: sender_user.to_string(),
+                                machine_id: sender_device_id.to_string(),
+                                machine_name: sender_name.to_string(),
+                                updated_at_ms: modified_at,
+                            },
+                        });
+                    }
+                }
+            }
+        }
+
+        // Also check if cues exist or rev > since_rev with modified track fields
+        if patches.is_empty() && cues.is_empty() {
+            continue;
+        }
+
+        let label = if artist.trim().is_empty() {
+            title.clone()
+        } else {
+            format!("{artist} - {title}")
+        };
+        delta.tracks.push(SyncTrackDelta {
+            uid_hex,
+            sha256,
+            label,
+            field_patches: patches,
+            cues,
+            origin: SyncEditOrigin {
+                user: sender_user.to_string(),
+                machine_id: sender_device_id.to_string(),
+                machine_name: sender_name.to_string(),
+                updated_at_ms: modified_at,
+            },
+        });
+    }
+
+    Ok(delta)
+}
+
+/// Applies an incoming bidirectional [`SyncDelta`] to `db_path`, matching tracks by content
+/// `sha256` (`L12`) first and then `uid_hex`, merging non-conflicting fields and cue sets,
+/// and recording explicit [`SyncConflict`] entries when both sides concurrently edited the same field.
+pub fn apply_sync_delta_to_library(
+    db_path: &Path,
+    session_path: &Path,
+    local_device_id: &str,
+    local_name: &str,
+    local_user: &str,
+    delta: &SyncDelta,
+) -> Result<SyncDeltaMergeReport, SyncError> {
+    let mut report = SyncDeltaMergeReport {
+        delta_id: delta.delta_id.clone(),
+        ..Default::default()
+    };
+    if !db_path.is_file() {
+        return Err(SyncError::Database(format!(
+            "Target Crate library not found at {}",
+            db_path.display()
+        )));
+    }
+
+    // Ensure any unhashed local tracks with live files have audio_hash cached for L12 SHA-256 match.
+    backfill_missing_audio_hashes(db_path)?;
+
+    let mut ledger = load_origin_ledger(db_path);
+    let lib_dir = db_path.parent().unwrap_or_else(|| Path::new("."));
+    let mut existing_conflicts = read_sync_conflicts(lib_dir);
+
+    struct PlannedTrackUpdate {
+        uid: Uid,
+        field_edits: Vec<FieldEdit>,
+        bpm_edit: Option<Option<f64>>,
+        grid_edit: Option<SyncGridEntry>,
+        new_cues: Vec<(SyncCueEntry, bool)>, // (cue, slot_collides -> use SecondSet)
+    }
+
+    let mut planned: Vec<PlannedTrackUpdate> = Vec::new();
+
+    {
+        let conn = Connection::open_with_flags(db_path, OpenFlags::SQLITE_OPEN_READ_ONLY)
+            .map_err(|e| SyncError::Database(e.to_string()))?;
+
+        for td in &delta.tracks {
+            let matched = find_record_by_sha256_or_uid(&conn, &td.sha256, &td.uid_hex)?;
+            let Some((rec_id, local_uid, matched_by_sha, local_edited_json, local_mod_ms, local_sha)) =
+                matched
+            else {
+                report.tracks_unmatched += 1;
+                continue;
+            };
+            if matched_by_sha {
+                report.tracks_matched_by_sha256 += 1;
+            } else {
+                report.tracks_matched_by_uid += 1;
+            }
+
+            let local_uid_hex = crate::hash::hex_lower(&local_uid);
+            let effective_sha = if !local_sha.is_empty() {
+                local_sha
+            } else {
+                td.sha256.to_ascii_lowercase()
+            };
+            let t_key = ledger_key(&effective_sha, &local_uid_hex);
+            let uid_fallback_key = format!("uid:{local_uid_hex}");
+
+            let local_vals = load_record_field_values(&conn, rec_id)?;
+            let local_edited_cols: HashSet<String> =
+                serde_json::from_str::<Vec<String>>(&local_edited_json)
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|s| s.to_ascii_lowercase())
+                    .collect();
+
+            let mut field_edits = Vec::new();
+            let mut bpm_edit: Option<Option<f64>> = None;
+            let mut grid_edit = None;
+
+            for patch in &td.field_patches {
+                let local_val = local_vals
+                    .get(&patch.field)
+                    .cloned()
+                    .unwrap_or(SyncFieldValue::Text(String::new()));
+
+                if local_val.values_equivalent(&patch.value) {
+                    // Already identical; ensure ledger reflects latest origin without marking dirty.
+                    let entry_map = ledger.tracks.entry(t_key.clone()).or_default();
+                    let fk = patch.field.as_str().to_string();
+                    let existing_ts = entry_map.get(&fk).map(|e| e.origin.updated_at_ms).unwrap_or(0);
+                    if patch.origin.updated_at_ms > existing_ts {
+                        entry_map.insert(
+                            fk,
+                            FieldOriginEntry {
+                                field: patch.field,
+                                value: patch.value.clone(),
+                                base_value: Some(patch.value.clone()),
+                                origin: patch.origin.clone(),
+                                local_edited: false,
+                            },
+                        );
+                    }
+                    continue;
+                }
+
+                // Determine if local has a conflicting edit on this exact field.
+                let local_entry_opt = ledger
+                    .tracks
+                    .get(&t_key)
+                    .and_then(|m| m.get(patch.field.as_str()))
+                    .or_else(|| {
+                        ledger
+                            .tracks
+                            .get(&uid_fallback_key)
+                            .and_then(|m| m.get(patch.field.as_str()))
+                    })
+                    .cloned();
+
+                let local_has_edit = local_entry_opt
+                    .as_ref()
+                    .map(|e| e.local_edited)
+                    .unwrap_or_else(|| local_edited_cols.contains(patch.field.as_str()));
+
+                let matches_remote_base = patch
+                    .base_value
+                    .as_ref()
+                    .map(|b| local_val.values_equivalent(b))
+                    .unwrap_or(false);
+
+                let is_conflict = local_has_edit && !matches_remote_base;
+
+                let mut apply_remote = !is_conflict;
+                if is_conflict {
+                    let local_origin = local_entry_opt
+                        .as_ref()
+                        .map(|e| e.origin.clone())
+                        .unwrap_or_else(|| SyncEditOrigin {
+                            user: local_user.to_string(),
+                            machine_id: local_device_id.to_string(),
+                            machine_name: local_name.to_string(),
+                            updated_at_ms: local_mod_ms,
+                        });
+
+                    let (resolved_to, note, remote_wins) = match delta.policy {
+                        SyncDeltaPolicy::LastWriteWins => {
+                            let rem_wins = if patch.origin.updated_at_ms != local_origin.updated_at_ms
+                            {
+                                patch.origin.updated_at_ms > local_origin.updated_at_ms
+                            } else if delta.sender_is_master {
+                                true
+                            } else {
+                                delta.sender_device_id > local_device_id.to_string()
+                            };
+                            let winner = if rem_wins {
+                                patch.value.clone()
+                            } else {
+                                local_val.clone()
+                            };
+                            let winner_label = if rem_wins {
+                                format!("remote ({})", patch.origin.machine_name)
+                            } else {
+                                format!("local ({})", local_origin.machine_name)
+                            };
+                            (
+                                Some(winner),
+                                format!("LastWriteWins -> kept {winner_label}"),
+                                rem_wins,
+                            )
+                        }
+                        SyncDeltaPolicy::MasterWins => {
+                            let rem_wins = delta.sender_is_master;
+                            let winner = if rem_wins {
+                                patch.value.clone()
+                            } else {
+                                local_val.clone()
+                            };
+                            (
+                                Some(winner),
+                                format!(
+                                    "MasterWins -> kept {}",
+                                    if rem_wins { "remote master" } else { "local" }
+                                ),
+                                rem_wins,
+                            )
+                        }
+                        SyncDeltaPolicy::KeepBoth | SyncDeltaPolicy::FlagManual => (
+                            None,
+                            "Flagged same-field clash for manual resolution (kept local)"
+                                .to_string(),
+                            false,
+                        ),
+                    };
+
+                    let conflict = SyncConflict {
+                        conflict_id: format!(
+                            "clash-{}-{}-{}",
+                            local_uid_hex,
+                            patch.field.as_str(),
+                            now_ms()
+                        ),
+                        uid_hex: local_uid_hex.clone(),
+                        sha256: effective_sha.clone(),
+                        track_label: td.label.clone(),
+                        field: patch.field,
+                        local_value: local_val.clone(),
+                        local_origin,
+                        remote_value: patch.value.clone(),
+                        remote_origin: patch.origin.clone(),
+                        resolved_to,
+                        resolution_note: note,
+                        detected_at_ms: now_ms(),
+                    };
+                    report.conflicts.push(conflict.clone());
+                    existing_conflicts.push(conflict);
+                    apply_remote = remote_wins;
+                }
+
+                if apply_remote {
+                    match (patch.field, &patch.value) {
+                        (SyncFieldId::Grid, SyncFieldValue::Grid(Some(g))) => {
+                            grid_edit = Some(g.clone());
+                        }
+                        (SyncFieldId::Bpm, SyncFieldValue::OptFloat(b)) => {
+                            bpm_edit = Some(*b);
+                        }
+                        _ => {
+                            if let Some(fe) = to_library_field_edit(patch.field, &patch.value) {
+                                field_edits.push(fe);
+                            }
+                        }
+                    }
+                    report.fields_merged += 1;
+                    let entry_map = ledger.tracks.entry(t_key.clone()).or_default();
+                    entry_map.insert(
+                        patch.field.as_str().to_string(),
+                        FieldOriginEntry {
+                            field: patch.field,
+                            value: patch.value.clone(),
+                            base_value: Some(patch.value.clone()),
+                            origin: patch.origin.clone(),
+                            local_edited: false,
+                        },
+                    );
+                }
+            }
+
+            // Cue set-merge: union distinct cues by (kind, slot, pos_ms, name).
+            let local_cues = load_cues(&conn, rec_id)?;
+            let mut new_cues = Vec::new();
+            for rc in &td.cues {
+                let already_present = local_cues.iter().any(|lc| {
+                    lc.kind == rc.kind
+                        && lc.slot == rc.slot
+                        && (lc.pos_ms - rc.pos_ms).abs() < 2.0
+                        && lc.name == rc.name
+                });
+                if already_present {
+                    continue;
+                }
+                let slot_collides = rc.slot.is_some()
+                    && local_cues
+                        .iter()
+                        .any(|lc| lc.kind == rc.kind && lc.slot == rc.slot);
+                new_cues.push((rc.clone(), slot_collides));
+            }
+            report.cues_merged += new_cues.len();
+
+            if !field_edits.is_empty()
+                || bpm_edit.is_some()
+                || grid_edit.is_some()
+                || !new_cues.is_empty()
+            {
+                planned.push(PlannedTrackUpdate {
+                    uid: local_uid,
+                    field_edits,
+                    bpm_edit,
+                    grid_edit,
+                    new_cues,
+                });
+            }
+        }
+    }
+
+    if !planned.is_empty() {
+        let (service, handle) = LibraryService::start(db_path, session_path)
+            .map_err(|e| SyncError::Database(e.plain))?;
+
+        let apply_res = (|| -> Result<(), SyncError> {
+            for item in &planned {
+                if !item.field_edits.is_empty() {
+                    let saved = handle
+                        .edit_fields(Role::Prep, item.uid, None, item.field_edits.clone())
+                        .map_err(|e| SyncError::Database(e.plain))?;
+                    report.db_rev = saved.saved.rev;
+                }
+                if let Some(ref g) = item.grid_edit {
+                    let run = handle
+                        .begin_import(Role::Prep, "Sync Grid Merge", "Combine Link")
+                        .map_err(|e| SyncError::Database(e.plain))?;
+                    let _ = handle
+                        .set_grid(
+                            Role::Prep,
+                            run,
+                            item.uid,
+                            ImportGrid {
+                                kind: g.kind.clone(),
+                                bpm: g.bpm,
+                                offset_ms: g.offset_ms,
+                                locked: g.locked,
+                                anchors: g.anchors.clone(),
+                            },
+                            true,
+                        )
+                        .map_err(|e| SyncError::Database(e.plain))?;
+                    let _ = handle.finish_import(Role::Prep, run, "{}");
+                }
+            }
+            if report.db_rev == 0 {
+                report.db_rev = handle
+                    .status()
+                    .map_err(|e| SyncError::Database(e.plain))?
+                    .rev;
+            }
+            Ok(())
+        })();
+
+        let _ = handle.close();
+        service.join();
+        apply_res?;
+
+        // Insert merged cues additively and apply direct BPM updates.
+        if planned
+            .iter()
+            .any(|p| p.bpm_edit.is_some() || !p.new_cues.is_empty())
+        {
+            let lib = cs::open(db_path).map_err(|e| SyncError::Database(format!("{e:?}")))?;
+            let tx = lib
+                .conn
+                .unchecked_transaction()
+                .map_err(|e| SyncError::Database(e.to_string()))?;
+            let t = now_ms();
+            for item in &planned {
+                if let Some(bpm_val) = item.bpm_edit {
+                    let brec_rev = cs::next_rev(&tx).map_err(|e| SyncError::Database(e.to_string()))?;
+                    tx.execute(
+                        "UPDATE record SET bpm = ?1, modified_at = ?2, rev = ?3 WHERE uid = ?4",
+                        params![bpm_val, t, brec_rev, &item.uid[..]],
+                    )
+                    .map_err(|e| SyncError::Database(e.to_string()))?;
+                    report.db_rev = brec_rev;
+                }
+                if item.new_cues.is_empty() {
+                    continue;
+                }
+                let rec_id: i64 = tx
+                    .query_row("SELECT id FROM record WHERE uid = ?1", [&item.uid[..]], |r| {
+                        r.get(0)
+                    })
+                    .map_err(|e| SyncError::Database(e.to_string()))?;
+                for (c, slot_collides) in &item.new_cues {
+                    let bank = if *slot_collides {
+                        Some("set:sync".to_string())
+                    } else if c.slot.is_some() {
+                        Some("hot".to_string())
+                    } else if c.kind == "cue" {
+                        Some("memory".to_string())
+                    } else {
+                        None
+                    };
+                    let crev = cs::next_rev(&tx).map_err(|e| SyncError::Database(e.to_string()))?;
+                    let extra = format!(
+                        "{{\"pos_ms\":{},\"len_ms\":{},\"unverified\":true}}",
+                        c.pos_ms,
+                        c.len_ms
+                            .map(|l| l.to_string())
+                            .unwrap_or_else(|| "null".to_string())
+                    );
+                    tx.execute(
+                        "INSERT INTO cue(uid, record, kind, bank, slot, pos_frames, end_frames, pending, extra, name, created_by, modified_at, rev)
+                         VALUES (?1, ?2, ?3, ?4, ?5, NULL, NULL, 1, ?6, ?7, 'sync', ?8, ?9)",
+                        params![
+                            &cs::new_uid()[..],
+                            rec_id,
+                            c.kind,
+                            bank,
+                            c.slot,
+                            extra,
+                            c.name,
+                            t,
+                            crev
+                        ],
+                    )
+                    .map_err(|e| SyncError::Database(e.to_string()))?;
+                    report.db_rev = crev;
+                }
+            }
+            tx.commit().map_err(|e| SyncError::Database(e.to_string()))?;
+        }
+    }
+
+    if report.db_rev == 0 {
+        let conn = Connection::open_with_flags(db_path, OpenFlags::SQLITE_OPEN_READ_ONLY)
+            .map_err(|e| SyncError::Database(e.to_string()))?;
+        report.db_rev = cs::meta_get(&conn, "rev")
+            .ok()
+            .flatten()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(0);
+    }
+
+    save_origin_ledger(db_path, &ledger)?;
+    if !report.conflicts.is_empty() {
+        save_sync_conflicts(lib_dir, &existing_conflicts)?;
+    }
+
+    Ok(report)
+}
+
+fn backfill_missing_audio_hashes(db_path: &Path) -> Result<(), SyncError> {
+    let mut updates: Vec<(i64, [u8; 32], i64)> = Vec::new();
+    {
+        let conn = Connection::open_with_flags(db_path, OpenFlags::SQLITE_OPEN_READ_ONLY)
+            .map_err(|e| SyncError::Database(e.to_string()))?;
+        let mut st = conn
+            .prepare(
+                "SELECT r.id, p.rel_path
+                 FROM record r
+                 JOIN record_path p ON p.record = r.id AND p.is_primary = 1
+                 WHERE r.audio_hash IS NULL AND r.state NOT IN ('hidden', 'removed')",
+            )
+            .map_err(|e| SyncError::Database(e.to_string()))?;
+        let rows = st
+            .query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))
+            .map_err(|e| SyncError::Database(e.to_string()))?;
+        for (id, rel) in rows.flatten() {
+            let p = resolve_source_path(db_path, &rel);
+            if p.is_file() {
+                if let Ok((sha_hex, sz)) = sha256_file(&p) {
+                    if let Some(bytes) = parse_sha256_hex(&sha_hex) {
+                        updates.push((id, bytes, sz as i64));
+                    }
+                }
+            }
+        }
+    }
+    if !updates.is_empty() {
+        let lib = cs::open(db_path).map_err(|e| SyncError::Database(format!("{e:?}")))?;
+        let tx = lib
+            .conn
+            .unchecked_transaction()
+            .map_err(|e| SyncError::Database(e.to_string()))?;
+        for (id, bytes, sz) in updates {
+            tx.execute(
+                "UPDATE record SET audio_hash = coalesce(audio_hash, ?1), file_size = coalesce(file_size, ?2) WHERE id = ?3",
+                params![&bytes[..], sz, id],
+            )
+            .map_err(|e| SyncError::Database(e.to_string()))?;
+        }
+        tx.commit().map_err(|e| SyncError::Database(e.to_string()))?;
+    }
+    Ok(())
+}
+
+fn find_record_by_sha256_or_uid(
+    conn: &Connection,
+    sha256: &str,
+    uid_hex: &str,
+) -> Result<Option<(i64, Uid, bool, String, i64, String)>, SyncError> {
+    if let Some(hash_bytes) = parse_sha256_hex(sha256) {
+        let row: Option<(i64, Vec<u8>, String, i64, Option<Vec<u8>>)> = conn
+            .query_row(
+                "SELECT id, uid, coalesce(edited_fields, '[]'), modified_at, audio_hash
+                 FROM record
+                 WHERE audio_hash = ?1 AND state NOT IN ('hidden', 'removed')
+                 LIMIT 1",
+                [&hash_bytes[..]],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+            )
+            .optional()
+            .map_err(|e| SyncError::Database(e.to_string()))?;
+        if let Some((id, uid_b, ef, mod_ms, ah)) = row {
+            if uid_b.len() == 16 {
+                let mut uid = [0u8; 16];
+                uid.copy_from_slice(&uid_b);
+                let ah_hex = ah
+                    .filter(|b| b.len() == 32)
+                    .map(|b| crate::hash::hex_lower(&b))
+                    .unwrap_or_default();
+                return Ok(Some((id, uid, true, ef, mod_ms, ah_hex)));
+            }
+        }
+    }
+
+    if let Some(uid_bytes) = parse_uid_hex(uid_hex) {
+        let row: Option<(i64, Vec<u8>, String, i64, Option<Vec<u8>>)> = conn
+            .query_row(
+                "SELECT id, uid, coalesce(edited_fields, '[]'), modified_at, audio_hash
+                 FROM record
+                 WHERE uid = ?1 AND state NOT IN ('hidden', 'removed')
+                 LIMIT 1",
+                [&uid_bytes[..]],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+            )
+            .optional()
+            .map_err(|e| SyncError::Database(e.to_string()))?;
+        if let Some((id, uid_b, ef, mod_ms, ah)) = row {
+            if uid_b.len() == 16 {
+                let mut uid = [0u8; 16];
+                uid.copy_from_slice(&uid_b);
+                let ah_hex = ah
+                    .filter(|b| b.len() == 32)
+                    .map(|b| crate::hash::hex_lower(&b))
+                    .unwrap_or_default();
+                return Ok(Some((id, uid, false, ef, mod_ms, ah_hex)));
+            }
+        }
+    }
+
+    Ok(None)
+}
+
+fn load_record_field_values(
+    conn: &Connection,
+    rec_id: i64,
+) -> Result<HashMap<SyncFieldId, SyncFieldValue>, SyncError> {
+    let row: (
+        String,
+        String,
+        String,
+        String,
+        String,
+        Option<f64>,
+        String,
+        Option<i64>,
+        Option<i64>,
+        String,
+    ) = conn
+        .query_row(
+            "SELECT coalesce(title, ''), coalesce(artist, ''), coalesce(album, ''),
+                    coalesce(genre, ''), coalesce(label, ''), bpm, coalesce(key_text, ''),
+                    rating, year, coalesce(comment, '')
+             FROM record WHERE id = ?1",
+            [rec_id],
+            |r| {
+                Ok((
+                    r.get(0)?,
+                    r.get(1)?,
+                    r.get(2)?,
+                    r.get(3)?,
+                    r.get(4)?,
+                    r.get(5)?,
+                    r.get(6)?,
+                    r.get(7)?,
+                    r.get(8)?,
+                    r.get(9)?,
+                ))
+            },
+        )
+        .map_err(|e| SyncError::Database(e.to_string()))?;
+
+    let mut map = HashMap::new();
+    map.insert(SyncFieldId::Title, SyncFieldValue::Text(row.0));
+    map.insert(SyncFieldId::Artist, SyncFieldValue::Text(row.1));
+    map.insert(SyncFieldId::Album, SyncFieldValue::Text(row.2));
+    map.insert(SyncFieldId::Genre, SyncFieldValue::Text(row.3));
+    map.insert(SyncFieldId::Label, SyncFieldValue::Text(row.4));
+    map.insert(SyncFieldId::Bpm, SyncFieldValue::OptFloat(row.5));
+    map.insert(SyncFieldId::Key, SyncFieldValue::Text(row.6));
+    map.insert(SyncFieldId::Rating, SyncFieldValue::OptInt(row.7));
+    map.insert(SyncFieldId::Year, SyncFieldValue::OptInt(row.8));
+    map.insert(SyncFieldId::Comment, SyncFieldValue::Text(row.9));
+    let grid = load_grid(conn, rec_id)?;
+    map.insert(SyncFieldId::Grid, SyncFieldValue::Grid(grid));
+    Ok(map)
+}
+
+fn to_library_field_edit(fid: SyncFieldId, val: &SyncFieldValue) -> Option<FieldEdit> {
+    let field = match fid {
+        SyncFieldId::Title => Field::Title,
+        SyncFieldId::Artist => Field::Artist,
+        SyncFieldId::Album => Field::Album,
+        SyncFieldId::Genre => Field::Genre,
+        SyncFieldId::Label => Field::Label,
+        SyncFieldId::Bpm | SyncFieldId::Grid => return None,
+        SyncFieldId::Key => Field::KeyText,
+        SyncFieldId::Rating => Field::Rating,
+        SyncFieldId::Year => Field::Year,
+        SyncFieldId::Comment => Field::Comment,
+    };
+    let fv = match val {
+        SyncFieldValue::Text(s) => {
+            if s.is_empty() {
+                FieldValue::Null
+            } else {
+                FieldValue::Text(s.clone())
+            }
+        }
+        SyncFieldValue::OptFloat(Some(f)) => FieldValue::Real(*f),
+        SyncFieldValue::OptFloat(None) => FieldValue::Null,
+        SyncFieldValue::OptInt(Some(i)) => FieldValue::Int(*i),
+        SyncFieldValue::OptInt(None) => FieldValue::Null,
+        SyncFieldValue::Grid(_) => return None,
+    };
+    Some(FieldEdit { field, value: fv })
 }

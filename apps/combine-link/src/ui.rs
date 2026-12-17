@@ -1056,6 +1056,141 @@ impl CombineLinkApp {
             self.daemon.update_bridge_bus_thresholds();
         }
     }
+
+    fn render_stage_link_card(&mut self, ui: &mut egui::Ui) {
+        let clk_st = self.daemon.stage_clock_status();
+        let aud_st = self.daemon.stage_audio_stats();
+        let ws_st = self.daemon.ws_guest().map(|w| w.state());
+        let ws_reqs = self
+            .daemon
+            .ws_guest()
+            .map(|w| w.pending_guest_requests().len())
+            .unwrap_or(0);
+        let mut apply_stage = false;
+
+        egui::Frame::NONE
+            .fill(BG_CARD)
+            .stroke(egui::Stroke::new(1.0, BORDER))
+            .corner_radius(8.0)
+            .inner_margin(10.0)
+            .show(ui, |ui| {
+                ui.label(
+                    RichText::new("Stage Clock, Wired Audio & Guest QR")
+                        .size(13.0)
+                        .strong()
+                        .color(TEXT_MAIN),
+                );
+                ui.add_space(4.0);
+
+                ui.horizontal(|ui| {
+                    if ui
+                        .checkbox(
+                            &mut self.daemon.config.stage_link.clock_enabled,
+                            "Network Beat Clock",
+                        )
+                        .changed()
+                    {
+                        apply_stage = true;
+                    }
+                    for role in ["Watch", "Dj", "Master"] {
+                        let sel = self.daemon.config.stage_link.clock_role == role;
+                        if ui.selectable_label(sel, role).clicked() && !sel {
+                            self.daemon.config.stage_link.clock_role = role.to_string();
+                            apply_stage = true;
+                        }
+                    }
+                });
+                ui.label(
+                    RichText::new(if clk_st.running {
+                        format!(
+                            "Clock: {:.1} BPM · phase {:.2} · {} peers · drift {:.1} ppm · err {:.2} ms",
+                            clk_st.bpm, clk_st.phase, clk_st.peer_count, clk_st.drift_ppm, clk_st.phase_err_ms
+                        )
+                    } else {
+                        "Clock: Standby (off until enabled)".to_string()
+                    })
+                    .size(11.0)
+                    .color(if clk_st.running { ACCENT } else { TEXT_MUTED }),
+                );
+
+                ui.separator();
+
+                ui.horizontal(|ui| {
+                    if ui
+                        .checkbox(
+                            &mut self.daemon.config.stage_link.stage_audio_enabled,
+                            "Wired Stage Audio",
+                        )
+                        .changed()
+                    {
+                        apply_stage = true;
+                    }
+                    let mut delay = self.daemon.config.stage_link.jitter_buffer_ms;
+                    ui.label(RichText::new("Buffer:").size(11.0).color(TEXT_MUTED));
+                    if ui
+                        .add(egui::Slider::new(&mut delay, 1.0..=20.0).suffix(" ms"))
+                        .changed()
+                    {
+                        self.daemon.set_stage_audio_delay_ms(delay);
+                    }
+                });
+                ui.label(
+                    RichText::new(if self.daemon.stage_audio_addr().is_some() {
+                        format!(
+                            "Audio: {} Hz {}ch · fill {:.1} ms · rx {} · jitter {:.0} us · underruns {}",
+                            aud_st.sample_rate,
+                            aud_st.channels,
+                            aud_st.buffer_fill_ms,
+                            aud_st.packets_received,
+                            aud_st.jitter_us,
+                            aud_st.underruns
+                        )
+                    } else {
+                        "Audio: Standby (off until enabled)".to_string()
+                    })
+                    .size(11.0)
+                    .color(if self.daemon.stage_audio_addr().is_some() {
+                        ACCENT
+                    } else {
+                        TEXT_MUTED
+                    }),
+                );
+
+                ui.separator();
+
+                ui.horizontal(|ui| {
+                    if ui
+                        .checkbox(
+                            &mut self.daemon.config.stage_link.guest_ws_enabled,
+                            "Guest QR WebSocket",
+                        )
+                        .changed()
+                    {
+                        apply_stage = true;
+                    }
+                    let ws_txt = match ws_st {
+                        Some(st) if st.listening => format!(
+                            "http://127.0.0.1:{}/ ({} clients · {} requests)",
+                            st.port, st.connected_clients, ws_reqs
+                        ),
+                        _ => "Standby (off until enabled)".to_string(),
+                    };
+                    ui.label(
+                        RichText::new(ws_txt)
+                            .size(11.0)
+                            .color(if ws_st.map(|s| s.listening).unwrap_or(false) {
+                                ACCENT
+                            } else {
+                                TEXT_MUTED
+                            }),
+                    );
+                });
+            });
+
+        if apply_stage {
+            self.daemon.apply_stage_link_settings();
+        }
+    }
 }
 
 impl eframe::App for CombineLinkApp {
@@ -1254,6 +1389,8 @@ impl eframe::App for CombineLinkApp {
                     self.render_diagnostics_card(ui);
                     ui.add_space(8.0);
                     self.render_bridge_bus_card(ui);
+                    ui.add_space(8.0);
+                    self.render_stage_link_card(ui);
                     ui.add_space(8.0);
 
                     // Live Suite Connectivity Panel (honest probed status, never fabricated)
