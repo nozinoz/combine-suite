@@ -321,6 +321,5 @@ mod tests {
         assert_eq!(a.file, Some(PathBuf::from("show.json")));
         assert_eq!(a.screenshot, Some(PathBuf::from("t.png")));
         assert!(parse_args(["trellis.exe".into(), "--build-info".into()]).build_info);
-        let _ = Rect::NOTHING;
     }
 }
