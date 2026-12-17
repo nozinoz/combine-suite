@@ -6,8 +6,11 @@ use combine_engine::dlive_midi::{
     encode_dlive_message, format_console_event, DliveMessage, DliveMidiParser, DliveTarget,
     DLIVE_MIDI_TCP_PORT,
 };
+use combine_sync::{
+    constant_time_eq, is_private_lan_or_loopback, sanitize_text_field, validate_http_origin,
+};
 use serde::{Deserialize, Serialize};
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::io::{Read, Write};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener, TcpStream, ToSocketAddrs};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -406,6 +409,8 @@ pub struct BridgeBusConfig {
     pub pipe_name: String,
     pub companion_enabled: bool,
     pub companion_port: u16,
+    #[serde(default)]
+    pub companion_token: Option<String>,
     pub pilot_tone: PilotToneConfig,
     pub talk_light: TalkLightConfig,
 }
@@ -425,6 +430,7 @@ impl Default for BridgeBusConfig {
             pipe_name: env_pipe,
             companion_enabled: false,
             companion_port: DEFAULT_COMPANION_PORT,
+            companion_token: None,
             pilot_tone: PilotToneConfig::default(),
             talk_light: TalkLightConfig::default(),
         }
@@ -521,6 +527,22 @@ pub struct CompanionStateSnapshot {
     pub deck_b_playing: bool,
     #[serde(default)]
     pub console_chase: bool,
+    #[serde(default)]
+    pub stage_clock_running: bool,
+    #[serde(default)]
+    pub stage_clock_bpm: f64,
+    #[serde(default)]
+    pub stage_clock_playing: bool,
+    #[serde(default)]
+    pub stage_clock_role: String,
+    #[serde(default)]
+    pub stage_clock_peers: usize,
+    #[serde(default)]
+    pub stage_clock_drift_ppm: f64,
+    #[serde(default)]
+    pub stage_clock_jitter_us: f64,
+    #[serde(default)]
+    pub stage_preflight_status: String,
     pub buttons: Vec<CompanionButtonState>,
 }
 
@@ -530,6 +552,22 @@ pub struct CompanionPressRequest {
     pub action: String,
     #[serde(default)]
     pub value: Option<u16>,
+}
+
+/// Bidirectional state feedback payload accepted by Companion `POST /api/feedback`.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct CompanionFeedbackRequest {
+    pub deck_a_playing: Option<bool>,
+    pub deck_b_playing: Option<bool>,
+    pub console_chase: Option<bool>,
+    pub current_scene: Option<u16>,
+    pub talkback_active: Option<bool>,
+    pub on_air_active: Option<bool>,
+    pub stage_clock_bpm: Option<f64>,
+    pub stage_clock_playing: Option<bool>,
+    pub stage_clock_role: Option<String>,
+    pub stage_preflight_status: Option<String>,
 }
 
 struct BridgeBusCore {
@@ -551,6 +589,15 @@ struct BridgeBusCore {
     deck_a_playing: bool,
     deck_b_playing: bool,
     console_chase: bool,
+    stage_clock_running: bool,
+    stage_clock_bpm: f64,
+    stage_clock_playing: bool,
+    stage_clock_role: String,
+    stage_clock_peers: usize,
+    stage_clock_drift_ppm: f64,
+    stage_clock_jitter_us: f64,
+    stage_preflight_status: String,
+    pending_stage_actions: Vec<String>,
 }
 
 impl BridgeBusCore {
@@ -577,6 +624,15 @@ impl BridgeBusCore {
             deck_a_playing: false,
             deck_b_playing: false,
             console_chase: false,
+            stage_clock_running: false,
+            stage_clock_bpm: 124.0,
+            stage_clock_playing: false,
+            stage_clock_role: "Watch".to_string(),
+            stage_clock_peers: 0,
+            stage_clock_drift_ppm: 0.0,
+            stage_clock_jitter_us: 0.0,
+            stage_preflight_status: "Standby".to_string(),
+            pending_stage_actions: Vec::new(),
         }
     }
 
@@ -873,6 +929,53 @@ impl BridgeBusCore {
                 action: "console_panic".to_string(),
                 value: None,
             },
+            CompanionButtonState {
+                id: "stage_clock_play".to_string(),
+                label: if self.stage_clock_playing {
+                    format!("CLK ▶ {:.1}", self.stage_clock_bpm)
+                } else {
+                    format!("CLK ⏸ {:.1}", self.stage_clock_bpm)
+                },
+                color: if self.stage_clock_playing {
+                    "#2EC4B6"
+                } else {
+                    "#334155"
+                }
+                .to_string(),
+                active: self.stage_clock_playing,
+                action: "stage_clock_play_pause".to_string(),
+                value: None,
+            },
+            CompanionButtonState {
+                id: "stage_role".to_string(),
+                label: format!("ROLE {}", self.stage_clock_role.to_ascii_uppercase()),
+                color: if self.stage_clock_role == "Master" {
+                    "#F59E0B"
+                } else if self.stage_clock_role == "Dj" {
+                    "#0EA5E9"
+                } else {
+                    "#334155"
+                }
+                .to_string(),
+                active: self.stage_clock_running,
+                action: "stage_role_cycle".to_string(),
+                value: None,
+            },
+            CompanionButtonState {
+                id: "stage_preflight".to_string(),
+                label: format!("PREFLIGHT {}", self.stage_preflight_status),
+                color: if self.stage_preflight_status.starts_with("PASS") {
+                    "#10B981"
+                } else if self.stage_preflight_status.starts_with("WARN") {
+                    "#F59E0B"
+                } else {
+                    "#334155"
+                }
+                .to_string(),
+                active: self.stage_preflight_status.starts_with("PASS"),
+                action: "stage_run_preflight".to_string(),
+                value: None,
+            },
         ];
 
         CompanionStateSnapshot {
@@ -884,6 +987,14 @@ impl BridgeBusCore {
             deck_a_playing: self.deck_a_playing,
             deck_b_playing: self.deck_b_playing,
             console_chase: self.console_chase,
+            stage_clock_running: self.stage_clock_running,
+            stage_clock_bpm: self.stage_clock_bpm,
+            stage_clock_playing: self.stage_clock_playing,
+            stage_clock_role: self.stage_clock_role.clone(),
+            stage_clock_peers: self.stage_clock_peers,
+            stage_clock_drift_ppm: self.stage_clock_drift_ppm,
+            stage_clock_jitter_us: self.stage_clock_jitter_us,
+            stage_preflight_status: self.stage_preflight_status.clone(),
             buttons,
         }
     }
@@ -997,8 +1108,122 @@ impl BridgeBusCore {
                 self.broadcast_pipe_json(ev.to_string());
                 Ok(())
             }
+            "stage_clock_play_pause" => {
+                self.stage_clock_playing = !self.stage_clock_playing;
+                self.pending_stage_actions
+                    .push("stage_clock_play_pause".to_string());
+                self.push_log(
+                    MidiDirection::System,
+                    format!(
+                        "[Companion -> Stage Link] Clock {}",
+                        if self.stage_clock_playing { "PLAY" } else { "PAUSE" }
+                    ),
+                    &[],
+                );
+                let ev = serde_json::json!({
+                    "op": "companion_action",
+                    "target": "stage_link",
+                    "action": "stage_clock_play_pause",
+                    "playing": self.stage_clock_playing,
+                });
+                self.broadcast_pipe_json(ev.to_string());
+                Ok(())
+            }
+            "stage_role_cycle" => {
+                let next_role = match self.stage_clock_role.as_str() {
+                    "Watch" => "Dj",
+                    "Dj" => "Master",
+                    _ => "Watch",
+                };
+                self.stage_clock_role = next_role.to_string();
+                self.pending_stage_actions
+                    .push(format!("stage_role:{next_role}"));
+                self.push_log(
+                    MidiDirection::System,
+                    format!("[Companion -> Stage Link] Role -> {next_role}"),
+                    &[],
+                );
+                let ev = serde_json::json!({
+                    "op": "companion_action",
+                    "target": "stage_link",
+                    "action": "stage_role_cycle",
+                    "role": next_role,
+                });
+                self.broadcast_pipe_json(ev.to_string());
+                Ok(())
+            }
+            "stage_run_preflight" => {
+                self.pending_stage_actions
+                    .push("stage_run_preflight".to_string());
+                self.push_log(
+                    MidiDirection::System,
+                    "[Companion -> Stage Link] Preflight Requested",
+                    &[],
+                );
+                let ev = serde_json::json!({
+                    "op": "companion_action",
+                    "target": "stage_link",
+                    "action": "stage_run_preflight",
+                });
+                self.broadcast_pipe_json(ev.to_string());
+                Ok(())
+            }
             other => Err(format!("Unsupported Companion action '{other}'")),
         }
+    }
+
+    fn apply_companion_feedback(&mut self, fb: &CompanionFeedbackRequest) {
+        if let Some(a) = fb.deck_a_playing {
+            self.deck_a_playing = a;
+        }
+        if let Some(b) = fb.deck_b_playing {
+            self.deck_b_playing = b;
+        }
+        if let Some(c) = fb.console_chase {
+            self.console_chase = c;
+        }
+        if let Some(sc) = fb.current_scene {
+            self.current_scene = Some(sc);
+        }
+        if let Some(tb) = fb.talkback_active {
+            self.tlt.set_midi_talkback(tb);
+        }
+        if let Some(oa) = fb.on_air_active {
+            self.tlt.set_on_air(oa);
+        }
+        if let Some(bpm) = fb.stage_clock_bpm.filter(|b| b.is_finite() && (20.0..=300.0).contains(b)) {
+            self.stage_clock_bpm = bpm;
+            self.pending_stage_actions.push(format!("stage_bpm:{bpm:.2}"));
+        }
+        if let Some(playing) = fb.stage_clock_playing {
+            self.stage_clock_playing = playing;
+            self.pending_stage_actions
+                .push(format!("stage_playing:{playing}"));
+        }
+        if let Some(ref role) = fb.stage_clock_role {
+            let norm = match role.trim().to_ascii_lowercase().as_str() {
+                "master" => "Master",
+                "dj" => "Dj",
+                _ => "Watch",
+            };
+            self.stage_clock_role = norm.to_string();
+            self.pending_stage_actions.push(format!("stage_role:{norm}"));
+        }
+        if let Some(ref pf) = fb.stage_preflight_status {
+            self.stage_preflight_status = sanitize_text_field(pf, 48);
+        }
+        let ev = serde_json::json!({
+            "op": "companion_feedback",
+            "deck_a_playing": self.deck_a_playing,
+            "deck_b_playing": self.deck_b_playing,
+            "console_chase": self.console_chase,
+            "current_scene": self.current_scene,
+            "talk_light": self.tlt.state(),
+            "stage_clock_bpm": self.stage_clock_bpm,
+            "stage_clock_playing": self.stage_clock_playing,
+            "stage_clock_role": self.stage_clock_role,
+        });
+        self.broadcast_pipe_json(ev.to_string());
     }
 }
 
@@ -1099,6 +1324,46 @@ impl BridgeBusHandle {
 
     pub fn companion_snapshot(&self) -> CompanionStateSnapshot {
         self.core.lock().unwrap().companion_snapshot()
+    }
+
+    pub fn press_companion_button(&self, action: &str, value: Option<u16>) -> Result<(), String> {
+        let mut g = self.core.lock().unwrap();
+        g.execute_companion_action(&CompanionPressRequest {
+            action: action.to_string(),
+            value,
+        })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn update_stage_link_state(
+        &self,
+        running: bool,
+        bpm: f64,
+        playing: bool,
+        role: &str,
+        peers: usize,
+        drift_ppm: f64,
+        jitter_us: f64,
+        preflight_status: &str,
+    ) {
+        let mut g = self.core.lock().unwrap();
+        g.stage_clock_running = running;
+        if bpm.is_finite() && bpm > 0.0 {
+            g.stage_clock_bpm = bpm;
+        }
+        g.stage_clock_playing = playing;
+        g.stage_clock_role = role.to_string();
+        g.stage_clock_peers = peers;
+        g.stage_clock_drift_ppm = drift_ppm;
+        g.stage_clock_jitter_us = jitter_us;
+        if !preflight_status.trim().is_empty() {
+            g.stage_preflight_status = preflight_status.to_string();
+        }
+    }
+
+    pub fn take_pending_stage_actions(&self) -> Vec<String> {
+        let mut g = self.core.lock().unwrap();
+        std::mem::take(&mut g.pending_stage_actions)
     }
 
     pub fn midi_log(&self) -> Vec<MidiMonitorEntry> {
@@ -2032,14 +2297,14 @@ fn run_companion_http_server(
     let _ = listener.set_nonblocking(true);
     while !stop.load(Ordering::Acquire) {
         match listener.accept() {
-            Ok((mut stream, _)) => {
+            Ok((mut stream, peer_addr)) => {
                 if stop.load(Ordering::Acquire) {
                     break;
                 }
                 let _ = stream.set_nonblocking(false);
                 let _ = stream.set_read_timeout(Some(Duration::from_millis(500)));
                 let _ = stream.set_write_timeout(Some(Duration::from_millis(500)));
-                handle_companion_http_conn(&mut stream, &core);
+                handle_companion_http_conn(&mut stream, peer_addr, &core);
             }
             Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
                 std::thread::sleep(Duration::from_millis(20));
@@ -2051,7 +2316,53 @@ fn run_companion_http_server(
     }
 }
 
-fn handle_companion_http_conn(stream: &mut TcpStream, core: &Arc<Mutex<BridgeBusCore>>) {
+fn verify_companion_token(
+    headers: &HashMap<String, String>,
+    peer_ip: IpAddr,
+    expected_token: Option<&str>,
+) -> Result<(), &'static str> {
+    let expected = expected_token.map(str::trim).filter(|s| !s.is_empty());
+    if expected.is_none() && peer_ip.is_loopback() {
+        return Ok(());
+    }
+    let Some(exp) = expected else {
+        return Err("Companion control token not configured");
+    };
+    let provided = headers
+        .get("x-companion-token")
+        .or_else(|| headers.get("x-pairing-code"))
+        .map(String::as_str)
+        .or_else(|| {
+            headers
+                .get("authorization")
+                .and_then(|v| v.strip_prefix("Bearer ").or_else(|| v.strip_prefix("bearer ")))
+        })
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let Some(tok) = provided else {
+        return Err("Companion control token required");
+    };
+    if !constant_time_eq(tok.as_bytes(), exp.as_bytes()) {
+        return Err("Invalid companion control token");
+    }
+    Ok(())
+}
+
+fn handle_companion_http_conn(
+    stream: &mut TcpStream,
+    peer_addr: SocketAddr,
+    core: &Arc<Mutex<BridgeBusCore>>,
+) {
+    if !is_private_lan_or_loopback(peer_addr.ip()) {
+        let _ = write_http_response(
+            stream,
+            403,
+            "Forbidden",
+            r#"{"ok":false,"error":"Private LAN or loopback required"}"#,
+        );
+        return;
+    }
+
     let mut buf = Vec::with_capacity(2048);
     let mut tmp = [0u8; 1024];
     let mut header_end = None;
@@ -2077,7 +2388,7 @@ fn handle_companion_http_conn(stream: &mut TcpStream, core: &Arc<Mutex<BridgeBus
         return;
     };
 
-    let (method, path, content_length) = {
+    let (method, path, headers, content_length) = {
         let headers_str = String::from_utf8_lossy(&buf[..hdr_idx]);
         let mut lines = headers_str.lines();
         let request_line = lines.next().unwrap_or("");
@@ -2085,19 +2396,26 @@ fn handle_companion_http_conn(stream: &mut TcpStream, core: &Arc<Mutex<BridgeBus
         let method = req_parts.next().unwrap_or("").to_string();
         let path = req_parts.next().unwrap_or("").to_string();
 
-        let content_length: usize = lines
-            .find_map(|line| {
-                let (name, val) = line.split_once(':')?;
-                if name.trim().eq_ignore_ascii_case("content-length") {
-                    val.trim().parse::<usize>().ok()
-                } else {
-                    None
-                }
-            })
+        let mut hdrs = HashMap::new();
+        for line in lines {
+            if let Some((name, val)) = line.split_once(':') {
+                hdrs.insert(name.trim().to_ascii_lowercase(), val.trim().to_string());
+            }
+        }
+
+        let content_length: usize = hdrs
+            .get("content-length")
+            .and_then(|val| val.parse::<usize>().ok())
             .unwrap_or(0)
             .min(65_536);
-        (method, path, content_length)
+        (method, path, hdrs, content_length)
     };
+
+    if let Err(msg) = validate_http_origin(&headers) {
+        let resp = serde_json::json!({ "ok": false, "error": msg });
+        let _ = write_http_response(stream, 403, "Forbidden", &resp.to_string());
+        return;
+    }
 
     let body_start = hdr_idx + 4;
     while buf.len() < body_start + content_length {
@@ -2116,6 +2434,12 @@ fn handle_companion_http_conn(stream: &mut TcpStream, core: &Arc<Mutex<BridgeBus
             let _ = write_http_response(stream, 200, "OK", &json);
         }
         ("POST", "/api/press") => {
+            let tok_opt = core.lock().unwrap().config.companion_token.clone();
+            if let Err(msg) = verify_companion_token(&headers, peer_addr.ip(), tok_opt.as_deref()) {
+                let resp = serde_json::json!({ "ok": false, "error": msg });
+                let _ = write_http_response(stream, 403, "Forbidden", &resp.to_string());
+                return;
+            }
             let Ok(req) = serde_json::from_slice::<CompanionPressRequest>(body) else {
                 let _ = write_http_response(
                     stream,
@@ -2144,6 +2468,31 @@ fn handle_companion_http_conn(stream: &mut TcpStream, core: &Arc<Mutex<BridgeBus
                     let _ = write_http_response(stream, 400, "Bad Request", &resp.to_string());
                 }
             }
+        }
+        ("POST", "/api/feedback") => {
+            let tok_opt = core.lock().unwrap().config.companion_token.clone();
+            if let Err(msg) = verify_companion_token(&headers, peer_addr.ip(), tok_opt.as_deref()) {
+                let resp = serde_json::json!({ "ok": false, "error": msg });
+                let _ = write_http_response(stream, 403, "Forbidden", &resp.to_string());
+                return;
+            }
+            let Ok(fb) = serde_json::from_slice::<CompanionFeedbackRequest>(body) else {
+                let _ = write_http_response(
+                    stream,
+                    400,
+                    "Bad Request",
+                    r#"{"ok":false,"error":"Invalid JSON feedback payload"}"#,
+                );
+                return;
+            };
+            let mut g = core.lock().unwrap();
+            g.apply_companion_feedback(&fb);
+            let snap = g.companion_snapshot();
+            let resp = serde_json::json!({
+                "ok": true,
+                "state": snap,
+            });
+            let _ = write_http_response(stream, 200, "OK", &resp.to_string());
         }
         _ => {
             let _ = write_http_response(
@@ -2550,5 +2899,68 @@ mod tests {
 
         bus.stop();
         let _ = server_handle.join();
+    }
+
+    #[test]
+    fn companion_bidirectional_feedback_stage_actions_origin_and_token_check() {
+        let cfg = BridgeBusConfig {
+            dlive_enabled: false,
+            pipe_enabled: false,
+            companion_enabled: true,
+            companion_port: 0,
+            companion_token: Some("comp-secret-42".to_string()),
+            ..BridgeBusConfig::default()
+        };
+        let mut bus = BridgeBusHandle::start(cfg);
+        for _ in 0..50 {
+            if bus.companion_addr().is_some() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let addr = bus.companion_addr().unwrap();
+
+        // Missing token -> 403 Forbidden
+        let unauth = r#"{"action":"stage_clock_play_pause"}"#;
+        let req_unauth = format!(
+            "POST /api/press HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+            unauth.len(),
+            unauth
+        );
+        let mut s_unauth = TcpStream::connect(addr).unwrap();
+        s_unauth.write_all(req_unauth.as_bytes()).unwrap();
+        let mut r_unauth = String::new();
+        s_unauth.read_to_string(&mut r_unauth).unwrap();
+        assert!(r_unauth.starts_with("HTTP/1.1 403 Forbidden"));
+
+        // Evil Origin -> 403 Forbidden
+        let mut s_orig = TcpStream::connect(addr).unwrap();
+        s_orig
+            .write_all(b"GET /api/state HTTP/1.1\r\nHost: localhost\r\nOrigin: https://evil.example\r\nConnection: close\r\n\r\n")
+            .unwrap();
+        let mut r_orig = String::new();
+        s_orig.read_to_string(&mut r_orig).unwrap();
+        assert!(r_orig.starts_with("HTTP/1.1 403 Forbidden"));
+
+        // Authorized POST /api/feedback updates state & queues stage action
+        let fb = r#"{"deck_a_playing":true,"stage_clock_bpm":130.0,"stage_clock_role":"Master"}"#;
+        let req_fb = format!(
+            "POST /api/feedback HTTP/1.1\r\nHost: localhost\r\nX-Companion-Token: comp-secret-42\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+            fb.len(),
+            fb
+        );
+        let mut s_fb = TcpStream::connect(addr).unwrap();
+        s_fb.write_all(req_fb.as_bytes()).unwrap();
+        let mut r_fb = String::new();
+        s_fb.read_to_string(&mut r_fb).unwrap();
+        assert!(r_fb.starts_with("HTTP/1.1 200 OK"));
+        assert!(r_fb.contains("\"deck_a_playing\":true"));
+        assert!(r_fb.contains("\"stage_clock_role\":\"Master\""));
+
+        let actions = bus.take_pending_stage_actions();
+        assert!(actions.iter().any(|a| a == "stage_bpm:130.00"));
+        assert!(actions.iter().any(|a| a == "stage_role:Master"));
+
+        bus.stop();
     }
 }

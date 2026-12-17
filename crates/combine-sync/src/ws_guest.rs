@@ -7,6 +7,10 @@
 
 use crate::hash::sha256_bytes;
 use crate::protocol::{now_ms, SyncError};
+use crate::security::{
+    constant_time_eq, is_private_lan_or_loopback, sanitize_text_field, validate_http_origin,
+    SlidingRateLimiter,
+};
 use combine_api::ws_door::{GuestRequest, GuestScope, WebSocketDoorState};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, VecDeque};
@@ -16,13 +20,19 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// Default TCP port for the Guest/Request/Curate WebSocket + HTTP QR Companion server.
 pub const DEFAULT_WS_GUEST_PORT: u16 = 47450;
 const WS_GUID: &str = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
-const MAX_WS_FRAME_BYTES: usize = 1024 * 1024;
+const MAX_WS_FRAME_BYTES: usize = 64 * 1024;
+const MAX_WS_CMD_BYTES: usize = 8192;
 const MAX_HISTORY_ITEMS: usize = 32;
+const MAX_QUEUE_ITEMS: usize = 200;
+const MAX_WS_CLIENTS: usize = 64;
+const HTTP_BURST_LIMIT: usize = 60;
+const WS_CMD_BURST_LIMIT: usize = 40;
+const WS_ENQUEUE_LIMIT: usize = 10;
 
 /// Currently playing track summary broadcast to Companion clients.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -127,6 +137,9 @@ struct WsDoorInner {
     next_request_id: u64,
     clients: Vec<(u64, GuestScope, Sender<String>)>,
     next_client_id: u64,
+    http_limiter: SlidingRateLimiter,
+    cmd_limiter: SlidingRateLimiter,
+    enqueue_limiter: SlidingRateLimiter,
 }
 
 impl WsDoorInner {
@@ -224,6 +237,9 @@ impl WsGuestServerHandle {
             next_request_id: 1,
             clients: Vec::new(),
             next_client_id: 1,
+            http_limiter: SlidingRateLimiter::new(HTTP_BURST_LIMIT, Duration::from_secs(10)),
+            cmd_limiter: SlidingRateLimiter::new(WS_CMD_BURST_LIMIT, Duration::from_secs(5)),
+            enqueue_limiter: SlidingRateLimiter::new(WS_ENQUEUE_LIMIT, Duration::from_secs(10)),
         }));
 
         let thread_stop = Arc::clone(&stop_flag);
@@ -231,11 +247,11 @@ impl WsGuestServerHandle {
         let accept_thread = std::thread::spawn(move || {
             while !thread_stop.load(Ordering::Relaxed) {
                 match listener.accept() {
-                    Ok((stream, _peer)) => {
+                    Ok((stream, peer_addr)) => {
                         let c_inner = Arc::clone(&thread_inner);
                         let c_stop = Arc::clone(&thread_stop);
                         std::thread::spawn(move || {
-                            let _ = handle_http_or_ws_connection(stream, c_inner, c_stop);
+                            let _ = handle_http_or_ws_connection(stream, peer_addr, c_inner, c_stop);
                         });
                     }
                     Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
@@ -363,17 +379,25 @@ fn enqueue_in_inner(
     if !scope.can_request() {
         return Err(format!("Scope '{}' is read-only and cannot enqueue requests", scope.as_str()));
     }
-    let title_t = title.trim().to_string();
-    let artist_t = artist.trim().to_string();
+    if g.queue.len() >= MAX_QUEUE_ITEMS {
+        return Err("Request queue is full".to_string());
+    }
+    let title_t = sanitize_text_field(&title, 160);
+    let artist_t = sanitize_text_field(&artist, 160);
     if title_t.is_empty() && artist_t.is_empty() && fp_hi.is_none() {
         return Err("Request must provide a track title, artist, or fingerprint".to_string());
     }
+    let valid_uid = uid_hex
+        .map(str::trim)
+        .filter(|u| u.len() == 32 && u.bytes().all(|b| b.is_ascii_hexdigit()));
     let (hi, lo) = match (fp_hi, fp_lo) {
         (Some(h), Some(l)) => (h, l),
-        _ => derive_fingerprint(&title_t, &artist_t, uid_hex),
+        _ => derive_fingerprint(&title_t, &artist_t, valid_uid),
     };
     let req_id = g.next_request_id;
     g.next_request_id += 1;
+    let req_name_clean = sanitize_text_field(&requester_name, 64);
+    let note_clean = sanitize_text_field(&note, 240);
     let entry = GuestQueueEntry {
         request_id: req_id,
         scope: scope.as_str().to_string(),
@@ -381,12 +405,12 @@ fn enqueue_in_inner(
         fingerprint_lo: lo,
         title: title_t,
         artist: artist_t,
-        requester_name: if requester_name.trim().is_empty() {
+        requester_name: if req_name_clean.is_empty() {
             "Guest".to_string()
         } else {
-            requester_name.trim().to_string()
+            req_name_clean
         },
-        note: note.trim().to_string(),
+        note: note_clean,
         status: GuestRequestStatus::Pending,
         submitted_at_ms: now_ms(),
     };
@@ -409,9 +433,24 @@ fn derive_fingerprint(title: &str, artist: &str, uid_hex: Option<&str>) -> (u64,
 
 fn handle_http_or_ws_connection(
     mut stream: TcpStream,
+    peer_addr: SocketAddr,
     inner: Arc<Mutex<WsDoorInner>>,
     stop: Arc<AtomicBool>,
 ) -> Result<(), SyncError> {
+    if !is_private_lan_or_loopback(peer_addr.ip()) {
+        let _ = write_http_text(&mut stream, 403, "text/plain", b"Private LAN or loopback required");
+        return Ok(());
+    }
+    let peer_key = peer_addr.ip().to_string();
+    {
+        let mut g = inner.lock().unwrap();
+        if !g.http_limiter.allow(&peer_key, Instant::now()) {
+            drop(g);
+            let _ = write_http_text(&mut stream, 429, "text/plain", b"Rate limit exceeded");
+            return Ok(());
+        }
+    }
+
     stream.set_nonblocking(false)?;
     let _ = stream.set_nodelay(true);
     stream.set_read_timeout(Some(Duration::from_secs(30)))?;
@@ -421,6 +460,11 @@ fn handle_http_or_ws_connection(
     let Some((method, target, headers)) = read_http_head(&mut reader)? else {
         return Ok(());
     };
+
+    if let Err(msg) = validate_http_origin(&headers) {
+        write_http_text(&mut stream, 403, "text/plain", msg.as_bytes())?;
+        return Ok(());
+    }
 
     let (path, query_str) = target.split_once('?').unwrap_or((target.as_str(), ""));
     let params = parse_query(query_str);
@@ -448,19 +492,40 @@ fn handle_http_or_ws_connection(
 
         {
             let g = inner.lock().unwrap();
+            if g.clients.len() >= MAX_WS_CLIENTS {
+                drop(g);
+                write_http_text(&mut stream, 429, "text/plain", b"Too many WebSocket clients")?;
+                return Ok(());
+            }
             if requested_scope == GuestScope::Curate {
-                if let Some(ref expected) = g.curate_token {
-                    if !expected.is_empty() && provided_token != Some(expected.as_str()) {
-                        write_http_text(&mut stream, 403, "text/plain", b"Invalid curate token")?;
-                        return Ok(());
-                    }
+                let Some(expected) = g.curate_token.as_deref().map(str::trim).filter(|s| !s.is_empty()) else {
+                    drop(g);
+                    write_http_text(&mut stream, 403, "text/plain", b"Curate token not configured")?;
+                    return Ok(());
+                };
+                let ok = provided_token
+                    .map(|p| constant_time_eq(p.as_bytes(), expected.as_bytes()))
+                    .unwrap_or(false);
+                if !ok {
+                    drop(g);
+                    write_http_text(&mut stream, 403, "text/plain", b"Invalid curate token")?;
+                    return Ok(());
                 }
             } else if requested_scope == GuestScope::Request {
-                if let Some(ref expected) = g.request_token {
-                    if !expected.is_empty() && provided_token != Some(expected.as_str()) {
+                let expected_opt = g.request_token.as_deref().map(str::trim).filter(|s| !s.is_empty());
+                if let Some(expected) = expected_opt {
+                    let ok = provided_token
+                        .map(|p| constant_time_eq(p.as_bytes(), expected.as_bytes()))
+                        .unwrap_or(false);
+                    if !ok {
+                        drop(g);
                         write_http_text(&mut stream, 403, "text/plain", b"Invalid request token")?;
                         return Ok(());
                     }
+                } else if !peer_addr.ip().is_loopback() {
+                    drop(g);
+                    write_http_text(&mut stream, 403, "text/plain", b"Request token required on LAN")?;
+                    return Ok(());
                 }
             }
         }
@@ -472,7 +537,7 @@ fn handle_http_or_ws_connection(
         stream.write_all(resp.as_bytes())?;
         stream.flush()?;
 
-        run_ws_session(stream, requested_scope, inner, stop)?;
+        run_ws_session(stream, peer_key, requested_scope, inner, stop)?;
         return Ok(());
     }
 
@@ -513,6 +578,7 @@ fn handle_http_or_ws_connection(
 
 fn run_ws_session(
     mut stream: TcpStream,
+    peer_key: String,
     scope: GuestScope,
     inner: Arc<Mutex<WsDoorInner>>,
     stop: Arc<AtomicBool>,
@@ -564,8 +630,19 @@ fn run_ws_session(
                 }
                 WsOpcode::Pong => {}
                 WsOpcode::Text => {
-                    let text = String::from_utf8_lossy(&frame.payload);
-                    let reply = process_ws_command(&text, scope, &inner);
+                    let reply = if frame.payload.len() > MAX_WS_CMD_BYTES {
+                        Some(
+                            serde_json::json!({
+                                "type": "error",
+                                "code": "payload_too_large",
+                                "message": "Command payload exceeds maximum size",
+                            })
+                            .to_string(),
+                        )
+                    } else {
+                        let text = String::from_utf8_lossy(&frame.payload);
+                        process_ws_command(&text, &peer_key, scope, &inner)
+                    };
                     if let Some(reply_str) = reply {
                         if write_ws_frame(&mut writer_stream, WsOpcode::Text, reply_str.as_bytes(), None)
                             .is_err()
@@ -633,9 +710,33 @@ struct WsInboundCmd {
 
 fn process_ws_command(
     raw: &str,
+    peer_key: &str,
     scope: GuestScope,
     inner: &Arc<Mutex<WsDoorInner>>,
 ) -> Option<String> {
+    if raw.len() > MAX_WS_CMD_BYTES {
+        return Some(
+            serde_json::json!({
+                "type": "error",
+                "code": "payload_too_large",
+                "message": "Command payload exceeds maximum size",
+            })
+            .to_string(),
+        );
+    }
+    {
+        let mut g = inner.lock().unwrap();
+        if !g.cmd_limiter.allow(peer_key, Instant::now()) {
+            return Some(
+                serde_json::json!({
+                    "type": "error",
+                    "code": "rate_limited",
+                    "message": "Rate limit exceeded; please slow down",
+                })
+                .to_string(),
+            );
+        }
+    }
     let Ok(cmd) = serde_json::from_str::<WsInboundCmd>(raw.trim()) else {
         return Some(
             serde_json::json!({
@@ -672,6 +773,16 @@ fn process_ws_command(
                 );
             }
             let mut g = inner.lock().unwrap();
+            if !g.enqueue_limiter.allow(peer_key, Instant::now()) {
+                return Some(
+                    serde_json::json!({
+                        "type": "error",
+                        "code": "rate_limited",
+                        "message": "Guest request rate limit exceeded; please wait",
+                    })
+                    .to_string(),
+                );
+            }
             match enqueue_in_inner(
                 &mut g,
                 scope,
@@ -692,14 +803,21 @@ fn process_ws_command(
                     })
                     .to_string(),
                 ),
-                Err(msg) => Some(
-                    serde_json::json!({
-                        "type": "error",
-                        "code": "invalid_request",
-                        "message": msg,
-                    })
-                    .to_string(),
-                ),
+                Err(msg) => {
+                    let code = if msg.contains("full") {
+                        "queue_full"
+                    } else {
+                        "invalid_request"
+                    };
+                    Some(
+                        serde_json::json!({
+                            "type": "error",
+                            "code": code,
+                            "message": msg,
+                        })
+                        .to_string(),
+                    )
+                }
             }
         }
         "reorder" => {
@@ -855,12 +973,15 @@ fn process_ws_command(
                 g.history.push_front(prev);
             }
             g.now_playing = Some(NowPlayingTrack {
-                deck: cmd.deck.unwrap_or_else(|| "A".to_string()),
-                title: cmd.title,
-                artist: cmd.artist,
-                bpm: cmd.bpm,
-                key: cmd.key.unwrap_or_default(),
-                uid_hex: cmd.uid_hex.unwrap_or_default(),
+                deck: sanitize_text_field(cmd.deck.as_deref().unwrap_or("A"), 16),
+                title: sanitize_text_field(&cmd.title, 160),
+                artist: sanitize_text_field(&cmd.artist, 160),
+                bpm: cmd.bpm.filter(|b| b.is_finite() && (20.0..=300.0).contains(b)),
+                key: sanitize_text_field(cmd.key.as_deref().unwrap_or(""), 16),
+                uid_hex: cmd
+                    .uid_hex
+                    .filter(|u| u.len() == 32 && u.bytes().all(|b| b.is_ascii_hexdigit()))
+                    .unwrap_or_default(),
                 started_at_ms: now_ms(),
             });
             g.broadcast_update();
@@ -1622,6 +1743,7 @@ fn write_http_text(
         400 => "Bad Request",
         403 => "Forbidden",
         404 => "Not Found",
+        429 => "Too Many Requests",
         _ => "Error",
     };
     let head = format!(

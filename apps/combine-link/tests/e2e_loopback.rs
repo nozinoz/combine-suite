@@ -441,6 +441,7 @@ fn daemon_bridge_bus_dlive_pipe_ptt_tlt_and_companion_roundtrip() {
         pipe_name: unique_pipe.clone(),
         companion_enabled: true,
         companion_port: 0,
+        companion_token: None,
         pilot_tone: PilotToneConfig {
             enabled: true,
             target_freq_hz: 1_000.0,
@@ -518,10 +519,22 @@ fn daemon_bridge_bus_dlive_pipe_ptt_tlt_and_companion_roundtrip() {
     assert!(snap1.buttons.iter().any(|b| b.id == "console_chase"));
     assert!(snap1.buttons.iter().any(|b| b.id == "console_panic"));
 
+    // Companion unauthenticated press must be rejected (403 Forbidden), then valid X-Companion-Token succeeds!
+    let unauth_req = format!(
+        "POST /api/press HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+        r#"{"action":"decks_play_pause_a"}"#.len(),
+        r#"{"action":"decks_play_pause_a"}"#
+    );
+    let mut s_unauth = TcpStream::connect(comp_addr).unwrap();
+    s_unauth.write_all(unauth_req.as_bytes()).unwrap();
+    let mut raw_unauth = String::new();
+    s_unauth.read_to_string(&mut raw_unauth).unwrap();
+    assert!(raw_unauth.starts_with("HTTP/1.1 403"));
+
     // Companion suite-wide press: decks_play_pause_a -> updates state + broadcasts pipe JSON!
     let decks_body = r#"{"action":"decks_play_pause_a"}"#;
     let decks_req = format!(
-        "POST /api/press HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+        "POST /api/press HTTP/1.1\r\nHost: localhost\r\nX-Companion-Token: 246810\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
         decks_body.len(),
         decks_body
     );
@@ -543,7 +556,7 @@ fn daemon_bridge_bus_dlive_pipe_ptt_tlt_and_companion_roundtrip() {
 
     let press_body = r#"{"action":"toggle_talkback"}"#;
     let press_req = format!(
-        "POST /api/press HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+        "POST /api/press HTTP/1.1\r\nHost: localhost\r\nX-Companion-Token: 246810\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
         press_body.len(),
         press_body
     );
@@ -555,6 +568,23 @@ fn daemon_bridge_bus_dlive_pipe_ptt_tlt_and_companion_roundtrip() {
         serde_json::from_str(raw2.split("\r\n\r\n").nth(1).unwrap()).unwrap();
     assert_eq!(resp2["ok"], true);
     assert_eq!(resp2["state"]["talk_light"], "TalkbackAmber");
+
+    // Bidirectional Companion /api/feedback: Stage Clock telemetry pushes back into Companion snapshot
+    let fb_body = r#"{"stage_clock_playing":true,"stage_clock_bpm":130.0}"#;
+    let fb_req = format!(
+        "POST /api/feedback HTTP/1.1\r\nHost: localhost\r\nX-Companion-Token: 246810\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+        fb_body.len(),
+        fb_body
+    );
+    let mut s_fb = TcpStream::connect(comp_addr).unwrap();
+    s_fb.write_all(fb_req.as_bytes()).unwrap();
+    let mut raw_fb = String::new();
+    s_fb.read_to_string(&mut raw_fb).unwrap();
+    let resp_fb: serde_json::Value =
+        serde_json::from_str(raw_fb.split("\r\n\r\n").nth(1).unwrap()).unwrap();
+    assert_eq!(resp_fb["ok"], true);
+    assert_eq!(resp_fb["state"]["stage_clock_playing"], true);
+    assert_eq!(resp_fb["state"]["stage_clock_bpm"], 130.0);
 
     // 3. Goertzel PTT healthy tone -> dropout holdover -> automatic Scene 99 failover TX
     let tone: Vec<f32> = (0..2400)
@@ -656,7 +686,21 @@ fn daemon_stage_clock_audio_and_guest_ws_loopback() {
     let popped = d_dj.stage_audio_stream().pop_frames_i16(96);
     assert_eq!(popped, samples);
 
-    // Guest WebSocket Companion door on Master daemon
+    let pf = d_master.run_stage_link_preflight_sync(false);
+    assert!(pf.udp_clock_reachable);
+    assert_eq!(pf.overall_status, "PASS");
+
+    // Guest WebSocket Companion door on Master daemon (token-gated)
+    let ws_addr = d_master.ws_guest_addr().unwrap();
+    assert!(
+        WsLoopbackClient::connect(ws_addr, "/ws?scope=request").is_err(),
+        "unauthenticated request scope WS should be rejected"
+    );
+    assert!(
+        WsLoopbackClient::connect(ws_addr, "/ws?scope=curate").is_err(),
+        "unauthenticated curate scope WS should be rejected"
+    );
+
     let ws = d_master.ws_guest().expect("guest WS should be enabled");
     ws.set_now_playing(NowPlayingTrack {
         deck: "A".into(),
@@ -667,8 +711,10 @@ fn daemon_stage_clock_audio_and_guest_ws_loopback() {
         uid_hex: "00112233445566778899aabbccddeeff".into(),
         started_at_ms: 1_700_000_000_000,
     });
-    let mut client = WsLoopbackClient::connect(d_master.ws_guest_addr().unwrap(), "/ws?scope=request")
-        .unwrap();
+    let req_tok = d_master.config.stage_link.ws_request_token.clone();
+    let mut client =
+        WsLoopbackClient::connect(ws_addr, &format!("/ws?scope=request&token={req_tok}"))
+            .unwrap();
     let snap: serde_json::Value = serde_json::from_str(&client.recv_text().unwrap()).unwrap();
     assert_eq!(snap["snapshot"]["now_playing"]["title"], "Loopback Anthem");
     client
@@ -694,5 +740,139 @@ fn daemon_stage_clock_audio_and_guest_ws_loopback() {
     client.close();
     d_master.shutdown();
     d_dj.shutdown();
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn daemon_remote_browse_preview_two_way_delta_sync_and_conflict_resolution() {
+    use combine_sync::{
+        apply_local_field_edits, import_manifest_to_library, PeerDevice, SyncConflictResolution,
+        SyncDeltaPolicy, SyncEditOrigin, SyncFieldId, SyncFieldValue, PROTOCOL_VERSION,
+    };
+
+    let root = scratch_dir("mesh-delta-e2e");
+    let (cfg_prep, cfg_path_p) = make_daemon_config(&root, "prep", "dev-prep", "Prep-PC", "654321");
+    let (cfg_gig, cfg_path_g) = make_daemon_config(&root, "gig", "dev-gig", "Gig-Laptop", "789012");
+
+    // Seed identical audio content into both Crate scratch DBs via import_manifest_to_library
+    let mut wav = Vec::from(&b"RIFF\x24\x00\x00\x00WAVEfmt \x10\x00\x00\x00\x01\x00\x02\x00\x80\xbb\x00\x00\x00\xee\x02\x00\x04\x00\x10\x00data\x00\x01\x00\x00"[..]);
+    wav.extend(std::iter::repeat_n(0x42u8, 256));
+
+    let prep_src = root.join("prep_media");
+    let (mut m_prep, _) =
+        build_sample_manifest(&prep_src, "dev-prep", "Prep-PC", "peak_cut.wav", &wav, "Peak Set");
+    m_prep.tracks[0].title = "Peak Cut".into();
+    m_prep.tracks[0].artist = "DJ Prep".into();
+    let shared_uid = m_prep.tracks[0].uid_hex.clone();
+
+    let prep_dest = cfg_prep.default_dest_dir.clone();
+    std::fs::write(prep_dest.join("peak_cut.wav"), &wav).unwrap();
+    import_manifest_to_library(
+        &cfg_prep.library_db_path,
+        &cfg_prep.session_db_path,
+        &prep_dest,
+        &m_prep,
+    )
+    .unwrap();
+
+    let gig_dest = cfg_gig.default_dest_dir.clone();
+    std::fs::write(gig_dest.join("peak_cut.wav"), &wav).unwrap();
+    import_manifest_to_library(
+        &cfg_gig.library_db_path,
+        &cfg_gig.session_db_path,
+        &gig_dest,
+        &m_prep,
+    )
+    .unwrap();
+
+    // Concurrent local edits: Prep edits Genre + Comment("Prep Note"); Gig edits Comment("Gig Note")
+    apply_local_field_edits(
+        &cfg_prep.library_db_path,
+        &cfg_prep.session_db_path,
+        &shared_uid,
+        SyncEditOrigin {
+            user: "PrepUser".into(),
+            machine_id: "dev-prep".into(),
+            machine_name: "Prep-PC".into(),
+            updated_at_ms: 1_700_000_010_000,
+        },
+        vec![
+            (SyncFieldId::Genre, SyncFieldValue::Text("Techno".into())),
+            (SyncFieldId::Comment, SyncFieldValue::Text("Prep Note".into())),
+        ],
+    )
+    .unwrap();
+    apply_local_field_edits(
+        &cfg_gig.library_db_path,
+        &cfg_gig.session_db_path,
+        &shared_uid,
+        SyncEditOrigin {
+            user: "GigUser".into(),
+            machine_id: "dev-gig".into(),
+            machine_name: "Gig-Laptop".into(),
+            updated_at_ms: 1_700_000_020_000,
+        },
+        vec![(SyncFieldId::Comment, SyncFieldValue::Text("Gig Note".into()))],
+    )
+    .unwrap();
+
+    let mut d_prep = CombineLinkDaemon::start(cfg_prep, cfg_path_p, true).unwrap();
+    let mut d_gig = CombineLinkDaemon::start(cfg_gig, cfg_path_g, true).unwrap();
+    let prep_addr = d_prep.sync_addr().unwrap();
+
+    let prep_peer = PeerDevice {
+        device_id: "dev-prep".into(),
+        name: "Prep-PC".into(),
+        apps: vec!["Crate".into()],
+        addr: prep_addr.ip().to_string(),
+        sync_port: prep_addr.port(),
+        protocol_version: PROTOCOL_VERSION,
+        track_count: 1,
+        last_seen_ms: 1_700_000_020_000,
+        online: true,
+        trusted: false,
+        pairing_code: Some("654321".into()),
+    };
+
+    // 1. Wrong pairing code on remote browse fails closed, valid pairing code returns catalog
+    assert!(d_gig
+        .browse_remote_peer_sync(&prep_peer, Some("000999"), None, None)
+        .is_err());
+    let catalog = d_gig
+        .browse_remote_peer_sync(&prep_peer, Some("654321"), None, None)
+        .unwrap();
+    assert_eq!(catalog.tracks.len(), 1);
+    assert_eq!(catalog.tracks[0].title, "Peak Cut");
+
+    // 2. Look-and-Copy Pre-Listen stream preview reads audio header cleanly
+    let preview = d_gig
+        .preview_remote_track_sync(&prep_peer, Some("654321"), &shared_uid, "DJ Prep - Peak Cut")
+        .unwrap();
+    assert!(preview.summary.contains("48000 Hz"));
+    assert!(preview.buffered_bytes > 0);
+
+    // 3. Bidirectional SyncDelta under FlagManual detects the concurrent Comment clash while merging Genre
+    d_gig.sync_policy = SyncDeltaPolicy::FlagManual;
+    let (_resp, rep_opt) = d_gig
+        .sync_delta_with_peer_sync(&prep_peer, Some("654321"))
+        .unwrap();
+    let rep = rep_opt.expect("Gig daemon should produce local merge report");
+    assert!(rep.fields_merged >= 1);
+    assert_eq!(d_gig.pending_conflicts.len(), 1);
+    assert_eq!(d_gig.pending_conflicts[0].field, SyncFieldId::Comment);
+
+    // Verify IPC refresh signal was written
+    let gig_lib_dir = d_gig.config.library_db_path.parent().unwrap().to_path_buf();
+    assert!(read_ipc_refresh_signal(&gig_lib_dir).is_some());
+
+    // 4. Resolve SyncConflict via KeepRemote -> pending_conflicts clears
+    let cid = d_gig.pending_conflicts[0].conflict_id.clone();
+    d_gig
+        .resolve_sync_conflict(&cid, SyncConflictResolution::KeepRemote)
+        .unwrap();
+    assert!(d_gig.pending_conflicts.is_empty());
+
+    d_prep.shutdown();
+    d_gig.shutdown();
     let _ = std::fs::remove_dir_all(&root);
 }

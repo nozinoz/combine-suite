@@ -5,11 +5,13 @@ pub mod delta;
 pub mod discovery;
 pub mod hash;
 pub mod protocol;
+pub mod security;
 pub mod sqlite_import;
 pub mod stage_link;
 pub mod transfer;
 pub mod ws_guest;
 
+pub use combine_api::audiolink::AudioLinkRole;
 pub use delta::compute_missing;
 pub use discovery::{
     default_device_id, default_device_name, default_transfer_port, derive_pairing_code,
@@ -25,26 +27,33 @@ pub use protocol::{
     TransferPhase, DEFAULT_DISCOVERY_PORT, DEFAULT_MULTICAST_ADDR, DEFAULT_TRANSFER_PORT,
     PROTOCOL_VERSION, SERVICE_TYPE,
 };
+pub use security::{
+    constant_time_eq, is_private_lan_or_loopback, sanitize_network_error, sanitize_text_field,
+    validate_http_origin, SlidingRateLimiter,
+};
 pub use sqlite_import::{
     apply_local_field_edits, apply_sync_delta_to_library, browse_library_readonly,
     build_manifest_from_library, build_sync_delta_from_library, clear_sync_conflict,
     count_library_tracks, import_manifest_to_library, read_ipc_refresh_signal,
-    read_sync_conflicts, write_ipc_refresh_signal, IpcRefreshSignal, SqliteImportSummary,
+    read_sync_conflicts, resolve_sync_conflict, resolve_track_audio_path_readonly,
+    write_ipc_refresh_signal, IpcRefreshSignal, SqliteImportSummary, SyncConflictResolution,
 };
 pub use stage_link::{
-    audiolink_role_str, parse_audiolink_role, ClockBeaconPacket, ClockDriftEstimator,
-    StageAudioConfig, StageAudioJitterBuffer, StageAudioJitterStats, StageAudioPacket,
-    StageAudioPacketHeader, StageAudioStreamHandle, StageClockConfig, StageClockHandle,
-    StageClockPeerInfo, StageClockStatus, StageSampleFormat, DEFAULT_STAGE_AUDIO_PORT,
+    audiolink_role_str, parse_audiolink_role, run_stage_link_preflight, ClockBeaconPacket,
+    ClockDriftEstimator, StageAudioConfig, StageAudioJitterBuffer, StageAudioJitterStats,
+    StageAudioPacket, StageAudioPacketHeader, StageAudioStreamHandle, StageClockConfig,
+    StageClockHandle, StageClockPeerInfo, StageClockStatus, StageLinkPreflightReport,
+    StageSampleFormat, DEFAULT_STAGE_AUDIO_PORT, DEFAULT_STAGE_CLOCK_MULTICAST,
     DEFAULT_STAGE_CLOCK_PORT,
 };
 pub use transfer::{
-    exchange_sync_delta, fetch_remote_library, fetch_sender_offer_manifest,
-    pull_from_sender_offer, request_remote_pull_offer, send_manifest_and_files,
-    send_pull_offer_notice, HandshakeRequest, HandshakeResponse, IncomingTransferRequest,
-    OfferServerHandle, PairingPolicy, PullOfferNotice, PullOfferOptions, ServerTransferEvent,
-    SyncServerConfig, SyncServerHandle, TransferCompleteResponse, TransferDecision,
-    MAX_CONTROL_BODY_BYTES, MAX_MANIFEST_BYTES, MAX_TRANSFER_FILE_BYTES,
+    exchange_sync_delta, fetch_remote_library, fetch_remote_track_preview,
+    fetch_sender_offer_manifest, pull_from_sender_offer, request_remote_pull_offer,
+    send_manifest_and_files, send_pull_offer_notice, HandshakeRequest, HandshakeResponse,
+    IncomingTransferRequest, OfferServerHandle, PairingPolicy, PullOfferNotice, PullOfferOptions,
+    RemoteTrackPreview, ServerTransferEvent, SyncServerConfig, SyncServerHandle,
+    TransferCompleteResponse, TransferDecision, MAX_CONTROL_BODY_BYTES, MAX_MANIFEST_BYTES,
+    MAX_TRANSFER_FILE_BYTES,
 };
 pub use ws_guest::{
     CompanionSnapshot, GuestQueueEntry, GuestRequestStatus, NowPlayingTrack, WsGuestServerConfig,
@@ -1936,9 +1945,281 @@ mod tests {
         }
 
         // Verify SyncConflict records were persisted on disk on both sides.
-        assert_eq!(read_sync_conflicts(&dir_a).len(), 1);
+        let conflicts_a = read_sync_conflicts(&dir_a);
+        assert_eq!(conflicts_a.len(), 1);
         assert_eq!(read_sync_conflicts(&dir_b).len(), 1);
 
+        // Manually resolve conflict on Machine A back to A's local value and verify DB + IPC signal + cleanup!
+        let resolved = resolve_sync_conflict(
+            &db_a,
+            &sess_a,
+            &conflicts_a[0].conflict_id,
+            SyncConflictResolution::KeepRemote,
+            SyncEditOrigin {
+                user: "dj".into(),
+                machine_id: "dev-a".into(),
+                machine_name: "Mini-PC".into(),
+                updated_at_ms: 3_000,
+            },
+        )
+        .unwrap();
+        assert_eq!(resolved.field, SyncFieldId::Comment);
+        assert!(read_sync_conflicts(&dir_a).is_empty());
+        assert!(read_ipc_refresh_signal(&dir_a).is_some());
+
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn preview_endpoint_and_security_hardening_reject_bad_tokens_and_origins() {
+        use std::io::{Read, Write};
+        use std::net::TcpStream;
+
+        let root = scratch_dir("preview-sec");
+        let audio_dir = root.join("audio");
+        let db_dir = root.join("db");
+        std::fs::create_dir_all(&audio_dir).unwrap();
+        std::fs::create_dir_all(&db_dir).unwrap();
+
+        let payload = b"RIFF-TEST-WAV-LOOK-AND-COPY-PREVIEW-PAYLOAD-0123456789";
+        let (_p1, mut t1) = write_sample_audio(&audio_dir, "preview.wav", payload);
+        t1.title = "Preview Tune".into();
+        let mut manifest = SyncManifest::new("dev-remote", "Mini-PC", "Crate", SyncScope::Tracks);
+        manifest.tracks = vec![t1.clone()];
+        manifest.recompute_totals();
+
+        let db_path = db_dir.join("library.db");
+        let sess_path = db_dir.join("session.db");
+        import_manifest_to_library(&db_path, &sess_path, &audio_dir, &manifest).unwrap();
+
+        let (prompt_tx, prompt_rx) = channel();
+        let mut server = SyncServerHandle::start(
+            SyncServerConfig {
+                bind_addr: "127.0.0.1:0".parse().unwrap(),
+                default_dest_dir: root.join("incoming"),
+                library_db_path: Some(db_path),
+                session_db_path: Some(sess_path),
+                accept_timeout: Duration::from_secs(5),
+            },
+            prompt_tx,
+            None,
+        )
+        .unwrap();
+        server.set_pairing_policy(PairingPolicy {
+            require_pairing_code_for_untrusted: true,
+            expected_pairing_code: Some("654321".to_string()),
+            local_device_id: Some("dev-remote".to_string()),
+        });
+        let addr = server.local_addr();
+
+        // 1. Pre-listen preview rejects unauthenticated request
+        let unauth = fetch_remote_track_preview(addr, "dev-local", None, &t1.uid_hex, 2048);
+        assert!(matches!(unauth, Err(SyncError::Declined(_))));
+
+        // 2. Pre-listen preview streams bounded Range chunk with audio/wav MIME
+        let preview =
+            fetch_remote_track_preview(addr, "dev-local", Some("654321"), &t1.uid_hex, 2048)
+                .unwrap();
+        assert_eq!(preview.content_type, "audio/wav");
+        assert_eq!(preview.total_bytes, payload.len() as u64);
+        assert_eq!(preview.bytes, payload);
+
+        // 3. Evil Origin header rejected with 403
+        let mut s_origin = TcpStream::connect(addr).unwrap();
+        s_origin
+            .write_all(b"GET /v1/health HTTP/1.1\r\nHost: localhost\r\nOrigin: https://evil.example\r\nConnection: close\r\n\r\n")
+            .unwrap();
+        let mut resp_origin = String::new();
+        s_origin.read_to_string(&mut resp_origin).unwrap();
+        assert!(resp_origin.contains("403 Forbidden"));
+
+        // 4. PUT /v1/transfer/<tid>/file without valid X-Transfer-Token is rejected
+        let tid = "tx-unauth-probe".to_string();
+        let mut s_put = TcpStream::connect(addr).unwrap();
+        let req = format!(
+            "PUT /v1/transfer/{tid}/file HTTP/1.1\r\nHost: localhost\r\nX-Rel-Path: foo.wav\r\nContent-Length: 4\r\nConnection: close\r\n\r\nDATA"
+        );
+        s_put.write_all(req.as_bytes()).unwrap();
+        let mut resp_put = String::new();
+        s_put.read_to_string(&mut resp_put).unwrap();
+        assert!(resp_put.contains("404 Not Found") || resp_put.contains("403 Forbidden"));
+
+        // Also test active transfer with wrong X-Transfer-Token
+        let mut m2 = SyncManifest::new("dev-local", "Laptop", "Crate", SyncScope::Tracks);
+        m2.transfer_id = "tx-token-check".into();
+        m2.tracks = vec![t1.clone()];
+        m2.recompute_totals();
+        let hs_body = serde_json::to_vec(&HandshakeRequest {
+            manifest: m2,
+            pairing_code: Some("654321".into()),
+        })
+        .unwrap();
+        let hs_thread = std::thread::spawn(move || {
+            let mut s_hs = TcpStream::connect(addr).unwrap();
+            let req = format!(
+                "POST /v1/handshake HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                hs_body.len()
+            );
+            s_hs.write_all(req.as_bytes()).unwrap();
+            s_hs.write_all(&hs_body).unwrap();
+            let mut r = String::new();
+            s_hs.read_to_string(&mut r).unwrap();
+            r
+        });
+        let inc = prompt_rx.recv_timeout(Duration::from_secs(3)).unwrap();
+        inc.accept(root.join("incoming"), false);
+        let hs_raw = hs_thread.join().unwrap();
+        assert!(hs_raw.contains("200 OK"));
+        assert!(hs_raw.contains("transfer_token"));
+
+        let mut s_bad_tok = TcpStream::connect(addr).unwrap();
+        let bad_put = "PUT /v1/transfer/tx-token-check/file HTTP/1.1\r\nHost: localhost\r\nX-Rel-Path: preview.wav\r\nX-Transfer-Token: wrong\r\nContent-Length: 4\r\nConnection: close\r\n\r\nDATA";
+        s_bad_tok.write_all(bad_put.as_bytes()).unwrap();
+        let mut resp_bad = String::new();
+        s_bad_tok.read_to_string(&mut resp_bad).unwrap();
+        assert!(resp_bad.contains("403 Forbidden"));
+
+        server.stop();
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn stage_link_preflight_and_master_conflict_negotiation() {
+        let rep = run_stage_link_preflight(
+            DEFAULT_STAGE_CLOCK_PORT,
+            DEFAULT_STAGE_AUDIO_PORT,
+            false,
+            Duration::from_millis(120),
+        );
+        assert!(rep.udp_clock_reachable);
+        assert!(rep.udp_audio_reachable);
+        assert_eq!(rep.overall_status, "PASS");
+
+        let mut m1 = StageClockHandle::start(StageClockConfig {
+            enabled: true,
+            bind_addr: "127.0.0.1:0".parse().unwrap(),
+            targets: Vec::new(),
+            multicast_enabled: false,
+            device_id: "master-1".into(),
+            role: AudioLinkRole::Master,
+            session_id: 99,
+            bpm: 126.0,
+            quantum: 4.0,
+            playing: true,
+            beacon_interval: Duration::from_millis(15),
+        })
+        .unwrap();
+        let mut m2 = StageClockHandle::start(StageClockConfig {
+            enabled: true,
+            bind_addr: "127.0.0.1:0".parse().unwrap(),
+            targets: Vec::new(),
+            multicast_enabled: false,
+            device_id: "master-2".into(),
+            role: AudioLinkRole::Master,
+            session_id: 99,
+            bpm: 126.0,
+            quantum: 4.0,
+            playing: true,
+            beacon_interval: Duration::from_millis(15),
+        })
+        .unwrap();
+        m1.add_target(m2.local_addr().unwrap());
+        m2.add_target(m1.local_addr().unwrap());
+
+        let mut conflict_seen = false;
+        for _ in 0..40 {
+            if m1.status().master_conflict && m2.status().master_conflict {
+                conflict_seen = true;
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(conflict_seen, "two simultaneous Masters should flag master_conflict");
+
+        m2.set_role(AudioLinkRole::Dj);
+        let mut resolved = false;
+        for _ in 0..40 {
+            let s1 = m1.status();
+            if !s1.master_conflict && s1.active_dj_count == 1 {
+                resolved = true;
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(resolved, "demoting second Master to Dj should resolve conflict");
+
+        m1.stop();
+        m2.stop();
+    }
+
+    #[test]
+    fn ws_guest_enforces_curate_token_payload_sanitization_and_rate_limit() {
+        let mut server = WsGuestServerHandle::start(WsGuestServerConfig {
+            bind_addr: "127.0.0.1:0".parse().unwrap(),
+            device_name: "Booth-Sec".to_string(),
+            companion_host_override: None,
+            default_qr_scope: combine_api::ws_door::GuestScope::Guest,
+            request_token: Some("req-tok".to_string()),
+            curate_token: None, // missing curate token must fail closed!
+        })
+        .unwrap();
+        let addr = server.local_addr();
+
+        // Missing curate_token on server must reject Curate connections
+        assert!(WsLoopbackClient::connect(addr, "/ws?scope=curate").is_err());
+        // Missing or wrong request_token must reject Request connections
+        assert!(WsLoopbackClient::connect(addr, "/ws?scope=request").is_err());
+        assert!(WsLoopbackClient::connect(addr, "/ws?scope=request&token=bad").is_err());
+
+        let mut req_client =
+            WsLoopbackClient::connect(addr, "/ws?scope=request&token=req-tok").unwrap();
+        let _snap = req_client.recv_text().unwrap();
+
+        // Oversized command rejected cleanly
+        let huge = format!(r#"{{"type":"enqueue","title":"{}"}}"#, "A".repeat(9000));
+        req_client.send_text(&huge).unwrap();
+        let err_msg: serde_json::Value = serde_json::from_str(&req_client.recv_text().unwrap()).unwrap();
+        assert_eq!(err_msg["code"], "payload_too_large");
+
+        // Control chars sanitized & length clamped
+        req_client
+            .send_text("{\"type\":\"enqueue\",\"title\":\"Hello\\u0007World\",\"artist\":\"DJ\"}")
+            .unwrap();
+        let mut got_sanitized = false;
+        for _ in 0..4 {
+            let v: serde_json::Value = serde_json::from_str(&req_client.recv_text().unwrap()).unwrap();
+            if v["type"] == "ack" {
+                assert_eq!(v["entry"]["title"], "Hello World");
+                got_sanitized = true;
+                break;
+            }
+        }
+        assert!(got_sanitized);
+
+        // Bursting past WS_ENQUEUE_LIMIT (10) triggers rate_limited
+        let mut rate_limited = false;
+        for i in 0..14 {
+            req_client
+                .send_text(&format!(r#"{{"type":"enqueue","title":"Track {i}","artist":"Guest"}}"#))
+                .unwrap();
+            for _ in 0..3 {
+                let v: serde_json::Value =
+                    serde_json::from_str(&req_client.recv_text().unwrap()).unwrap();
+                if v["type"] == "error" && v["code"] == "rate_limited" {
+                    rate_limited = true;
+                    break;
+                }
+                if v["type"] == "ack" {
+                    break;
+                }
+            }
+            if rate_limited {
+                break;
+            }
+        }
+        assert!(rate_limited, "bursting guest requests must trigger rate_limited");
+
+        req_client.close();
+        server.stop();
     }
 }

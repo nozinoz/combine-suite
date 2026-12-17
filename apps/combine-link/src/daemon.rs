@@ -10,18 +10,24 @@ use crate::diagnostics::{
     collect_diagnostics, probe_peer_connection, NetworkDiagnosticsReport, PeerReachability,
 };
 use combine_sync::{
-    compute_missing, default_device_id, default_device_name, default_transfer_port,
-    derive_pairing_code, format_bytes, parse_audiolink_role, pull_from_sender_offer,
-    send_pull_offer_notice, DeltaReport, DiscoveryConfig, DiscoveryHandle,
-    IncomingTransferRequest, PairingPolicy, PeerDevice, PeerRegistry, PullOfferNotice,
-    PullOfferOptions, ServerTransferEvent, StageAudioConfig, StageAudioJitterStats,
-    StageAudioStreamHandle, StageClockConfig, StageClockHandle, StageClockStatus, SyncManifest,
+    audiolink_role_str, build_sync_delta_from_library, compute_missing, default_device_id,
+    default_device_name, default_transfer_port, derive_pairing_code, exchange_sync_delta,
+    fetch_remote_library, fetch_remote_track_preview, format_bytes, parse_audiolink_role,
+    pull_from_sender_offer, read_sync_conflicts, request_remote_pull_offer,
+    resolve_sync_conflict as sync_resolve_conflict, run_stage_link_preflight,
+    send_pull_offer_notice, write_ipc_refresh_signal, AudioLinkRole, DeltaReport, DiscoveryConfig,
+    DiscoveryHandle, IncomingTransferRequest, LibraryBrowseResponse, LibraryPullOfferRequest,
+    PairingPolicy, PeerDevice, PeerRegistry, PullOfferNotice, PullOfferOptions, RemoteTrackPreview,
+    ServerTransferEvent, SqliteImportSummary, StageAudioConfig, StageAudioJitterStats,
+    StageAudioStreamHandle, StageClockConfig, StageClockHandle, StageClockStatus,
+    StageLinkPreflightReport, SyncConflict, SyncConflictResolution, SyncDeltaExchangeResponse,
+    SyncDeltaMergeReport, SyncDeltaPolicy, SyncEditOrigin, SyncManifest, SyncScope,
     SyncServerConfig, SyncServerHandle, TransferCompleteResponse, TransferPhase,
     WsGuestServerConfig, WsGuestServerHandle, DEFAULT_DISCOVERY_PORT, DEFAULT_STAGE_AUDIO_PORT,
     DEFAULT_STAGE_CLOCK_PORT, DEFAULT_WS_GUEST_PORT,
 };
 use serde::{Deserialize, Serialize};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -182,6 +188,8 @@ pub struct StageLinkSettings {
     pub jitter_buffer_ms: f32,
     pub guest_ws_enabled: bool,
     pub guest_ws_port: u16,
+    pub ws_request_token: String,
+    pub ws_curate_token: String,
 }
 
 impl Default for StageLinkSettings {
@@ -196,6 +204,8 @@ impl Default for StageLinkSettings {
             jitter_buffer_ms: 3.0,
             guest_ws_enabled: false,
             guest_ws_port: DEFAULT_WS_GUEST_PORT,
+            ws_request_token: String::new(),
+            ws_curate_token: String::new(),
         }
     }
 }
@@ -313,6 +323,23 @@ impl CombineLinkConfig {
         } else if trimmed_code != self.local_pairing_code {
             self.local_pairing_code = trimmed_code.to_string();
         }
+
+        if self.stage_link.ws_curate_token.trim().is_empty() {
+            self.stage_link.ws_curate_token = format!("curate-{}", generate_pairing_code());
+        }
+        if self.stage_link.ws_request_token.trim().is_empty() {
+            self.stage_link.ws_request_token = format!("req-{}", generate_pairing_code());
+        }
+        if self
+            .bridge_bus
+            .companion_token
+            .as_deref()
+            .map(|s| s.trim().is_empty())
+            .unwrap_or(true)
+        {
+            self.bridge_bus.companion_token = Some(self.local_pairing_code.clone());
+        }
+        self.bridge.clock_role = self.stage_link.clock_role.clone();
     }
 
     pub fn load_or_default(path: &Path) -> Self {
@@ -563,6 +590,50 @@ enum PullWorkerEvent {
     },
 }
 
+/// Decoded pre-listen preview summary for a remote track (`Look-and-Copy`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RemoteTrackPreviewState {
+    pub uid_hex: String,
+    pub label: String,
+    pub content_type: String,
+    pub total_bytes: u64,
+    pub buffered_bytes: usize,
+    pub summary: String,
+}
+
+/// State for browsing a remote peer's library read-only and pulling selected tracks/playlists.
+#[derive(Clone, Debug, Default)]
+pub struct RemoteBrowserState {
+    pub peer: Option<PeerDevice>,
+    pub pairing_code_input: String,
+    pub search_query: String,
+    pub selected_playlist_id: Option<i64>,
+    pub catalog: Option<LibraryBrowseResponse>,
+    pub picked_uids: BTreeSet<String>,
+    pub preview: Option<RemoteTrackPreviewState>,
+    pub loading: bool,
+    pub preview_loading: bool,
+    pub pulling: bool,
+    pub status_message: Option<String>,
+    pub error: Option<String>,
+}
+
+enum RemoteWorkerEvent {
+    Catalog(Result<LibraryBrowseResponse, String>),
+    Preview {
+        uid_hex: String,
+        label: String,
+        res: Result<RemoteTrackPreview, String>,
+    },
+}
+
+enum SyncDeltaWorkerEvent {
+    Finished {
+        peer_name: String,
+        res: Result<(SyncDeltaExchangeResponse, Option<SyncDeltaMergeReport>), String>,
+    },
+}
+
 /// Background networking controller + state model for Combine Link.
 pub struct CombineLinkDaemon {
     pub config: CombineLinkConfig,
@@ -575,6 +646,14 @@ pub struct CombineLinkDaemon {
     pub peer_probing: HashSet<String>,
     pub last_diagnostics: Option<NetworkDiagnosticsReport>,
     pub diagnostics_running: bool,
+    pub last_stage_preflight: Option<StageLinkPreflightReport>,
+    pub stage_preflight_running: bool,
+    pub remote_browser: RemoteBrowserState,
+    pub sync_policy: SyncDeltaPolicy,
+    pub pending_conflicts: Vec<SyncConflict>,
+    pub last_sync_report: Option<SyncDeltaMergeReport>,
+    pub last_sync_status: Option<String>,
+    pub sync_running: bool,
     pub last_error: Option<String>,
     pub discovery_port_fallback: bool,
     disable_live_probes: bool,
@@ -595,6 +674,12 @@ pub struct CombineLinkDaemon {
     probe_rx: Receiver<(String, PeerReachability)>,
     diag_tx: Sender<NetworkDiagnosticsReport>,
     diag_rx: Receiver<NetworkDiagnosticsReport>,
+    stage_pf_tx: Sender<StageLinkPreflightReport>,
+    stage_pf_rx: Receiver<StageLinkPreflightReport>,
+    remote_tx: Sender<RemoteWorkerEvent>,
+    remote_rx: Receiver<RemoteWorkerEvent>,
+    sync_tx: Sender<SyncDeltaWorkerEvent>,
+    sync_rx: Receiver<SyncDeltaWorkerEvent>,
     last_ipc_write: Instant,
     last_ipc_payload: Option<CombineLinkIpcStatus>,
 }
@@ -624,6 +709,9 @@ impl CombineLinkDaemon {
         let (pull_tx, pull_rx) = channel();
         let (probe_tx, probe_rx) = channel();
         let (diag_tx, diag_rx) = channel();
+        let (stage_pf_tx, stage_pf_rx) = channel();
+        let (remote_tx, remote_rx) = channel();
+        let (sync_tx, sync_rx) = channel();
 
         let bind_addr = if loopback_only {
             SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 0)
@@ -706,6 +794,12 @@ impl CombineLinkDaemon {
             initial_bus_st.pilot_tone.short_label(),
         );
 
+        let initial_conflicts = config
+            .library_db_path
+            .parent()
+            .map(read_sync_conflicts)
+            .unwrap_or_default();
+
         let mut daemon = Self {
             config,
             config_path,
@@ -717,6 +811,14 @@ impl CombineLinkDaemon {
             peer_probing: HashSet::new(),
             last_diagnostics: None,
             diagnostics_running: false,
+            last_stage_preflight: None,
+            stage_preflight_running: false,
+            remote_browser: RemoteBrowserState::default(),
+            sync_policy: SyncDeltaPolicy::LastWriteWins,
+            pending_conflicts: initial_conflicts,
+            last_sync_report: None,
+            last_sync_status: None,
+            sync_running: false,
             last_error: None,
             discovery_port_fallback,
             disable_live_probes,
@@ -737,6 +839,12 @@ impl CombineLinkDaemon {
             probe_rx,
             diag_tx,
             diag_rx,
+            stage_pf_tx,
+            stage_pf_rx,
+            remote_tx,
+            remote_rx,
+            sync_tx,
+            sync_rx,
             last_ipc_write: Instant::now() - Duration::from_secs(10),
             last_ipc_payload: None,
         };
@@ -1014,6 +1122,14 @@ impl CombineLinkDaemon {
                     summary,
                     dest_dir,
                 } => {
+                    self.remote_browser.pulling = false;
+                    self.remote_browser.picked_uids.clear();
+                    self.remote_browser.status_message = Some(format!(
+                        "Copied {} files from {} ({} imported)",
+                        summary.files_written,
+                        sender_name,
+                        summary.imported_created + summary.imported_existing
+                    ));
                     self.upsert_activity(TransferActivity {
                         transfer_id,
                         sender_name,
@@ -1026,6 +1142,8 @@ impl CombineLinkDaemon {
                     sender_name,
                     error,
                 } => {
+                    self.remote_browser.pulling = false;
+                    self.remote_browser.error = Some(error.clone());
                     self.upsert_activity(TransferActivity {
                         transfer_id,
                         sender_name,
@@ -1046,16 +1164,136 @@ impl CombineLinkDaemon {
             self.last_diagnostics = Some(report);
         }
 
+        while let Ok(pf) = self.stage_pf_rx.try_recv() {
+            self.stage_preflight_running = false;
+            self.last_stage_preflight = Some(pf);
+            state_changed = true;
+        }
+
+        while let Ok(ev) = self.remote_rx.try_recv() {
+            state_changed = true;
+            match ev {
+                RemoteWorkerEvent::Catalog(res) => {
+                    self.remote_browser.loading = false;
+                    match res {
+                        Ok(cat) => {
+                            self.remote_browser.error = cat.error.clone();
+                            self.remote_browser.catalog = Some(cat);
+                        }
+                        Err(e) => {
+                            self.remote_browser.error = Some(e);
+                        }
+                    }
+                }
+                RemoteWorkerEvent::Preview {
+                    uid_hex,
+                    label,
+                    res,
+                } => {
+                    self.remote_browser.preview_loading = false;
+                    match res {
+                        Ok(prev) => {
+                            self.remote_browser.preview =
+                                Some(summarize_audio_preview(&uid_hex, &label, &prev));
+                            self.remote_browser.error = None;
+                        }
+                        Err(e) => {
+                            self.remote_browser.error = Some(e);
+                        }
+                    }
+                }
+            }
+        }
+
+        while let Ok(ev) = self.sync_rx.try_recv() {
+            state_changed = true;
+            self.sync_running = false;
+            match ev {
+                SyncDeltaWorkerEvent::Finished { peer_name, res } => match res {
+                    Ok((resp, local_rep)) => {
+                        let remote_merged = resp.report.fields_merged + resp.report.cues_merged;
+                        let local_merged = local_rep
+                            .as_ref()
+                            .map(|r| r.fields_merged + r.cues_merged)
+                            .unwrap_or(0);
+                        let conflicts_n = local_rep
+                            .as_ref()
+                            .map(|r| r.conflicts.len())
+                            .unwrap_or(0);
+                        if let Some(rep) = local_rep {
+                            self.last_sync_report = Some(rep);
+                        } else {
+                            self.last_sync_report = Some(resp.report);
+                        }
+                        self.refresh_sync_conflicts();
+                        self.last_sync_status = Some(format!(
+                            "Synced with {peer_name}: {local_merged} local + {remote_merged} remote changes, {} active conflicts",
+                            self.pending_conflicts.len().max(conflicts_n)
+                        ));
+                    }
+                    Err(e) => {
+                        self.last_sync_status = Some(format!("Sync with {peer_name} failed: {e}"));
+                    }
+                },
+            }
+        }
+
         let online_peers = self.online_peers();
         for p in &online_peers {
             if self.config.trusted_device_ids.contains(&p.device_id) {
                 self.refresh_trusted_peer_seen(&p.device_id, &p.name, &p.addr);
+            }
+            if !self.loopback_only && self.config.stage_link.clock_enabled {
+                if let Ok(ip) = p.addr.parse::<IpAddr>() {
+                    self.stage_clock
+                        .add_target(SocketAddr::new(ip, self.config.stage_link.clock_port));
+                }
             }
         }
         self.connectivity.update_inputs(
             &self.config.bridge,
             &self.config.library_db_path,
             online_peers.len(),
+        );
+
+        // Bi-directional Companion <-> Stage Link routing
+        for action in self.bridge_bus.take_pending_stage_actions() {
+            state_changed = true;
+            if action == "stage_clock_play_pause" {
+                let st = self.stage_clock.status();
+                self.stage_clock.set_transport(st.bpm, !st.playing, None);
+            } else if action == "stage_run_preflight" {
+                self.run_stage_link_preflight_async();
+            } else if let Some(role_str) = action.strip_prefix("stage_role:") {
+                self.set_stage_clock_role(parse_audiolink_role(role_str));
+            } else if let Some(bpm_str) = action.strip_prefix("stage_bpm:") {
+                if let Ok(bpm) = bpm_str.parse::<f64>() {
+                    let st = self.stage_clock.status();
+                    self.stage_clock.set_transport(bpm, st.playing, None);
+                }
+            } else if let Some(play_str) = action.strip_prefix("stage_playing:") {
+                if let Ok(playing) = play_str.parse::<bool>() {
+                    let st = self.stage_clock.status();
+                    self.stage_clock.set_transport(st.bpm, playing, None);
+                }
+            }
+        }
+
+        let clk_st = self.stage_clock.status();
+        let pf_label = self
+            .last_stage_preflight
+            .as_ref()
+            .map(|p| p.overall_status.as_str())
+            .unwrap_or("Standby");
+        self.bridge_bus.update_stage_link_state(
+            clk_st.running,
+            clk_st.bpm,
+            clk_st.playing,
+            &clk_st.role,
+            clk_st.peer_count,
+            clk_st.drift_ppm,
+            clk_st.jitter_us,
+            pf_label,
         );
 
         let bus_st = self.bridge_bus.status();
@@ -1116,6 +1354,451 @@ impl CombineLinkDaemon {
         );
         self.save_config();
         self.write_ipc_status(true);
+    }
+
+    pub fn set_stage_clock_role(&mut self, role: AudioLinkRole) {
+        let role_str = audiolink_role_str(role).to_string();
+        self.config.stage_link.clock_role = role_str.clone();
+        self.config.bridge.clock_role = role_str;
+        self.stage_clock.set_role(role);
+        self.save_config();
+        self.write_ipc_status(true);
+    }
+
+    /// Runs wired-LAN Stage Link preflight checks asynchronously.
+    pub fn run_stage_link_preflight_async(&mut self) {
+        if self.stage_preflight_running {
+            return;
+        }
+        self.stage_preflight_running = true;
+        let clock_port = self.config.stage_link.clock_port;
+        let audio_port = self.config.stage_link.stage_audio_port;
+        let test_mcast = !self.loopback_only;
+        let tx = self.stage_pf_tx.clone();
+        std::thread::spawn(move || {
+            let rep =
+                run_stage_link_preflight(clock_port, audio_port, test_mcast, Duration::from_millis(120));
+            let _ = tx.send(rep);
+        });
+    }
+
+    /// Runs wired-LAN Stage Link preflight checks synchronously (for tests & headless checks).
+    pub fn run_stage_link_preflight_sync(&mut self, test_multicast: bool) -> StageLinkPreflightReport {
+        let rep = run_stage_link_preflight(
+            self.config.stage_link.clock_port,
+            self.config.stage_link.stage_audio_port,
+            test_multicast,
+            Duration::from_millis(120),
+        );
+        self.last_stage_preflight = Some(rep.clone());
+        rep
+    }
+
+    /// Reloads persisted field-level `SyncConflict` entries from `<library_dir>/sync/sync-conflicts.json`.
+    pub fn refresh_sync_conflicts(&mut self) {
+        self.pending_conflicts = self
+            .config
+            .library_db_path
+            .parent()
+            .map(read_sync_conflicts)
+            .unwrap_or_default();
+    }
+
+    /// Resolves a field-level two-way `SyncConflict`, writes the choice to SQLite if remote/custom,
+    /// clears the conflict record, and emits an IPC refresh signal.
+    pub fn resolve_sync_conflict(
+        &mut self,
+        conflict_id: &str,
+        choice: SyncConflictResolution,
+    ) -> Result<SyncConflict, String> {
+        let origin = SyncEditOrigin {
+            user: self.config.device_name.clone(),
+            machine_id: self.config.device_id.clone(),
+            machine_name: self.config.device_name.clone(),
+            updated_at_ms: default_now_ms(),
+        };
+        let resolved = sync_resolve_conflict(
+            &self.config.library_db_path,
+            &self.config.session_db_path,
+            conflict_id,
+            choice,
+            origin,
+        )
+        .map_err(|e| e.to_string())?;
+        self.refresh_sync_conflicts();
+        self.last_sync_status = Some(format!(
+            "Resolved {} on '{}' ({})",
+            resolved.field.as_str(),
+            resolved.track_label,
+            resolved.resolution_note
+        ));
+        self.write_ipc_status(true);
+        Ok(resolved)
+    }
+
+    /// Opens the remote read-only library browser for `peer` and immediately starts fetching its catalog.
+    pub fn open_remote_browser(&mut self, peer: PeerDevice) {
+        let pairing = peer.pairing_code.clone().unwrap_or_default();
+        self.remote_browser = RemoteBrowserState {
+            peer: Some(peer),
+            pairing_code_input: pairing,
+            ..RemoteBrowserState::default()
+        };
+        self.browse_remote_peer_async();
+    }
+
+    pub fn close_remote_browser(&mut self) {
+        self.remote_browser = RemoteBrowserState::default();
+    }
+
+    /// Fetches the remote peer's read-only library catalog asynchronously (`GET /v1/library/browse`).
+    pub fn browse_remote_peer_async(&mut self) {
+        let Some(ref peer) = self.remote_browser.peer else {
+            return;
+        };
+        let Ok(ip) = peer.addr.parse::<IpAddr>() else {
+            self.remote_browser.error = Some(format!("Invalid peer address '{}'", peer.addr));
+            return;
+        };
+        let addr = SocketAddr::new(ip, peer.sync_port);
+        let local_id = self.config.device_id.clone();
+        let code = (!self.remote_browser.pairing_code_input.trim().is_empty())
+            .then(|| self.remote_browser.pairing_code_input.trim().to_string());
+        let query = (!self.remote_browser.search_query.trim().is_empty())
+            .then(|| self.remote_browser.search_query.trim().to_string());
+        let pid = self.remote_browser.selected_playlist_id;
+        let tx = self.remote_tx.clone();
+        self.remote_browser.loading = true;
+        self.remote_browser.error = None;
+        std::thread::spawn(move || {
+            let res = fetch_remote_library(
+                addr,
+                &local_id,
+                code.as_deref(),
+                query.as_deref(),
+                pid,
+                0,
+                150,
+            )
+            .map_err(|e| e.to_string());
+            let _ = tx.send(RemoteWorkerEvent::Catalog(res));
+        });
+    }
+
+    /// Synchronous remote library browse helper (for tests and scripts).
+    pub fn browse_remote_peer_sync(
+        &mut self,
+        peer: &PeerDevice,
+        pairing_code: Option<&str>,
+        query: Option<&str>,
+        playlist_id: Option<i64>,
+    ) -> Result<LibraryBrowseResponse, String> {
+        let ip: IpAddr = peer
+            .addr
+            .parse()
+            .map_err(|e| format!("Invalid peer address: {e}"))?;
+        let addr = SocketAddr::new(ip, peer.sync_port);
+        let cat = fetch_remote_library(
+            addr,
+            &self.config.device_id,
+            pairing_code,
+            query,
+            playlist_id,
+            0,
+            150,
+        )
+        .map_err(|e| e.to_string())?;
+        self.remote_browser.peer = Some(peer.clone());
+        self.remote_browser.catalog = Some(cat.clone());
+        Ok(cat)
+    }
+
+    /// Streams a bounded Look-and-Copy pre-listen audio chunk asynchronously (`GET /v1/library/preview`).
+    pub fn preview_remote_track_async(&mut self, uid_hex: &str, label: &str) {
+        let Some(ref peer) = self.remote_browser.peer else {
+            return;
+        };
+        let Ok(ip) = peer.addr.parse::<IpAddr>() else {
+            self.remote_browser.error = Some(format!("Invalid peer address '{}'", peer.addr));
+            return;
+        };
+        let addr = SocketAddr::new(ip, peer.sync_port);
+        let local_id = self.config.device_id.clone();
+        let code = (!self.remote_browser.pairing_code_input.trim().is_empty())
+            .then(|| self.remote_browser.pairing_code_input.trim().to_string());
+        let uid = uid_hex.to_string();
+        let lbl = label.to_string();
+        let tx = self.remote_tx.clone();
+        self.remote_browser.preview_loading = true;
+        self.remote_browser.error = None;
+        std::thread::spawn(move || {
+            let res = fetch_remote_track_preview(addr, &local_id, code.as_deref(), &uid, 262_144)
+                .map_err(|e| e.to_string());
+            let _ = tx.send(RemoteWorkerEvent::Preview {
+                uid_hex: uid,
+                label: lbl,
+                res,
+            });
+        });
+    }
+
+    /// Synchronous Look-and-Copy pre-listen preview helper.
+    pub fn preview_remote_track_sync(
+        &mut self,
+        peer: &PeerDevice,
+        pairing_code: Option<&str>,
+        uid_hex: &str,
+        label: &str,
+    ) -> Result<RemoteTrackPreviewState, String> {
+        let ip: IpAddr = peer
+            .addr
+            .parse()
+            .map_err(|e| format!("Invalid peer address: {e}"))?;
+        let addr = SocketAddr::new(ip, peer.sync_port);
+        let prev = fetch_remote_track_preview(
+            addr,
+            &self.config.device_id,
+            pairing_code,
+            uid_hex,
+            262_144,
+        )
+        .map_err(|e| e.to_string())?;
+        let state = summarize_audio_preview(uid_hex, label, &prev);
+        self.remote_browser.preview = Some(state.clone());
+        Ok(state)
+    }
+
+    /// Requests a pull offer for picked tracks or playlist from the browsed peer and copies into
+    /// `dest_dir` + local SQLite DB + IPC refresh signal (`Look-and-Copy`).
+    pub fn pull_remote_selection_async(
+        &mut self,
+        scope: SyncScope,
+        playlist_ids: Vec<i64>,
+        track_uids: Vec<String>,
+        dest_dir: PathBuf,
+    ) -> Result<(), String> {
+        let Some(ref peer) = self.remote_browser.peer else {
+            return Err("No remote peer selected".to_string());
+        };
+        let ip: IpAddr = peer
+            .addr
+            .parse()
+            .map_err(|e| format!("Invalid peer address: {e}"))?;
+        let addr = SocketAddr::new(ip, peer.sync_port);
+        let code = (!self.remote_browser.pairing_code_input.trim().is_empty())
+            .then(|| self.remote_browser.pairing_code_input.trim().to_string());
+        let valid_dest = validate_incoming_dest_dir(&dest_dir, Some(&self.config.library_db_path))?;
+
+        let req = LibraryPullOfferRequest {
+            requester_device_id: self.config.device_id.clone(),
+            requester_name: self.config.device_name.clone(),
+            scope,
+            playlist_ids,
+            track_uids,
+        };
+        let peer_id = peer.device_id.clone();
+        let peer_name = peer.name.clone();
+        let lib_db = self.config.library_db_path.clone();
+        let sess_db = self.config.session_db_path.clone();
+        let tx = self.pull_tx.clone();
+        self.remote_browser.pulling = true;
+        self.remote_browser.status_message = Some(format!("Requesting copy from {peer_name}..."));
+
+        std::thread::spawn(move || {
+            let offer = match request_remote_pull_offer(addr, code.as_deref(), &req) {
+                Ok(o) if o.accepted => o,
+                Ok(o) => {
+                    let _ = tx.send(PullWorkerEvent::Failed {
+                        transfer_id: format!("copy-{}", default_now_ms()),
+                        sender_name: peer_name,
+                        error: o.reason.unwrap_or_else(|| "Offer declined".to_string()),
+                    });
+                    return;
+                }
+                Err(e) => {
+                    let _ = tx.send(PullWorkerEvent::Failed {
+                        transfer_id: format!("copy-{}", default_now_ms()),
+                        sender_name: peer_name,
+                        error: e.to_string(),
+                    });
+                    return;
+                }
+            };
+            let _ = tx.send(PullWorkerEvent::Started {
+                transfer_id: offer.offer_id.clone(),
+                sender_name: peer_name.clone(),
+                total_files: offer.track_count,
+            });
+            let tid = offer.offer_id.clone();
+            let res = pull_from_sender_offer(
+                addr,
+                &offer.offer_id,
+                PullOfferOptions {
+                    dest_dir: valid_dest.clone(),
+                    library_db_path: Some(lib_db),
+                    session_db_path: Some(sess_db),
+                    pairing_code: code,
+                    range_chunk_bytes: Some(262_144),
+                },
+                &mut |phase| {
+                    if let TransferPhase::Transferring {
+                        completed_files,
+                        total_files,
+                        current_file,
+                        ..
+                    } = phase
+                    {
+                        let _ = tx.send(PullWorkerEvent::Progress {
+                            transfer_id: tid.clone(),
+                            completed_files,
+                            total_files,
+                            current_file,
+                        });
+                    }
+                },
+            );
+            let _ = peer_id;
+            match res {
+                Ok(summary) => {
+                    let _ = tx.send(PullWorkerEvent::Completed {
+                        transfer_id: tid,
+                        sender_name: peer_name,
+                        summary,
+                        dest_dir: valid_dest,
+                    });
+                }
+                Err(e) => {
+                    let _ = tx.send(PullWorkerEvent::Failed {
+                        transfer_id: tid,
+                        sender_name: peer_name,
+                        error: e.to_string(),
+                    });
+                }
+            }
+        });
+        Ok(())
+    }
+
+    /// Triggers an asynchronous bidirectional `SyncDelta` exchange with `peer` (`V3-010`).
+    pub fn sync_delta_with_peer_async(&mut self, peer: &PeerDevice, pairing_code: Option<&str>) {
+        if self.sync_running {
+            return;
+        }
+        let Ok(ip) = peer.addr.parse::<IpAddr>() else {
+            self.last_sync_status = Some(format!("Invalid peer address '{}'", peer.addr));
+            return;
+        };
+        let addr = SocketAddr::new(ip, peer.sync_port);
+        let peer_name = peer.name.clone();
+        let db_path = self.config.library_db_path.clone();
+        let sess_path = self.config.session_db_path.clone();
+        let dev_id = self.config.device_id.clone();
+        let dev_name = self.config.device_name.clone();
+        let is_master = self.config.stage_link.clock_role == "Master";
+        let policy = self.sync_policy;
+        let code = pairing_code
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .or_else(|| peer.pairing_code.clone());
+        let tx = self.sync_tx.clone();
+        self.sync_running = true;
+        self.last_sync_status = Some(format!("Syncing metadata delta with {peer_name}..."));
+
+        std::thread::spawn(move || {
+            let res = (|| -> Result<(SyncDeltaExchangeResponse, Option<SyncDeltaMergeReport>), String> {
+                let local_delta = build_sync_delta_from_library(
+                    &db_path,
+                    &dev_id,
+                    &dev_name,
+                    &dev_name,
+                    is_master,
+                    policy,
+                    0,
+                )
+                .map_err(|e| e.to_string())?;
+                let (resp, local_rep) = exchange_sync_delta(
+                    addr,
+                    code.as_deref(),
+                    &local_delta,
+                    Some(&db_path),
+                    Some(&sess_path),
+                )
+                .map_err(|e| e.to_string())?;
+                if let Some(ref rep) = local_rep {
+                    if rep.fields_merged > 0 || rep.cues_merged > 0 {
+                        if let Some(lib_dir) = db_path.parent() {
+                            let mut sig_manifest =
+                                SyncManifest::new(&dev_id, &peer_name, "Combine Link", SyncScope::Tracks);
+                            sig_manifest.transfer_id = local_delta.delta_id.clone();
+                            let summary = SqliteImportSummary {
+                                existing: rep.tracks_matched_by_sha256 + rep.tracks_matched_by_uid,
+                                db_rev: rep.db_rev,
+                                ..Default::default()
+                            };
+                            let _ = write_ipc_refresh_signal(lib_dir, &summary, &sig_manifest);
+                        }
+                    }
+                }
+                Ok((resp, local_rep))
+            })();
+            let _ = tx.send(SyncDeltaWorkerEvent::Finished { peer_name, res });
+        });
+    }
+
+    /// Synchronous bidirectional `SyncDelta` exchange with `peer` (`V3-010`).
+    pub fn sync_delta_with_peer_sync(
+        &mut self,
+        peer: &PeerDevice,
+        pairing_code: Option<&str>,
+    ) -> Result<(SyncDeltaExchangeResponse, Option<SyncDeltaMergeReport>), String> {
+        let ip: IpAddr = peer
+            .addr
+            .parse()
+            .map_err(|e| format!("Invalid peer address: {e}"))?;
+        let addr = SocketAddr::new(ip, peer.sync_port);
+        let is_master = self.config.stage_link.clock_role == "Master";
+        let local_delta = build_sync_delta_from_library(
+            &self.config.library_db_path,
+            &self.config.device_id,
+            &self.config.device_name,
+            &self.config.device_name,
+            is_master,
+            self.sync_policy,
+            0,
+        )
+        .map_err(|e| e.to_string())?;
+        let (resp, local_rep) = exchange_sync_delta(
+            addr,
+            pairing_code,
+            &local_delta,
+            Some(&self.config.library_db_path),
+            Some(&self.config.session_db_path),
+        )
+        .map_err(|e| e.to_string())?;
+        if let Some(ref rep) = local_rep {
+            if rep.fields_merged > 0 || rep.cues_merged > 0 {
+                if let Some(lib_dir) = self.config.library_db_path.parent() {
+                    let mut sig_manifest = SyncManifest::new(
+                        &self.config.device_id,
+                        &peer.name,
+                        "Combine Link",
+                        SyncScope::Tracks,
+                    );
+                    sig_manifest.transfer_id = local_delta.delta_id.clone();
+                    let summary = SqliteImportSummary {
+                        existing: rep.tracks_matched_by_sha256 + rep.tracks_matched_by_uid,
+                        db_rev: rep.db_rev,
+                        ..Default::default()
+                    };
+                    let _ = write_ipc_refresh_signal(lib_dir, &summary, &sig_manifest);
+                }
+            }
+            self.last_sync_report = Some(rep.clone());
+        }
+        self.refresh_sync_conflicts();
+        self.write_ipc_status(true);
+        Ok((resp, local_rep))
     }
 
     pub fn stage_clock_status(&self) -> StageClockStatus {
@@ -1897,6 +2580,12 @@ impl CombineLinkDaemon {
             stage_clock_bpm: self.stage_clock.status().bpm,
             stage_clock_peers: self.stage_clock.status().peer_count,
             stage_clock_drift_ppm: self.stage_clock.status().drift_ppm,
+            stage_clock_jitter_us: self.stage_clock.status().jitter_us,
+            stage_preflight_status: self
+                .last_stage_preflight
+                .as_ref()
+                .map(|p| p.overall_status.clone())
+                .unwrap_or_else(|| "Standby".to_string()),
             stage_audio_running: self.stage_audio.local_addr().is_some(),
             stage_audio_buffer_ms: self.stage_audio.stats().buffer_fill_ms,
             guest_ws_listening: self.ws_guest.as_ref().map(|w| w.state().listening).unwrap_or(false),
@@ -1906,6 +2595,7 @@ impl CombineLinkDaemon {
                 .as_ref()
                 .map(|w| w.state().connected_clients)
                 .unwrap_or(0),
+            pending_conflicts_count: self.pending_conflicts.len(),
             default_dest_dir: self.config.default_dest_dir.clone(),
         }
     }
@@ -1979,6 +2669,7 @@ fn start_stage_clock(config: &CombineLinkConfig, loopback_only: bool) -> StageCl
         enabled: config.stage_link.clock_enabled,
         bind_addr: SocketAddr::new(bind_ip, port),
         targets: Vec::new(),
+        multicast_enabled: !loopback_only,
         device_id: config.device_id.clone(),
         role: parse_audiolink_role(&config.stage_link.clock_role),
         session_id: 1,
@@ -2030,9 +2721,56 @@ fn start_ws_guest(config: &CombineLinkConfig, loopback_only: bool) -> Option<WsG
     WsGuestServerHandle::start(WsGuestServerConfig {
         bind_addr: SocketAddr::new(bind_ip, port),
         device_name: config.device_name.clone(),
+        request_token: (!config.stage_link.ws_request_token.trim().is_empty())
+            .then(|| config.stage_link.ws_request_token.clone()),
+        curate_token: (!config.stage_link.ws_curate_token.trim().is_empty())
+            .then(|| config.stage_link.ws_curate_token.clone()),
         ..WsGuestServerConfig::default()
     })
     .ok()
+}
+
+fn summarize_audio_preview(
+    uid_hex: &str,
+    label: &str,
+    preview: &RemoteTrackPreview,
+) -> RemoteTrackPreviewState {
+    let b = &preview.bytes;
+    let wav_info = if b.len() >= 36 && &b[0..4] == b"RIFF" && &b[8..12] == b"WAVE" && &b[12..16] == b"fmt " {
+        let channels = u16::from_le_bytes([b[22], b[23]]);
+        let sample_rate = u32::from_le_bytes([b[24], b[25], b[26], b[27]]);
+        let bits = u16::from_le_bytes([b[34], b[35]]);
+        Some(format!("{sample_rate} Hz · {channels}ch · {bits}-bit WAV"))
+    } else if b.len() >= 4 && &b[0..4] == b"fLaC" {
+        Some("FLAC lossless stream".to_string())
+    } else if b.len() >= 3 && (&b[0..3] == b"ID3" || (b[0] == 0xFF && (b[1] & 0xE0) == 0xE0)) {
+        Some("MP3 audio stream".to_string())
+    } else {
+        None
+    };
+
+    let summary = match wav_info {
+        Some(fmt) => format!(
+            "Pre-listen ready: {fmt} ({} / {} buffered)",
+            format_bytes(b.len() as u64),
+            format_bytes(preview.total_bytes)
+        ),
+        None => format!(
+            "Pre-listen ready: {} ({} / {} buffered)",
+            preview.content_type,
+            format_bytes(b.len() as u64),
+            format_bytes(preview.total_bytes)
+        ),
+    };
+
+    RemoteTrackPreviewState {
+        uid_hex: uid_hex.to_string(),
+        label: label.to_string(),
+        content_type: preview.content_type.clone(),
+        total_bytes: preview.total_bytes,
+        buffered_bytes: b.len(),
+        summary,
+    }
 }
 
 fn build_pairing_policy(config: &CombineLinkConfig) -> PairingPolicy {

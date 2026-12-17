@@ -1,11 +1,17 @@
 use crate::bridge_bus::{MidiDirection, PilotToneState, TalkLightState};
 use crate::daemon::{CombineLinkDaemon, TransferStatus};
 use crate::diagnostics::PeerReachability;
+use crate::screenshot::write_rgba_png;
 use crate::tray::{TrayAction, TrayController};
+use combine_sync::{
+    parse_audiolink_role, SyncConflictResolution, SyncDeltaPolicy, SyncFieldValue, SyncScope,
+};
 use eframe::egui::{self, Color32, RichText, Vec2};
 use std::collections::HashSet;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 
 const BG_MAIN: Color32 = Color32::from_rgb(18, 21, 27);
 const BG_CARD: Color32 = Color32::from_rgb(26, 31, 40);
@@ -16,8 +22,8 @@ const TEXT_MUTED: Color32 = Color32::from_rgb(148, 163, 184);
 const TEXT_MAIN: Color32 = Color32::from_rgb(241, 245, 249);
 const DANGER: Color32 = Color32::from_rgb(239, 68, 68);
 
-const POPOVER_WIDTH: f32 = 480.0;
-const POPOVER_HEIGHT: f32 = 660.0;
+const POPOVER_WIDTH: f32 = 540.0;
+const POPOVER_HEIGHT: f32 = 760.0;
 const POPOVER_MARGIN: f32 = 12.0;
 
 /// Computes the outer top-left position for a tray popover anchored near the bottom-right work area.
@@ -102,6 +108,13 @@ fn resolve_tray_popover_pos(ctx: &egui::Context) -> Option<egui::Pos2> {
     None
 }
 
+struct ScreenshotCapture {
+    path: PathBuf,
+    frames: u32,
+    requested: bool,
+    done: Arc<AtomicBool>,
+}
+
 pub struct CombineLinkApp {
     daemon: CombineLinkDaemon,
     tray: Option<TrayController>,
@@ -115,10 +128,16 @@ pub struct CombineLinkApp {
     scene_recall_input: String,
     window_visible: bool,
     quitting: bool,
+    shot: Option<ScreenshotCapture>,
 }
 
 impl CombineLinkApp {
-    pub fn new(daemon: CombineLinkDaemon, tray: Option<TrayController>, minimized: bool) -> Self {
+    pub fn new(
+        daemon: CombineLinkDaemon,
+        tray: Option<TrayController>,
+        minimized: bool,
+        screenshot: Option<PathBuf>,
+    ) -> Self {
         let default_folder_input = daemon.config.default_dest_dir.display().to_string();
         let device_name_input = daemon.config.device_name.clone();
         let assist_endpoint_input = daemon.config.bridge.combine_assist_endpoint.clone();
@@ -126,6 +145,12 @@ impl CombineLinkApp {
         let dlive_port_input = daemon.config.bridge_bus.dlive_port.to_string();
         let companion_port_input = daemon.config.bridge_bus.companion_port.to_string();
         let failover_scene_input = daemon.config.bridge_bus.pilot_tone.failover_scene.to_string();
+        let shot = screenshot.map(|path| ScreenshotCapture {
+            path,
+            frames: 0,
+            requested: false,
+            done: Arc::new(AtomicBool::new(false)),
+        });
         Self {
             daemon,
             tray,
@@ -139,6 +164,34 @@ impl CombineLinkApp {
             scene_recall_input: "1".to_string(),
             window_visible: !minimized,
             quitting: false,
+            shot,
+        }
+    }
+
+    fn step_screenshot(&mut self, ctx: &egui::Context) {
+        let Some(shot) = self.shot.as_mut() else {
+            return;
+        };
+        ctx.request_repaint();
+        shot.frames += 1;
+        if shot.frames >= 16 && !shot.requested {
+            shot.requested = true;
+            let path = shot.path.clone();
+            let done = Arc::clone(&shot.done);
+            ctx.request_screenshot(move |img| {
+                let [w, h] = img.size;
+                let mut bytes = Vec::with_capacity(w * h * 4);
+                for c in &img.pixels {
+                    bytes.extend_from_slice(&c.to_srgba_unmultiplied());
+                }
+                let _ = write_rgba_png(&path, w as u32, h as u32, &bytes);
+                done.store(true, Ordering::SeqCst);
+            });
+        }
+        if shot.done.load(Ordering::SeqCst) || shot.frames > 240 {
+            self.quitting = true;
+            self.daemon.shutdown();
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
     }
 
@@ -572,6 +625,8 @@ impl CombineLinkApp {
                 } else {
                     let mut toggle_trust_for = None;
                     let mut probe_peer: Option<combine_sync::PeerDevice> = None;
+                    let mut browse_peer: Option<combine_sync::PeerDevice> = None;
+                    let mut sync_peer: Option<combine_sync::PeerDevice> = None;
 
                     for peer in online_peers {
                         ui.horizontal(|ui| {
@@ -589,33 +644,39 @@ impl CombineLinkApp {
                                     peer.sync_port,
                                     tracks_note
                                 ))
-                                .size(12.0)
+                                .size(11.5)
                                 .color(TEXT_MAIN),
                             );
-                            ui.with_layout(
-                                egui::Layout::right_to_left(egui::Align::Center),
-                                |ui| {
-                                    let label = if peer.trusted { "Trusted" } else { "Trust" };
-                                    if ui.small_button(label).clicked() {
-                                        toggle_trust_for = Some(peer.device_id.clone());
-                                    }
-                                    let testing = self.daemon.peer_probing.contains(&peer.device_id);
-                                    if ui
-                                        .add_enabled(
-                                            !testing,
-                                            egui::Button::new(if testing {
-                                                "Testing..."
-                                            } else {
-                                                "Test Connection"
-                                            })
-                                            .small(),
-                                        )
-                                        .clicked()
-                                    {
-                                        probe_peer = Some(peer.clone());
-                                    }
-                                },
-                            );
+                        });
+                        ui.horizontal(|ui| {
+                            ui.add_space(14.0);
+                            if ui.small_button("Browse").clicked() {
+                                browse_peer = Some(peer.clone());
+                            }
+                            if ui
+                                .add_enabled(
+                                    !self.daemon.sync_running,
+                                    egui::Button::new("Sync Δ").small(),
+                                )
+                                .clicked()
+                            {
+                                sync_peer = Some(peer.clone());
+                            }
+                            let testing = self.daemon.peer_probing.contains(&peer.device_id);
+                            if ui
+                                .add_enabled(
+                                    !testing,
+                                    egui::Button::new(if testing { "Testing..." } else { "Test" })
+                                        .small(),
+                                )
+                                .clicked()
+                            {
+                                probe_peer = Some(peer.clone());
+                            }
+                            let label = if peer.trusted { "Trusted" } else { "Trust" };
+                            if ui.small_button(label).clicked() {
+                                toggle_trust_for = Some(peer.device_id.clone());
+                            }
                         });
                         if let Some(reach) = self.daemon.peer_probes.get(&peer.device_id) {
                             let color = match reach {
@@ -629,6 +690,14 @@ impl CombineLinkApp {
                                     .color(color),
                             );
                         }
+                    }
+                    if let Some(peer) = browse_peer {
+                        self.daemon.open_remote_browser(peer);
+                    }
+                    if let Some(peer) = sync_peer {
+                        let code = (!self.daemon.remote_browser.pairing_code_input.trim().is_empty())
+                            .then(|| self.daemon.remote_browser.pairing_code_input.clone());
+                        self.daemon.sync_delta_with_peer_async(&peer, code.as_deref());
                     }
                     if let Some(peer) = probe_peer {
                         self.daemon.probe_peer_async(&peer);
@@ -774,9 +843,11 @@ impl CombineLinkApp {
 
     fn render_bridge_bus_card(&mut self, ui: &mut egui::Ui) {
         let bus_status = self.daemon.bridge_bus_status();
+        let comp_snap = self.daemon.bridge_bus().companion_snapshot();
         let midi_log = self.daemon.bridge_bus_midi_log();
         let mut restart_bus = false;
         let mut update_thresholds = false;
+        let mut comp_press: Option<(String, Option<u16>)> = None;
 
         egui::Frame::NONE
             .fill(BG_CARD)
@@ -986,7 +1057,7 @@ impl CombineLinkApp {
                     let comp_txt = bus_status
                         .companion_addr
                         .as_deref()
-                        .map(|a| format!("http://{a}/api/state"))
+                        .map(|a| format!("http://{a}/api/state (token-gated POST /api/press & /api/feedback)"))
                         .unwrap_or_else(|| "Disabled".to_string());
                     ui.label(
                         RichText::new(comp_txt)
@@ -997,6 +1068,40 @@ impl CombineLinkApp {
                                 TEXT_MUTED
                             }),
                     );
+                });
+
+                ui.add_space(4.0);
+                ui.label(
+                    RichText::new(format!(
+                        "Stream Deck / Companion Buttons (Stage: {} · {:.1} BPM · Preflight: {})",
+                        comp_snap.stage_clock_role,
+                        comp_snap.stage_clock_bpm,
+                        comp_snap.stage_preflight_status
+                    ))
+                    .size(10.5)
+                    .color(TEXT_MUTED),
+                );
+                ui.horizontal_wrapped(|ui| {
+                    for btn in &comp_snap.buttons {
+                        let fill = if btn.active {
+                            Color32::from_rgb(24, 96, 92)
+                        } else {
+                            Color32::from_rgb(35, 42, 54)
+                        };
+                        let resp = ui.add(
+                            egui::Button::new(
+                                RichText::new(&btn.label).size(10.5).color(if btn.active {
+                                    TEXT_MAIN
+                                } else {
+                                    TEXT_MUTED
+                                }),
+                            )
+                            .fill(fill),
+                        );
+                        if resp.clicked() {
+                            comp_press = Some((btn.action.clone(), btn.value));
+                        }
+                    }
                 });
 
                 ui.separator();
@@ -1050,10 +1155,375 @@ impl CombineLinkApp {
                 }
             });
 
+        if let Some((action, val)) = comp_press {
+            if let Err(e) = self.daemon.bridge_bus().press_companion_button(&action, val) {
+                self.daemon.last_error = Some(e);
+            }
+        }
         if restart_bus {
             self.daemon.apply_bridge_bus_config();
         } else if update_thresholds {
             self.daemon.update_bridge_bus_thresholds();
+        }
+    }
+
+    fn render_remote_browser_card(&mut self, ui: &mut egui::Ui) {
+        if self.daemon.remote_browser.peer.is_none() {
+            return;
+        }
+        let mut close_browser = false;
+        let mut refresh_catalog = false;
+        let mut select_playlist: Option<Option<i64>> = None;
+        let mut toggle_uid: Option<String> = None;
+        let mut preview_req: Option<(String, String)> = None;
+        let mut pull_single: Option<String> = None;
+        let mut pull_picked = false;
+
+        egui::Frame::NONE
+            .fill(BG_CARD)
+            .stroke(egui::Stroke::new(1.0, ACCENT))
+            .corner_radius(8.0)
+            .inner_margin(10.0)
+            .show(ui, |ui| {
+                let peer_name = self
+                    .daemon
+                    .remote_browser
+                    .peer
+                    .as_ref()
+                    .map(|p| format!("{} ({}:{})", p.name, p.addr, p.sync_port))
+                    .unwrap_or_default();
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new(format!("Remote Look-and-Copy · {peer_name}"))
+                            .size(13.0)
+                            .strong()
+                            .color(ACCENT),
+                    );
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.small_button("Close").clicked() {
+                            close_browser = true;
+                        }
+                        if ui
+                            .add_enabled(
+                                !self.daemon.remote_browser.loading,
+                                egui::Button::new("Refresh"),
+                            )
+                            .clicked()
+                        {
+                            refresh_catalog = true;
+                        }
+                    });
+                });
+                ui.add_space(4.0);
+
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("PIN:").size(11.0).color(TEXT_MUTED));
+                    ui.add_sized(
+                        Vec2::new(66.0, 20.0),
+                        egui::TextEdit::singleline(&mut self.daemon.remote_browser.pairing_code_input)
+                            .hint_text("6-digit"),
+                    );
+                    ui.label(RichText::new("Search:").size(11.0).color(TEXT_MUTED));
+                    ui.add_sized(
+                        Vec2::new(ui.available_width().max(80.0), 20.0),
+                        egui::TextEdit::singleline(&mut self.daemon.remote_browser.search_query)
+                            .hint_text("Filter title, artist, key..."),
+                    );
+                });
+
+                if self.daemon.remote_browser.loading {
+                    ui.label(
+                        RichText::new("Loading read-only remote catalog...")
+                            .size(11.0)
+                            .color(WARN),
+                    );
+                }
+                if let Some(err) = &self.daemon.remote_browser.error {
+                    ui.label(RichText::new(err).size(11.0).color(DANGER));
+                } else if let Some(msg) = &self.daemon.remote_browser.status_message {
+                    ui.label(RichText::new(msg).size(11.0).color(ACCENT));
+                }
+
+                if self.daemon.remote_browser.preview_loading {
+                    ui.label(
+                        RichText::new("Buffering remote audio preview...")
+                            .size(11.0)
+                            .color(WARN),
+                    );
+                } else if let Some(prev) = &self.daemon.remote_browser.preview {
+                    ui.label(
+                        RichText::new(format!("{} — {}", prev.label, prev.summary))
+                            .size(11.0)
+                            .color(ACCENT),
+                    );
+                }
+
+                if let Some(catalog) = &self.daemon.remote_browser.catalog {
+                    if !catalog.playlists.is_empty() {
+                        ui.horizontal_wrapped(|ui| {
+                            let all_sel = self.daemon.remote_browser.selected_playlist_id.is_none();
+                            if ui.selectable_label(all_sel, format!("All ({})", catalog.total_tracks)).clicked() {
+                                select_playlist = Some(None);
+                            }
+                            for pl in &catalog.playlists {
+                                let sel = self.daemon.remote_browser.selected_playlist_id == Some(pl.id);
+                                if ui
+                                    .selectable_label(sel, format!("{} ({})", pl.name, pl.track_count))
+                                    .clicked()
+                                {
+                                    select_playlist = Some(Some(pl.id));
+                                }
+                            }
+                        });
+                    }
+
+                    let q = self.daemon.remote_browser.search_query.trim().to_ascii_lowercase();
+
+                    egui::ScrollArea::vertical()
+                        .id_salt("combine_link_remote_catalog")
+                        .max_height(136.0)
+                        .show(ui, |ui| {
+                            let mut shown = 0usize;
+                            for tr in &catalog.tracks {
+                                if !q.is_empty() {
+                                    let hay = format!("{} {} {} {}", tr.title, tr.artist, tr.key, tr.file_name)
+                                        .to_ascii_lowercase();
+                                    if !hay.contains(&q) {
+                                        continue;
+                                    }
+                                }
+                                shown += 1;
+                                let checked = self.daemon.remote_browser.picked_uids.contains(&tr.uid_hex);
+                                let mut chk = checked;
+                                ui.horizontal(|ui| {
+                                    if ui.checkbox(&mut chk, "").changed() {
+                                        toggle_uid = Some(tr.uid_hex.clone());
+                                    }
+                                    let label = if tr.artist.trim().is_empty() {
+                                        tr.title.clone()
+                                    } else {
+                                        format!("{} - {}", tr.artist, tr.title)
+                                    };
+                                    let meta = format!(
+                                        "{} · {} BPM · {}",
+                                        label,
+                                        tr.bpm.map(|b| format!("{b:.1}")).unwrap_or_else(|| "-".into()),
+                                        tr.key
+                                    );
+                                    ui.label(RichText::new(meta).size(11.0).color(TEXT_MAIN));
+                                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                        if ui.small_button("Pull").clicked() {
+                                            pull_single = Some(tr.uid_hex.clone());
+                                        }
+                                        if ui.small_button("Listen").clicked() {
+                                            preview_req = Some((tr.uid_hex.clone(), label));
+                                        }
+                                    });
+                                });
+                            }
+                            if shown == 0 {
+                                ui.label(
+                                    RichText::new("No remote tracks match the current filter.")
+                                        .size(11.0)
+                                        .color(TEXT_MUTED),
+                                );
+                            }
+                        });
+
+                    let picked_count = self.daemon.remote_browser.picked_uids.len();
+                    ui.add_space(4.0);
+                    ui.horizontal(|ui| {
+                        let copy_btn = egui::Button::new(format!("Copy Picked ({picked_count}) -> Crate"));
+                        if ui
+                            .add_enabled(picked_count > 0 && !self.daemon.remote_browser.pulling, copy_btn)
+                            .clicked()
+                        {
+                            pull_picked = true;
+                        }
+                        if self.daemon.remote_browser.pulling {
+                            ui.label(RichText::new("Pulling files...").size(11.0).color(WARN));
+                        }
+                    });
+                }
+            });
+
+        if close_browser {
+            self.daemon.close_remote_browser();
+            return;
+        }
+        if let Some(pl) = select_playlist {
+            self.daemon.remote_browser.selected_playlist_id = pl;
+            refresh_catalog = true;
+        }
+        if refresh_catalog {
+            self.daemon.browse_remote_peer_async();
+        }
+        if let Some(uid) = toggle_uid {
+            if !self.daemon.remote_browser.picked_uids.remove(&uid) {
+                self.daemon.remote_browser.picked_uids.insert(uid);
+            }
+        }
+        if let Some((uid, label)) = preview_req {
+            self.daemon.preview_remote_track_async(&uid, &label);
+        }
+        if let Some(uid) = pull_single {
+            let dest = self.daemon.config.default_dest_dir.clone();
+            if let Err(e) = self.daemon.pull_remote_selection_async(
+                SyncScope::Tracks,
+                Vec::new(),
+                vec![uid],
+                dest,
+            ) {
+                self.daemon.remote_browser.error = Some(e);
+            }
+        } else if pull_picked {
+            let uids: Vec<String> = self
+                .daemon
+                .remote_browser
+                .picked_uids
+                .iter()
+                .cloned()
+                .collect();
+            let dest = self.daemon.config.default_dest_dir.clone();
+            if let Err(e) =
+                self.daemon
+                    .pull_remote_selection_async(SyncScope::Tracks, Vec::new(), uids, dest)
+            {
+                self.daemon.remote_browser.error = Some(e);
+            }
+        }
+    }
+
+    fn render_two_way_sync_card(&mut self, ui: &mut egui::Ui) {
+        let mut resolve_action: Option<(String, SyncConflictResolution)> = None;
+
+        egui::Frame::NONE
+            .fill(BG_CARD)
+            .stroke(egui::Stroke::new(1.0, BORDER))
+            .corner_radius(8.0)
+            .inner_margin(10.0)
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new("Two-Way Metadata Sync & Conflicts")
+                            .size(13.0)
+                            .strong()
+                            .color(TEXT_MAIN),
+                    );
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let count = self.daemon.pending_conflicts.len();
+                        let badge_col = if count > 0 { WARN } else { ACCENT };
+                        ui.label(
+                            RichText::new(if count > 0 {
+                                format!("{count} clash(es)")
+                            } else {
+                                "In sync".to_string()
+                            })
+                            .size(11.0)
+                            .strong()
+                            .color(badge_col),
+                        );
+                    });
+                });
+                ui.add_space(4.0);
+
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("Policy:").size(11.0).color(TEXT_MUTED));
+                    for (pol, lbl) in [
+                        (SyncDeltaPolicy::LastWriteWins, "LastWriteWins"),
+                        (SyncDeltaPolicy::MasterWins, "MasterWins"),
+                        (SyncDeltaPolicy::FlagManual, "FlagManual"),
+                    ] {
+                        let sel = self.daemon.sync_policy == pol;
+                        if ui.selectable_label(sel, lbl).clicked() {
+                            self.daemon.sync_policy = pol;
+                        }
+                    }
+                });
+
+                if let Some(status) = &self.daemon.last_sync_status {
+                    ui.label(
+                        RichText::new(status)
+                            .size(11.0)
+                            .color(if self.daemon.sync_running { WARN } else { ACCENT }),
+                    );
+                }
+                if let Some(rep) = &self.daemon.last_sync_report {
+                    ui.label(
+                        RichText::new(format!(
+                            "Delta rev {} · matched {} SHA / {} UID · {} fields · {} cues",
+                            rep.db_rev,
+                            rep.tracks_matched_by_sha256,
+                            rep.tracks_matched_by_uid,
+                            rep.fields_merged,
+                            rep.cues_merged
+                        ))
+                        .size(10.5)
+                        .color(TEXT_MUTED),
+                    );
+                }
+
+                if self.daemon.pending_conflicts.is_empty() {
+                    ui.label(
+                        RichText::new("No unresolved field-level SyncConflicts.")
+                            .size(11.0)
+                            .color(TEXT_MUTED),
+                    );
+                } else {
+                    egui::ScrollArea::vertical()
+                        .id_salt("combine_link_sync_conflicts")
+                        .max_height(130.0)
+                        .show(ui, |ui| {
+                            for c in &self.daemon.pending_conflicts {
+                                egui::Frame::NONE
+                                    .fill(Color32::from_rgb(33, 39, 50))
+                                    .stroke(egui::Stroke::new(1.0, WARN))
+                                    .corner_radius(6.0)
+                                    .inner_margin(6.0)
+                                    .show(ui, |ui| {
+                                        ui.label(
+                                            RichText::new(format!(
+                                                "{} · field {:?}",
+                                                c.track_label, c.field
+                                            ))
+                                            .size(11.5)
+                                            .strong()
+                                            .color(TEXT_MAIN),
+                                        );
+                                        ui.label(
+                                            RichText::new(format!(
+                                                "Local ({}): {}  vs  Remote ({}): {}",
+                                                c.local_origin.machine_name,
+                                                format_sync_field_value(&c.local_value),
+                                                c.remote_origin.machine_name,
+                                                format_sync_field_value(&c.remote_value),
+                                            ))
+                                            .size(10.5)
+                                            .color(TEXT_MUTED),
+                                        );
+                                        ui.horizontal(|ui| {
+                                            if ui.small_button("Keep Local").clicked() {
+                                                resolve_action = Some((
+                                                    c.conflict_id.clone(),
+                                                    SyncConflictResolution::KeepLocal,
+                                                ));
+                                            }
+                                            if ui.small_button("Keep Remote").clicked() {
+                                                resolve_action = Some((
+                                                    c.conflict_id.clone(),
+                                                    SyncConflictResolution::KeepRemote,
+                                                ));
+                                            }
+                                        });
+                                    });
+                                ui.add_space(4.0);
+                            }
+                        });
+                }
+            });
+
+        if let Some((cid, resolution)) = resolve_action {
+            let _ = self.daemon.resolve_sync_conflict(&cid, resolution);
         }
     }
 
@@ -1067,6 +1537,8 @@ impl CombineLinkApp {
             .map(|w| w.pending_guest_requests().len())
             .unwrap_or(0);
         let mut apply_stage = false;
+        let mut run_preflight = false;
+        let mut new_role: Option<String> = None;
 
         egui::Frame::NONE
             .fill(BG_CARD)
@@ -1074,12 +1546,27 @@ impl CombineLinkApp {
             .corner_radius(8.0)
             .inner_margin(10.0)
             .show(ui, |ui| {
-                ui.label(
-                    RichText::new("Stage Clock, Wired Audio & Guest QR")
-                        .size(13.0)
-                        .strong()
-                        .color(TEXT_MAIN),
-                );
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new("Stage Link · Clock, Audio & Guest QR")
+                            .size(13.0)
+                            .strong()
+                            .color(TEXT_MAIN),
+                    );
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let pf_btn = egui::Button::new(if self.daemon.stage_preflight_running {
+                            "Checking..."
+                        } else {
+                            "Run Preflight"
+                        });
+                        if ui
+                            .add_enabled(!self.daemon.stage_preflight_running, pf_btn)
+                            .clicked()
+                        {
+                            run_preflight = true;
+                        }
+                    });
+                });
                 ui.add_space(4.0);
 
                 ui.horizontal(|ui| {
@@ -1095,16 +1582,22 @@ impl CombineLinkApp {
                     for role in ["Watch", "Dj", "Master"] {
                         let sel = self.daemon.config.stage_link.clock_role == role;
                         if ui.selectable_label(sel, role).clicked() && !sel {
-                            self.daemon.config.stage_link.clock_role = role.to_string();
-                            apply_stage = true;
+                            new_role = Some(role.to_string());
                         }
                     }
                 });
                 ui.label(
                     RichText::new(if clk_st.running {
                         format!(
-                            "Clock: {:.1} BPM · phase {:.2} · {} peers · drift {:.1} ppm · err {:.2} ms",
-                            clk_st.bpm, clk_st.phase, clk_st.peer_count, clk_st.drift_ppm, clk_st.phase_err_ms
+                            "Clock: {:.1} BPM · phase {:.2} · DJs {}/{} · {} peers · drift {:.1} ppm · jitter {:.0} us · err {:.2} ms",
+                            clk_st.bpm,
+                            clk_st.phase,
+                            clk_st.active_dj_count,
+                            clk_st.max_djs,
+                            clk_st.peer_count,
+                            clk_st.drift_ppm,
+                            clk_st.jitter_us,
+                            clk_st.phase_err_ms
                         )
                     } else {
                         "Clock: Standby (off until enabled)".to_string()
@@ -1112,6 +1605,43 @@ impl CombineLinkApp {
                     .size(11.0)
                     .color(if clk_st.running { ACCENT } else { TEXT_MUTED }),
                 );
+                if clk_st.master_conflict {
+                    ui.label(
+                        RichText::new(format!(
+                            "Role Negotiation Alert: {}",
+                            clk_st.role_negotiation_note
+                        ))
+                        .size(11.0)
+                        .strong()
+                        .color(WARN),
+                    );
+                } else if !clk_st.role_negotiation_note.is_empty() {
+                    ui.label(
+                        RichText::new(&clk_st.role_negotiation_note)
+                            .size(10.5)
+                            .color(TEXT_MUTED),
+                    );
+                }
+
+                if let Some(pf) = &self.daemon.last_stage_preflight {
+                    let pf_color = match pf.overall_status.as_str() {
+                        "PASS" => ACCENT,
+                        "DEGRADED" => WARN,
+                        _ => DANGER,
+                    };
+                    ui.label(
+                        RichText::new(format!(
+                            "Preflight [{}]: {} (RTT {:.0} us · jitter {:.0} us · multicast {})",
+                            pf.overall_status,
+                            pf.summary,
+                            pf.measured_rtt_us,
+                            pf.measured_jitter_us,
+                            if pf.multicast_reachable { "OK" } else { "unicast-only" }
+                        ))
+                        .size(10.5)
+                        .color(pf_color),
+                    );
+                }
 
                 ui.separator();
 
@@ -1170,10 +1700,10 @@ impl CombineLinkApp {
                     }
                     let ws_txt = match ws_st {
                         Some(st) if st.listening => format!(
-                            "http://127.0.0.1:{}/ ({} clients · {} requests)",
+                            "http://127.0.0.1:{}/ ({} clients · {} requests · token-gated)",
                             st.port, st.connected_clients, ws_reqs
                         ),
-                        _ => "Standby (off until enabled)".to_string(),
+                        _ => "Standby (token-gated off until enabled)".to_string(),
                     };
                     ui.label(
                         RichText::new(ws_txt)
@@ -1187,9 +1717,26 @@ impl CombineLinkApp {
                 });
             });
 
-        if apply_stage {
+        if run_preflight {
+            self.daemon.run_stage_link_preflight_async();
+        }
+        if let Some(role) = new_role {
+            self.daemon.set_stage_clock_role(parse_audiolink_role(&role));
+        } else if apply_stage {
             self.daemon.apply_stage_link_settings();
         }
+    }
+}
+
+fn format_sync_field_value(val: &SyncFieldValue) -> String {
+    match val {
+        SyncFieldValue::Text(s) => format!("\"{s}\""),
+        SyncFieldValue::OptInt(Some(v)) => v.to_string(),
+        SyncFieldValue::OptInt(None) => "<none>".to_string(),
+        SyncFieldValue::OptFloat(Some(v)) => format!("{v:.2}"),
+        SyncFieldValue::OptFloat(None) => "<none>".to_string(),
+        SyncFieldValue::Grid(Some(g)) => format!("{:.2} BPM (off {:.1}ms)", g.bpm, g.offset_ms),
+        SyncFieldValue::Grid(None) => "<no grid>".to_string(),
     }
 }
 
@@ -1267,6 +1814,7 @@ impl eframe::App for CombineLinkApp {
                             .strong()
                             .color(TEXT_MAIN),
                     );
+                    ui.label(RichText::new("v0.3.0").size(11.0).color(TEXT_MUTED));
                     ui.label(RichText::new("● Online").size(12.0).color(ACCENT));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if ui.small_button("Hide").clicked() {
@@ -1313,6 +1861,12 @@ impl eframe::App for CombineLinkApp {
                     self.render_pending_push_prompt(ui);
                     self.render_pending_pull_offers(ui);
                     self.render_lan_and_trusted_peers(ui, &online_peers);
+                    if self.daemon.remote_browser.peer.is_some() {
+                        ui.add_space(8.0);
+                        self.render_remote_browser_card(ui);
+                    }
+                    ui.add_space(8.0);
+                    self.render_two_way_sync_card(ui);
 
                     ui.add_space(8.0);
 
@@ -1674,6 +2228,8 @@ impl eframe::App for CombineLinkApp {
                     }
                 });
             });
+
+        self.step_screenshot(&ctx);
     }
 }
 

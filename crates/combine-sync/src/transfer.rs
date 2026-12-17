@@ -1,27 +1,32 @@
 use crate::delta::compute_missing;
 use crate::discovery::{default_device_id, default_device_name, derive_pairing_code, PeerRegistry};
-use crate::hash::{atomic_write_verified, sanitize_rel_path};
+use crate::hash::{atomic_write_verified, sanitize_rel_path, sha256_bytes};
 use crate::protocol::{
     now_ms, DeltaReport, LibraryBrowseResponse, LibraryPullOfferRequest, LibraryPullOfferResponse,
     SyncDelta, SyncDeltaExchangeResponse, SyncError, SyncManifest, SyncScope, TransferPhase,
     PROTOCOL_VERSION,
 };
+use crate::security::{
+    constant_time_eq, is_private_lan_or_loopback, sanitize_network_error, validate_http_origin,
+};
 use crate::sqlite_import::{
     apply_sync_delta_to_library, browse_library_readonly, build_manifest_from_library,
-    build_sync_delta_from_library, import_manifest_to_library, write_ipc_refresh_signal,
-    SqliteImportSummary,
+    build_sync_delta_from_library, import_manifest_to_library, resolve_track_audio_path_readonly,
+    write_ipc_refresh_signal, SqliteImportSummary,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::fs::File;
 use std::io::{BufReader, Read, Seek, SeekFrom, Write};
-use std::net::{SocketAddr, TcpListener, TcpStream};
-use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::net::{IpAddr, SocketAddr, TcpListener, TcpStream};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::Duration;
+
+static TOKEN_NONCE: AtomicU64 = AtomicU64::new(1);
 
 /// Maximum JSON manifest or handshake request/response payload size (32 MiB).
 pub const MAX_MANIFEST_BYTES: usize = 32 * 1024 * 1024;
@@ -44,6 +49,7 @@ pub struct HandshakeResponse {
     pub accepted: bool,
     pub status: Option<String>,
     pub transfer_id: String,
+    pub transfer_token: Option<String>,
     pub reason: Option<String>,
     pub missing_paths: Vec<String>,
     pub missing_artwork_paths: Vec<String>,
@@ -178,6 +184,8 @@ pub struct SyncServerConfig {
 struct ActiveTransfer {
     manifest: SyncManifest,
     dest_dir: PathBuf,
+    transfer_token: String,
+    sender_ip: IpAddr,
     expected_tracks: HashMap<String, (u64, String)>,
     expected_artwork: HashMap<String, (u64, String)>,
     received_files: HashSet<String>,
@@ -469,11 +477,11 @@ impl OfferServerHandle {
         let accept_thread = std::thread::spawn(move || {
             while !thread_stop.load(Ordering::Relaxed) {
                 match listener.accept() {
-                    Ok((stream, _peer_addr)) => {
+                    Ok((stream, peer_addr)) => {
                         let offers = offers_for_thread.clone();
                         let trust = trust_for_thread.clone();
                         std::thread::spawn(move || {
-                            let _ = handle_offer_only_connection(stream, &offers, &trust);
+                            let _ = handle_offer_only_connection(stream, peer_addr, &offers, &trust);
                         });
                     }
                     Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
@@ -657,15 +665,23 @@ pub fn send_manifest_and_files(
         let put_path = format!("/v1/transfer/{}/file", hs.transfer_id);
         let size_str = item.size.to_string();
         let art_flag = if item.is_artwork { "1" } else { "0" };
+        let mut put_headers = vec![
+            ("X-Rel-Path", item.rel_path),
+            ("X-Sha256", item.sha256),
+            ("X-Size", size_str.as_str()),
+            ("X-Is-Artwork", art_flag),
+            ("X-Device-Id", manifest.sender_device_id.as_str()),
+        ];
+        if let Some(ref tok) = hs.transfer_token {
+            put_headers.push(("X-Transfer-Token", tok.as_str()));
+        }
+        if let Some(code) = pairing_code {
+            put_headers.push(("X-Pairing-Code", code));
+        }
         let (fstatus, fresp) = http_stream_file(
             peer_addr,
             &put_path,
-            &[
-                ("X-Rel-Path", item.rel_path),
-                ("X-Sha256", item.sha256),
-                ("X-Size", &size_str),
-                ("X-Is-Artwork", art_flag),
-            ],
+            &put_headers,
             local_path,
             item.size,
         )?;
@@ -683,11 +699,21 @@ pub fn send_manifest_and_files(
     on_progress(TransferPhase::ImportingDatabase);
 
     let complete_path = format!("/v1/transfer/{}/complete", hs.transfer_id);
+    let mut complete_headers = vec![
+        ("Content-Type", "application/json"),
+        ("X-Device-Id", manifest.sender_device_id.as_str()),
+    ];
+    if let Some(ref tok) = hs.transfer_token {
+        complete_headers.push(("X-Transfer-Token", tok.as_str()));
+    }
+    if let Some(code) = pairing_code {
+        complete_headers.push(("X-Pairing-Code", code));
+    }
     let (cstatus, cresp) = http_request_bytes(
         peer_addr,
         "POST",
         &complete_path,
-        &[("Content-Type", "application/json")],
+        &complete_headers,
         b"{}",
         Duration::from_secs(120),
     )?;
@@ -1005,11 +1031,17 @@ fn is_sender_trusted(
         .unwrap_or(false)
 }
 
+fn generate_transfer_token(transfer_id: &str, sender_ip: IpAddr) -> String {
+    let seq = TOKEN_NONCE.fetch_add(1, Ordering::Relaxed);
+    sha256_bytes(format!("combine-tx|{transfer_id}|{sender_ip}|{}|{seq}", now_ms()).as_bytes())
+}
+
 fn verify_pairing_for_sender(
     trust_state: &Arc<Mutex<ServerTrustState>>,
     registry: Option<&PeerRegistry>,
     sender_device_id: &str,
     provided_code: Option<&str>,
+    peer_ip: IpAddr,
 ) -> Result<(), String> {
     if is_sender_trusted(sender_device_id, trust_state, registry) {
         return Ok(());
@@ -1039,31 +1071,58 @@ fn verify_pairing_for_sender(
                 .map(|local_id| derive_pairing_code(local_id, sender_device_id))
         });
 
-    if policy.require_pairing_code_for_untrusted {
+    let must_validate = policy.require_pairing_code_for_untrusted || !peer_ip.is_loopback();
+    if must_validate {
         let Some(code) = provided else {
             return Err("Pairing code required for untrusted device".to_string());
         };
         if code.len() != 6 || !code.bytes().all(|b| b.is_ascii_digit()) {
             return Err("Pairing code must be 6 digits".to_string());
         }
-        if let Some(ref exp) = expected {
-            if code != exp {
-                return Err("Invalid pairing code".to_string());
-            }
+        let Some(ref exp) = expected else {
+            return Err("Pairing verification not configured".to_string());
+        };
+        if !constant_time_eq(code.as_bytes(), exp.as_bytes()) {
+            return Err("Invalid pairing code".to_string());
         }
         return Ok(());
     }
 
     if let (Some(code), Some(ref exp)) = (provided, &expected) {
-        if code != exp {
+        if !constant_time_eq(code.as_bytes(), exp.as_bytes()) {
             return Err("Invalid pairing code".to_string());
         }
     }
     Ok(())
 }
 
+fn check_lan_and_origin(
+    stream: &mut TcpStream,
+    peer_addr: SocketAddr,
+    headers: &HashMap<String, String>,
+) -> Result<bool, SyncError> {
+    if !is_private_lan_or_loopback(peer_addr.ip()) {
+        write_http_json(
+            stream,
+            403,
+            &serde_json::json!({ "status": "rejected", "error": "Private LAN or loopback source required" }),
+        )?;
+        return Ok(false);
+    }
+    if let Err(msg) = validate_http_origin(headers) {
+        write_http_json(
+            stream,
+            403,
+            &serde_json::json!({ "status": "rejected", "error": msg }),
+        )?;
+        return Ok(false);
+    }
+    Ok(true)
+}
+
 fn handle_offer_only_connection(
     mut stream: TcpStream,
+    peer_addr: SocketAddr,
     offers: &OfferMap,
     trust_state: &Arc<Mutex<ServerTrustState>>,
 ) -> Result<(), SyncError> {
@@ -1074,6 +1133,10 @@ fn handle_offer_only_connection(
     let Some((method, target, headers)) = read_http_head(&mut reader)? else {
         return Ok(());
     };
+
+    if !check_lan_and_origin(&mut stream, peer_addr, &headers)? {
+        return Ok(());
+    }
 
     if method == "GET" && target == "/v1/health" {
         write_http_json(
@@ -1088,7 +1151,16 @@ fn handle_offer_only_connection(
         return Ok(());
     }
 
-    if try_handle_offer_request(&mut stream, &method, &target, &headers, offers, trust_state, None)? {
+    if try_handle_offer_request(
+        &mut stream,
+        peer_addr,
+        &method,
+        &target,
+        &headers,
+        offers,
+        trust_state,
+        None,
+    )? {
         return Ok(());
     }
 
@@ -1118,30 +1190,60 @@ fn handle_connection(
         return Ok(());
     };
 
+    if !check_lan_and_origin(&mut stream, peer_addr, &headers)? {
+        return Ok(());
+    }
+
     if method == "GET" && target == "/v1/health" {
         let online_peers = registry
             .map(|r| r.online_peers(10_000, now_ms()).len())
             .unwrap_or(0);
-        let default_dest_dir = runtime_paths
-            .lock()
-            .unwrap()
-            .default_dest_dir
-            .display()
-            .to_string();
-        write_http_json(
-            &mut stream,
-            200,
-            &serde_json::json!({
-                "status": "ok",
-                "protocol_version": PROTOCOL_VERSION,
-                "online_peers": online_peers,
-                "default_dest_dir": default_dest_dir,
-            }),
-        )?;
+        if peer_addr.ip().is_loopback() {
+            let default_dest_dir = runtime_paths
+                .lock()
+                .unwrap()
+                .default_dest_dir
+                .display()
+                .to_string();
+            write_http_json(
+                &mut stream,
+                200,
+                &serde_json::json!({
+                    "status": "ok",
+                    "protocol_version": PROTOCOL_VERSION,
+                    "online_peers": online_peers,
+                    "default_dest_dir": default_dest_dir,
+                }),
+            )?;
+        } else {
+            write_http_json(
+                &mut stream,
+                200,
+                &serde_json::json!({
+                    "status": "ok",
+                    "protocol_version": PROTOCOL_VERSION,
+                    "online_peers": online_peers,
+                }),
+            )?;
+        }
         return Ok(());
     }
 
     if method == "GET" && target == "/v1/peers" {
+        if !peer_addr.ip().is_loopback() {
+            let sender_id = headers.get("x-device-id").map(String::as_str).unwrap_or("");
+            let pairing = headers.get("x-pairing-code").map(String::as_str);
+            if let Err(reason) =
+                verify_pairing_for_sender(trust_state, registry, sender_id, pairing, peer_addr.ip())
+            {
+                write_http_json(
+                    &mut stream,
+                    403,
+                    &serde_json::json!({ "status": "rejected", "error": reason }),
+                )?;
+                return Ok(());
+            }
+        }
         let peers = registry
             .map(|r| r.online_peers(10_000, now_ms()))
             .unwrap_or_default();
@@ -1161,7 +1263,9 @@ fn handle_connection(
             .get("x-pairing-code")
             .map(String::as_str)
             .or_else(|| params.get("pairing_code").map(String::as_str));
-        if let Err(reason) = verify_pairing_for_sender(trust_state, registry, sender_id, pairing) {
+        if let Err(reason) =
+            verify_pairing_for_sender(trust_state, registry, sender_id, pairing, peer_addr.ip())
+        {
             write_http_json(
                 &mut stream,
                 403,
@@ -1196,8 +1300,80 @@ fn handle_connection(
         let offset = params.get("offset").and_then(|v| v.parse::<usize>().ok()).unwrap_or(0);
         let limit = params.get("limit").and_then(|v| v.parse::<usize>().ok()).unwrap_or(100);
         let dev_name = default_device_name();
-        let catalog = browse_library_readonly(&db_path, &dev_name, q.as_deref(), playlist_id, offset, limit);
+        let mut catalog =
+            browse_library_readonly(&db_path, &dev_name, q.as_deref(), playlist_id, offset, limit);
+        if let Some(ref err) = catalog.error {
+            catalog.error = Some(sanitize_network_error(err));
+        }
         write_http_json(&mut stream, 200, &catalog)?;
+        return Ok(());
+    }
+
+    if method == "GET"
+        && (target.starts_with("/v1/library/preview?") || target.starts_with("/v1/library/stream?"))
+    {
+        let (_path, query_str) = target.split_once('?').unwrap_or((target.as_str(), ""));
+        let params = parse_query_params(query_str);
+        let sender_id = headers
+            .get("x-device-id")
+            .map(String::as_str)
+            .or_else(|| params.get("device_id").map(String::as_str))
+            .unwrap_or("");
+        let pairing = headers
+            .get("x-pairing-code")
+            .map(String::as_str)
+            .or_else(|| params.get("pairing_code").map(String::as_str));
+        if let Err(reason) =
+            verify_pairing_for_sender(trust_state, registry, sender_id, pairing, peer_addr.ip())
+        {
+            write_http_json(
+                &mut stream,
+                403,
+                &serde_json::json!({ "status": "rejected", "error": reason }),
+            )?;
+            return Ok(());
+        }
+        let Some(uid_hex) = params.get("uid").map(|s| s.trim()).filter(|s| !s.is_empty()) else {
+            write_http_json(
+                &mut stream,
+                400,
+                &serde_json::json!({ "error": "Missing track uid parameter" }),
+            )?;
+            return Ok(());
+        };
+        let paths_snapshot = runtime_paths.lock().unwrap().clone();
+        let Some(db_path) = paths_snapshot.library_db_path else {
+            write_http_json(
+                &mut stream,
+                404,
+                &serde_json::json!({ "error": "Local library unavailable" }),
+            )?;
+            return Ok(());
+        };
+        match resolve_track_audio_path_readonly(&db_path, uid_hex) {
+            Ok(Some((audio_path, mime))) => {
+                stream_file_with_mime(
+                    &mut stream,
+                    &audio_path,
+                    mime,
+                    headers.get("range").map(String::as_str),
+                )?;
+            }
+            Ok(None) => {
+                write_http_json(
+                    &mut stream,
+                    404,
+                    &serde_json::json!({ "error": "Track audio unavailable" }),
+                )?;
+            }
+            Err(e) => {
+                write_http_json(
+                    &mut stream,
+                    500,
+                    &serde_json::json!({ "error": sanitize_network_error(&e.to_string()) }),
+                )?;
+            }
+        }
         return Ok(());
     }
 
@@ -1211,8 +1387,12 @@ fn handle_connection(
         };
         let req: LibraryPullOfferRequest = match serde_json::from_slice(&body) {
             Ok(v) => v,
-            Err(e) => {
-                write_http_json(&mut stream, 400, &serde_json::json!({ "error": e.to_string() }))?;
+            Err(_) => {
+                write_http_json(
+                    &mut stream,
+                    400,
+                    &serde_json::json!({ "error": "Invalid JSON library offer request" }),
+                )?;
                 return Ok(());
             }
         };
@@ -1226,6 +1406,7 @@ fn handle_connection(
             registry,
             sender_id,
             headers.get("x-pairing-code").map(String::as_str),
+            peer_addr.ip(),
         ) {
             write_http_json(
                 &mut stream,
@@ -1286,7 +1467,7 @@ fn handle_connection(
                     500,
                     &LibraryPullOfferResponse {
                         accepted: false,
-                        reason: Some(e.to_string()),
+                        reason: Some(sanitize_network_error(&e.to_string())),
                         ..Default::default()
                     },
                 )?;
@@ -1305,8 +1486,12 @@ fn handle_connection(
         };
         let incoming: SyncDelta = match serde_json::from_slice(&body) {
             Ok(v) => v,
-            Err(e) => {
-                write_http_json(&mut stream, 400, &serde_json::json!({ "error": e.to_string() }))?;
+            Err(_) => {
+                write_http_json(
+                    &mut stream,
+                    400,
+                    &serde_json::json!({ "error": "Invalid JSON sync delta payload" }),
+                )?;
                 return Ok(());
             }
         };
@@ -1315,6 +1500,7 @@ fn handle_connection(
             registry,
             &incoming.sender_device_id,
             headers.get("x-pairing-code").map(String::as_str),
+            peer_addr.ip(),
         ) {
             write_http_json(
                 &mut stream,
@@ -1388,6 +1574,7 @@ fn handle_connection(
 
     if try_handle_offer_request(
         &mut stream,
+        peer_addr,
         &method,
         &target,
         &headers,
@@ -1408,8 +1595,12 @@ fn handle_connection(
         };
         let notice: PullOfferNotice = match serde_json::from_slice(&body) {
             Ok(v) => v,
-            Err(e) => {
-                write_http_json(&mut stream, 400, &serde_json::json!({ "error": e.to_string() }))?;
+            Err(_) => {
+                write_http_json(
+                    &mut stream,
+                    400,
+                    &serde_json::json!({ "error": "Invalid JSON pull offer notice" }),
+                )?;
                 return Ok(());
             }
         };
@@ -1418,6 +1609,7 @@ fn handle_connection(
             registry,
             &notice.sender_device_id,
             notice.pairing_code.as_deref(),
+            peer_addr.ip(),
         ) {
             write_http_json(
                 &mut stream,
@@ -1465,8 +1657,12 @@ fn handle_connection(
         };
         let hs_req: HandshakeRequest = match serde_json::from_slice(&body) {
             Ok(v) => v,
-            Err(e) => {
-                write_http_json(&mut stream, 400, &serde_json::json!({ "error": e.to_string() }))?;
+            Err(_) => {
+                write_http_json(
+                    &mut stream,
+                    400,
+                    &serde_json::json!({ "error": "Invalid JSON handshake request" }),
+                )?;
                 return Ok(());
             }
         };
@@ -1477,6 +1673,7 @@ fn handle_connection(
             registry,
             &hs_req.manifest.sender_device_id,
             hs_req.pairing_code.as_deref(),
+            peer_addr.ip(),
         ) {
             write_http_json(
                 &mut stream,
@@ -1485,6 +1682,7 @@ fn handle_connection(
                     accepted: false,
                     status: Some("rejected".to_string()),
                     transfer_id,
+                    transfer_token: None,
                     reason: Some(reason),
                     missing_paths: Vec::new(),
                     missing_artwork_paths: Vec::new(),
@@ -1523,6 +1721,7 @@ fn handle_connection(
                     missing_paths: Vec::new(),
                     missing_artwork_paths: Vec::new(),
                     delta: None,
+                    transfer_token: None,
                 },
             )?;
             return Ok(());
@@ -1548,6 +1747,7 @@ fn handle_connection(
                         missing_paths: Vec::new(),
                         missing_artwork_paths: Vec::new(),
                         delta: None,
+                        transfer_token: None,
                     },
                 )?;
             }
@@ -1607,12 +1807,15 @@ fn handle_connection(
 
                 let missing_total_files = expected_tracks.len() + expected_artwork.len();
                 let missing_bytes = delta.missing_bytes;
+                let transfer_token = generate_transfer_token(&transfer_id, peer_addr.ip());
 
                 transfers.lock().unwrap().insert(
                     transfer_id.clone(),
                     ActiveTransfer {
                         manifest: hs_req.manifest.clone(),
                         dest_dir: dest_dir.clone(),
+                        transfer_token: transfer_token.clone(),
+                        sender_ip: peer_addr.ip(),
                         expected_tracks,
                         expected_artwork,
                         received_files: HashSet::new(),
@@ -1636,6 +1839,7 @@ fn handle_connection(
                         accepted: true,
                         status: Some("accepted".to_string()),
                         transfer_id,
+                        transfer_token: Some(transfer_token),
                         reason: None,
                         missing_paths,
                         missing_artwork_paths,
@@ -1658,6 +1862,7 @@ fn handle_connection(
             .cloned()
             .ok_or_else(|| SyncError::Protocol("missing X-Rel-Path".into()))?;
         let header_sha = headers.get("x-sha256").cloned().unwrap_or_default();
+        let provided_token = headers.get("x-transfer-token").map(String::as_str).unwrap_or("");
 
         let content_length_u64 = match headers.get("content-length") {
             Some(raw) => match raw.parse::<u64>() {
@@ -1720,6 +1925,16 @@ fn handle_connection(
                 write_http_json(&mut stream, 404, &serde_json::json!({ "error": "unknown transfer_id" }))?;
                 return Ok(());
             };
+            if active.sender_ip != peer_addr.ip()
+                || !constant_time_eq(provided_token.as_bytes(), active.transfer_token.as_bytes())
+            {
+                write_http_json(
+                    &mut stream,
+                    403,
+                    &serde_json::json!({ "status": "rejected", "error": "Invalid transfer session token" }),
+                )?;
+                return Ok(());
+            }
             let expected = active
                 .expected_tracks
                 .get(&rel_path)
@@ -1786,7 +2001,7 @@ fn handle_connection(
                 write_http_json(
                     &mut stream,
                     400,
-                    &serde_json::json!({ "error": err.to_string() }),
+                    &serde_json::json!({ "error": sanitize_network_error(&err.to_string()) }),
                 )?;
             }
         }
@@ -1801,6 +2016,23 @@ fn handle_connection(
         if let Err((status, msg)) = read_bounded_body(&mut reader, &headers, MAX_CONTROL_BODY_BYTES) {
             write_http_json(&mut stream, status, &serde_json::json!({ "error": msg }))?;
             return Ok(());
+        }
+
+        let provided_token = headers.get("x-transfer-token").map(String::as_str).unwrap_or("");
+        {
+            let guard = transfers.lock().unwrap();
+            if let Some(active) = guard.get(&tid) {
+                if active.sender_ip != peer_addr.ip()
+                    || !constant_time_eq(provided_token.as_bytes(), active.transfer_token.as_bytes())
+                {
+                    write_http_json(
+                        &mut stream,
+                        403,
+                        &serde_json::json!({ "status": "rejected", "error": "Invalid transfer session token" }),
+                    )?;
+                    return Ok(());
+                }
+            }
         }
 
         let active = transfers.lock().unwrap().remove(&tid);
@@ -1870,8 +2102,10 @@ fn handle_connection(
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
 fn try_handle_offer_request(
     stream: &mut TcpStream,
+    peer_addr: SocketAddr,
     method: &str,
     target: &str,
     headers: &HashMap<String, String>,
@@ -1892,6 +2126,7 @@ fn try_handle_offer_request(
             registry,
             sender_id,
             headers.get("x-pairing-code").map(String::as_str),
+            peer_addr.ip(),
         ) {
             write_http_json(
                 stream,
@@ -1922,6 +2157,7 @@ fn try_handle_offer_request(
             registry,
             sender_id,
             headers.get("x-pairing-code").map(String::as_str),
+            peer_addr.ip(),
         ) {
             write_http_json(
                 stream,
@@ -1964,19 +2200,25 @@ fn try_handle_offer_request(
             return Ok(true);
         };
 
-        stream_offer_file(stream, &file_entry, headers.get("range").map(String::as_str))?;
+        stream_file_with_mime(
+            stream,
+            &file_entry.local_path,
+            "application/octet-stream",
+            headers.get("range").map(String::as_str),
+        )?;
         return Ok(true);
     }
 
     Ok(false)
 }
 
-fn stream_offer_file(
+fn stream_file_with_mime(
     stream: &mut TcpStream,
-    file_entry: &OfferFileEntry,
+    file_path: &Path,
+    content_type: &str,
     range_header: Option<&str>,
 ) -> Result<(), SyncError> {
-    let mut file = File::open(&file_entry.local_path)?;
+    let mut file = File::open(file_path)?;
     let total_size = file.metadata()?.len();
 
     if let Some(range_val) = range_header {
@@ -1991,7 +2233,7 @@ fn stream_offer_file(
         let len = end - start + 1;
         file.seek(SeekFrom::Start(start))?;
         let head = format!(
-            "HTTP/1.1 206 Partial Content\r\nContent-Type: application/octet-stream\r\nAccept-Ranges: bytes\r\nContent-Range: bytes {start}-{end}/{total_size}\r\nContent-Length: {len}\r\nConnection: close\r\n\r\n"
+            "HTTP/1.1 206 Partial Content\r\nContent-Type: {content_type}\r\nAccept-Ranges: bytes\r\nContent-Range: bytes {start}-{end}/{total_size}\r\nContent-Length: {len}\r\nConnection: close\r\n\r\n"
         );
         stream.write_all(head.as_bytes())?;
         copy_exact_chunks(&mut file, stream, len)?;
@@ -2000,7 +2242,7 @@ fn stream_offer_file(
     }
 
     let head = format!(
-        "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nAccept-Ranges: bytes\r\nContent-Length: {total_size}\r\nConnection: close\r\n\r\n"
+        "HTTP/1.1 200 OK\r\nContent-Type: {content_type}\r\nAccept-Ranges: bytes\r\nContent-Length: {total_size}\r\nConnection: close\r\n\r\n"
     );
     stream.write_all(head.as_bytes())?;
     copy_exact_chunks(&mut file, stream, total_size)?;
@@ -2092,6 +2334,72 @@ fn percent_decode(raw: &str) -> String {
         i += 1;
     }
     String::from_utf8_lossy(&out).to_string()
+}
+
+/// Bounded audio preview slice returned by [`fetch_remote_track_preview`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RemoteTrackPreview {
+    pub uid_hex: String,
+    pub content_type: String,
+    pub total_bytes: u64,
+    pub bytes: Vec<u8>,
+}
+
+/// Streams a bounded Look-and-Copy pre-listen audio chunk from a peer (`GET /v1/library/preview`).
+pub fn fetch_remote_track_preview(
+    addr: SocketAddr,
+    requester_device_id: &str,
+    pairing_code: Option<&str>,
+    uid_hex: &str,
+    max_bytes: usize,
+) -> Result<RemoteTrackPreview, SyncError> {
+    let clamped = max_bytes.clamp(1024, MAX_MANIFEST_BYTES);
+    let range_hdr = format!("bytes=0-{}", clamped - 1);
+    let path = format!("/v1/library/preview?uid={}", percent_encode(uid_hex));
+    let mut headers = vec![
+        ("X-Device-Id", requester_device_id),
+        ("Range", range_hdr.as_str()),
+    ];
+    if let Some(code) = pairing_code.filter(|s| !s.trim().is_empty()) {
+        headers.push(("X-Pairing-Code", code));
+    }
+    let (status, resp_headers, body) = http_request_bytes_with_headers(
+        addr,
+        "GET",
+        &path,
+        &headers,
+        &[],
+        Duration::from_secs(15),
+    )?;
+    if status == 403 {
+        let reason = serde_json::from_slice::<serde_json::Value>(&body)
+            .ok()
+            .and_then(|v| v.get("error").and_then(|e| e.as_str()).map(str::to_string))
+            .unwrap_or_else(|| "Pairing required".to_string());
+        return Err(SyncError::Declined(reason));
+    }
+    if status != 200 && status != 206 {
+        return Err(SyncError::Protocol(format!(
+            "preview HTTP {status}: {}",
+            String::from_utf8_lossy(&body)
+        )));
+    }
+    let content_type = resp_headers
+        .get("content-type")
+        .cloned()
+        .unwrap_or_else(|| "application/octet-stream".to_string());
+    let total_bytes = resp_headers
+        .get("content-range")
+        .and_then(|cr| cr.rsplit('/').next())
+        .and_then(|tot| tot.parse::<u64>().ok())
+        .unwrap_or(body.len() as u64);
+
+    Ok(RemoteTrackPreview {
+        uid_hex: uid_hex.to_string(),
+        content_type,
+        total_bytes,
+        bytes: body,
+    })
 }
 
 /// Fetches a paginated, read-only library catalog snapshot from a peer (`GET /v1/library/browse`).
@@ -2526,6 +2834,19 @@ fn http_request_bytes(
     body: &[u8],
     timeout: Duration,
 ) -> Result<(u16, Vec<u8>), SyncError> {
+    let (status, _headers, resp_body) =
+        http_request_bytes_with_headers(addr, method, path, extra_headers, body, timeout)?;
+    Ok((status, resp_body))
+}
+
+fn http_request_bytes_with_headers(
+    addr: SocketAddr,
+    method: &str,
+    path: &str,
+    extra_headers: &[(&str, &str)],
+    body: &[u8],
+    timeout: Duration,
+) -> Result<(u16, HashMap<String, String>, Vec<u8>), SyncError> {
     let mut stream = TcpStream::connect_timeout(&addr, Duration::from_secs(10))?;
     stream.set_read_timeout(Some(timeout))?;
     stream.set_write_timeout(Some(Duration::from_secs(30)))?;
@@ -2543,7 +2864,7 @@ fn http_request_bytes(
     stream.write_all(body)?;
     stream.flush()?;
 
-    read_http_response(&mut stream)
+    read_http_response_with_headers(&mut stream)
 }
 
 fn http_stream_file(
@@ -2592,6 +2913,13 @@ fn http_stream_file(
 }
 
 fn read_http_response(stream: &mut TcpStream) -> Result<(u16, Vec<u8>), SyncError> {
+    let (status, _headers, body) = read_http_response_with_headers(stream)?;
+    Ok((status, body))
+}
+
+fn read_http_response_with_headers(
+    stream: &mut TcpStream,
+) -> Result<(u16, HashMap<String, String>, Vec<u8>), SyncError> {
     let mut reader = BufReader::new(stream.try_clone()?);
     let (status, headers) = read_http_response_head(&mut reader)?;
 
@@ -2608,7 +2936,7 @@ fn read_http_response(stream: &mut TcpStream) -> Result<(u16, Vec<u8>), SyncErro
         if cl > 0 {
             reader.read_exact(&mut body)?;
         }
-        return Ok((status, body));
+        return Ok((status, headers, body));
     }
 
     let mut body = Vec::new();
@@ -2619,5 +2947,5 @@ fn read_http_response(stream: &mut TcpStream) -> Result<(u16, Vec<u8>), SyncErro
             "response body exceeds MAX_MANIFEST_BYTES".into(),
         ));
     }
-    Ok((status, body))
+    Ok((status, headers, body))
 }

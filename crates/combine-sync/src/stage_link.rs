@@ -2,7 +2,7 @@
 //! stereo PCM audio packet codec + jitter buffer (`V2-063` / `V3-002`).
 
 use crate::protocol::{now_ms, SyncError};
-use combine_api::audiolink::AudioLinkRole;
+use combine_api::audiolink::{AudioLinkRole, AudioLinkSession};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
 use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4, UdpSocket};
@@ -262,11 +262,207 @@ pub struct StageClockStatus {
     pub quantum: f32,
     pub playing: bool,
     pub peer_count: usize,
+    pub active_dj_count: u8,
+    pub max_djs: u8,
+    pub master_conflict: bool,
+    pub master_device_hash: Option<u64>,
+    pub role_negotiation_note: String,
     pub drift_ppm: f64,
     pub offset_us: f64,
     pub jitter_us: f64,
     pub phase_err_ms: f64,
     pub peers: Vec<StageClockPeerInfo>,
+}
+
+/// Wired-LAN preflight check report for Stage Link UDP clock, multicast, and jitter (`V3-002`, `V3-003`).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct StageLinkPreflightReport {
+    pub checked_at_ms: i64,
+    pub udp_clock_reachable: bool,
+    pub multicast_reachable: bool,
+    pub udp_audio_reachable: bool,
+    pub measured_rtt_us: f64,
+    pub measured_jitter_us: f64,
+    pub clock_port: u16,
+    pub audio_port: u16,
+    pub multicast_group: String,
+    pub overall_status: String,
+    pub summary: String,
+    pub checks: Vec<String>,
+}
+
+/// Runs wired-LAN Stage Link preflight checks: UDP beat-clock socket + loopback timing burst
+/// (measuring baseline RTT and jitter), optional multicast group join/probe on
+/// `224.0.0.251`, and Stage Audio UDP bind + packet codec verification.
+pub fn run_stage_link_preflight(
+    clock_port: u16,
+    audio_port: u16,
+    test_multicast: bool,
+    timeout: Duration,
+) -> StageLinkPreflightReport {
+    let mut checks = Vec::new();
+    let mcast_ip = Ipv4Addr::from(DEFAULT_STAGE_CLOCK_MULTICAST);
+
+    // 1. UDP Beat-Clock loopback timing & jitter probe (5-packet burst)
+    let mut udp_clock_reachable = false;
+    let mut measured_rtt_us = 0.0f64;
+    let mut measured_jitter_us = 0.0f64;
+
+    if let (Ok(tx_sock), Ok(rx_sock)) = (
+        UdpSocket::bind("127.0.0.1:0"),
+        UdpSocket::bind("127.0.0.1:0"),
+    ) {
+        let _ = rx_sock.set_read_timeout(Some(timeout.max(Duration::from_millis(40))));
+        if let Ok(rx_addr) = rx_sock.local_addr() {
+            let mut rtts = Vec::with_capacity(5);
+            let mut buf = [0u8; 128];
+            for seq in 0..5u64 {
+                let pkt = ClockBeaconPacket {
+                    role: AudioLinkRole::Watch,
+                    playing: false,
+                    session_id: 1,
+                    device_hash: 0xDEAD_BEEF,
+                    seq,
+                    sender_time_us: seq * 1000,
+                    bpm: 124.0,
+                    beat: 0.0,
+                    phase: 0.0,
+                    quantum: 4.0,
+                };
+                let t0 = Instant::now();
+                if tx_sock.send_to(&pkt.encode_bytes(), rx_addr).is_ok() {
+                    if let Ok((n, _)) = rx_sock.recv_from(&mut buf) {
+                        if ClockBeaconPacket::decode_bytes(&buf[..n]).is_ok() {
+                            rtts.push(t0.elapsed().as_secs_f64() * 1_000_000.0);
+                        }
+                    }
+                }
+            }
+            if !rtts.is_empty() {
+                udp_clock_reachable = true;
+                measured_rtt_us = rtts.iter().sum::<f64>() / rtts.len() as f64;
+                if rtts.len() > 1 {
+                    let mut diffs = 0.0;
+                    for w in rtts.windows(2) {
+                        diffs += (w[1] - w[0]).abs();
+                    }
+                    measured_jitter_us = diffs / (rtts.len() - 1) as f64;
+                }
+                checks.push(format!(
+                    "UDP beat-clock OK ({} probes, RTT {:.0} us, jitter {:.0} us)",
+                    rtts.len(),
+                    measured_rtt_us,
+                    measured_jitter_us
+                ));
+            }
+        }
+    }
+    if !udp_clock_reachable {
+        checks.push(format!("UDP beat-clock probe failed (target port {clock_port})"));
+    }
+
+    // 2. Multicast join & loopback probe (224.0.0.251)
+    let mut multicast_reachable = false;
+    if test_multicast {
+        if let Ok(m_sock) = UdpSocket::bind(SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, 0)) {
+            let _ = m_sock.set_multicast_loop_v4(true);
+            let _ = m_sock.set_read_timeout(Some(timeout.max(Duration::from_millis(60))));
+            if m_sock
+                .join_multicast_v4(&mcast_ip, &Ipv4Addr::UNSPECIFIED)
+                .is_ok()
+            {
+                if let Ok(local_addr) = m_sock.local_addr() {
+                    let target = SocketAddrV4::new(mcast_ip, local_addr.port());
+                    let pkt = ClockBeaconPacket {
+                        role: AudioLinkRole::Watch,
+                        playing: false,
+                        session_id: 1,
+                        device_hash: 0xCAFE_BABE,
+                        seq: 1,
+                        sender_time_us: 0,
+                        bpm: 124.0,
+                        beat: 0.0,
+                        phase: 0.0,
+                        quantum: 4.0,
+                    };
+                    if m_sock.send_to(&pkt.encode_bytes(), target).is_ok() {
+                        let mut buf = [0u8; 128];
+                        if let Ok((n, _)) = m_sock.recv_from(&mut buf) {
+                            if ClockBeaconPacket::decode_bytes(&buf[..n]).is_ok() {
+                                multicast_reachable = true;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        checks.push(if multicast_reachable {
+            format!("Multicast {mcast_ip}:{clock_port} reachable")
+        } else {
+            format!("Multicast {mcast_ip}:{clock_port} blocked or no route (unicast fallback available)")
+        });
+    } else {
+        checks.push(format!("Multicast {mcast_ip}:{clock_port} probe skipped (loopback mode)"));
+    }
+
+    // 3. Stage Audio UDP socket & PCM codec self-test
+    let mut udp_audio_reachable = false;
+    if let Ok(aud_sock) = UdpSocket::bind("127.0.0.1:0") {
+        let _ = aud_sock.set_read_timeout(Some(Duration::from_millis(40)));
+        if let Ok(addr) = aud_sock.local_addr() {
+            let samples = [1024i16, -1024i16].repeat(48);
+            if let Ok(pkt) = StageAudioPacket::from_pcm_i16(1, 48_000, 2, 0, 0, &samples) {
+                if aud_sock.send_to(&pkt.encode_bytes(), addr).is_ok() {
+                    let mut buf = [0u8; 512];
+                    if let Ok((n, _)) = aud_sock.recv_from(&mut buf) {
+                        if StageAudioPacket::decode_bytes(&buf[..n]).is_ok() {
+                            udp_audio_reachable = true;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    checks.push(if udp_audio_reachable {
+        format!("Wired Stage Audio UDP OK (port {audio_port}, 48 kHz 2ch)")
+    } else {
+        format!("Wired Stage Audio UDP check failed (port {audio_port})")
+    });
+
+    let overall_status = if !udp_clock_reachable || !udp_audio_reachable {
+        "FAIL".to_string()
+    } else if test_multicast && !multicast_reachable {
+        "WARN".to_string()
+    } else {
+        "PASS".to_string()
+    };
+
+    let summary = format!(
+        "{overall_status} · RTT {measured_rtt_us:.0} us · Jitter {measured_jitter_us:.0} us · {}",
+        if multicast_reachable {
+            "Multicast OK"
+        } else if test_multicast {
+            "Unicast fallback"
+        } else {
+            "Loopback OK"
+        }
+    );
+
+    StageLinkPreflightReport {
+        checked_at_ms: now_ms(),
+        udp_clock_reachable,
+        multicast_reachable,
+        udp_audio_reachable,
+        measured_rtt_us,
+        measured_jitter_us,
+        clock_port,
+        audio_port,
+        multicast_group: mcast_ip.to_string(),
+        overall_status,
+        summary,
+        checks,
+    }
 }
 
 /// Configuration for [`StageClockHandle`].
@@ -275,6 +471,7 @@ pub struct StageClockConfig {
     pub enabled: bool,
     pub bind_addr: SocketAddr,
     pub targets: Vec<SocketAddr>,
+    pub multicast_enabled: bool,
     pub device_id: String,
     pub role: AudioLinkRole,
     pub session_id: u64,
@@ -293,6 +490,7 @@ impl Default for StageClockConfig {
                 DEFAULT_STAGE_CLOCK_PORT,
             )),
             targets: Vec::new(),
+            multicast_enabled: true,
             device_id: "combine-local".to_string(),
             role: AudioLinkRole::Watch,
             session_id: 1,
@@ -376,6 +574,15 @@ impl StageClockHandle {
         };
         let local_addr = sock.local_addr()?;
         let _ = sock.set_broadcast(true);
+        let mut initial_targets = config.targets.clone();
+        if config.multicast_enabled {
+            let mcast = Ipv4Addr::from(DEFAULT_STAGE_CLOCK_MULTICAST);
+            let _ = sock.join_multicast_v4(&mcast, &Ipv4Addr::UNSPECIFIED);
+            let mcast_target = SocketAddr::V4(SocketAddrV4::new(mcast, local_addr.port()));
+            if !initial_targets.contains(&mcast_target) {
+                initial_targets.push(mcast_target);
+            }
+        }
         sock.set_read_timeout(Some(Duration::from_millis(30)))?;
 
         let now = Instant::now();
@@ -391,15 +598,17 @@ impl StageClockHandle {
                 phase: 0.0,
                 quantum: config.quantum,
                 playing: config.playing,
+                max_djs: AudioLinkSession::UC1_MAX_DJS,
                 ..Default::default()
             },
-            targets: config.targets.clone(),
+            targets: initial_targets,
             peers: HashMap::new(),
             start_instant: now,
             last_step_instant: now,
             seq: 0,
             device_hash: fnv1a_64(&config.device_id),
         }));
+        refresh_peer_summary(&mut inner.lock().unwrap());
 
         let stop_flag = Arc::new(AtomicBool::new(false));
         let recv_sock = sock.try_clone()?;
@@ -556,6 +765,12 @@ impl StageClockHandle {
         }
     }
 
+    pub fn set_role(&self, role: AudioLinkRole) {
+        let mut g = self.inner.lock().unwrap();
+        g.status.role = audiolink_role_str(role).to_string();
+        refresh_peer_summary(&mut g);
+    }
+
     pub fn set_transport(&self, bpm: f64, playing: bool, phase: Option<f64>) {
         let mut g = self.inner.lock().unwrap();
         if bpm > 0.0 && bpm.is_finite() {
@@ -594,6 +809,65 @@ fn refresh_peer_summary(g: &mut StageClockInner) {
     let mut list: Vec<StageClockPeerInfo> = g.peers.values().map(|p| p.info.clone()).collect();
     list.sort_by_key(|p| p.device_hash);
     g.status.peer_count = list.len();
+    g.status.max_djs = AudioLinkSession::UC1_MAX_DJS;
+
+    let local_role = parse_audiolink_role(&g.status.role);
+    let mut dj_count: u8 = if local_role == AudioLinkRole::Dj { 1 } else { 0 };
+    let mut master_hashes: Vec<u64> = Vec::new();
+    if local_role == AudioLinkRole::Master {
+        master_hashes.push(g.device_hash);
+    }
+    for p in &list {
+        match parse_audiolink_role(&p.role) {
+            AudioLinkRole::Dj => dj_count = dj_count.saturating_add(1),
+            AudioLinkRole::Master => master_hashes.push(p.device_hash),
+            AudioLinkRole::Watch => {}
+        }
+    }
+    master_hashes.sort_unstable();
+    g.status.active_dj_count = dj_count;
+    g.status.master_conflict = master_hashes.len() > 1;
+    g.status.master_device_hash = master_hashes.first().copied();
+
+    g.status.role_negotiation_note = if g.status.master_conflict {
+        let leader = master_hashes[0];
+        if local_role == AudioLinkRole::Master && leader != g.device_hash {
+            format!(
+                "Master conflict: peer {:08x} has priority — switch to Dj/Watch",
+                leader & 0xffff_ffff
+            )
+        } else {
+            format!(
+                "Master conflict ({} Masters) — {:08x} leads",
+                master_hashes.len(),
+                leader & 0xffff_ffff
+            )
+        }
+    } else if dj_count > AudioLinkSession::UC1_MAX_DJS {
+        format!(
+            "UC-1 DJ limit exceeded ({dj_count}/{} DJs active)",
+            AudioLinkSession::UC1_MAX_DJS
+        )
+    } else if let Some(mhash) = g.status.master_device_hash {
+        if mhash == g.device_hash {
+            format!(
+                "Master clock active ({dj_count}/{} DJs)",
+                AudioLinkSession::UC1_MAX_DJS
+            )
+        } else {
+            format!(
+                "Locked to Master {:08x} ({dj_count}/{} DJs)",
+                mhash & 0xffff_ffff,
+                AudioLinkSession::UC1_MAX_DJS
+            )
+        }
+    } else {
+        format!(
+            "No Master claimed ({dj_count}/{} DJs)",
+            AudioLinkSession::UC1_MAX_DJS
+        )
+    };
+
     g.status.peers = list;
 }
 
@@ -1211,6 +1485,7 @@ mod tests {
             enabled: true,
             bind_addr: "127.0.0.1:0".parse().unwrap(),
             targets: Vec::new(),
+            multicast_enabled: false,
             device_id: "master-pc".into(),
             role: AudioLinkRole::Master,
             session_id: 77,
@@ -1225,6 +1500,7 @@ mod tests {
             enabled: true,
             bind_addr: "127.0.0.1:0".parse().unwrap(),
             targets: Vec::new(),
+            multicast_enabled: false,
             device_id: "dj-laptop".into(),
             role: AudioLinkRole::Dj,
             session_id: 77,

@@ -1497,6 +1497,147 @@ pub fn read_sync_conflicts(library_dir: &Path) -> Vec<SyncConflict> {
     serde_json::from_str(&raw).unwrap_or_default()
 }
 
+/// Choice for resolving a field-level [`SyncConflict`] manually.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum SyncConflictResolution {
+    KeepLocal,
+    KeepRemote,
+    Custom(SyncFieldValue),
+}
+
+/// Resolves a persisted [`SyncConflict`] by `conflict_id`, applies the chosen value to
+/// `db_path` (when `KeepRemote` or `Custom`), clears the conflict entry from
+/// `<library_dir>/sync/sync-conflicts.json`, and writes an IPC refresh signal.
+pub fn resolve_sync_conflict(
+    db_path: &Path,
+    session_path: &Path,
+    conflict_id: &str,
+    choice: SyncConflictResolution,
+    local_origin: SyncEditOrigin,
+) -> Result<SyncConflict, SyncError> {
+    let lib_dir = db_path.parent().unwrap_or_else(|| Path::new("."));
+    let mut conflicts = read_sync_conflicts(lib_dir);
+    let Some(idx) = conflicts.iter().position(|c| c.conflict_id == conflict_id) else {
+        return Err(SyncError::Protocol(format!(
+            "Sync conflict '{conflict_id}' not found"
+        )));
+    };
+    let mut conflict = conflicts.remove(idx);
+
+    let (chosen_value, note, apply_to_db) = match choice {
+        SyncConflictResolution::KeepLocal => (
+            conflict.local_value.clone(),
+            "Resolved manually (kept local)".to_string(),
+            false,
+        ),
+        SyncConflictResolution::KeepRemote => (
+            conflict.remote_value.clone(),
+            "Resolved manually (kept remote)".to_string(),
+            true,
+        ),
+        SyncConflictResolution::Custom(val) => (
+            val,
+            "Resolved manually (custom value)".to_string(),
+            true,
+        ),
+    };
+
+    let mut db_rev = 0i64;
+    if apply_to_db {
+        db_rev = apply_local_field_edits(
+            db_path,
+            session_path,
+            &conflict.uid_hex,
+            local_origin.clone(),
+            vec![(conflict.field, chosen_value.clone())],
+        )?;
+    }
+
+    // Update ledger base_value to the resolved value so subsequent syncs treat it as converged.
+    let mut ledger = load_origin_ledger(db_path);
+    let t_key = ledger_key(&conflict.sha256, &conflict.uid_hex);
+    let entry_map = ledger.tracks.entry(t_key).or_default();
+    entry_map.insert(
+        conflict.field.as_str().to_string(),
+        FieldOriginEntry {
+            field: conflict.field,
+            value: chosen_value.clone(),
+            base_value: Some(chosen_value.clone()),
+            origin: local_origin.clone(),
+            local_edited: apply_to_db,
+        },
+    );
+    save_origin_ledger(db_path, &ledger)?;
+    save_sync_conflicts(lib_dir, &conflicts)?;
+
+    conflict.resolved_to = Some(chosen_value);
+    conflict.resolution_note = note;
+
+    let mut manifest = SyncManifest::new(
+        &local_origin.machine_id,
+        &local_origin.machine_name,
+        "Combine Link",
+        SyncScope::Tracks,
+    );
+    manifest.transfer_id = format!("conflict-resolve-{}", now_ms());
+    let summary = SqliteImportSummary {
+        existing: 1,
+        db_rev,
+        ..Default::default()
+    };
+    let _ = write_ipc_refresh_signal(lib_dir, &summary, &manifest);
+
+    Ok(conflict)
+}
+
+/// Resolves the live local audio file path and MIME content-type for `uid_hex` in `db_path`
+/// using `SQLITE_OPEN_READ_ONLY` (`NB-010` Look-and-Copy pre-listen).
+pub fn resolve_track_audio_path_readonly(
+    db_path: &Path,
+    uid_hex: &str,
+) -> Result<Option<(PathBuf, &'static str)>, SyncError> {
+    let Some(uid) = parse_uid_hex(uid_hex) else {
+        return Ok(None);
+    };
+    if !db_path.is_file() {
+        return Ok(None);
+    }
+    let conn = Connection::open_with_flags(db_path, OpenFlags::SQLITE_OPEN_READ_ONLY)
+        .map_err(|e| SyncError::Database(e.to_string()))?;
+    let rel_opt: Option<String> = conn
+        .query_row(
+            "SELECT p.rel_path
+             FROM record r
+             JOIN record_path p ON p.record = r.id AND p.is_primary = 1
+             WHERE r.uid = ?1 AND r.state NOT IN ('hidden', 'removed')",
+            [&uid[..]],
+            |r| r.get(0),
+        )
+        .ok();
+    let Some(rel) = rel_opt else {
+        return Ok(None);
+    };
+    let resolved = resolve_source_path(db_path, &rel);
+    if !resolved.is_file() {
+        return Ok(None);
+    }
+    let mime = match resolved
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.to_ascii_lowercase())
+        .as_deref()
+    {
+        Some("wav") => "audio/wav",
+        Some("flac") => "audio/flac",
+        Some("mp3") => "audio/mpeg",
+        Some("m4a" | "mp4" | "aac") => "audio/mp4",
+        Some("ogg" | "opus") => "audio/ogg",
+        Some("aif" | "aiff") => "audio/aiff",
+        _ => "application/octet-stream",
+    };
+    Ok(Some((resolved, mime)))
+}
+
 /// Removes a resolved conflict by `conflict_id` from `<library_dir>/sync/sync-conflicts.json`.
 pub fn clear_sync_conflict(library_dir: &Path, conflict_id: &str) -> Result<bool, SyncError> {
     let mut all = read_sync_conflicts(library_dir);
