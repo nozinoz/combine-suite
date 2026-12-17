@@ -104,6 +104,7 @@ pub struct TrellisProject {
 }
 
 impl TrellisProject {
+    #[allow(dead_code)]
     pub fn demo() -> Self {
         let b = BeatTick::TICKS_PER_BEAT;
         Self {
@@ -267,6 +268,7 @@ pub struct PerfCaptureScript {
 }
 
 impl PerfCaptureScript {
+    #[allow(dead_code)]
     pub fn demo() -> Self {
         let b = BeatTick::TICKS_PER_BEAT;
         Self {
@@ -389,6 +391,7 @@ pub struct TrellisBank {
 }
 
 impl TrellisBank {
+    #[allow(dead_code)]
     pub fn demo() -> Self {
         let mut alt = TrellisProject::demo();
         alt.name = "Peak Hour Build Bank".into();
@@ -518,6 +521,7 @@ impl TrellisProject {
     }
 
     /// Reconstructs a `TrellisProject` from a `PerfCaptureScript`.
+    #[allow(dead_code)]
     pub fn from_perfcapture(script: &PerfCaptureScript) -> Self {
         let mut lanes: Vec<TrellisLaneDoc> = Vec::new();
         let mut next_lane_id = 1usize;

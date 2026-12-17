@@ -163,30 +163,61 @@ impl eframe::App for TrellisApp {
         egui::CentralPanel::default()
             .frame(egui::Frame::new().fill(BG).inner_margin(24))
             .show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    ui.vertical(|ui| {
-                        ui.label(RichText::new("Combine : Trellis").size(22.0).color(TEXT).strong());
-                        ui.label(
-                            RichText::new(format!(
-                                "Controller Cue & BeatTick Automation Studio · {} · {:.1} BPM · {} bars",
-                                self.project.name, self.project.bpm, self.project.bars
-                            ))
-                            .size(12.5)
-                            .color(MUTED),
-                        );
-                    });
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui.button("Export Console Curves").clicked() {
-                            let curves = self.project.to_console_curves(25.0);
-                            let out = std::env::temp_dir().join("trellis-console-curves.json");
-                            self.status = match curves.save_json(&out) {
-                                Ok(()) => Some(format!(
-                                    "Saved Console curves ({} lanes) -> {}",
-                                    curves.lanes.len(),
-                                    out.display()
-                                )),
+                ui.vertical(|ui| {
+                    ui.label(RichText::new("Combine : Trellis").size(22.0).color(TEXT).strong());
+                    ui.label(
+                        RichText::new(format!(
+                            "Controller Cue & BeatTick Automation Studio · {} · {:.1} BPM · {} bars",
+                            self.project.name, self.project.bpm, self.project.bars
+                        ))
+                        .size(12.5)
+                        .color(MUTED),
+                    );
+                });
+                ui.add_space(8.0);
+                ui.horizontal_wrapped(|ui| {
+                        if ui.button("Filter Sweep Preset").clicked() {
+                            let tick = BeatTick((self.cursor_beats as i64) * BeatTick::TICKS_PER_BEAT);
+                            self.project.apply_preset(0, TrellisPreset::FilterSweep, tick);
+                            self.status = Some("Added FilterSweep preset breakpoint".into());
+                        }
+                        if ui.button("Echo Build Preset").clicked() {
+                            let tick = BeatTick((self.cursor_beats as i64) * BeatTick::TICKS_PER_BEAT);
+                            self.project.apply_preset(0, TrellisPreset::EchoBuild, tick);
+                            self.status = Some("Added EchoBuild preset breakpoint".into());
+                        }
+                        if ui.button("Export JSON").clicked() {
+                            let out = std::env::temp_dir().join("trellis-sequence.json");
+                            self.status = match self.project.save_json(&out) {
+                                Ok(()) => Some(format!("Saved sequence to {}", out.display())),
                                 Err(e) => Some(e),
                             };
+                        }
+                        if ui.button("Export PerfCapture JSON").clicked() {
+                            let out = std::env::temp_dir().join("trellis-perfcapture.json");
+                            self.status = match self.perf_script.save_json(&out) {
+                                Ok(()) => Some(format!("Saved PerfCapture script to {}", out.display())),
+                                Err(e) => Some(e),
+                            };
+                        }
+                        if ui.button("Export Bank").clicked() {
+                            let bank = TrellisBank {
+                                schema: sequence::TRELLIS_BANK_SCHEMA.into(),
+                                bank_name: self.project.name.clone(),
+                                projects: vec![self.project.clone()],
+                            };
+                            let out = std::env::temp_dir().join("trellis-bank.json");
+                            self.status = match bank.save_json(&out) {
+                                Ok(()) => Some(format!("Saved Trellis bank -> {}", out.display())),
+                                Err(e) => Some(e),
+                            };
+                        }
+                        if ui.button("Sync -> PerfCapture").clicked() {
+                            self.perf_script = self.project.to_perfcapture();
+                            self.status = Some(format!(
+                                "Synced {} events into PerfCapture script",
+                                self.perf_script.events.len()
+                            ));
                         }
                         if ui.button("Import Console Curves").clicked() {
                             let path = std::env::temp_dir().join("trellis-console-curves.json");
@@ -201,50 +232,18 @@ impl eframe::App for TrellisApp {
                                 Err(e) => Some(e),
                             };
                         }
-                        if ui.button("Sync -> PerfCapture").clicked() {
-                            self.perf_script = self.project.to_perfcapture();
-                            self.status = Some(format!(
-                                "Synced {} events into PerfCapture script",
-                                self.perf_script.events.len()
-                            ));
-                        }
-                        if ui.button("Export Bank").clicked() {
-                            let bank = TrellisBank {
-                                schema: sequence::TRELLIS_BANK_SCHEMA.into(),
-                                bank_name: self.project.name.clone(),
-                                projects: vec![self.project.clone()],
-                            };
-                            let out = std::env::temp_dir().join("trellis-bank.json");
-                            self.status = match bank.save_json(&out) {
-                                Ok(()) => Some(format!("Saved Trellis bank -> {}", out.display())),
+                        if ui.button("Export Console Curves").clicked() {
+                            let curves = self.project.to_console_curves(25.0);
+                            let out = std::env::temp_dir().join("trellis-console-curves.json");
+                            self.status = match curves.save_json(&out) {
+                                Ok(()) => Some(format!(
+                                    "Saved Console curves ({} lanes) -> {}",
+                                    curves.lanes.len(),
+                                    out.display()
+                                )),
                                 Err(e) => Some(e),
                             };
                         }
-                        if ui.button("Export PerfCapture JSON").clicked() {
-                            let out = std::env::temp_dir().join("trellis-perfcapture.json");
-                            self.status = match self.perf_script.save_json(&out) {
-                                Ok(()) => Some(format!("Saved PerfCapture script to {}", out.display())),
-                                Err(e) => Some(e),
-                            };
-                        }
-                        if ui.button("Export JSON").clicked() {
-                            let out = std::env::temp_dir().join("trellis-sequence.json");
-                            self.status = match self.project.save_json(&out) {
-                                Ok(()) => Some(format!("Saved sequence to {}", out.display())),
-                                Err(e) => Some(e),
-                            };
-                        }
-                        if ui.button("Echo Build Preset").clicked() {
-                            let tick = BeatTick((self.cursor_beats as i64) * BeatTick::TICKS_PER_BEAT);
-                            self.project.apply_preset(0, TrellisPreset::EchoBuild, tick);
-                            self.status = Some("Added EchoBuild preset breakpoint".into());
-                        }
-                        if ui.button("Filter Sweep Preset").clicked() {
-                            let tick = BeatTick((self.cursor_beats as i64) * BeatTick::TICKS_PER_BEAT);
-                            self.project.apply_preset(0, TrellisPreset::FilterSweep, tick);
-                            self.status = Some("Added FilterSweep preset breakpoint".into());
-                        }
-                    });
                 });
                 if let Some(st) = &self.status {
                     ui.add_space(6.0);
