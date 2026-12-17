@@ -71,7 +71,7 @@ impl ComponentId {
             Self::Assist => "Local MCP assistant for set prep.",
             Self::Link => "LAN library/gig sync, audio, MIDI, telemetry & Combine Assist bridge.",
             Self::PackageManager => "Unified suite installer & updater.",
-            Self::Synth => "Polyphonic subtractive + 2-op FM synthesizer & 16-step sequencer.",
+            Self::Synth => "16-pad Drum & Synth Groovebox, 2-op FM Poly Synth & 16-step sequencer.",
         }
     }
 

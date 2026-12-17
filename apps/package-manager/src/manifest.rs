@@ -119,14 +119,14 @@ pub fn default_suite_manifest() -> Vec<ComponentRelease> {
         .map(|id| {
             let (ver, sha256, download_url) = match id {
                 ComponentId::Decks => (
-                    SemVer { major: 2, minor: 1, patch: 0 },
+                    SemVer { major: 2, minor: 1, patch: 1 },
                     String::new(),
-                    "https://github.com/nozinoz/combine-suite-releases/releases/download/decks-v2.1.0/decks-v2.1.0-win64.zip".to_string(),
+                    "https://github.com/nozinoz/combine-suite-releases/releases/download/decks-v2.1.1/decks-v2.1.1-win64.zip".to_string(),
                 ),
                 ComponentId::Crate => (
-                    SemVer { major: 0, minor: 5, patch: 0 },
+                    SemVer { major: 0, minor: 5, patch: 1 },
                     String::new(),
-                    "https://github.com/nozinoz/combine-suite-releases/releases/download/crate-v0.5.0/crate-v0.5.0-win64.zip".to_string(),
+                    "https://github.com/nozinoz/combine-suite-releases/releases/download/crate-v0.5.1/crate-v0.5.1-win64.zip".to_string(),
                 ),
                 ComponentId::Console => (
                     SemVer { major: 0, minor: 5, patch: 0 },
@@ -149,19 +149,19 @@ pub fn default_suite_manifest() -> Vec<ComponentRelease> {
                     "https://github.com/nozinoz/combine-suite-releases/releases/download/assist-v0.3.0/assist-v0.3.0-win64.zip".to_string(),
                 ),
                 ComponentId::Link => (
-                    SemVer { major: 0, minor: 3, patch: 0 },
+                    SemVer { major: 0, minor: 3, patch: 1 },
                     String::new(),
-                    "https://github.com/nozinoz/combine-suite-releases/releases/download/link-v0.3.0/link-v0.3.0-win64.zip".to_string(),
+                    "https://github.com/nozinoz/combine-suite-releases/releases/download/link-v0.3.1/link-v0.3.1-win64.zip".to_string(),
                 ),
                 ComponentId::PackageManager => (
-                    SemVer { major: 0, minor: 5, patch: 0 },
+                    SemVer { major: 0, minor: 5, patch: 1 },
                     String::new(),
-                    "https://github.com/nozinoz/combine-suite-releases/releases/download/package-manager-v0.5.0/combine-package-manager-v0.5.0-windows-x64.zip".to_string(),
+                    "https://github.com/nozinoz/combine-suite-releases/releases/download/package-manager-v0.5.1/combine-package-manager-v0.5.1-windows-x64.zip".to_string(),
                 ),
                 ComponentId::Synth => (
-                    SemVer { major: 0, minor: 2, patch: 0 },
+                    SemVer { major: 0, minor: 3, patch: 0 },
                     String::new(),
-                    "https://github.com/nozinoz/combine-suite-releases/releases/download/synth-v0.2.0/synth-v0.2.0-win64.zip".to_string(),
+                    "https://github.com/nozinoz/combine-suite-releases/releases/download/synth-v0.3.0/synth-v0.3.0-win64.zip".to_string(),
                 ),
             };
             ComponentRelease {
@@ -262,7 +262,7 @@ pub fn save_manifest_file(path: &Path, manifest: &SuiteManifest) -> Result<(), S
 /// Fetch a `manifest.json` from a remote URL.
 pub fn fetch_manifest_url(url: &str) -> Result<SuiteManifest, String> {
     let resp = ureq::get(url)
-        .set("User-Agent", "combine-package-manager/0.5.0")
+        .set("User-Agent", concat!("combine-package-manager/", env!("CARGO_PKG_VERSION")))
         .set("Accept", "application/json")
         .call()
         .map_err(|e| format!("Manifest fetch failed: {e}"))?;
@@ -515,7 +515,7 @@ pub fn list_component_releases(repo: &str, slug: &str) -> Result<Vec<ReleaseEntr
     };
     let url = format!("https://api.github.com/repos/{repo}/releases?per_page=30");
     let resp = ureq::get(&url)
-        .set("User-Agent", "combine-package-manager/0.5.0")
+        .set("User-Agent", concat!("combine-package-manager/", env!("CARGO_PKG_VERSION")))
         .set("Accept", "application/vnd.github+json")
         .call()
         .map_err(|e| format!("GitHub API request failed: {e}"))?;
@@ -1075,7 +1075,7 @@ pub fn download_release_asset(url: &str, dest_path: &Path, expected_sha256: &str
         }
     }
     let resp = ureq::get(url)
-        .set("User-Agent", "combine-package-manager/0.3.5")
+        .set("User-Agent", concat!("combine-package-manager/", env!("CARGO_PKG_VERSION")))
         .call()
         .map_err(|e| format!("Download failed: {e}"))?;
     let mut buf = Vec::new();
@@ -1212,7 +1212,7 @@ pub fn fetch_github_releases_manifest(repo: &str) -> Result<SuiteManifest, Strin
     let include_prerelease = load_config(&config_path()).pre_release;
     let url = format!("https://api.github.com/repos/{repo}/releases?per_page=40");
     let resp = ureq::get(&url)
-        .set("User-Agent", "combine-package-manager/0.3.5")
+        .set("User-Agent", concat!("combine-package-manager/", env!("CARGO_PKG_VERSION")))
         .set("Accept", "application/vnd.github+json")
         .call()
         .map_err(|e| format!("GitHub API request failed: {e}"))?;
@@ -1585,7 +1585,7 @@ pub fn sync_stems_models<F: FnMut(StemsProgress)>(
     });
 
     let resp = ureq::get(manifest_url)
-        .set("User-Agent", "combine-package-manager/0.3.5")
+        .set("User-Agent", concat!("combine-package-manager/", env!("CARGO_PKG_VERSION")))
         .call()
         .map_err(|e| format!("Failed to fetch stems manifest: {e}"))?;
     let text = resp
@@ -1647,7 +1647,7 @@ pub fn sync_stems_models<F: FnMut(StemsProgress)>(
 
         let dl_res: Result<(), String> = (|| {
             let asset_resp = ureq::get(&url)
-                .set("User-Agent", "combine-package-manager/0.3.5")
+                .set("User-Agent", concat!("combine-package-manager/", env!("CARGO_PKG_VERSION")))
                 .call()
                 .map_err(|e| format!("Download failed for {}: {e}", entry.path))?;
             let mut reader = asset_resp.into_reader();
@@ -1741,6 +1741,39 @@ mod tests {
     }
 
     #[test]
+    fn default_suite_manifest_covers_all_9_components_with_synced_valid_versions() {
+        let manifest = default_suite_manifest();
+        assert_eq!(manifest.len(), ComponentId::ALL.len());
+        let expected = [
+            (ComponentId::Decks, "2.1.1"),
+            (ComponentId::Crate, "0.5.1"),
+            (ComponentId::Console, "0.5.0"),
+            (ComponentId::Trellis, "0.3.0"),
+            (ComponentId::Kit, "0.3.0"),
+            (ComponentId::Assist, "0.3.0"),
+            (ComponentId::Link, "0.3.1"),
+            (ComponentId::PackageManager, "0.5.1"),
+            (ComponentId::Synth, "0.3.0"),
+        ];
+        for (id, ver_str) in expected {
+            let entry = manifest
+                .iter()
+                .find(|r| r.id == id)
+                .unwrap_or_else(|| panic!("missing component {id:?}"));
+            let want = SemVer::parse(ver_str).expect("valid expected semver");
+            assert_eq!(entry.version, want, "version mismatch for {}", id.slug());
+            assert!(
+                entry.download_url.contains(ver_str),
+                "download URL for {} should contain {ver_str}: {}",
+                id.slug(),
+                entry.download_url
+            );
+            assert!(entry.min_api_version <= combine_api::API_VERSION);
+        }
+        assert_eq!(env!("CARGO_PKG_VERSION"), "0.5.1");
+    }
+
+    #[test]
     fn parses_per_component_tags() {
         assert_eq!(
             parse_component_tag("decks-v1.2.1"),
@@ -1781,9 +1814,9 @@ mod tests {
         assert_eq!(m[0].id, ComponentId::Decks);
         assert_eq!(m[0].version, SemVer { major: 1, minor: 3, patch: 0 });
         assert_eq!(m[0].download_url, "https://example.com/decks-win64.zip");
-        // Draft crate-v0.0.5 is ignored, so crate stays at default 0.5.0
+        // Draft crate-v0.0.5 is ignored, so crate stays at default 0.5.1
         assert_eq!(m[1].id, ComponentId::Crate);
-        assert_eq!(m[1].version, SemVer { major: 0, minor: 5, patch: 0 });
+        assert_eq!(m[1].version, SemVer { major: 0, minor: 5, patch: 1 });
     }
 
     #[test]
@@ -1931,10 +1964,10 @@ mod tests {
             .iter()
             .find(|r| r.id == ComponentId::Link)
             .expect("ComponentId::Link missing from default_suite_manifest");
-        assert_eq!(link_rel.version, SemVer { major: 0, minor: 3, patch: 0 });
+        assert_eq!(link_rel.version, SemVer { major: 0, minor: 3, patch: 1 });
         assert_eq!(
             link_rel.download_url,
-            "https://github.com/nozinoz/combine-suite-releases/releases/download/link-v0.3.0/link-v0.3.0-win64.zip"
+            "https://github.com/nozinoz/combine-suite-releases/releases/download/link-v0.3.1/link-v0.3.1-win64.zip"
         );
 
         let views = build_component_views(&manifest);
@@ -1947,7 +1980,7 @@ mod tests {
         assert_eq!(link_view.description, ComponentId::Link.description());
         assert!(link_view.description.contains("LAN library/gig sync"));
         assert!(link_view.description.contains("Combine Assist"));
-        assert_eq!(link_view.available_version, "0.3.0");
+        assert_eq!(link_view.available_version, "0.3.1");
         assert_eq!(link_view.download_url, link_rel.download_url);
 
         if component_is_on_disk(ComponentId::Link) {

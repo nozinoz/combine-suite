@@ -1,8 +1,8 @@
 [package]
 name = "combine-synth"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
-description = "Combine Synthesizer: standalone polyphonic subtractive + 2-op FM synthesizer and 16-step BPM sequencer (V2-096)"
+description = "Combine Synthesizer: polyphonic subtractive + 2-op FM synth, 16-pad Drum & Synth Groovebox & 16-step sequencer (V2-096/V2-097/V2-122)"
 
 [lib]
 name = "combine_synth"

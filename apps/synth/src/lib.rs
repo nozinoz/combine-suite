@@ -2,13 +2,19 @@
 
 pub mod audio;
 pub mod dsp;
+pub mod groovebox;
 pub mod presets;
 pub mod sequencer;
 
-pub use audio::{SharedAudioState, SynthAudioEngine};
+pub use audio::{EngineMode, SharedAudioState, SynthAudioEngine};
 pub use dsp::{
     midi_note_name, midi_to_hz, AdsrEnv, AdsrParams, EnvStage, PolySynth, SynthPatch, Waveform,
     MAX_VOICES,
+};
+pub use groovebox::{
+    bounce_groovebox_wav, default_pad_kit, render_groovebox_to_samples, ChordVoicing,
+    GroovePadSpec, GrooveStep, GrooveboxEngine, GrooveboxPattern, PadVoiceKind, SynthLaneStep,
+    CORE_DRUM_LANES, GROOVEBOX_PATTERN_SCHEMA, NUM_PADS,
 };
 pub use presets::{SynthHostEngine, SynthPresetBank, SynthPresetEntry, SYNTH_PRESET_BANK_SCHEMA};
 pub use sequencer::{
