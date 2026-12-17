@@ -1,13 +1,17 @@
 <#
 .SYNOPSIS
-    Strictly read-only audit checklist for stale release ZIPs, merged crate-q* branches,
-    and legacy worktree/hold folders.
+    Audit checklist and optional opt-in stale release ZIP pruner for Combine Suite.
 .DESCRIPTION
-    Reports cleanup candidates without modifying or deleting any files, folders, or git branches.
-    Supports -DryRun for explicit checklist preview mode.
+    By default (and with -DryRun), strictly read-only: reports stale release ZIPs,
+    merged crate-q* branches, and legacy worktree/hold folders without deleting anything.
+    When -PruneZips is passed (without -DryRun), deletes ONLY superseded [STALE] release
+    ZIPs in target/release and apps/decks/runs/ while preserving at least KeepLatest
+    highest-SemVer archives per component. Never deletes dev1-hold, legacy folders,
+    git branches, or remote GitHub releases.
 #>
 param(
     [switch]$DryRun,
+    [switch]$PruneZips,
     [int]$KeepLatest = 1,
     [string]$RepoRoot = (Split-Path -Parent $PSScriptRoot),
     [string]$LegacyWtRoot = "C:\Claude\Combine\code",
@@ -31,6 +35,20 @@ function Get-ZipComponentKey([string]$FileName) {
     return "__other__"
 }
 
+function Get-ZipSemVer([string]$FileName) {
+    if ($FileName -match '-v(\d+)\.(\d+)\.(\d+)(?:\.(\d+))?') {
+        $maj = [int]$Matches[1]
+        $min = [int]$Matches[2]
+        $pat = [int]$Matches[3]
+        $rev = if ($Matches[4]) { [int]$Matches[4] } else { 0 }
+        return [version]::new($maj, $min, $pat, $rev)
+    }
+    if ($FileName -match '-v(\d+)\.(\d+)') {
+        return [version]::new([int]$Matches[1], [int]$Matches[2], 0, 0)
+    }
+    return [version]::new(0, 0, 0, 0)
+}
+
 function Get-FolderSizeBytes([string]$FolderPath) {
     try {
         $sum = (Get-ChildItem -Path $FolderPath -Recurse -File -Force -ErrorAction SilentlyContinue |
@@ -42,8 +60,9 @@ function Get-FolderSizeBytes([string]$FolderPath) {
     }
 }
 
+$modeLabel = if ($DryRun) { "[DRY-RUN]" } elseif ($PruneZips) { "[PRUNE-ZIPS]" } else { "[READ-ONLY]" }
 Write-Host "============================================================"
-Write-Host ("Combine Suite Legacy Cleanup Audit {0}" -f ($(if ($DryRun) { "[DRY-RUN]" } else { "[READ-ONLY]" })))
+Write-Host ("Combine Suite Legacy Cleanup Audit {0}" -f $modeLabel)
 Write-Host "RepoRoot: $RepoRoot"
 Write-Host "KeepLatest per component: $KeepLatest"
 Write-Host "============================================================"
@@ -64,6 +83,7 @@ foreach ($zr in $zipRoots) {
             $allZips += [PSCustomObject]@{
                 Root          = $zr
                 Component     = Get-ZipComponentKey $f.Name
+                SemVer        = Get-ZipSemVer $f.Name
                 Name          = $f.Name
                 FullName      = $f.FullName
                 Length        = [long]$f.Length
@@ -77,25 +97,61 @@ foreach ($zr in $zipRoots) {
 
 $staleZipCount = 0
 [long]$staleZipBytes = 0
+$prunedZipCount = 0
+[long]$prunedZipBytes = 0
+$staleZipTargets = [System.Collections.Generic.List[object]]::new()
+
 if ($allZips.Count -eq 0) {
     Write-Host "  No ZIP artifacts found."
 } else {
-    $groups = $allZips | Group-Object -Property Root, Component
+    $groups = $allZips | Group-Object -Property Component
     foreach ($grp in $groups) {
-        $sorted = $grp.Group | Sort-Object -Property LastWriteTime -Descending
+        $sorted = $grp.Group | Sort-Object -Property @{ Expression = { $_.SemVer }; Descending = $true }, @{ Expression = { $_.LastWriteTime }; Descending = $true }
+        $keepItems = @()
+        $staleItems = @()
         $idx = 0
         foreach ($item in $sorted) {
             $idx++
-            $status = if ($idx -le $KeepLatest) { "KEEP " } else { "STALE" }
-            if ($status -eq "STALE") {
+            $isUntagged = ($item.Component -eq "__other__")
+            $status = if ($isUntagged -or $idx -le $KeepLatest) { "KEEP " } else { "STALE" }
+            if ($status -eq "KEEP ") {
+                $keepItems += $item
+            } else {
+                $staleItems += $item
                 $staleZipCount++
                 $staleZipBytes += $item.Length
             }
             Write-Host ("  [{0}] {1,-10} {2}  ({3})" -f $status, (Format-ByteSize $item.Length), $item.FullName, $item.LastWriteTime.ToString("yyyy-MM-dd HH:mm"))
         }
+        # Only queue stale items for prune if at least KeepLatest valid KEEP archive(s) exist on disk for this component
+        if ($grp.Name -ne "__other__" -and $keepItems.Count -ge $KeepLatest) {
+            $allKeepExist = $true
+            foreach ($k in $keepItems) {
+                if (-not (Test-Path $k.FullName)) { $allKeepExist = $false; break }
+            }
+            if ($allKeepExist) {
+                foreach ($s in $staleItems) { $staleZipTargets.Add($s) }
+            }
+        }
     }
 }
 Write-Host ("  Summary: {0} total ZIP(s), {1} stale candidate(s) ({2})" -f $allZips.Count, $staleZipCount, (Format-ByteSize $staleZipBytes))
+
+if ($PruneZips -and -not $DryRun) {
+    Write-Host ""
+    Write-Host "[1b] Pruning Superseded Stale ZIPs (KeepLatest=$KeepLatest preserved)"
+    foreach ($item in $staleZipTargets) {
+        if (Test-Path $item.FullName) {
+            Remove-Item -LiteralPath $item.FullName -Force
+            $prunedZipCount++
+            $prunedZipBytes += $item.Length
+            Write-Host ("  [PRUNED] {0,-10} {1}" -f (Format-ByteSize $item.Length), $item.FullName)
+        }
+    }
+    Write-Host ("  Pruned: {0} ZIP(s) ({1})" -f $prunedZipCount, (Format-ByteSize $prunedZipBytes))
+} elseif ($PruneZips -and $DryRun) {
+    Write-Host ("  [DRY-RUN] Would prune {0} stale ZIP(s) ({1}); 0 items deleted." -f $staleZipTargets.Count, (Format-ByteSize $staleZipBytes))
+}
 
 # 2. Merged crate-q* branches
 Write-Host ""
@@ -172,7 +228,11 @@ if (Test-Path $DevHoldRoot) {
 
 Write-Host ""
 Write-Host "------------------------------------------------------------"
-Write-Host ("Mode: READ-ONLY AUDIT{0} - 0 items deleted or modified." -f ($(if ($DryRun) { " (-DryRun)" } else { "" })))
-Write-Host ("Stale ZIPs: {0} ({1}) | Merged crate-q*: {2} | Legacy wt-q*: {3} ({4}) | Hold lib-*: {5} ({6})" -f $staleZipCount, (Format-ByteSize $staleZipBytes), $mergedCrateQ.Count, $wtCount, (Format-ByteSize $wtBytes), $holdCount, (Format-ByteSize $holdBytes))
+if ($PruneZips -and -not $DryRun) {
+    Write-Host ("Mode: PRUNE-ZIPS - {0} stale ZIP(s) deleted ({1}); latest archives, dev1-hold, legacy folders, branches, and remote releases untouched." -f $prunedZipCount, (Format-ByteSize $prunedZipBytes))
+} else {
+    Write-Host ("Mode: READ-ONLY AUDIT{0} - 0 items deleted or modified." -f ($(if ($DryRun) { " (-DryRun)" } else { "" })))
+}
+Write-Host ("Stale ZIPs: {0} ({1}) | Pruned ZIPs: {2} ({3}) | Merged crate-q*: {4} | Legacy wt-q*: {5} ({6}) | Hold lib-*: {7} ({8})" -f $staleZipCount, (Format-ByteSize $staleZipBytes), $prunedZipCount, (Format-ByteSize $prunedZipBytes), $mergedCrateQ.Count, $wtCount, (Format-ByteSize $wtBytes), $holdCount, (Format-ByteSize $holdBytes))
 Write-Host "------------------------------------------------------------"
 exit 0
