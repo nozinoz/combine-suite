@@ -230,7 +230,7 @@ impl CrateApp {
         AUD.with(|s| *s.borrow_mut() = Some(a));
     }
 
-    /// Inline header row inside the bottom Edit audio tab (`Editing audio Â· N changes | Discard | Save as new file â–¾`).
+    /// Inline header row inside the bottom Edit audio tab (`Editing audio · N changes | Discard | Save as new file ▾`).
     pub(super) fn aud_inline_header(&mut self, ui: &mut egui::Ui) -> Option<HeaderAct> {
         let mut act = None;
         let n = unsaved();
@@ -282,7 +282,7 @@ impl CrateApp {
         }
     }
 
-    /// The small menu under "Save as new file â–¾" and the work it starts.
+    /// The small menu under "Save as new file ▾" and the work it starts.
     pub(super) fn aud_menu(&mut self, ctx: &egui::Context) {
         let Some(pos) = with(|a| a.menu).flatten() else { return };
         let mut chosen: Option<SaveFmt> = None;

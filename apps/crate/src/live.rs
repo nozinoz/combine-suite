@@ -13,6 +13,7 @@ pub const UNFOCUSED_MS: u64 = 1000;
 pub struct Poller {
     /// dropping it wakes the poll thread at once (no sleeping in steps), so closing never waits for a beat
     stop: Option<std::sync::mpsc::Sender<()>>,
+    sub: Option<combine_library::Subscription>,
     pub focused: Arc<AtomicBool>,
     count: Arc<AtomicU64>,
     seen: u64,
@@ -27,7 +28,63 @@ fn file_stamp(path: &Path) -> Option<(u64, std::time::SystemTime)> {
 }
 
 impl Poller {
+    /// Subscribe to `LibraryHandle` `PRAGMA data_version` notifications while also watching `sync/link-import.json`.
+    pub fn start_with_handle(
+        handle: &combine_library::LibraryHandle,
+        db: &Path,
+        wake: impl Fn() + Send + Clone + 'static,
+    ) -> Result<Poller, String> {
+        let count = Arc::new(AtomicU64::new(0));
+        let c_sub = count.clone();
+        let wake_sub = wake.clone();
+        let sub = handle
+            .subscribe(move |_rev| {
+                c_sub.fetch_add(1, SeqCst);
+                wake_sub();
+            })
+            .map_err(|e| format!("{e:?}"))?;
+
+        let link_signal_path = db.parent().map(crate::sync_bridge::link_import_signal_path);
+        let mut last_link = link_signal_path.as_deref().and_then(file_stamp);
+        let focused = Arc::new(AtomicBool::new(true));
+        let link_count = Arc::new(AtomicU64::new(0));
+        let (f2, lc2) = (focused.clone(), link_count.clone());
+        let (stop, rx) = std::sync::mpsc::channel::<()>();
+        let join = std::thread::spawn(move || loop {
+            let every = Duration::from_millis(if f2.load(SeqCst) { FOCUSED_MS } else { UNFOCUSED_MS });
+            if !matches!(rx.recv_timeout(every), Err(std::sync::mpsc::RecvTimeoutError::Timeout)) {
+                break;
+            }
+            if let Some(p) = &link_signal_path {
+                let stamp = file_stamp(p);
+                if stamp != last_link && stamp.is_some() {
+                    last_link = stamp;
+                    lc2.fetch_add(1, SeqCst);
+                    wake();
+                }
+            }
+        });
+        Ok(Poller {
+            stop: Some(stop),
+            sub: Some(sub),
+            focused,
+            count,
+            seen: 0,
+            link_count,
+            link_seen: 0,
+            handle: Some(join),
+        })
+    }
+
+    pub fn set_focused(&self, focused: bool) {
+        self.focused.store(focused, SeqCst);
+        if let Some(s) = &self.sub {
+            s.set_focused(focused);
+        }
+    }
+
     /// `wake` is called from the poll thread after each change (the window asks for a repaint there).
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn start(db: &Path, wake: impl Fn() + Send + 'static) -> Result<Poller, String> {
         let c = Connection::open_with_flags(db, OpenFlags::SQLITE_OPEN_READ_ONLY).map_err(|e| e.to_string())?;
         let version = |c: &Connection| c.query_row("PRAGMA data_version", [], |r| r.get::<_, i64>(0));
@@ -66,7 +123,7 @@ impl Poller {
                 wake();
             }
         });
-        Ok(Poller { stop: Some(stop), focused, count, seen: 0, link_count, link_seen: 0, handle: Some(handle) })
+        Ok(Poller { stop: Some(stop), sub: None, focused, count, seen: 0, link_count, link_seen: 0, handle: Some(handle) })
     }
 
     /// True once for each SQLite change since the last call.
@@ -89,6 +146,7 @@ impl Poller {
 impl Drop for Poller {
     fn drop(&mut self) {
         self.stop.take();
+        self.sub.take();
         if let Some(h) = self.handle.take() {
             let _ = h.join();
         }

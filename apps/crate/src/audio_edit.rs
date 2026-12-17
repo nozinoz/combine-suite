@@ -407,7 +407,7 @@ pub fn loudness(d: &[f32], sr: u32) -> Option<f64> {
 const N: usize = 2048;
 const HOP: usize = N / 4;
 
-fn fft(re: &mut [f32], im: &mut [f32], inverse: bool) {
+pub(crate) fn fft(re: &mut [f32], im: &mut [f32], inverse: bool) {
     let n = re.len();
     let mut j = 0;
     for i in 1..n {
@@ -452,7 +452,7 @@ fn fft(re: &mut [f32], im: &mut [f32], inverse: bool) {
 }
 
 /// `f` gets each frame's spectrum (magnitude and phase as re/im, N/2+1 bins used) and changes it; the result is overlap-added.
-fn stft(x: &[f32], mut f: impl FnMut(&mut [f32], &mut [f32], usize)) -> Vec<f32> {
+pub(crate) fn stft(x: &[f32], mut f: impl FnMut(&mut [f32], &mut [f32], usize)) -> Vec<f32> {
     let win: Vec<f32> = (0..N).map(|i| 0.5 - 0.5 * (2.0 * std::f32::consts::PI * i as f32 / N as f32).cos()).collect();
     let mut out = vec![0.0f32; x.len() + N];
     let mut norm = vec![0.0f32; x.len() + N];

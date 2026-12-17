@@ -76,7 +76,7 @@ pub struct SelectionBarAction {
     pub lookup_metadata: bool,
 }
 
-/// The Library page's selection bar with batch actions ("Add to a gig list", "Look up metadataâ€¦", "Clear").
+/// The Library page's selection bar with batch actions ("Add to a gig list", "Look up metadata…", "Clear").
 pub fn selection_bar_actions(ui: &mut egui::Ui, picked: &mut std::collections::BTreeSet<[u8; 16]>, anchor: &mut Option<usize>, scope: &str) -> SelectionBarAction {
     if picked.is_empty() {
         return SelectionBarAction::default();

@@ -128,7 +128,7 @@ pub struct CrateApp {
     import_from: crate::app::import_page::Src,
     mixxx_found: bool,
     mixxx_file: Option<PathBuf>,
-    /// the file or folder picked for Serato or "Something elseâ€¦"
+    /// the file or folder picked for Serato or "Something else…"
     other_file: Option<PathBuf>,
     mixxx_opts: crate::mixxx_import::Opts,
     /// the footer of the Import page: the last import's result and its backup line (None: nothing imported in this run)
@@ -195,7 +195,7 @@ pub struct CrateApp {
     /// how many tracks each gig has in its lists, and the track a "Fix" selected in an open list: (list, track)
     gig_tracks: std::collections::HashMap<i64, usize>,
     list_sel: Option<(i64, Vec<[u8; 16]>)>,
-    /// the right-click menu of the ticked tracks of a gig list: the list, where it hangs, and whether it shows the list picker of "Move to another listâ€¦"
+    /// the right-click menu of the ticked tracks of a gig list: the list, where it hangs, and whether it shows the list picker of "Move to another list…"
     tick_menu: Option<(i64, egui::Pos2, bool)>,
     /// each gig's "N to fix" from the Gig check (a gig with no tracks is left out), and when it was worked out
     gig_fixes: Option<(std::time::Instant, std::collections::HashMap<i64, usize>)>,
@@ -356,7 +356,12 @@ impl CrateApp {
         let poller = match &library {
             Ok(l) => {
                 let ctx = ctx.clone();
-                crate::live::Poller::start(&l.dir.join(crate::library::DB_NAME), move || ctx.request_repaint()).ok()
+                crate::live::Poller::start_with_handle(
+                    &l.handle,
+                    &l.dir.join(crate::library::DB_NAME),
+                    move || ctx.request_repaint(),
+                )
+                .ok()
             }
             Err(_) => None,
         };
@@ -393,6 +398,18 @@ impl CrateApp {
             if on("CRATE_SHOT_GIG_LIST") || on("CRATE_SHOT_GIG_TABS") || on("CRATE_SHOT_GIGCOPY") || on("CRATE_SHOT_GIGCOPY_STATE") || on("CRATE_SHOT_GIG_SLOTRENAME") || on("CRATE_SHOT_GIG_SLOTMENU") || ["times", "rules", "add"].contains(&dlg.as_str()) { std::env::set_var("CRATE_SHOT_GIG_OPEN", "1"); }
             if ["CRATE_SHOT_GIG_OPEN", "CRATE_SHOT_GIG_PLAYED", "CRATE_SHOT_GIG_PASTLIST", "CRATE_SHOT_GIG_TEMPLATE", "CRATE_SHOT_GIG_DIALOG"].iter().any(|k| on(k)) { std::env::set_var("CRATE_SHOT_GIGS", "1"); }
             if on("CRATE_SHOT_GIGS") || on("CRATE_SHOT_PAGE_GIGS") { std::env::set_var("CRATE_SHOT_GIGS", "1"); std::env::set_var("CRATE_SHOT_PAGE_GIGS", "1"); }
+        }
+        if shot_is_none && !first_run {
+            if let Ok(lib) = &library {
+                let h = lib.handle.clone();
+                let d = dir_for_panel.clone();
+                let c = ctx.clone();
+                std::thread::spawn(move || {
+                    if crate::recordings::ingest_new_recordings(&d, &h) > 0 {
+                        c.request_repaint();
+                    }
+                });
+            }
         }
         let mut app = CrateApp { analysis: None, panel_wave: None, panel_spec: None, panel_glide: combine_wave::Glide::default(), vinyl: vinyl_view::VinylCache::default(), panel_source: None, rail: crate::rail::Rail::load(&dir), rail_menu: std::env::var_os("CRATE_SHOT_RAIL_MENU").is_some().then(|| egui::pos2(8.0, 8.0)), rail_dlg: std::env::var_os("CRATE_SHOT_RAIL_DLG").is_some(), smart_ed: organise_page::SmartEd::start(), gm_tab: std::env::var("CRATE_SHOT_GM_TAB").ok().and_then(|t| t.parse().ok()).unwrap_or(0), gm_query: String::new(), editor: None, editor_tab: Default::default(), editor_wave: None, browser: Default::default(), editor_grid: None, editor_run: None, ed: Default::default(), ed_reanalyse: None, tag_dlg: None, link_watcher: crate::sync_bridge::LinkImportWatcher::new(&dir_for_panel), rec_watcher: if shot_is_none { Some(crate::recordings::RecordingsWatcher::start(&dir_for_panel, { let c = ctx.clone(); move || c.request_repaint() })) } else { None }, link_notice: None, library, dir, stage: Stage::Idle, table, source, tree: Vec::new(), selected: None, shot, pre: crate::prelisten_ui::Pre::new(), play: None, editing: None, sel_row: picked_at_start.iter().next().copied(), poller, visible: (0, 40), picked: picked_at_start, anchor: None, tags: None, tag_text: String::new(), new_tag: None, tag_note: None, view, all_total: None, track_menu: None, quick: 0, footer: None, quick_counts: None, lookup_batch: None, lookup_ctx: Some(ctx.clone()), panel_open: crate::views::load_panel(&dir_for_panel) && std::env::var_os("CRATE_SHOT_PANEL_CLOSED").is_none(), tree_open: crate::views::load_tree(&dir_for_panel), covers: Default::default(), grouped: crate::grouped::Groups::new(), page: if std::env::var_os("CRATE_SHOT_PAGE_RECORDINGS").is_some() { Page::Recordings } else if std::env::var_os("CRATE_SHOT_PAGE_MASHUP").is_some() { Page::Mashup } else if std::env::var_os("CRATE_SHOT_PAGE_GETMUSIC").is_some() { Page::GetMusic } else if std::env::var_os("CRATE_SHOT_PAGE_ORGANISE").is_some() { Page::Organise } else if std::env::var_os("CRATE_SHOT_PAGE_HOME").is_some() { Page::Home } else if std::env::var_os("CRATE_SHOT_PAGE_IMPORT").is_some() { Page::Import } else if std::env::var_os("CRATE_SHOT_PAGE_PREFS").is_some() { Page::Prefs } else if std::env::var_os("CRATE_SHOT_PAGE_GIGS").is_some() { Page::Gigs } else if std::env::var_os("CRATE_SHOT_PAGE_EXPORT").is_some() { Page::Export } else if std::env::var_os("CRATE_SHOT_PAGE_SETUP").is_some() || (shot_is_none && first_run) { Page::Setup } else if shot_is_none { Page::Home } else { Page::Library }, traktor_found: import_page::traktor_found(), import_from: import_page::Src::Usb, mixxx_found: crate::mixxx_import::default_db().is_some(), mixxx_file: None, other_file: None, mixxx_opts: Default::default(), traktor_file: None, import_note: None, keep: Default::default(), gigs: None, gig_list: Vec::new(), gig_pick: None, gig_menu: None, open_gigs: Vec::new(), gig_view: None, new_gig: None, slot_name: String::new(), slot_focus: false, slot_rename: None, slot_menu: None, gig_lists: Vec::new(), open_lists: Default::default(), list_rename: None, list_name: String::new(), list_focus: false, gigs_list_view: false, add_to_gig: None, add_songs: None, add_request: false, times_dlg: None, export: export_page::ExportState::load(&dir_for_panel), setup: { let mut s = setup_page::SetupState::load(&dir_for_panel); if let Some(n) = std::env::var("CRATE_SHOT_SETUP_STEP").ok().and_then(|n| n.parse::<usize>().ok()) { s.step = n.min(6); } s }, rules_dlg: None, gig_copy: None, gig_tracks: Default::default(), list_sel: None, tick_menu: None, gig_fixes: None, gig_check: None, files: std::collections::HashMap::new(), row_state: Default::default(), panel_cues: None, relink_dlg: None, dup_dlg: None, stems_dlg: None, remote_browse: Default::default(), heavy_job_confirm: None, stem_batch: None, last_import: std::env::var_os("CRATE_SHOT_FOOTER").map(|_| "Import done: 3,311 of 3,311 tracks, 0 skipped".to_string()) };
         // CRATE_SHOT_RAIL_MOVED=1 (RAIL-020): the rail after a drag of the last movable item to the top of the movable ones, shown in the customise dialog
@@ -939,7 +956,7 @@ impl CrateApp {
         let importing = matches!(self.stage, Stage::Importing(_));
         let (db_changed, link_changed) = match self.poller.as_mut() {
             Some(p) => {
-                p.focused.store(ctx.input(|i| i.focused), std::sync::atomic::Ordering::Relaxed);
+                p.set_focused(ctx.input(|i| i.focused));
                 (p.changed(), p.link_changed())
             }
             None => (false, false),
@@ -958,6 +975,16 @@ impl CrateApp {
         }
         if self.rec_watcher.as_mut().is_some_and(|w| w.changed()) {
             recordings_page::invalidate_cache();
+            if let Ok(lib) = &self.library {
+                let h = lib.handle.clone();
+                let d = self.dir.clone();
+                let c = ctx.clone();
+                std::thread::spawn(move || {
+                    if crate::recordings::ingest_new_recordings(&d, &h) > 0 {
+                        c.request_repaint();
+                    }
+                });
+            }
         }
         if !db_changed {
             return;
@@ -1039,7 +1066,7 @@ impl CrateApp {
                             let colour = t.colour_rgb.map(|c| egui::Color32::from_rgb((c >> 16) as u8, (c >> 8) as u8, c as u8)).unwrap_or(egui::Color32::from_rgb(0x4C, 0x9A, 0xFF));
                             let on = have != crate::mytag::Have::None;
                             let filtering = self.table.tag_filter.contains(&crate::mytag::term(&g.name, &t.name));
-                            let label = RichText::new(format!("{}{}", t.name, if have == crate::mytag::Have::Some { " Â·" } else { "" })).size(12.0);
+                            let label = RichText::new(format!("{}{}", t.name, if have == crate::mytag::Have::Some { " ·" } else { "" })).size(12.0);
                             let b = egui::Button::new(label)
                                 .min_size(egui::vec2(0.0, 28.0)).corner_radius(14.0)
                                 .fill(if on { colour.gamma_multiply(0.25) } else { egui::Color32::TRANSPARENT })
@@ -1112,8 +1139,8 @@ impl CrateApp {
     fn status_line(&self) -> String {
         match &self.library {
             Ok(l) => match l.handle.status() {
-                Ok(s) => format!("Library {}  Â·  {} tracks  Â·  schema {}  Â·  {}", l.dir.display(), s.records, s.schema, crate::sync_bridge::sync_status(&l.dir, crate::sync_bridge::current_seq())),
-                Err(e) => format!("Library {}  Â·  status unavailable ({e:?})", l.dir.display()),
+                Ok(s) => format!("Library {}  ·  {} tracks  ·  schema {}  ·  {}", l.dir.display(), s.records, s.schema, crate::sync_bridge::sync_status(&l.dir, crate::sync_bridge::current_seq())),
+                Err(e) => format!("Library {}  ·  status unavailable ({e:?})", l.dir.display()),
             },
             Err(e) => format!("No library open: {e}"),
         }
@@ -1226,7 +1253,7 @@ impl CrateApp {
                             // EXP-002 / REC-002: the dot is first on screen; the bar lays out right to left, so the text is added first
                             ui.horizontal(|ui| {
                                 ui.spacing_mut().item_spacing.x = 5.0;
-                                ui.label(RichText::new("Harvesta live \u{00B7} heavy jobs paused").size(11.0).color(theme::WARN_TEXT));
+                                ui.label(RichText::new("DECKS live \u{00B7} heavy jobs paused").size(11.0).color(theme::WARN_TEXT));
                                 let (dr, _) = ui.allocate_exact_size(egui::vec2(7.0, 7.0), egui::Sense::hover());
                                 ui.painter().circle_filled(dr.center(), 3.5, theme::DANGER_LINE);
                             });
@@ -1807,7 +1834,7 @@ impl CrateApp {
                     }
                     let has_q = !chips.is_empty() || !typed.is_empty();
                     let w = (ui.available_width() - if has_q { 92.0 } else { 70.0 }).max(40.0);
-                    te_resp = Some(ui.add_sized([w, 20.0], egui::TextEdit::singleline(&mut typed).frame(egui::Frame::NONE).margin(egui::Margin::ZERO).hint_text("Search the library").align(egui::Align2::LEFT_CENTER)));
+                    te_resp = Some(ui.add_sized([w, 22.0], egui::TextEdit::singleline(&mut typed).font(egui::FontId::proportional(11.5)).frame(egui::Frame::NONE).margin(egui::Margin::ZERO).hint_text("Search the library").align(egui::Align2::LEFT_CENTER)));
                     if has_q && ui.add(egui::Button::new(RichText::new("\u{2715}").size(11.0).color(theme::GREY)).frame(false).min_size(egui::vec2(18.0, 18.0))).on_hover_text("Clear search").clicked() {
                         chips.clear();
                         typed.clear();
@@ -2091,7 +2118,7 @@ impl CrateApp {
                 head(ui, num_w, "#".to_string());
                 for (c, w) in cols.iter().zip(&widths) {
                     let sorted = table::sort_key(*c).is_some() && table::sort_key(*c) == Some(self.table.sort);
-                    let arrow = if sorted { if self.table.dir == table::Dir::Asc { " â–²" } else { " â–¼" } } else { "" };
+                    let arrow = if sorted { if self.table.dir == table::Dir::Asc { " ▲" } else { " ▼" } } else { "" };
                     let r = head(ui, *w, format!("{}{arrow}", table::title(*c)));
                     if r.clicked() {
                         clicked = Some(*c);

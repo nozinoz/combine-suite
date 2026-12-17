@@ -254,7 +254,7 @@ impl Pre {
                 p.pause();
             }
         }
-        // idle: one line, flush right, naming the real output ("nothing playing Â· <output>")
+        // idle: one line, flush right, naming the real output ("nothing playing · <output>")
         if !locked && self.loading.is_none() && self.error.is_none() && self.shot_preview.is_none() && (self.player.is_none() || self.title.is_empty()) {
             // test render (CRATE_SHOT_FIXTURE): the boards' output name, not this machine's (GET-006)
             let fixture_dev = std::env::var_os("CRATE_SHOT_FIXTURE").is_some().then(|| "Headphones (cue)".to_string());
@@ -279,7 +279,7 @@ impl Pre {
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             ui.add_space(12.0);
             if locked {
-                ui.add(egui::Label::new(RichText::new("Off while Harvesta plays a gig").color(egui::Color32::from_rgb(0xE3, 0xA2, 0x4A)).size(11.0)).truncate());
+                ui.add(egui::Label::new(RichText::new("Off while DECKS plays a gig").color(egui::Color32::from_rgb(0xE3, 0xA2, 0x4A)).size(11.0)).truncate());
                 return;
             }
             if self.loading.is_some() {

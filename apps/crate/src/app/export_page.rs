@@ -94,11 +94,11 @@ pub fn whole_library_summary(tracks: u64, measured_bytes: Option<u64>) -> String
         format!("{} tracks", group(tracks))
     };
     if tracks == 0 {
-        return format!("{count} Â· 0 KB");
+        return format!("{count} · 0 KB");
     }
     match measured_bytes {
-        Some(b) => format!("{count} Â· {}", size_text(b)),
-        None => format!("{count} Â· ~{}", size_text(estimate_library_bytes(tracks))),
+        Some(b) => format!("{count} · {}", size_text(b)),
+        None => format!("{count} · ~{}", size_text(estimate_library_bytes(tracks))),
     }
 }
 
@@ -1317,12 +1317,12 @@ pub struct ExportState {
     pub stats: super::export_check::Stats,
     /// the saved presets
     pub presets: crate::export_presets::Presets,
-    /// whether the "Presets â–¾" dropdown is open
+    /// whether the "Presets ▾" dropdown is open
     pub presets_open: bool,
     /// the export being written, or the last one written
     pub job: Option<super::export_check::ExportJob>,
     pub gigs: Vec<GigRow>,
-    /// the songs picked in the Library menu ("Exportâ€¦"): shown as a gig of their own
+    /// the songs picked in the Library menu ("Export…"): shown as a gig of their own
     pub chosen: Option<GigRow>,
     gigs_at: Option<std::time::Instant>,
     pub format: usize,
@@ -1570,7 +1570,7 @@ impl ExportState {
     }
 }
 
-/// The picked mark of the board: a dark-blue box (#1D3A66, border #36506F) with a âœ“ in it; "â€“" when only some of a group is picked; an empty box
+/// The picked mark of the board: a dark-blue box (#1D3A66, border #36506F) with a ✓ in it; "–" when only some of a group is picked; an empty box
 /// when not. A radio is a ring with a dot.
 pub(super) fn mark(p: &egui::Painter, c: egui::Pos2, state: u8, size: f32, fade: &dyn Fn(Color32) -> Color32) {
     let r = egui::Rect::from_center_size(c, egui::vec2(size, size));
@@ -1580,15 +1580,15 @@ pub(super) fn mark(p: &egui::Painter, c: egui::Pos2, state: u8, size: f32, fade:
     } else {
         p.rect_filled(r, 4.0, fade(theme::ACCENT_FILL));
         p.rect_stroke(r, 4.0, egui::Stroke::new(1.0, fade(theme::ACCENT_LINE)), egui::StrokeKind::Inside);
-        p.text(c, egui::Align2::CENTER_CENTER, if state == 1 { "âœ“" } else { "â€“" }, egui::FontId::proportional(11.0), fade(theme::ACCENT_TEXT));
+        p.text(c, egui::Align2::CENTER_CENTER, if state == 1 { "✓" } else { "–" }, egui::FontId::proportional(11.0), fade(theme::ACCENT_TEXT));
     }
 }
 
-/// The picked mark of Format and Location: a round dark-blue disc (#1D3A66, border #36506F) with a âœ“ when picked, an empty ring when not.
+/// The picked mark of Format and Location: a round dark-blue disc (#1D3A66, border #36506F) with a ✓ when picked, an empty ring when not.
 fn round_mark(p: &egui::Painter, c: egui::Pos2, on: bool, fade: &dyn Fn(Color32) -> Color32) {
     if on {
         p.circle(c, 8.0, fade(theme::ACCENT_FILL), egui::Stroke::new(1.0, fade(theme::ACCENT_LINE)));
-        p.text(c, egui::Align2::CENTER_CENTER, "âœ“", egui::FontId::proportional(11.0), fade(theme::ACCENT_TEXT));
+        p.text(c, egui::Align2::CENTER_CENTER, "✓", egui::FontId::proportional(11.0), fade(theme::ACCENT_TEXT));
     } else {
         p.circle(c, 8.0, fade(theme::BG), egui::Stroke::new(1.0, fade(theme::LINE2)));
     }
@@ -1652,7 +1652,7 @@ fn field_label(ui: &mut egui::Ui, text: &str) {
 
 /// A row of the What list: a mark (0 off, 1 on, 2 some), an optional number, the title, a note under it and a figure at the right; an "indent" in px.
 /// Returns (mark clicked, row clicked elsewhere).
-/// A gig row has "âˆ’" or "+" at the left (16 px wide), before the mark.
+/// A gig row has "−" or "+" at the left (16 px wide), before the mark.
 fn what_row(ui: &mut egui::Ui, indent: f32, toggle: Option<&str>, state: u8, num: Option<&str>, title: &str, note: &str, right: &str) -> (bool, bool) {
     let tw = if toggle.is_some() { 26.0 } else { 0.0 };
     let xoff = indent + tw + 26.0 + if num.is_some() { 28.0 } else { 0.0 };
@@ -1750,8 +1750,8 @@ fn choice_buttons(ui: &mut egui::Ui, first_on: bool, a: &str, b: &str) -> Option
 }
 
 impl CrateApp {
-    /// The "Saved presets" dropdown under the "Presets â–¾" button, 300 px wide and right-aligned to it: a 32 px row for each preset (its name at the
-    /// left, a muted "Ã—" in a 22 px square at the right: "Delete preset"), and "N of 6 saved" at the bottom.
+    /// The "Saved presets" dropdown under the "Presets ▾" button, 300 px wide and right-aligned to it: a 32 px row for each preset (its name at the
+    /// left, a muted "×" in a 22 px square at the right: "Delete preset"), and "N of 6 saved" at the bottom.
     fn presets_dropdown(&mut self, ctx: &egui::Context, btn: egui::Rect, btn_resp: &egui::Response) {
         let mut take: Option<usize> = None;
         let mut del: Option<usize> = None;
@@ -1778,7 +1778,7 @@ impl CrateApp {
                         if xr.hovered() {
                             ui.painter().rect_filled(x, 4.0, Color32::from_rgb(0x2A, 0x2E, 0x36));
                         }
-                        ui.painter().text(x.center(), egui::Align2::CENTER_CENTER, "Ã—", egui::FontId::proportional(14.0), theme::GREY);
+                        ui.painter().text(x.center(), egui::Align2::CENTER_CENTER, "×", egui::FontId::proportional(14.0), theme::GREY);
                         if xr.clicked() {
                             del = Some(i);
                         } else if resp.clicked() {
@@ -1891,13 +1891,13 @@ impl CrateApp {
             let p = self.export.snapshot(name);
             self.export.presets.add(p);
         }
-        // "Presets â–¾": 150 px, the text at the left and the arrow at the right; it opens the dropdown of saved presets
+        // "Presets ▾": 150 px, the text at the left and the arrow at the right; it opens the dropdown of saved presets
         let pres_click = ui.interact(pres_r, ui.scope_id().with("presets-btn"), egui::Sense::click());
         let open = self.export.presets_open;
         ui.painter().rect_filled(pres_r, 8.0, if open || pres_click.hovered() { theme::BOARD_RAISE } else { theme::BOARD_PANEL });
         ui.painter().rect_stroke(pres_r, 8.0, egui::Stroke::new(1.0, theme::LINE2), egui::StrokeKind::Inside);
         ui.painter().text(egui::pos2(pres_r.left() + 12.0, pres_r.center().y), egui::Align2::LEFT_CENTER, "Presets", egui::FontId::proportional(12.0), theme::TEXT);
-        ui.painter().text(egui::pos2(pres_r.right() - 12.0, pres_r.center().y), egui::Align2::RIGHT_CENTER, "â–¾", egui::FontId::proportional(11.0), theme::GREY);
+        ui.painter().text(egui::pos2(pres_r.right() - 12.0, pres_r.center().y), egui::Align2::RIGHT_CENTER, "▾", egui::FontId::proportional(11.0), theme::GREY);
         if pres_click.clicked() {
             self.export.presets_open = !open;
         }
@@ -1963,7 +1963,7 @@ impl CrateApp {
                             let (r, fresp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 30.0), egui::Sense::hover());
                             ui.painter().rect_filled(r, 6.0, theme::BOARD_BAR);
                             ui.painter().rect_stroke(r, 6.0, egui::Stroke::new(1.0, theme::LINE2), egui::StrokeKind::Inside);
-                            // "Chooseâ€¦" sits inside the field at the right, in accent-light; the folder is only chosen here, nothing is written to it
+                            // "Choose…" sits inside the field at the right, in accent-light; the folder is only chosen here, nothing is written to it
                             let choose = ui.painter().layout_no_wrap("Choose\u{2026}".to_string(), egui::FontId::proportional(12.0), theme::ACCENT_TEXT);
                             let cr = egui::Rect::from_min_size(egui::pos2(r.right() - 12.0 - choose.size().x, r.center().y - 10.0), egui::vec2(choose.size().x, 20.0));
                             let path_max = (cr.left() - 8.0 - (r.left() + 10.0)).max(20.0);
@@ -2010,7 +2010,7 @@ impl CrateApp {
                                 let (all_t, sel_t) = (g.tracks(|_| true), g.tracks(|l| wh.gig_lists.contains(&l.id)));
                                 let open = wh.open.contains(&g.id);
                                 let state = if k == 0 { 0 } else if k == n { 1 } else { 2 };
-                                let (m, r) = what_row(ui, 0.0, Some(if open { "âˆ’" } else { "+" }), state, None, &g.title, "", &gig_note(n, k, all_t, if std::env::var_os("CRATE_SHOT_EXPORT_GIG").is_some() && n == 9 { 195 } else { sel_t }));
+                                let (m, r) = what_row(ui, 0.0, Some(if open { "−" } else { "+" }), state, None, &g.title, "", &gig_note(n, k, all_t, if std::env::var_os("CRATE_SHOT_EXPORT_GIG").is_some() && n == 9 { 195 } else { sel_t }));
                                 if r {
                                     if open { wh.open.remove(&g.id); } else { wh.open.insert(g.id); }
                                 }
@@ -2131,7 +2131,7 @@ impl CrateApp {
                                 ui.set_width(ui.available_width());
                                 ui.horizontal_top(|ui| {
                                     ui.spacing_mut().item_spacing.x = 10.0;
-                                    ui.label(RichText::new("â“˜").size(12.0).line_height(Some(18.0)).color(ink));
+                                    ui.label(RichText::new("ⓘ").size(12.0).line_height(Some(18.0)).color(ink));
                                     ui.vertical(|ui| {
                                         ui.spacing_mut().item_spacing.y = 0.0;
                                         ui.label(RichText::new(line).font(egui::FontId::new(12.0, egui::FontFamily::Name(crate::inter::SEMIBOLD_FAMILY.into()))).line_height(Some(18.0)).color(ink));
@@ -2146,7 +2146,7 @@ impl CrateApp {
                     });
                 });
                 ui.add_space(12.0);
-                ui.label(RichText::new("To export a few tracks, right-click them in the Library â†’ Export or Add to playlist, then pick that playlist here.").size(12.0).color(theme::GREY));
+                ui.label(RichText::new("To export a few tracks, right-click them in the Library → Export or Add to playlist, then pick that playlist here.").size(12.0).color(theme::GREY));
             });
         });
         let _ = Page::Export;
@@ -2424,14 +2424,14 @@ pub const TRAKTOR: usize = 0;
 /// Serato.
 pub const SERATO: usize = 1;
 
-/// The notice (â“˜) under the How choices, by case: (line, sub-line). None for every other case.
+/// The notice (ⓘ) under the How choices, by case: (line, sub-line). None for every other case.
 pub fn notice(format: usize, copy: bool, tag: bool) -> Option<(&'static str, &'static str)> {
     match (format, copy, tag) {
         (SERATO, true, _) => Some(("Serato keeps cues inside the audio files.", "Crate writes them into the copied files only; your originals are not changed.")),
-        (SERATO, false, _) => Some(("Serato keeps cues inside the audio files, so cues need copied files.", "Turn on â€œCopy the music files with itâ€, or no cues will appear in Serato.")),
+        (SERATO, false, _) => Some(("Serato keeps cues inside the audio files, so cues need copied files.", "Turn on “Copy the music files with itâ€, or no cues will appear in Serato.")),
         // Traktor with the tag box: the board's notes (EXP-048/049), drawn dimmed while the tag writer is not built
         (TRAKTOR, true, true) => Some(("Optional tag: cues are also written into the files.", "Crate writes them into the copied files only; your originals are not changed.")),
-        (TRAKTOR, false, true) => Some(("The tag option needs copied files.", "Turn on â€œCopy the music files with itâ€, or only the collection file is written.")),
+        (TRAKTOR, false, true) => Some(("The tag option needs copied files.", "Turn on “Copy the music files with itâ€, or only the collection file is written.")),
         _ => None,
     }
 }
@@ -2449,12 +2449,12 @@ pub fn group(n: u64) -> String {
     out
 }
 
-/// A gig row's note: "N playlists Â· tracks" while all or none of its playlists are picked, "k of n Â· tracks" while some are.
+/// A gig row's note: "N playlists · tracks" while all or none of its playlists are picked, "k of n · tracks" while some are.
 pub fn gig_note(n: usize, k: usize, all_tracks: usize, sel_tracks: usize) -> String {
     if k == 0 || k == n {
-        format!("{} Â· {}", if n == 1 { "1 playlist".to_string() } else { format!("{n} playlists") }, group(all_tracks as u64))
+        format!("{} · {}", if n == 1 { "1 playlist".to_string() } else { format!("{n} playlists") }, group(all_tracks as u64))
     } else {
-        format!("{k} of {n} Â· {}", group(sel_tracks as u64))
+        format!("{k} of {n} · {}", group(sel_tracks as u64))
     }
 }
 
@@ -2472,7 +2472,7 @@ pub struct GigRow {
 pub struct ListRow {
     pub id: i64,
     pub name: String,
-    /// "12:00â€“13:40" of the slot the list is in; empty when the slot has no times
+    /// "12:00–13:40" of the slot the list is in; empty when the slot has no times
     pub times: String,
     pub uids: Vec<[u8; 16]>,
     /// the file of each track in `uids`
@@ -2506,7 +2506,7 @@ pub fn gig_rows(st: &crate::gigs::Store, gigs: &[crate::gigs::Gig]) -> Vec<GigRo
                 .map(|l| ListRow {
                     id: l.id,
                     times: match g.slots.get(l.slot).map(|s| (s.start, s.end)) {
-                        Some((Some(a), Some(b))) => format!("{}â€“{}", crate::gigs::clock_text(a), crate::gigs::clock_text(b)),
+                        Some((Some(a), Some(b))) => format!("{}–{}", crate::gigs::clock_text(a), crate::gigs::clock_text(b)),
                         _ => String::new(),
                     },
                     name: l.name,
@@ -2566,7 +2566,7 @@ mod tests {
     fn the_notice_shows_only_in_its_case() {
         // Serato: the copy on or off
         assert_eq!(notice(SERATO, true, false).map(|n| n.0), Some("Serato keeps cues inside the audio files."));
-        assert_eq!(notice(SERATO, false, false).map(|n| n.1), Some("Turn on â€œCopy the music files with itâ€, or no cues will appear in Serato."));
+        assert_eq!(notice(SERATO, false, false).map(|n| n.1), Some("Turn on “Copy the music files with itâ€, or no cues will appear in Serato."));
         // Traktor: no notice while the tag option is inert
         assert_eq!(notice(TRAKTOR, true, false), None);
         assert_eq!(notice(TRAKTOR, true, true).map(|n| n.0), Some("Optional tag: cues are also written into the files."));
@@ -2580,10 +2580,10 @@ mod tests {
     #[test]
     fn figures_read_as_the_board_writes_them() {
         assert_eq!((group(3311), group(212), group(88), group(1_000_000)), ("3,311".to_string(), "212".to_string(), "88".to_string(), "1,000,000".to_string()));
-        assert_eq!(gig_note(9, 8, 195, 195), "8 of 9 Â· 195");
-        assert_eq!(gig_note(4, 0, 88, 0), "4 playlists Â· 88");
-        assert_eq!(gig_note(4, 4, 88, 88), "4 playlists Â· 88");
-        assert_eq!(gig_note(1, 0, 5, 0), "1 playlist Â· 5");
+        assert_eq!(gig_note(9, 8, 195, 195), "8 of 9 · 195");
+        assert_eq!(gig_note(4, 0, 88, 0), "4 playlists · 88");
+        assert_eq!(gig_note(4, 4, 88, 88), "4 playlists · 88");
+        assert_eq!(gig_note(1, 0, 5, 0), "1 playlist · 5");
     }
 
     #[test]
@@ -2605,7 +2605,7 @@ mod tests {
         let rows = gig_rows(&st, &st.list().unwrap());
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].title, "Wedding, 6 Dec");
-        assert_eq!(rows[0].lists.iter().map(|l| (l.name.as_str(), l.times.as_str())).collect::<Vec<_>>(), [("Doors", "12:00â€“13:40"), ("Party", "")]);
+        assert_eq!(rows[0].lists.iter().map(|l| (l.name.as_str(), l.times.as_str())).collect::<Vec<_>>(), [("Doors", "12:00–13:40"), ("Party", "")]);
         // a track in two playlists counts once
         assert_eq!((rows[0].tracks(|_| true), rows[0].tracks(|l| l.id == l1)), (3, 2));
         drop(st);
@@ -2653,15 +2653,15 @@ mod tests {
         assert!(!what.has_selection());
 
         // Estimated size before disk scan finishes (~36 MB per track) and exact measured size after.
-        assert_eq!(whole_library_summary(0, None), "0 tracks Â· 0 KB");
-        assert_eq!(whole_library_summary(1, Some(10_485_760)), "1 track Â· 10 MB");
+        assert_eq!(whole_library_summary(0, None), "0 tracks · 0 KB");
+        assert_eq!(whole_library_summary(1, Some(10_485_760)), "1 track · 10 MB");
         assert_eq!(
             whole_library_summary(100, None),
-            format!("100 tracks Â· ~{}", size_text(estimate_library_bytes(100)))
+            format!("100 tracks · ~{}", size_text(estimate_library_bytes(100)))
         );
         assert_eq!(
             whole_library_summary(3311, Some(2_576_980_378)),
-            "3,311 tracks Â· 2.4 GB"
+            "3,311 tracks · 2.4 GB"
         );
     }
 

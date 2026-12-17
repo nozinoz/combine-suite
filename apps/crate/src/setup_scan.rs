@@ -521,7 +521,7 @@ mod tests {
 mod real_scan {
     /// Not a test of the code: a real-data scan by hand (`cargo test --release real_scan_of -- --ignored --nocapture`) of the folder in CRATE_REAL_SCAN; only reads.
     #[test]
-    #[ignore]
+    #[ignore = "manual real-data runner; requires CRATE_REAL_SCAN"]
     fn real_scan_of() {
         let Some(dir) = std::env::var_os("CRATE_REAL_SCAN") else { return };
         let t = std::time::Instant::now();

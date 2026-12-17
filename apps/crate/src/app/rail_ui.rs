@@ -1,4 +1,4 @@
-//! Q-51: "Customise the rail" (CustomiseRail board): the small menu a right-click on the rail opens ("Customise the railâ€¦", "Reset the rail") and the
+//! Q-51: "Customise the rail" (CustomiseRail board): the small menu a right-click on the rail opens ("Customise the rail…", "Reset the rail") and the
 //! dialog with the items in the rail (drag the handle to reorder, switch off to hide) and those not in it (switch on to add). Home is fixed first and
 //! Preferences fixed last: no handle, no switch. The choice is saved by `crate::rail`.
 use super::import_page::{draw_icon, Icon};

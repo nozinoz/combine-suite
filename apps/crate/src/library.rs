@@ -1,11 +1,43 @@
 //! Create or open the library (one per laptop, default C:\CrateLibrary; CONFIRMED 27 Nov) on the shared library service.
 //! Creates the library folder only if it is absent and writes nothing else; never touches a music file.
-use combine_library::{ErrorCode, LibraryHandle, LibraryService, Refused};
+use combine_library::{ErrorCode, LibraryHandle, LibraryService, Refused, Role};
 use std::path::{Path, PathBuf};
 
 pub const DEFAULT_DIR: &str = r"C:\CrateLibrary";
 pub const DB_NAME: &str = "library.db";
 pub const SESSION_NAME: &str = "session.db";
+const LOCK_NAME: &str = ".library.lock";
+
+struct LibraryLock {
+    _file: std::fs::File,
+}
+
+impl LibraryLock {
+    fn acquire(dir: &Path) -> Result<Self, OpenError> {
+        let p = dir.join(LOCK_NAME);
+        let mut opts = std::fs::OpenOptions::new();
+        opts.read(true).write(true).create(true);
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            // share_mode(0) denies any concurrent open (even same-process) until dropped (Q-64c).
+            opts.share_mode(0);
+        }
+        match opts.open(&p) {
+            Ok(f) => Ok(Self { _file: f }),
+            Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied || e.raw_os_error() == Some(32) => {
+                Err(OpenError::AlreadyOpen)
+            }
+            Err(e) => Err(OpenError::Folder(e.to_string())),
+        }
+    }
+}
+
+fn same_dir(a: &Path, b: &Path) -> bool {
+    let ca = std::fs::canonicalize(a).unwrap_or_else(|_| a.to_path_buf());
+    let cb = std::fs::canonicalize(b).unwrap_or_else(|_| b.to_path_buf());
+    ca == cb
+}
 
 /// Folders that sync themselves are refused outright (setup-guide rule).
 pub fn is_cloud_synced(p: &Path) -> bool {
@@ -42,11 +74,13 @@ pub struct Library {
     pub dir: PathBuf,
     pub handle: LibraryHandle,
     service: Option<LibraryService>,
+    lock: Option<LibraryLock>,
 }
 
 #[derive(Debug)]
 pub enum OpenError {
     CloudSynced,
+    AlreadyOpen,
     Folder(String),
     /// The library was made by a newer Crate than this one; the text names the build that may open it.
     NewerSchema(String),
@@ -57,6 +91,7 @@ impl std::fmt::Display for OpenError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             OpenError::CloudSynced => write!(f, "that folder is synced by a cloud service; pick a folder on this laptop's own drive"),
+            OpenError::AlreadyOpen => write!(f, "that library is already open in another Crate window"),
             OpenError::NewerSchema(m) => write!(f, "{m}"),
             OpenError::Folder(e) => write!(f, "could not create the library folder: {e}"),
             OpenError::Service(r) => write!(f, "the library would not open: {r:?}"),
@@ -71,14 +106,19 @@ impl Library {
             return Err(OpenError::CloudSynced);
         }
         std::fs::create_dir_all(dir).map_err(|e| OpenError::Folder(e.to_string()))?;
+        let lock = LibraryLock::acquire(dir)?;
         clear_half_made(&dir.join(DB_NAME));
         let (service, handle) = LibraryService::start(&dir.join(DB_NAME), &dir.join(SESSION_NAME)).map_err(refusal)?;
-        Ok(Library { dir: dir.to_path_buf(), handle, service: Some(service) })
+        let _ = handle.recover_unfinished_imports(Role::Prep);
+        Ok(Library { dir: dir.to_path_buf(), handle, service: Some(service), lock: Some(lock) })
     }
 
     /// Switch to the library in `dir`. The new one opens first; on any refusal the current library stays open.
     #[cfg_attr(not(test), allow(dead_code))]
     pub fn switch(&mut self, dir: &Path) -> Result<(), OpenError> {
+        if same_dir(&self.dir, dir) {
+            return Ok(());
+        }
         *self = Library::open(dir)?;
         Ok(())
     }
@@ -88,6 +128,7 @@ impl Library {
         if let Some(s) = self.service.take() {
             s.join();
         }
+        self.lock.take();
     }
 }
 
@@ -180,5 +221,17 @@ mod tests {
         drop(lib);
         let _ = std::fs::remove_dir_all(&a);
         let _ = std::fs::remove_dir_all(&b);
+    }
+
+    #[test]
+    fn second_concurrent_open_on_same_library_is_refused_before_clear_half_made() {
+        let d = temp("q64c-lock");
+        let lib = Library::open(&d).expect("first open");
+        assert!(matches!(Library::open(&d), Err(OpenError::AlreadyOpen)));
+        drop(lib);
+        // After closing and dropping lock, another open succeeds.
+        let lib2 = Library::open(&d).expect("reopen after lock release");
+        drop(lib2);
+        let _ = std::fs::remove_dir_all(&d);
     }
 }

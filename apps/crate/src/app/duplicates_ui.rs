@@ -29,7 +29,7 @@ impl DuplicatesDlg {
         Self {
             groups: Vec::new(),
             scanning: true,
-            status: Some("Scanning library for duplicate tracksâ€¦".into()),
+            status: Some("Scanning library for duplicate tracks…".into()),
             confirm_target: None,
             archived_uids: HashSet::new(),
             rx: Some(rx),
@@ -250,7 +250,7 @@ impl CrateApp {
                         .show(ui, |ui| {
                             if dlg.scanning {
                                 ui.label(
-                                    RichText::new("Checking sizes, hashes and tagsâ€¦")
+                                    RichText::new("Checking sizes, hashes and tags…")
                                         .size(12.0)
                                         .color(theme::GREY),
                                 );

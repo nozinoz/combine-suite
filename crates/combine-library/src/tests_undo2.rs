@@ -55,7 +55,7 @@ fn the_same_undo_runs_on_a_plain_connection_after_the_service_is_closed() {
 /// 100,000 songs imported and undone through the service, with a gig thread. Run alone:
 /// `--ignored --nocapture`.
 #[test]
-#[ignore]
+#[ignore = "100k song undo throughput benchmark; run --ignored explicitly"]
 fn undo_speed_bench_100k() {
     let _lat = latency_guard();
     let d = dir("undobench");

@@ -346,7 +346,7 @@ impl CrateApp {
         });
     }
 
-    /// The header bar: "Import" and "Setup guide Â· step N of 7: <the step>", with Back and the primary button ("Start copying" at the plan) at the right.
+    /// The header bar: "Import" and "Setup guide · step N of 7: <the step>", with Back and the primary button ("Start copying" at the plan) at the right.
     fn setup_head_ui(&mut self, ui: &mut egui::Ui, r: egui::Rect) {
         let p = ui.painter().clone();
         p.hline(r.x_range(), r.bottom() - 0.5, egui::Stroke::new(1.0, LINE));
@@ -595,7 +595,7 @@ impl CrateApp {
     }
 
     fn setup_step3(&mut self, ui: &mut egui::Ui) {
-        h1(ui, "Where should your library live?", "One place for all your music, so Crate and Harvesta share one library. It must be on this computer and out of reach of cloud sync.");
+        h1(ui, "Where should your library live?", "One place for all your music, so Crate and DECKS share one library. It must be on this computer and out of reach of cloud sync.");
         let locs = self.setup.locs.clone();
         let mut pick = None;
         for (i, l) in locs.iter().enumerate() {
@@ -780,7 +780,7 @@ impl CrateApp {
 
     fn setup_step6(&mut self, ui: &mut egui::Ui) {
         let Some(st) = self.setup.copy.clone() else {
-            h1(ui, "Copying and checking", "Runs in the background. It pauses on its own while Harvesta is playing, and carries on after a restart or an unplugged drive.");
+            h1(ui, "Copying and checking", "Runs in the background. It pauses on its own while DECKS is playing, and carries on after a restart or an unplugged drive.");
             return;
         };
         let (verified, failed, bytes) = (st.verified.load(Ordering::Relaxed), st.failed.load(Ordering::Relaxed), st.bytes_done.load(Ordering::Relaxed));
@@ -826,7 +826,7 @@ impl CrateApp {
                     }
                 });
             });
-            ui.label(RichText::new("Runs in the background. It pauses on its own while Harvesta is playing, and carries on after a restart or an unplugged drive.").size(12.0).color(GREY));
+            ui.label(RichText::new("Runs in the background. It pauses on its own while DECKS is playing, and carries on after a restart or an unplugged drive.").size(12.0).color(GREY));
         });
         if self.setup.show_log {
             let mut open = true;

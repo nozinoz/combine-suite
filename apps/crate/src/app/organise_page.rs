@@ -206,7 +206,7 @@ impl CrateApp {
                                         egui::ScrollArea::vertical().id_salt("smart-preview").max_height(140.0).show(ui, |ui| {
                                             for r in &page.rows {
                                                 ui.horizontal(|ui| {
-                                                    ui.label(RichText::new(format!("{} â€” {}", r.title.as_deref().unwrap_or(""), r.artist.as_deref().unwrap_or(""))).size(11.5).color(theme::TEXT_2));
+                                                    ui.label(RichText::new(format!("{} — {}", r.title.as_deref().unwrap_or(""), r.artist.as_deref().unwrap_or(""))).size(11.5).color(theme::TEXT_2));
                                                 });
                                             }
                                         });
@@ -403,7 +403,7 @@ impl CrateApp {
                 }
             });
         });
-        ui.label(RichText::new("What you mean to play next; shared with Harvesta.").size(11.0).color(theme::GREY));
+        ui.label(RichText::new("What you mean to play next; shared with DECKS.").size(11.0).color(theme::GREY));
         ui.add_space(8.0);
         let (_, dropped) = ui.dnd_drop_zone::<Carry, _>(egui::Frame::new(), |ui| {
             ui.set_min_height(60.0);

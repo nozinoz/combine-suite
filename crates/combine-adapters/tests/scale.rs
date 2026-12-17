@@ -66,7 +66,7 @@ fn secs(i: usize) -> i64 {
 }
 
 #[test]
-#[ignore]
+#[ignore = "100k track adapter diff/merge scale benchmark; run --ignored explicitly"]
 fn match_100k_tracks_inside_the_budget() {
     let dir = std::env::temp_dir().join("combine-adapters-scale").join(format!("run-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
@@ -222,7 +222,7 @@ fn match_100k_tracks_inside_the_budget() {
 /// What step (b) costs per file: real (small, generated) WAV files through quick_id. The library holds
 /// the quick_id of each, the staged path is somewhere else, so every row goes down the file branch.
 #[test]
-#[ignore]
+#[ignore = "100k track adapter diff/merge scale benchmark; run --ignored explicitly"]
 fn step_b_cost_per_existing_file() {
     use combine_adapters::matcher::{How, Verdict};
     use crate_identity as id;

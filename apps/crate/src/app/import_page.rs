@@ -441,7 +441,7 @@ impl CrateApp {
         });
     }
 
-    /// "Choose a file or folderâ€¦": the system picker for a Traktor collection; the file becomes the Traktor row's source and is read (only read) at once.
+    /// "Choose a file or folder…": the system picker for a Traktor collection; the file becomes the Traktor row's source and is read (only read) at once.
     fn choose_collection(&mut self) {
         if !matches!(self.stage, Stage::Idle | Stage::Done(_) | Stage::Failed(_) | Stage::Report { .. } | Stage::ReportMixxx(_)) {
             return;
@@ -469,7 +469,7 @@ impl CrateApp {
         }
     }
 
-    /// Serato: its `_Serato_` folder; "Something elseâ€¦": an M3U / M3U8, text list or rekordbox XML file. The pick is only read.
+    /// Serato: its `_Serato_` folder; "Something else…": an M3U / M3U8, text list or rekordbox XML file. The pick is only read.
     pub(super) fn pick_other(&mut self, src: Src, dialog: bool) {
         if !matches!(self.stage, Stage::Idle | Stage::Done(_) | Stage::Failed(_) | Stage::Report { .. } | Stage::ReportMixxx(_)) {
             return;
@@ -601,7 +601,7 @@ impl CrateApp {
             _ => (None, Vec::new()),
         };
         let mixxx = self.import_from != Src::Traktor;
-        // the source's name as the cards write it (the file's name for "Something elseâ€¦")
+        // the source's name as the cards write it (the file's name for "Something else…")
         let app: String = match self.import_from {
             Src::Traktor => "Traktor".into(),
             Src::Mixxx => "Mixxx".into(),
@@ -740,7 +740,7 @@ impl CrateApp {
                         ui.add_space(4.0);
                         egui::Frame::new().fill(theme::OK_FILL).stroke(egui::Stroke::new(1.0, theme::OK_LINE)).corner_radius(8.0).inner_margin(8.0).show(ui, |ui| {
                             ui.set_width(ui.available_width());
-                            ui.label(RichText::new("\u{1F512} Read only.").size(12.0).strong().color(theme::OK_TEXT));
+                            ui.label(RichText::new("\u{1F512} Read only.").font(theme::semibold(12.0)).color(theme::OK_TEXT));
                             ui.label(RichText::new(format!("Crate only reads. Nothing on the stick or in {} is changed.", app)).size(11.0).color(theme::OK_TEXT));
                         });
                     });
@@ -793,7 +793,7 @@ impl CrateApp {
                         if self.import_from == Src::Usb && self.mixxx_opts.in_place {
                             egui::Frame::new().fill(theme::WARN_FILL).stroke(egui::Stroke::new(1.0, theme::WARN_LINE)).corner_radius(8.0).inner_margin(8.0).show(ui, |ui| {
                                 ui.set_width(ui.available_width());
-                                ui.label(RichText::new("\u{24D8} The stick will not be there at the gig.").size(11.5).strong().color(theme::WARN_TEXT));
+                                ui.label(RichText::new("\u{24D8} The stick will not be there at the gig.").font(theme::semibold(11.5)).color(theme::WARN_TEXT));
                                 ui.label(RichText::new("Tracks used in place stop working when it is unplugged. Copy them to keep them.").size(11.0).color(theme::WARN_TEXT));
                             });
                         }
@@ -1026,7 +1026,7 @@ impl CrateApp {
                             ui.add_space(8.0);
                             egui::Frame::new().fill(theme::BOARD_RAISE).stroke(egui::Stroke::new(1.0, theme::LINE2)).corner_radius(10.0).inner_margin(10.0).show(ui, |ui| {
                                 ui.set_width(ui.available_width());
-                                ui.label(RichText::new("Conflicts and how they resolve").size(12.0).strong().color(theme::TEXT_2));
+                                ui.label(RichText::new("Conflicts and how they resolve").font(theme::semibold(12.0)).color(theme::TEXT_2));
                                 ui.horizontal(|ui| {
                                     ui.label(RichText::new("\u{25CF}").size(11.0).color(theme::WARN_TEXT));
                                     ui.label(RichText::new(format!("{} tracks have a different music file", thousands(d.different))).size(11.0).color(theme::TEXT_2));
@@ -1045,7 +1045,7 @@ impl CrateApp {
                         // what will not come in: Remix sets are not read; the entries the importer leaves out are counted
                         egui::Frame::new().fill(theme::BOARD_RAISE).stroke(egui::Stroke::new(1.0, theme::LINE2)).corner_radius(10.0).inner_margin(10.0).show(ui, |ui| {
                             ui.set_width(ui.available_width());
-                            ui.label(RichText::new(format!("Won't come in from {source_name}")).size(12.0).strong().color(theme::TEXT_2));
+                            ui.label(RichText::new(format!("Won't come in from {source_name}")).font(theme::semibold(12.0)).color(theme::TEXT_2));
                             let row = |ui: &mut egui::Ui, a: &str, b: &str| {
                                 ui.horizontal(|ui| {
                                     ui.label(RichText::new("\u{2715}").size(11.0).color(theme::WARN_TEXT));
@@ -1105,7 +1105,7 @@ impl CrateApp {
                             ui.add_space(8.0);
                             egui::Frame::new().fill(theme::BOARD_RAISE).stroke(egui::Stroke::new(1.0, theme::LINE2)).corner_radius(10.0).inner_margin(10.0).show(ui, |ui| {
                                 ui.set_width(ui.available_width());
-                                ui.label(RichText::new("Conflicts and how they resolve").size(12.0).strong().color(theme::TEXT_2));
+                                ui.label(RichText::new("Conflicts and how they resolve").font(theme::semibold(12.0)).color(theme::TEXT_2));
                                 use crate::mixxx_import::{CueChoice, GridChoice, SameName};
                                 let o = &self.mixxx_opts;
                                 let rows: [(String, &str); 4] = [
@@ -1156,7 +1156,7 @@ impl CrateApp {
                         egui::Frame::new().fill(theme::BOARD_RAISE).stroke(egui::Stroke::new(1.0, theme::LINE2)).corner_radius(10.0).inner_margin(10.0).show(ui, |ui| {
                             ui.set_width(ui.available_width());
                             let name = if self.import_from == Src::Other && source_name == "the file" { "the file".to_string() } else { source_name.clone() };
-                            ui.label(RichText::new(format!("Won't come in from {name}")).size(12.0).strong().color(theme::TEXT_2));
+                            ui.label(RichText::new(format!("Won't come in from {name}")).font(theme::semibold(12.0)).color(theme::TEXT_2));
                             for (a, b) in wont_come_in(self.import_from) {
                                 ui.horizontal(|ui| {
                                     ui.label(RichText::new("\u{2715}").size(11.0).color(theme::WARN_TEXT));
@@ -1172,7 +1172,7 @@ impl CrateApp {
                             ui.add_space(8.0);
                             egui::Frame::new().fill(theme::BOARD_RAISE).stroke(egui::Stroke::new(1.0, theme::LINE2)).corner_radius(10.0).inner_margin(10.0).show(ui, |ui| {
                                 ui.set_width(ui.available_width());
-                                ui.label(RichText::new("Ask me for each track").size(12.0).strong().color(theme::TEXT_2));
+                                ui.label(RichText::new("Ask me for each track").font(theme::semibold(12.0)).color(theme::TEXT_2));
                                 for (u, title, mine, theirs) in r.grid_diffs.iter().take(60) {
                                     let on = self.mixxx_opts.grid_pick.contains(u);
                                     if line_at(ui, if on { Mark::Check } else { Mark::Box }, title, None, Some(&format!("{mine} \u{2192} {theirs}")), true, egui::Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {

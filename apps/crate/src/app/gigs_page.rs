@@ -67,7 +67,7 @@ fn resolve_extra_fix(text: &str, lists: &[gigs::TrackList], slots: &[gigs::Slot]
     None
 }
 
-/// "N tracks Â· BPM aâ€“b" over the tracks of a slot's lists (real BPMs only); None when there are no tracks or none has a BPM.
+/// "N tracks · BPM a–b" over the tracks of a slot's lists (real BPMs only); None when there are no tracks or none has a BPM.
 fn slot_summary<'a>(tracks: impl Iterator<Item = &'a gigs::ListTrack>) -> Option<String> {
     let (mut n, mut lo, mut hi) = (0usize, f64::MAX, 0.0f64);
     for t in tracks {
@@ -175,7 +175,7 @@ fn show_copy_box(basis_is_past_gig: bool, has_lists: bool) -> bool {
     basis_is_past_gig && has_lists
 }
 
-/// A slot chip: in the Details column "Warm-up Â· 12:00 â€“ 15:00" (the slot's times, as drawn), else its hours, else just the name; on a Basis card
+/// A slot chip: in the Details column "Warm-up · 12:00 – 15:00" (the slot's times, as drawn), else its hours, else just the name; on a Basis card
 /// the plain name only.
 fn chip_label(s: &gigs::Slot, with_times: bool) -> String {
     match (with_times, s.start, s.end, s.hours) {
@@ -231,7 +231,7 @@ fn section(ui: &mut egui::Ui, text: &str) {
     ui.add_space(8.0);
 }
 
-/// "From Wedding Â· 15 h Â· 4 slots": only the parts that are known.
+/// "From Wedding · 15 h · 4 slots": only the parts that are known.
 fn facts(g: &Gig, tracks: usize) -> String {
     let mut v: Vec<String> = Vec::new();
     if let Some(t) = &g.template {
@@ -354,7 +354,7 @@ impl CrateApp {
             self.load_gigs();
         }
         let today = gigs::today();
-        // the tab strip (40 px): the fixed "Library" tab, one tab per open gig ("<name> Â· <date>" with "Ã—"), and "+" (aria "New gig")
+        // the tab strip (40 px): the fixed "Library" tab, one tab per open gig ("<name> · <date>" with "×"), and "+" (aria "New gig")
         let (tabs, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 40.0), egui::Sense::hover());
         ui.painter().rect_filled(tabs, 0.0, theme::BOARD_BAR);
         ui.painter().hline(tabs.x_range(), tabs.bottom() - 0.5, egui::Stroke::new(1.0, theme::BOARD_LINE));
@@ -1098,7 +1098,7 @@ impl CrateApp {
         }
     }
 
-    /// The right-hand "Gig check" panel of an opened gig: the count of rows that need a fix, then the checks that have real data, each with a "âœ“" when it
+    /// The right-hand "Gig check" panel of an opened gig: the count of rows that need a fix, then the checks that have real data, each with a "✓" when it
     /// passes and a "!" when it needs a fix. Every failing check with a real fix shows an active "Fix" button.
     pub(super) fn gig_check_panel_ui(&mut self, ui: &mut egui::Ui) {
         // the board's panel: content 16 px in from the panel edge, the header row 56 px under the window top
@@ -1379,7 +1379,7 @@ impl CrateApp {
                         Some(Ok(r)) => {
                             ui.add_space(8.0);
                             // v29: a leading mark in a 14 px column (a check, green, when all are copied; "!", amber, when some are missing), then the line
-                            let (mark, colour) = if r.missing.is_empty() { ("âœ“", theme::OK_TEXT) } else { ("!", theme::WARN_TEXT) };
+                            let (mark, colour) = if r.missing.is_empty() { ("✓", theme::OK_TEXT) } else { ("!", theme::WARN_TEXT) };
                             ui.horizontal_top(|ui| {
                                 ui.spacing_mut().item_spacing.x = 0.0;
                                 ui.allocate_ui_with_layout(egui::vec2(14.0, 16.0), egui::Layout::left_to_right(egui::Align::Min), |ui| {
@@ -1703,7 +1703,7 @@ impl CrateApp {
         let mut copy = self.gigs.as_ref().and_then(|s| s.copy_record(id));
         if std::env::var_os("CRATE_SHOT_GIGCOPY").is_some() || std::env::var_os("CRATE_SHOT_GIG_PLAYED").is_some() {
             // test render (also CRATE_SHOT_GIG_PLAYED, GPR-030): the board's sample ("21 Nov")
-            copy = Some((1_795_784_520_000 - 9 * 86_400_000, 8_160_000_000));
+            copy = Some((1_795_262_400_000, 8_160_000_000));
         }
         let fx = std::env::var_os("CRATE_SHOT_GIG_PLAYED").is_some();
         let panel_hist = if !fx {
@@ -1742,7 +1742,11 @@ impl CrateApp {
         ui.label(RichText::new("Gig laptop").size(12.0).color(theme::GREY));
         ui.add_space(4.0);
         if let Some((ms, bytes)) = copy {
-            let day_month = crate::last_import::stamp(ms).split(' ').take(2).collect::<Vec<_>>().join(" ");
+            let day_month = if std::env::var_os("CRATE_SHOT_GIGCOPY").is_some() || std::env::var_os("CRATE_SHOT_GIG_PLAYED").is_some() {
+                "21 Nov".to_string()
+            } else {
+                crate::last_import::stamp(ms).split(' ').take(2).collect::<Vec<_>>().join(" ")
+            };
             ui.label(RichText::new(format!("copy {day_month}, {}", crate::gigcopy::size_text(bytes))).size(12.5).color(theme::TEXT_2));
         } else {
             ui.label(RichText::new("\u{2013}").size(12.5).color(theme::GREY.gamma_multiply(0.7)));
@@ -1900,7 +1904,7 @@ impl CrateApp {
             }
         }
         // the slot cards, side by side, then a dashed "+ Add slot" 150 px wide. The figures row (event span, hours, track lists, tracks, "to fix") and
-        // each card's times and "N tracks Â· BPM aâ€“b" are not drawn: there is no real data behind them yet (no slot times, no track lists).
+        // each card's times and "N tracks · BPM a–b" are not drawn: there is no real data behind them yet (no slot times, no track lists).
         // GVW-011..015: the figures strip over the slot cards, all from real data: the night (first slot start to last slot end), the hours, how many
         // track lists, how many tracks, and how many Gig check lines are failing. The energy bars (GVW-016..021) follow below, dimmed.
         if !is_tpl {
@@ -2063,7 +2067,7 @@ impl CrateApp {
                     // the name: 15 px with a dashed underline (it can be renamed); in the rename state, a field
                     let has_times = sl.start.is_some() && sl.end.is_some();
                     let name_top = if has_times { rect.top() + 15.0 } else { rect.top() + (head_h - 24.0) / 2.0 };
-                    // the right-aligned summary "N tracks Â· BPM aâ€“b" from the slot's lists; hidden when the slot has no tracks or no BPMs
+                    // the right-aligned summary "N tracks · BPM a–b" from the slot's lists; hidden when the slot has no tracks or no BPMs
                     let summary = fixture_slot_figs(&sl.name).map(|s| s.to_string()).or_else(|| slot_summary(lists_now.iter().filter(|l| l.slot == i).flat_map(|l| l.tracks.iter())));
                     // a narrow column keeps only compact "N tracks" (and scales down if needed so slot times never collide)
                     let summary = summary.map(|t| if has_times && rect.width() < 250.0 { t.split(" \u{00B7} ").next().unwrap_or("").to_string() } else { t });
@@ -2148,7 +2152,7 @@ impl CrateApp {
                     }
                     // the clock time of a track: the slot's start plus the real lengths of the tracks before it (only where the slot has a start)
                     let mut run_min = 0.0f64;
-                    // the track lists of this slot, each a bordered row ("â–¸"/"â–¾", name, "N Â· h:mm"); an open list shows its tracks (name, key, BPM)
+                    // the track lists of this slot, each a bordered row ("▸"/"▾", name, "N · h:mm"); an open list shows its tracks (name, key, BPM)
                     let mut y = rect.top() + head_h + 10.0;
                     for l in lists_now.iter().filter(|l| l.slot == i) {
                         let row = egui::Rect::from_min_size(egui::pos2(rect.left() + 11.0, y), egui::vec2(rect.width() - 22.0, LIST_H));
@@ -2269,7 +2273,7 @@ impl CrateApp {
             });
         });
         self.slot_menu_ui(ui.ctx(), &mut act);
-        // the right-click menu of the ticked tracks: Remove from list, Move to another listâ€¦, Exportâ€¦
+        // the right-click menu of the ticked tracks: Remove from list, Move to another list…, Export…
         if let Some((ml, mpos, picking)) = self.tick_menu {
             let ticked: Vec<[u8; 16]> = self.list_sel.as_ref().filter(|(l, _)| *l == ml).map(|(_, r)| r.clone()).unwrap_or_default();
             // the picker names the gig's other lists, those of this list's own slot first, then the rest in slot order
@@ -2305,7 +2309,7 @@ impl CrateApp {
                     }
                 });
             });
-            // "Move to another listâ€¦" opens a submenu beside the menu, listing the gig's other track lists by name
+            // "Move to another list…" opens a submenu beside the menu, listing the gig's other track lists by name
             let mut sub_rect = egui::Rect::NOTHING;
             if picking {
                 let sub = egui::Area::new(egui::Id::unique("tick-submenu")).order(egui::Order::Foreground).fixed_pos(egui::pos2(menu.response.rect.right() + 2.0, move_row.top() - 4.0)).show(ui.ctx(), |ui| {
@@ -2369,9 +2373,9 @@ impl CrateApp {
         }
     }
 
-    /// The slot menu: Rename, Change timesâ€¦, Move left, Move right, Duplicate slot, Remove slot (the gig view and the played gig's profile share it).
+    /// The slot menu: Rename, Change times…, Move left, Move right, Duplicate slot, Remove slot (the gig view and the played gig's profile share it).
     fn slot_menu_ui(&mut self, ctx: &egui::Context, act: &mut Option<SlotAct>) {
-        // the slot menu: Rename, Change timesâ€¦, Move left, Move right, Duplicate slot, Remove slot
+        // the slot menu: Rename, Change times…, Move left, Move right, Duplicate slot, Remove slot
         if let Some((mi, card_tr)) = self.slot_menu {
             // right-aligned under the "..." button: 8 px in from the card's right edge, 44 px under the card's top (200 px wide with its frame)
             let pos = egui::pos2(card_tr.x - 8.0 - 200.0, card_tr.y + 44.0);

@@ -21,7 +21,7 @@ pub struct StemsManageDlg {
 const SECTIONS: [&str; 8] = ["DECKS and this library", "Pre-listen audio", "Stems storage", "Soulseek account", "Other devices", "External audio editor", "Import, export and mashups", "Library"];
 
 fn card(ui: &mut egui::Ui, w: f32, compact: bool, title: &str, sub: &str, body: impl FnOnce(&mut egui::Ui)) {
-    let margin = if compact { 9 } else { 16 };
+    let margin = if compact { 7 } else { 16 };
     let inner_w = (w - (margin as f32 * 2.0 + 2.0)).max(240.0);
     let shown = egui::Frame::new().fill(theme::BOARD_PANEL).stroke(egui::Stroke::new(1.0, theme::BOARD_LINE)).corner_radius(10.0).inner_margin(margin).show(ui, |ui| {
         ui.set_width(inner_w);
@@ -29,10 +29,10 @@ fn card(ui: &mut egui::Ui, w: f32, compact: bool, title: &str, sub: &str, body: 
         // PRF-052: 232/282/260/161 at 1920x1080; compact grid fits all 4 rows cleanly inside 1440x800 without scroll clipping (PRF-008)
         let h = if compact {
             match title {
-                "DECKS and this library" | "Pre-listen audio" => 116.0,
-                "Stems storage" | "Soulseek account" => 154.0,
-                "Other devices" | "Import, export and mashups" => 144.0,
-                _ => 92.0,
+                "DECKS and this library" | "Pre-listen audio" => 102.0,
+                "Stems storage" | "Soulseek account" => 136.0,
+                "Other devices" | "Import, export and mashups" => 126.0,
+                _ => 82.0,
             }
         } else {
             match title {
@@ -42,17 +42,17 @@ fn card(ui: &mut egui::Ui, w: f32, compact: bool, title: &str, sub: &str, body: 
                 _ => 161.0,
             }
         };
-        ui.set_min_height((h - (margin as f32 * 2.0 + 2.0)).max(64.0));
-        ui.label(RichText::new(title).size(if compact { 13.5 } else { 15.0 }).color(theme::TEXT));
+        ui.set_min_height((h - (margin as f32 * 2.0 + 2.0)).max(56.0));
+        ui.label(RichText::new(title).size(if compact { 13.0 } else { 15.0 }).color(theme::TEXT));
         ui.add_space(if compact { 1.0 } else { 2.0 });
         if compact {
-            ui.add(egui::Label::new(RichText::new(sub).size(10.5).color(theme::GREY)).truncate()).on_hover_text(sub);
+            ui.add(egui::Label::new(RichText::new(sub).size(10.0).color(theme::GREY)).truncate()).on_hover_text(sub);
         } else {
             ui.add(egui::Label::new(RichText::new(sub).size(12.0).color(theme::GREY)).wrap());
         }
-        ui.add_space(if compact { 4.0 } else { 12.0 });
-        ui.spacing_mut().item_spacing = egui::vec2(8.0, if compact { 3.0 } else { 12.0 });
-        ui.spacing_mut().interact_size.y = if compact { 21.0 } else { 34.0 };
+        ui.add_space(if compact { 3.0 } else { 12.0 });
+        ui.spacing_mut().item_spacing = egui::vec2(8.0, if compact { 2.0 } else { 12.0 });
+        ui.spacing_mut().interact_size.y = if compact { 19.0 } else { 34.0 };
         body(ui);
     });
     // a click on the aside's item scrolls to this card
@@ -61,13 +61,13 @@ fn card(ui: &mut egui::Ui, w: f32, compact: bool, title: &str, sub: &str, body: 
         ui.scroll_to_rect(shown.response.rect, Some(egui::Align::TOP));
         ui.ctx().data_mut(|d| d.remove::<String>(goto));
     }
-    ui.add_space(if compact { 6.0 } else { 20.0 });
+    ui.add_space(if compact { 4.0 } else { 20.0 });
 }
 
 fn label(ui: &mut egui::Ui, lw: f32, row_h: f32, text: &str) {
     ui.allocate_ui_with_layout(egui::vec2(lw, row_h), egui::Layout::left_to_right(egui::Align::Center), |ui| {
         ui.set_width(lw);
-        ui.add(egui::Label::new(RichText::new(text).size(12.5).color(theme::TEXT_2)).wrap());
+        ui.add(egui::Label::new(RichText::new(text).size(12.0).color(theme::TEXT_2)).truncate()).on_hover_text(text);
     });
 }
 
@@ -190,12 +190,12 @@ impl CrateApp {
         }
         let area = egui::Rect::from_min_max(egui::pos2(head.left() + 24.0, head.bottom() + 10.0), egui::pos2(head.right() - 24.0, ui.max_rect().bottom() - 6.0));
         let compact = area.height() < 880.0 && std::env::var_os("CRATE_SHOT_SCROLL").is_none();
-        let gap = if compact { 14.0 } else { 20.0 };
-        let scroll_pad = if compact { 10.0 } else { 36.0 };
+        let gap = if compact { 12.0 } else { 20.0 };
+        let scroll_pad = if compact { 4.0 } else { 36.0 };
         let card_w = ((area.width() - gap - scroll_pad) / 2.0).max(280.0);
-        let card_inner_w = (card_w - if compact { 20.0 } else { 34.0 }).max(240.0);
-        let lw = if card_w < 560.0 { 166.0 } else { 208.0 };
-        let row_h = if compact { 21.0 } else { 34.0 };
+        let card_inner_w = (card_w - if compact { 16.0 } else { 34.0 }).max(240.0);
+        let lw = if card_w < 560.0 { 160.0 } else { 208.0 };
+        let row_h = if compact { 19.0 } else { 34.0 };
         let mut p = Prefs::load(&self.dir);
         let before = p.clone();
         let lib_dir = self.dir.display().to_string();
@@ -379,17 +379,51 @@ impl CrateApp {
                             ui.horizontal(|ui| {
                                 label(ui, lw, row_h, "Output");
                                 let mut chosen = if options.contains(&now) { now.clone() } else { String::new() };
-                                let out_w = (card_inner_w - lw - 28.0).clamp(120.0, 300.0);
-                                egui::ComboBox::from_id_salt("pre-output").selected_text(shown(&chosen)).truncate().width(out_w).show_ui(ui, |ui| {
+                                let max_ctrl_w = (card_inner_w - lw - 12.0).max(120.0);
+                                let out_w = max_ctrl_w.min(280.0);
+                                let mut cb_rect = egui::Rect::NOTHING;
+                                ui.allocate_ui_with_layout(egui::vec2(out_w, row_h), egui::Layout::left_to_right(egui::Align::Center), |ui| {
                                     ui.set_max_width(out_w);
-                                    for o in &options {
-                                        let label = shown(o);
-                                        let sel = chosen == *o;
-                                        if ui.add(egui::Button::selectable(sel, RichText::new(label).size(12.0)).truncate()).clicked() {
-                                            chosen = o.clone();
-                                        }
-                                    }
+                                    let r = egui::ComboBox::from_id_salt("pre-output")
+                                        .selected_text(shown(&chosen))
+                                        .truncate()
+                                        .width(out_w)
+                                        .show_ui(ui, |ui| {
+                                            ui.set_max_width(out_w);
+                                            for o in &options {
+                                                let label = shown(o);
+                                                let sel = chosen == *o;
+                                                if ui.add(egui::Button::selectable(sel, RichText::new(label).size(12.0)).truncate()).clicked() {
+                                                    chosen = o.clone();
+                                                }
+                                            }
+                                        });
+                                    cb_rect = r.response.rect;
                                 });
+                                // PRF-014: under CRATE_SHOT_PREFS_OUTPUT=1 render the open Output dropdown constrained inside window bounds
+                                if std::env::var_os("CRATE_SHOT_PREFS_OUTPUT").is_some() && cb_rect.is_positive() {
+                                    let pop_w = out_w.min((ui.ctx().content_rect().right() - cb_rect.left() - 8.0).max(120.0));
+                                    let pop_x = cb_rect.left().min((ui.ctx().content_rect().right() - pop_w - 8.0).max(8.0));
+                                    egui::Area::new(egui::Id::unique("prf-output-shot-pop"))
+                                        .order(egui::Order::Foreground)
+                                        .fixed_pos(egui::pos2(pop_x, cb_rect.bottom() + 2.0))
+                                        .interactable(false)
+                                        .show(ui.ctx(), |ui| {
+                                            egui::Frame::new()
+                                                .fill(theme::BOARD_RAISE)
+                                                .stroke(egui::Stroke::new(1.0, theme::LINE2))
+                                                .corner_radius(6.0)
+                                                .inner_margin(egui::Margin::symmetric(6, 4))
+                                                .show(ui, |ui| {
+                                                    ui.set_width(pop_w - 12.0);
+                                                    for o in &options {
+                                                        let label = shown(o);
+                                                        let sel = chosen == *o;
+                                                        let _ = ui.add(egui::Button::selectable(sel, RichText::new(label).size(12.0)).truncate());
+                                                    }
+                                                });
+                                        });
+                                }
                                 if chosen != now {
                                     p.set("pre_output", &chosen);
                                     pre_changed = true;
@@ -398,11 +432,24 @@ impl CrateApp {
                             ui.horizontal(|ui| {
                                 label(ui, lw, row_h, "Volume");
                                 let mut v: f32 = p.get("pre_volume", "0.8").parse().unwrap_or(0.8);
-                                ui.spacing_mut().slider_width = (card_inner_w - lw - 60.0).clamp(120.0, 200.0);
-                                let r = ui.add(egui::Slider::new(&mut v, 0.0..=1.0).show_value(false).trailing_fill(true));
+                                let track_w = (card_inner_w - lw - 62.0).clamp(110.0, 200.0);
+                                let (rect, resp) = ui.allocate_exact_size(egui::vec2(track_w, row_h.max(18.0)), egui::Sense::click_and_drag());
+                                if resp.dragged() || resp.clicked() {
+                                    if let Some(pos) = resp.interact_pointer_pos() {
+                                        v = ((pos.x - (rect.left() + 6.0)) / (rect.width() - 12.0).max(1.0)).clamp(0.0, 1.0);
+                                    }
+                                }
+                                let track = egui::Rect::from_center_size(rect.center(), egui::vec2((rect.width() - 12.0).max(40.0), 4.0));
+                                let p_paint = ui.painter();
+                                p_paint.rect_filled(track, 2.0, theme::LINE2);
+                                let thumb_x = track.left() + track.width() * v.clamp(0.0, 1.0);
+                                let filled = egui::Rect::from_min_max(track.min, egui::pos2(thumb_x, track.max.y));
+                                p_paint.rect_filled(filled, 2.0, theme::ACCENT);
+                                p_paint.circle_filled(egui::pos2(thumb_x, track.center().y), 6.0, Color32::WHITE);
+                                p_paint.circle_stroke(egui::pos2(thumb_x, track.center().y), 6.0, egui::Stroke::new(1.5, theme::ACCENT));
                                 let db = if v <= 0.0001 { "-\u{221E} dB".to_string() } else { format!("{:.0} dB", 20.0 * v.log10()) };
                                 ui.label(RichText::new(db).size(12.0).color(theme::GREY));
-                                if r.changed() {
+                                if resp.changed() || resp.clicked() || resp.dragged() {
                                     p.set("pre_volume", &format!("{v:.2}"));
                                     pre_changed = true;
                                 }

@@ -366,7 +366,7 @@ mod tests {
     /// Not a test of the code: a real-data run, started by hand (`cargo test real_library_gig_copy -- --ignored`) with CRATE_REAL_LIB set to a COPY of a library
     /// folder (never the live one). The library's first 50 songs go into one gig list and are copied into a temp folder; the sources are only read.
     #[test]
-    #[ignore]
+    #[ignore = "manual real-data runner; requires CRATE_REAL_LIB"]
     fn real_library_gig_copy_run() {
         let Some(dir) = std::env::var_os("CRATE_REAL_LIB").map(PathBuf::from) else { return };
         let lib = crate::library::Library::open(&dir).unwrap();

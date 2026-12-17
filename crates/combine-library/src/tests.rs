@@ -663,7 +663,7 @@ fn every_traktor_text_field_reaches_the_record_ms_stay_pending_raw_is_kept_and_a
     let facts: i64 = c.query_row("SELECT count(*) FROM origin WHERE target LIKE 'field:%' AND source_value IS NOT NULL", [], |x| x.get(0)).unwrap();
     assert_eq!(facts, 2);
     let rawh: Vec<u8> = c.query_row("SELECT raw FROM origin WHERE target = 'raw'", [], |x| x.get(0)).unwrap();
-    let raw: Vec<u8> = cs::get_blob_content(&c, &rawh).unwrap().unwrap();
+    let _raw: Vec<u8> = cs::get_blob_content(&c, &rawh).unwrap().unwrap();
     let raw: Vec<u8> = c.query_row("SELECT c.data FROM origin o JOIN blob_content c ON c.hash = o.raw WHERE o.target = 'raw'", [], |x| x.get(0)).unwrap();
     assert_eq!(raw, b"<ENTRY TITLE=\"x\"/>".to_vec());
     drop(c);
@@ -875,7 +875,7 @@ fn the_wal_stays_bounded_on_a_20000_song_import_and_autocheckpoint_is_back_after
 /// Speed of a big import through import_records (a rekordbox/Traktor-shaped song: record, path, 2 cues,
 /// grid, 6 facts, a 1.3 KB raw entry). Run on its own: `--ignored --nocapture`.
 #[test]
-#[ignore]
+#[ignore = "100k song import throughput benchmark; run --ignored explicitly"]
 fn import_speed_bench() {
     let _lat = latency_guard();
     let n: usize = std::env::var("BENCH_SONGS").ok().and_then(|s| s.parse().ok()).unwrap_or(10_000);
@@ -942,6 +942,90 @@ fn after_a_crate_style_import_every_raw_entry_is_stored_compressed() {
     h.close().unwrap();
     svc.join();
 }
+#[test]
+fn role_busy_timeouts_match_policy_and_gig_spills_to_session_when_locked() {
+    assert_eq!(Role::Gig.busy_timeout(), Duration::from_millis(50));
+    assert_eq!(Role::Prep.busy_timeout(), Duration::from_millis(5000));
+    assert_eq!(Role::Background.busy_timeout(), Duration::from_millis(250));
+
+    let d = dir("gig-busy");
+    let (svc, h) = start(&d);
+    let song = one(&h, "LockedSong");
+
+    // Hold a write lock from an external connection so Owner hits SQLITE_BUSY after 50 ms on Role::Gig.
+    let ext = Connection::open(d.join("crate.db")).unwrap();
+    ext.execute_batch("BEGIN IMMEDIATE;").unwrap();
+
+    let t0 = Instant::now();
+    let saved = h.add_play(Role::Gig, song, "A").unwrap();
+    assert_eq!(saved.to, WriteTarget::SessionJournal, "Gig must spill to session journal rather than block");
+    assert!(t0.elapsed() < Duration::from_secs(1), "Gig waited {:?}", t0.elapsed());
+
+    let cue_saved = h.save_cue(Role::Gig, song, 1, 44100, None).unwrap();
+    assert_eq!(cue_saved.to, WriteTarget::SessionJournal);
+
+    ext.execute_batch("ROLLBACK;").unwrap();
+    drop(ext);
+
+    let folded = h.fold_in(Role::Prep).unwrap();
+    assert_eq!((folded.plays, folded.cues), (1, 1));
+    h.close().unwrap();
+    svc.join();
+}
+
+#[test]
+fn subscribe_notifies_on_external_and_service_writes_and_stops_cleanly() {
+    let d = dir("sub");
+    let (svc, h) = start(&d);
+    let rev0 = h.status().unwrap().rev;
+    let hits = Arc::new(std::sync::Mutex::new(Vec::<i64>::new()));
+    let hits_cb = hits.clone();
+    let sub = h.subscribe(move |rev| {
+        hits_cb.lock().unwrap().push(rev);
+    }).unwrap();
+    sub.set_focused(true);
+
+    let _song = one(&h, "SubTrack");
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while Instant::now() < deadline {
+        if !hits.lock().unwrap().is_empty() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let got = hits.lock().unwrap().clone();
+    assert!(!got.is_empty(), "expected subscribe callback after DB write");
+    assert!(got.last().copied().unwrap_or(0) > rev0);
+    sub.stop();
+    h.close().unwrap();
+    svc.join();
+}
+
+#[test]
+fn recover_unfinished_imports_finalises_aborted_run_and_keeps_committed_rows() {
+    let d = dir("q62-recover");
+    {
+        let (svc, h) = start(&d);
+        let run = h.begin_import(Role::Prep, "traktor", "crash-test").unwrap();
+        h.import_records(Role::Prep, run, (0..3).map(irec).collect()).unwrap();
+        // Simulate abrupt kill before finish_import (finished stays NULL)
+        h.close().unwrap();
+        svc.join();
+    }
+
+    // Reopen and verify WAL checkpoint recovery + unfinished run finalisation
+    let (svc, h) = start(&d);
+    assert_eq!(h.list_import_runs().unwrap().len(), 1);
+    assert!(h.list_import_runs().unwrap()[0].finished.is_none());
+    let recovered = h.recover_unfinished_imports(Role::Prep).unwrap();
+    assert_eq!(recovered, 1);
+    assert!(h.list_import_runs().unwrap()[0].finished.is_some());
+    assert_eq!(h.recover_unfinished_imports(Role::Prep).unwrap(), 0);
+    assert_eq!(h.status().unwrap().records, 3);
+    h.close().unwrap();
+    svc.join();
+}
+
 include!("tests_edit.rs");
 include!("tests_d2.rs");
 include!("tests_state.rs");

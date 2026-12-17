@@ -841,7 +841,7 @@ pub(crate) mod tests {
     /// Not a test of the code: a real-data run, started by hand (`cargo test --release real_import_into -- --ignored`) with CRATE_REAL_NML (a collection file,
     /// only read) and CRATE_REAL_LIB (a fresh library folder), so the screens can be shot on a library filled by a real import. Does nothing without them.
     #[test]
-    #[ignore]
+    #[ignore = "manual real-data runner; requires CRATE_REAL_NML and CRATE_REAL_LIB"]
     fn real_import_into() {
         let (Some(nml), Some(dir)) = (std::env::var_os("CRATE_REAL_NML"), std::env::var_os("CRATE_REAL_LIB")) else { return };
         let lib = crate::library::Library::open(Path::new(&dir)).unwrap();

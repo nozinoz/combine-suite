@@ -219,7 +219,7 @@ fn file_facts(ctx: &egui::Context, r: &combine_library::api::Row, db: Option<&st
         }
         out.push(("Location", p.to_string()));
     }
-    // EDT-056: "Added 10 Nov 2026 Â· from Traktor"; the source is the import the song came from, or Crate itself
+    // EDT-056: "Added 10 Nov 2026 · from Traktor"; the source is the import the song came from, or Crate itself
     if let Some(d) = r.date_added {
         let src = db.and_then(|db| crate::lib_facts::source_of(db, r.uid)).unwrap_or_else(|| "Crate".to_string());
         out.push(("Added", format!("{} \u{00B7} from {src}", super::track_panel::day_month_year(d))));
@@ -712,8 +712,8 @@ impl CrateApp {
     }
 
     /// EDT-047..058: Track info. Left: the song image box, the fields the library keeps (an input per editable field, saved when you leave it; Key, BPM and
-    /// Rating shown), the "Fits in" line. Right, 250 px: the File column (facts read from the file, Show in folder, Write tags to fileâ€¦). A field the library
-    /// has no place for (Remixer, Label, Catalog no. â€¦) is not drawn: the board's rule is that rows without real data are hidden.
+    /// Rating shown), the "Fits in" line. Right, 250 px: the File column (facts read from the file, Show in folder, Write tags to file…). A field the library
+    /// has no place for (Remixer, Label, Catalog no. …) is not drawn: the board's rule is that rows without real data are hidden.
     fn editor_info(&mut self, ui: &mut egui::Ui, r: &combine_library::api::Row) {
         use crate::table::Column as C;
         let edited = self.table.edited.get(&r.uid).cloned().unwrap_or_default();
@@ -724,7 +724,7 @@ impl CrateApp {
         let hot = self.panel_cues.as_ref().map_or(0, |(_, c)| c.iter().filter(|c| c.slot.is_some()).count());
         let db = self.library.as_ref().ok().map(|l| l.dir.join(crate::library::DB_NAME));
         let facts = file_facts(ui.ctx(), r, db.as_deref());
-        let left_total_w = (total - 248.0).max(300.0);
+        let left_total_w = (total - 236.0).max(300.0);
         ui.horizontal_top(|ui| {
             ui.vertical(|ui| {
                 ui.set_width(left_total_w);
@@ -892,14 +892,25 @@ impl CrateApp {
                         ui.data_mut(|d| d.remove::<bool>(egui::Id::unique(("ed-mb-accept-empty", r.uid))));
                     }
                     let mut apply_sugg: Vec<(String, String)> = Vec::new();
-                    let label_w = 58.0_f32;
-                    let cell_w = ((left_total_w - 28.0) / 4.0 - label_w).max(118.0);
-                    egui::Grid::new("ed-fields").num_columns(8).spacing([4.0, 5.0]).min_col_width(0.0).show(ui, |ui| {
-                        for (i, (name, col, xf, value)) in fields.iter().enumerate() {
-                            ui.allocate_ui_with_layout(egui::vec2(label_w, 24.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                                ui.label(RichText::new(*name).size(11.5).color(theme::GREY));
-                            });
-                            let id = egui::Id::unique(("ed-field", r.uid, *name));
+                    let label_w = 54.0_f32;
+                    let base_row_w = (left_total_w - 8.0).max(520.0);
+                    let base_cell_w = ((base_row_w - 28.0) / 4.0 - label_w).max(114.0);
+                    ui.spacing_mut().item_spacing.y = 5.0;
+                    for row_fields in fields.chunks(4) {
+                        // Compute per-cell suggestion & needed extra width so rows with suggestions (e.g. Album) borrow unused room from empty/plain siblings without squeezing Title/Genre or changing row width (EDT-051).
+                        let mut cell_specs: Vec<(
+                            &str,
+                            Option<C>,
+                            Option<F>,
+                            &str,
+                            Option<(&'static str, &'static str)>,
+                            Option<String>,
+                            f32,
+                            f32,
+                        )> = Vec::with_capacity(row_fields.len());
+                        let mut extra_need_total = 0.0_f32;
+                        let mut spare_total = 0.0_f32;
+                        for (name, col, xf, value) in row_fields {
                             let live_val = live_sugg
                                 .get(*name)
                                 .filter(|s| !s.is_empty() && !live_field_matches(*name, value, s, r.key.as_deref(), r.bpm))
@@ -914,139 +925,184 @@ impl CrateApp {
                             } else {
                                 None
                             };
-                            let has_field_sugg = shot_val.is_some() || live_val.is_some();
-                            let min_in_keep = if value.is_empty() { 44.0 } else { (cell_w * 0.56).max(82.0) };
-                            let max_sugg_w = (cell_w - min_in_keep - 4.0).clamp(48.0, 128.0);
-                            let field_slot_w = if let Some((_, sv)) = shot_val {
-                                let tw = ui.painter().layout_no_wrap(format!("\u{2713} {sv}"), egui::FontId::proportional(11.0), theme::OK_TEXT).size().x + 20.0;
-                                tw.clamp(48.0, max_sugg_w)
-                            } else if let Some(ref lv) = live_val {
-                                let tw = ui.painter().layout_no_wrap(format!("\u{2713} {lv}"), egui::FontId::proportional(11.0), theme::OK_TEXT).size().x + 20.0;
-                                tw.clamp(48.0, max_sugg_w)
+                            let sugg_txt = shot_val.map(|(_, v)| v).or(live_val.as_deref());
+                            let slot_w = if let Some(sv) = sugg_txt {
+                                ui.painter().layout_no_wrap(format!("\u{2713} {sv}"), egui::FontId::proportional(11.0), theme::OK_TEXT).size().x + 14.0
                             } else {
                                 0.0
                             };
-                            let calc_in_w = |has_dot: bool| -> f32 {
-                                if has_field_sugg && !has_dot {
-                                    (cell_w - field_slot_w - 4.0).max(min_in_keep)
-                                } else if has_dot {
-                                    (cell_w - 14.0).max(108.0)
-                                } else {
-                                    cell_w
-                                }
+                            let want_in = if value.is_empty() {
+                                44.0
+                            } else {
+                                (ui.painter().layout_no_wrap((*value).clone(), egui::FontId::proportional(12.0), theme::TEXT).size().x + 14.0).clamp(60.0, base_cell_w)
                             };
-                            match col {
-                                Some(c) => {
-                                    let mut buf: String = ui.data_mut(|d| d.get_temp::<(String, String)>(id)).filter(|(base, _)| base == value).map(|(_, b)| b).unwrap_or_else(|| value.clone());
-                                    let is_edited = edited.contains(c) || (crate::board_sample::on() && *name == "Genre" && !value.is_empty());
-                                    let in_w = calc_in_w(is_edited);
-                                    ui.allocate_ui_with_layout(egui::vec2(cell_w, 24.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                                        ui.spacing_mut().item_spacing.x = 4.0;
-                                        let font_sz = if buf.len() > 16 && in_w < 140.0 { 10.5 } else { 12.0 };
-                                        let mut te = egui::TextEdit::singleline(&mut buf).font(egui::FontId::proportional(font_sz)).margin(egui::Margin::symmetric(4, 3)).desired_width(in_w);
-                                        if is_edited {
-                                            te = te.text_color(theme::WARN_TEXT);
-                                        }
-                                        let resp = ui.add_sized([in_w, 24.0], te);
-                                        if is_edited {
-                                            ui.painter().rect_stroke(resp.rect, 4.0, egui::Stroke::new(1.0, theme::WARN_TEXT), egui::StrokeKind::Outside);
-                                            // the amber dot: this field was changed in Crate and not written to the file
-                                            let (dr, dresp) = ui.allocate_exact_size(egui::vec2(10.0, 10.0), egui::Sense::hover());
-                                            ui.painter().circle_filled(dr.center(), 3.0, theme::WARN_TEXT);
-                                            dresp.on_hover_text("edited in Crate only");
-                                        } else if shot_lookup && field_slot_w > 0.0 {
-                                            sugg_slot(ui, name, value, field_slot_w);
-                                        } else if !shot_lookup && field_slot_w > 0.0 {
-                                            if let Some(clicked_val) = live_sugg_slot(ui, (*name, live_val.as_deref()), field_slot_w, &live_source) {
-                                                apply_sugg.push(((*name).to_string(), clicked_val));
-                                            }
-                                        }
-                                        if resp.lost_focus() && buf != *value {
-                                            commit = Some((*c, buf.clone()));
-                                        }
-                                    });
-                                    ui.data_mut(|d| d.insert_temp(id, (value.clone(), buf)));
-                                }
-                                None if xf.is_some() => {
-                                    let mut buf: String = ui.data_mut(|d| d.get_temp::<(String, String)>(id)).filter(|(base, _)| base == value).map(|(_, b)| b).unwrap_or_else(|| value.clone());
-                                    let in_w = calc_in_w(false);
-                                    ui.allocate_ui_with_layout(egui::vec2(cell_w, 24.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                                        ui.spacing_mut().item_spacing.x = 4.0;
-                                        let resp = ui.add_sized([in_w, 24.0], egui::TextEdit::singleline(&mut buf).font(egui::FontId::proportional(12.0)).desired_width(in_w));
-                                        if shot_lookup && field_slot_w > 0.0 {
-                                            sugg_slot(ui, name, value, field_slot_w);
-                                        } else if !shot_lookup && field_slot_w > 0.0 {
-                                            if let Some(clicked_val) = live_sugg_slot(ui, (*name, live_val.as_deref()), field_slot_w, &live_source) {
-                                                apply_sugg.push(((*name).to_string(), clicked_val));
-                                            }
-                                        }
-                                        if resp.lost_focus() && buf != *value {
-                                            commit_extra = xf.map(|f| (f, buf.clone()));
-                                        }
-                                    });
-                                    ui.data_mut(|d| d.insert_temp(id, (value.clone(), buf)));
-                                }
-                                None if matches!(*name, "Composer" | "Colour" | "Grouping" | "Tags") => {
-                                    // kept by Crate itself (extras.rs); a value here is "edited in Crate only" until it can be written to the file
-                                    let mut buf: String = ui.data_mut(|d| d.get_temp::<(String, String)>(id)).filter(|(base, _)| base == value).map(|(_, b)| b).unwrap_or_else(|| value.clone());
-                                    let kept = !value.is_empty() && !(crate::board_sample::on() && matches!(*name, "Colour" | "Grouping"));
-                                    let in_w = calc_in_w(kept);
-                                    ui.allocate_ui_with_layout(egui::vec2(cell_w, 24.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                                        ui.spacing_mut().item_spacing.x = 4.0;
-                                        let font_sz = if buf.len() > 16 && in_w < 140.0 { 10.5 } else { 12.0 };
-                                        let mut te = egui::TextEdit::singleline(&mut buf).font(egui::FontId::proportional(font_sz)).margin(egui::Margin::symmetric(4, 3)).desired_width(in_w);
-                                        if kept {
-                                            te = te.text_color(theme::WARN_TEXT);
-                                        }
-                                        let resp = ui.add_sized([in_w, 24.0], te);
-                                        if kept {
-                                            ui.painter().rect_stroke(resp.rect, 4.0, egui::Stroke::new(1.0, theme::WARN_TEXT), egui::StrokeKind::Outside);
-                                            let (dr, dresp) = ui.allocate_exact_size(egui::vec2(10.0, 10.0), egui::Sense::hover());
-                                            ui.painter().circle_filled(dr.center(), 3.0, theme::WARN_TEXT);
-                                            dresp.on_hover_text("edited in Crate only");
-                                        } else if shot_lookup && field_slot_w > 0.0 {
-                                            sugg_slot(ui, name, value, field_slot_w);
-                                        } else if !shot_lookup && field_slot_w > 0.0 {
-                                            if let Some(clicked_val) = live_sugg_slot(ui, (*name, live_val.as_deref()), field_slot_w, &live_source) {
-                                                apply_sugg.push(((*name).to_string(), clicked_val));
-                                            }
-                                        }
-                                        if resp.lost_focus() && buf != *value {
-                                            commit_local = Some((match *name { "Composer" => "composer", "Colour" => "colour", "Grouping" => "grouping", _ => "tags" }, buf.clone()));
-                                        }
-                                    });
-                                    ui.data_mut(|d| d.insert_temp(id, (value.clone(), buf)));
-                                }
-                                None => {
-                                    let in_w = calc_in_w(false);
-                                    ui.allocate_ui_with_layout(egui::vec2(cell_w, 24.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                                        ui.spacing_mut().item_spacing.x = 4.0;
-                                        let (rr, _) = ui.allocate_exact_size(egui::vec2(in_w, 24.0), egui::Sense::hover());
-                                        ui.painter().rect_filled(rr, 4.0, theme::BOARD_RAISE.gamma_multiply(0.5));
-                                        if *name == "Rating" && !value.is_empty() {
-                                            // EDT-053: filled stars amber, the rest grey (the outline glyph draws filled in this font)
-                                            let n = value.chars().filter(|c| *c == '\u{2605}').count();
-                                            for k in 0..5 {
-                                                ui.painter().text(egui::pos2(rr.left() + 6.0 + k as f32 * 14.0, rr.center().y), egui::Align2::LEFT_CENTER, "\u{2605}", egui::FontId::proportional(12.0), if k < n { theme::WARN_TEXT } else { theme::GREY.gamma_multiply(0.6) });
-                                            }
-                                        } else {
-                                            ui.painter().text(egui::pos2(rr.left() + 6.0, rr.center().y), egui::Align2::LEFT_CENTER, value, egui::FontId::proportional(12.0), theme::TEXT_2);
-                                        }
-                                        if shot_lookup && field_slot_w > 0.0 {
-                                            sugg_slot(ui, name, value, field_slot_w);
-                                        } else if !shot_lookup && field_slot_w > 0.0 {
-                                            if let Some(clicked_val) = live_sugg_slot(ui, (*name, live_val.as_deref()), field_slot_w, &live_source) {
-                                                apply_sugg.push(((*name).to_string(), clicked_val));
-                                            }
-                                        }
-                                    });
-                                }
-                            }
-                            if i % 4 == 3 {
-                                ui.end_row();
-                            }
+                            let want_cell = if slot_w > 0.0 {
+                                (want_in + slot_w + 4.0).max(base_cell_w)
+                            } else if *name == "Tags" && !value.is_empty() {
+                                (want_in + 16.0).max(base_cell_w)
+                            } else {
+                                base_cell_w
+                            };
+                            let need = (want_cell - base_cell_w).max(0.0);
+                            let spare = if need == 0.0 && slot_w == 0.0 && value.is_empty() {
+                                (base_cell_w - 64.0).max(0.0)
+                            } else if need == 0.0 && slot_w == 0.0 {
+                                (base_cell_w - (want_in + 14.0)).clamp(0.0, 28.0)
+                            } else {
+                                0.0
+                            };
+                            extra_need_total += need;
+                            spare_total += spare;
+                            cell_specs.push((name, *col, *xf, value.as_str(), shot_val, live_val, slot_w, need));
                         }
-                    });
+                        let grant_ratio = if extra_need_total > 0.0 && spare_total > 0.0 {
+                            (spare_total / extra_need_total).min(1.0)
+                        } else {
+                            0.0
+                        };
+                        let take_ratio = if spare_total > 0.0 && extra_need_total > 0.0 {
+                            (extra_need_total / spare_total).min(1.0)
+                        } else {
+                            0.0
+                        };
+
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 4.0;
+                            for (name, col, xf, value, shot_val, live_val, slot_w_raw, need) in cell_specs {
+                                let spare = if need == 0.0 && slot_w_raw == 0.0 && value.is_empty() {
+                                    (base_cell_w - 64.0).max(0.0)
+                                } else if need == 0.0 && slot_w_raw == 0.0 {
+                                    let wi = (ui.painter().layout_no_wrap(value.to_string(), egui::FontId::proportional(12.0), theme::TEXT).size().x + 14.0).clamp(60.0, base_cell_w);
+                                    (base_cell_w - wi).clamp(0.0, 28.0)
+                                } else {
+                                    0.0
+                                };
+                                let cell_w = (base_cell_w + need * grant_ratio - spare * take_ratio).max(62.0);
+                                ui.allocate_ui_with_layout(egui::vec2(label_w, 24.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                                    ui.label(RichText::new(name).size(11.5).color(theme::GREY));
+                                });
+                                let id = egui::Id::unique(("ed-field", r.uid, name));
+                                let has_field_sugg = shot_val.is_some() || live_val.is_some();
+                                let min_in_keep = if value.is_empty() { 40.0 } else { (cell_w * 0.44).clamp(58.0, 96.0) };
+                                let max_sugg_w = (cell_w - min_in_keep - 4.0).clamp(48.0, 170.0);
+                                let field_slot_w = if has_field_sugg { slot_w_raw.clamp(48.0, max_sugg_w) } else { 0.0 };
+                                let calc_in_w = |has_dot: bool| -> f32 {
+                                    if has_field_sugg && !has_dot {
+                                        (cell_w - field_slot_w - 4.0).max(min_in_keep)
+                                    } else if has_dot {
+                                        (cell_w - 14.0).max(108.0)
+                                    } else {
+                                        cell_w
+                                    }
+                                };
+                                match col {
+                                    Some(c) => {
+                                        let mut buf: String = ui.data_mut(|d| d.get_temp::<(String, String)>(id)).filter(|(base, _)| base == value).map(|(_, b)| b).unwrap_or_else(|| value.to_string());
+                                        let is_edited = edited.contains(&c) || (crate::board_sample::on() && name == "Genre" && !value.is_empty());
+                                        let in_w = calc_in_w(is_edited);
+                                        ui.allocate_ui_with_layout(egui::vec2(cell_w, 24.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                                            ui.spacing_mut().item_spacing.x = 4.0;
+                                            let font_sz = if buf.len() > 14 && in_w < 146.0 { 10.5 } else { 12.0 };
+                                            let mut te = egui::TextEdit::singleline(&mut buf).font(egui::FontId::proportional(font_sz)).margin(egui::Margin::symmetric(3, 2)).desired_width(in_w);
+                                            if is_edited {
+                                                te = te.text_color(theme::WARN_TEXT);
+                                            }
+                                            let resp = ui.add_sized([in_w, 24.0], te);
+                                            if is_edited {
+                                                ui.painter().rect_stroke(resp.rect, 4.0, egui::Stroke::new(1.0, theme::WARN_TEXT), egui::StrokeKind::Outside);
+                                                let (dr, dresp) = ui.allocate_exact_size(egui::vec2(10.0, 10.0), egui::Sense::hover());
+                                                ui.painter().circle_filled(dr.center(), 3.0, theme::WARN_TEXT);
+                                                dresp.on_hover_text("edited in Crate only");
+                                            } else if shot_lookup && field_slot_w > 0.0 {
+                                                sugg_slot(ui, name, value, field_slot_w);
+                                            } else if !shot_lookup && field_slot_w > 0.0 {
+                                                if let Some(clicked_val) = live_sugg_slot(ui, (name, live_val.as_deref()), field_slot_w, &live_source) {
+                                                    apply_sugg.push((name.to_string(), clicked_val));
+                                                }
+                                            }
+                                            if resp.lost_focus() && buf != value {
+                                                commit = Some((c, buf.clone()));
+                                            }
+                                        });
+                                        ui.data_mut(|d| d.insert_temp(id, (value.to_string(), buf)));
+                                    }
+                                    None if xf.is_some() => {
+                                        let mut buf: String = ui.data_mut(|d| d.get_temp::<(String, String)>(id)).filter(|(base, _)| base == value).map(|(_, b)| b).unwrap_or_else(|| value.to_string());
+                                        let in_w = calc_in_w(false);
+                                        ui.allocate_ui_with_layout(egui::vec2(cell_w, 24.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                                            ui.spacing_mut().item_spacing.x = 4.0;
+                                            let font_sz = if buf.len() > 14 && in_w < 146.0 { 10.5 } else { 12.0 };
+                                            let resp = ui.add_sized([in_w, 24.0], egui::TextEdit::singleline(&mut buf).font(egui::FontId::proportional(font_sz)).margin(egui::Margin::symmetric(3, 2)).desired_width(in_w));
+                                            if shot_lookup && field_slot_w > 0.0 {
+                                                sugg_slot(ui, name, value, field_slot_w);
+                                            } else if !shot_lookup && field_slot_w > 0.0 {
+                                                if let Some(clicked_val) = live_sugg_slot(ui, (name, live_val.as_deref()), field_slot_w, &live_source) {
+                                                    apply_sugg.push((name.to_string(), clicked_val));
+                                                }
+                                            }
+                                            if resp.lost_focus() && buf != value {
+                                                commit_extra = xf.map(|f| (f, buf.clone()));
+                                            }
+                                        });
+                                        ui.data_mut(|d| d.insert_temp(id, (value.to_string(), buf)));
+                                    }
+                                    None if matches!(name, "Composer" | "Colour" | "Grouping" | "Tags") => {
+                                        let mut buf: String = ui.data_mut(|d| d.get_temp::<(String, String)>(id)).filter(|(base, _)| base == value).map(|(_, b)| b).unwrap_or_else(|| value.to_string());
+                                        let kept = !value.is_empty() && !(crate::board_sample::on() && matches!(name, "Colour" | "Grouping"));
+                                        let in_w = calc_in_w(kept);
+                                        ui.allocate_ui_with_layout(egui::vec2(cell_w, 24.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                                            ui.spacing_mut().item_spacing.x = 4.0;
+                                            let font_sz = if buf.len() > 18 && in_w < 168.0 { 10.0 } else if buf.len() > 14 && in_w < 156.0 { 10.5 } else { 12.0 };
+                                            let mut te = egui::TextEdit::singleline(&mut buf).font(egui::FontId::proportional(font_sz)).margin(egui::Margin::symmetric(3, 2)).desired_width(in_w);
+                                            if kept {
+                                                te = te.text_color(theme::WARN_TEXT);
+                                            }
+                                            let resp = ui.add_sized([in_w, 24.0], te);
+                                            if kept {
+                                                ui.painter().rect_stroke(resp.rect, 4.0, egui::Stroke::new(1.0, theme::WARN_TEXT), egui::StrokeKind::Outside);
+                                                let (dr, dresp) = ui.allocate_exact_size(egui::vec2(10.0, 10.0), egui::Sense::hover());
+                                                ui.painter().circle_filled(dr.center(), 3.0, theme::WARN_TEXT);
+                                                dresp.on_hover_text("edited in Crate only");
+                                            } else if shot_lookup && field_slot_w > 0.0 {
+                                                sugg_slot(ui, name, value, field_slot_w);
+                                            } else if !shot_lookup && field_slot_w > 0.0 {
+                                                if let Some(clicked_val) = live_sugg_slot(ui, (name, live_val.as_deref()), field_slot_w, &live_source) {
+                                                    apply_sugg.push((name.to_string(), clicked_val));
+                                                }
+                                            }
+                                            if resp.lost_focus() && buf != value {
+                                                commit_local = Some((match name { "Composer" => "composer", "Colour" => "colour", "Grouping" => "grouping", _ => "tags" }, buf.clone()));
+                                            }
+                                        });
+                                        ui.data_mut(|d| d.insert_temp(id, (value.to_string(), buf)));
+                                    }
+                                    None => {
+                                        let in_w = calc_in_w(false);
+                                        ui.allocate_ui_with_layout(egui::vec2(cell_w, 24.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                                            ui.spacing_mut().item_spacing.x = 4.0;
+                                            let (rr, _) = ui.allocate_exact_size(egui::vec2(in_w, 24.0), egui::Sense::hover());
+                                            ui.painter().rect_filled(rr, 4.0, theme::BOARD_RAISE.gamma_multiply(0.5));
+                                            if name == "Rating" && !value.is_empty() {
+                                                let n = value.chars().filter(|c| *c == '\u{2605}').count();
+                                                for k in 0..5 {
+                                                    ui.painter().text(egui::pos2(rr.left() + 6.0 + k as f32 * 14.0, rr.center().y), egui::Align2::LEFT_CENTER, "\u{2605}", egui::FontId::proportional(12.0), if k < n { theme::WARN_TEXT } else { theme::GREY.gamma_multiply(0.6) });
+                                                }
+                                            } else {
+                                                ui.painter().text(egui::pos2(rr.left() + 6.0, rr.center().y), egui::Align2::LEFT_CENTER, value, egui::FontId::proportional(12.0), theme::TEXT_2);
+                                            }
+                                            if shot_lookup && field_slot_w > 0.0 {
+                                                sugg_slot(ui, name, value, field_slot_w);
+                                            } else if !shot_lookup && field_slot_w > 0.0 {
+                                                if let Some(clicked_val) = live_sugg_slot(ui, (name, live_val.as_deref()), field_slot_w, &live_source) {
+                                                    apply_sugg.push((name.to_string(), clicked_val));
+                                                }
+                                            }
+                                        });
+                                    }
+                                }
+                            }
+                        });
+                    }
                     if !apply_sugg.is_empty() {
                         let mut any_saved = false;
                         if let Ok(l) = &self.library {
@@ -1079,7 +1135,7 @@ impl CrateApp {
             });
             ui.separator();
             ui.vertical(|ui| {
-                ui.set_width(236.0);
+                ui.set_width(214.0);
                 ui.label(RichText::new("File").size(11.0).color(theme::GREY));
                 ui.add_space(4.0);
                 for (k, v) in &facts {
@@ -1092,6 +1148,39 @@ impl CrateApp {
                 }
                 ui.add_space(6.0);
                 if let Some(p) = r.path.as_deref().filter(|p| !p.is_empty()) {
+                    let fid = egui::Id::unique(("ed-forensics-v1", r.uid, p));
+                    let path_exists = std::path::Path::new(p).is_file();
+                    let rep_state = ui.ctx().data(|d| d.get_temp::<Option<Result<crate::quality::ForensicsReport, String>>>(fid));
+                    let report_opt = match rep_state {
+                        Some(res) => res,
+                        None if path_exists && self.shot.is_none() => {
+                            let p_own = p.to_string();
+                            let c_bg = ui.ctx().clone();
+                            ui.ctx().data_mut(|d| d.insert_temp(fid, Option::<Result<crate::quality::ForensicsReport, String>>::None));
+                            std::thread::spawn(move || {
+                                let res = crate::quality::analyze_forensics(std::path::Path::new(&p_own));
+                                c_bg.data_mut(|d| d.insert_temp(fid, Some(res)));
+                                c_bg.request_repaint();
+                            });
+                            None
+                        }
+                        _ => None,
+                    };
+                    if let Some(Ok(rep)) = report_opt {
+                        let col = if rep.fake_lossless || !rep.mono_compatible {
+                            theme::WARN_TEXT
+                        } else if rep.clipping_samples > 0 {
+                            egui::Color32::from_rgb(0xE3, 0xA2, 0x4A)
+                        } else {
+                            theme::OK_TEXT
+                        };
+                        ui.horizontal_wrapped(|ui| {
+                            ui.allocate_ui_with_layout(egui::vec2(86.0, 18.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                                ui.label(RichText::new("Forensics").size(11.5).color(theme::GREY));
+                            });
+                            ui.label(RichText::new(&rep.summary).size(11.0).color(col));
+                        });
+                    }
                     if ui.small_button("Show in folder").clicked() {
                         // a read-only look: Explorer selects the file, nothing is changed
                         let _ = std::process::Command::new("explorer").arg(format!("/select,{}", p.replace('/', "\\"))).spawn();
@@ -1794,12 +1883,13 @@ fn suggestion(src: &str, field: &str) -> Option<&'static str> {
     })
 }
 
-/// The slot after a field's input: a dimmed green "âœ“ value" button when the look-up state is shown and the suggestion differs, else the plain gap.
+/// The slot after a field's input: a dimmed green "✓ value" button when the look-up state is shown and the suggestion differs, else the plain gap.
 fn sugg_slot(ui: &mut egui::Ui, name: &str, current: &str, slot_w: f32) {
     match lookup_src().and_then(|s| suggestion(s, name).map(|v| (s, v))) {
         Some((src, v)) if v != current => {
             ui.allocate_ui_with_layout(egui::vec2(slot_w.max(10.0), 22.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                ui.add_enabled(false, egui::Button::new(RichText::new(format!("\u{2713} {v}")).size(11.0).color(theme::OK_TEXT)).corner_radius(6.0).truncate()).on_disabled_hover_text(format!("Suggested from {src}: {v}"));
+                ui.spacing_mut().button_padding = egui::vec2(4.0, 1.0);
+                ui.add_enabled(false, egui::Button::new(RichText::new(format!("\u{2713} {v}")).size(10.5).color(theme::OK_TEXT)).corner_radius(5.0).truncate()).on_disabled_hover_text(format!("Suggested from {src}: {v}"));
             });
         }
         _ => {

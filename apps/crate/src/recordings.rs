@@ -671,6 +671,55 @@ pub fn snapshot_folder_state(library: &Path) -> Vec<(PathBuf, u64, u128)> {
     entries
 }
 
+/// Auto-ingest any newly finished recordings in `<library>/Recordings` or DECKS `Recordings/` into `library.db`
+/// on `Role::Background` so recordings appear in the library without manual import. Idempotent by path.
+pub fn ingest_new_recordings(library: &Path, handle: &combine_library::LibraryHandle) -> usize {
+    use combine_library::{api::ImportRecord, Role};
+    let recs = scan_with_decks(library);
+    let mut pending = Vec::new();
+    for rec in recs {
+        let Ok(meta) = std::fs::metadata(&rec.path) else {
+            continue;
+        };
+        if meta.len() < 128 {
+            continue;
+        }
+        // Skip files still actively held exclusive by DECKS while writing.
+        if std::fs::File::open(&rec.path).is_err() {
+            continue;
+        }
+        let path_str = rec.path.display().to_string();
+        if matches!(handle.find_by_path(&path_str), Ok(Some(_))) {
+            continue;
+        }
+        let stem = rec
+            .path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("Recording")
+            .to_string();
+        pending.push(ImportRecord {
+            title: stem,
+            artist: "Mix Recording".to_string(),
+            length_s: (rec.seconds > 0).then_some(rec.seconds as f64),
+            path: path_str,
+            ..Default::default()
+        });
+    }
+    if pending.is_empty() {
+        return 0;
+    }
+    let Ok(run) = handle.begin_import(Role::Background, "recording", "DECKS recordings auto-ingest") else {
+        return 0;
+    };
+    let saved = match handle.import_records(Role::Background, run, pending) {
+        Ok(s) => s.created,
+        Err(_) => 0,
+    };
+    let _ = handle.finish_import(Role::Background, run, "{}");
+    saved
+}
+
 /// Compares the current recordings folder state against `last` and returns `true` when new recordings or `.cue` sheets arrive/change.
 pub fn poll_snapshot_changed(library: &Path, last: &mut Vec<(PathBuf, u64, u128)>) -> bool {
     let now = snapshot_folder_state(library);
@@ -926,6 +975,28 @@ mod tests {
         assert!(woke.load(Ordering::SeqCst) >= 1);
         assert!(!watcher.changed());
 
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn ingest_new_recordings_indexes_decks_recordings_idempotently() {
+        let d = std::env::temp_dir().join(format!("crate-rec-ingest-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        let rec_dir = folder(&d);
+        std::fs::create_dir_all(&rec_dir).unwrap();
+        let lib = crate::library::Library::open(&d).unwrap();
+
+        let frames = 44100u32;
+        let data_len = frames * 4;
+        std::fs::write(rec_dir.join("auto_mix_01.wav"), wav(2, 44100, 16, data_len, data_len as usize)).unwrap();
+
+        let first = ingest_new_recordings(&d, &lib.handle);
+        assert_eq!(first, 1);
+        assert_eq!(ingest_new_recordings(&d, &lib.handle), 0, "second ingest is idempotent");
+        let rec_uid = lib.handle.find_by_path(&rec_dir.join("auto_mix_01.wav").display().to_string()).unwrap();
+        assert!(rec_uid.is_some());
+
+        drop(lib);
         let _ = std::fs::remove_dir_all(&d);
     }
 }

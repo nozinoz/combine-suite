@@ -170,21 +170,38 @@ pub fn lan_scope_summary(what: &What, gigs: &[GigRow], lists: usize, smart: usiz
     }
 }
 
+/// Count selected tracks' cues that cannot carry over to external DJ formats (no millisecond position or unmapped cue kind, Q-41).
+pub fn count_unportable_cues(h: &LibraryHandle, tracks: &HashMap<[u8; 16], String>) -> usize {
+    let mut skipped = 0usize;
+    for uid in tracks.keys() {
+        if let Ok(cues) = h.get_cues(*uid) {
+            for c in &cues {
+                if cue_of(c).is_none() {
+                    skipped += 1;
+                }
+            }
+        }
+    }
+    skipped
+}
+
 /// The count and size of what is picked, worked out on a thread when the pick changes.
 #[derive(Default)]
 pub struct Stats {
     asked: Option<u64>,
     pub shown: Option<(usize, u64)>,
     pub art_shown: Option<(usize, u64)>,
-    rx: Option<Receiver<(usize, u64, usize, u64)>>,
+    pub cues_no_ms: usize,
+    rx: Option<Receiver<(usize, u64, usize, u64, usize)>>,
 }
 
 impl Stats {
     pub fn update(&mut self, sig: u64, ctx: &egui::Context, make: impl FnOnce() -> (LibraryHandle, std::path::PathBuf, Pick)) {
         if let Some(rx) = &self.rx {
-            if let Ok((t, b, ac, ab)) = rx.try_recv() {
+            if let Ok((t, b, ac, ab, no_ms)) = rx.try_recv() {
                 self.shown = Some((t, b));
                 self.art_shown = Some((ac, ab));
+                self.cues_no_ms = no_ms;
                 self.rx = None;
             } else {
                 ctx.request_repaint_after(std::time::Duration::from_millis(200));
@@ -204,6 +221,7 @@ impl Stats {
                 seen.dedup();
                 self.shown = Some((seen.len(), seen.len() as u64 * 36_000_000));
                 self.art_shown = Some((0, 0));
+                self.cues_no_ms = if std::env::var_os("CRATE_SHOT_EXPORT_NO_MS").is_some() { 3 } else { 0 };
                 return;
             }
             if std::env::var_os("CRATE_SHOT_EXPORT_LAN").is_some() {
@@ -211,11 +229,15 @@ impl Stats {
                 let (t, b, ac, ab) = tally_with_artwork(&lib_dir, &tracks);
                 self.shown = Some((t, b));
                 self.art_shown = Some((ac, ab));
+                self.cues_no_ms = count_unportable_cues(&h, &tracks);
                 return;
             }
             let (tx, rx) = channel();
             std::thread::spawn(move || {
-                let _ = tx.send(tally_with_artwork(&lib_dir, &collect(&h, &pick)));
+                let tracks = collect(&h, &pick);
+                let (t, b, ac, ab) = tally_with_artwork(&lib_dir, &tracks);
+                let no_ms = count_unportable_cues(&h, &tracks);
+                let _ = tx.send((t, b, ac, ab, no_ms));
             });
             self.rx = Some(rx);
         }
@@ -252,9 +274,10 @@ pub fn preview_box(ui: &mut egui::Ui, p: &Preview) {
             let glyph_resp = ui.label(RichText::new(p.folder_glyph).size(12.0).color(Color32::from_rgb(0xE3, 0xA2, 0x4A)));
             let kind_g = ui.painter().layout_no_wrap(p.kind.to_string(), egui::FontId::proportional(11.0), theme::GREY);
             let kind_w = kind_g.size().x;
+            let glyph_w = glyph_resp.rect.width();
             let gap = ui.spacing().item_spacing.x;
-            let root_max = (ui.available_width() - kind_w - gap * 2.0 - 8.0).max(40.0);
-            let _ = glyph_resp;
+            // Reserve both folder glyph and trailing kind width so kind never clips to an orphan "a" (EXP-052..055).
+            let root_max = (ui.available_width() - glyph_w - kind_w - gap * 2.0 - 6.0).max(40.0);
             let mut root_job = egui::text::LayoutJob::simple_singleline(p.root.clone(), egui::FontId::proportional(12.0), theme::TEXT);
             root_job.wrap.max_width = root_max;
             root_job.wrap.max_rows = 1;
@@ -358,8 +381,9 @@ impl CrateApp {
                 }
             }
         }
-        // EXP-061: the time comes from a measured write speed: the last copy Crate logged to this drive, or the running export measured over its first
-        // seconds; until then a dash. The test render (CRATE_SHOT_EXPORT_GIG=1) shows the board's "about 8 min".
+        // EXP-061: the time comes from a measured write speed: the last copy Crate logged to this drive, the running export measured
+        // over its first seconds, or a conservative baseline estimate when copy is on; the test render (CRATE_SHOT_EXPORT_GIG=1) shows "about 8 min".
+        const BASELINE_COPY_BYTES_PER_SEC: f64 = 45_000_000.0;
         if !is_lan && self.export.stats.shown.is_some() && tracks > 0 {
             let first = self.export.dests().into_iter().next();
             let logged = first.as_ref().and_then(|d| crate::export_speed::lookup(&self.dir, d));
@@ -372,6 +396,7 @@ impl CrateApp {
             } else {
                 match (live.or(logged), self.export.how.copy) {
                     (Some(v), true) => crate::export_speed::time_text(bytes, v),
+                    (None, true) => format!("{} (est.)", crate::export_speed::time_text(bytes, BASELINE_COPY_BYTES_PER_SEC)),
                     _ => "–".to_string(),
                 }
             };
@@ -401,12 +426,22 @@ impl CrateApp {
         // what the target will not carry (only what Crate really has to lose)
         let gig_picked = preview(f, &self.export.gigs, &self.export.what).is_some();
         let stems = self.export.how.stems;
-        if !is_lan && (gig_picked || stems) {
+        let cues_no_ms = self.export.stats.cues_no_ms;
+        if !is_lan && (gig_picked || stems || cues_no_ms > 0) {
             ui.add_space(12.0);
             egui::Frame::new().fill(theme::BOARD_PANEL).stroke(egui::Stroke::new(1.0, theme::BOARD_LINE)).corner_radius(10.0).inner_margin(12.0).show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 ui.label(RichText::new(format!("Won't carry over to {}", short_name(f))).size(12.0).color(theme::GREY));
                 ui.add_space(6.0);
+                if cues_no_ms > 0 {
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new("✕").size(11.0).color(Color32::from_rgb(0xE3, 0xA2, 0x4A)));
+                        ui.label(RichText::new("Cues without millisecond position").size(12.0).color(theme::TEXT));
+                    });
+                    let unit = if cues_no_ms == 1 { "cue" } else { "cues" };
+                    ui.label(RichText::new(format!("{cues_no_ms} Crate {unit} skipped (no ms)")).size(11.0).color(theme::GREY));
+                    ui.add_space(6.0);
+                }
                 if gig_picked {
                     ui.horizontal(|ui| {
                         ui.label(RichText::new("✕").size(11.0).color(Color32::from_rgb(0xE3, 0xA2, 0x4A)));
@@ -1094,6 +1129,51 @@ mod tests {
         let pl_body = std::fs::read_to_string(pl_dir.join("Warm-up Grooves.m3u8")).unwrap();
         assert_eq!(pl_body.lines().filter(|l| l.starts_with("#EXTINF")).count(), 2);
         assert_eq!(tracks_done.load(std::sync::atomic::Ordering::Relaxed), 4);
+
+        drop(lib);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn q41_counts_unportable_cues_without_millisecond_position() {
+        use combine_library::api::ImportRecord;
+        use combine_library::Role;
+
+        let d = std::env::temp_dir().join(format!("crate-export-q41-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        let lib = crate::library::Library::open(&d).unwrap();
+        let run = lib.handle.begin_import(Role::Prep, "t", "synthetic").unwrap();
+        lib.handle
+            .import_records(
+                Role::Prep,
+                run,
+                vec![ImportRecord {
+                    title: "One".into(),
+                    artist: "A".into(),
+                    path: "one.wav".into(),
+                    ..Default::default()
+                }],
+            )
+            .unwrap();
+        let uid = lib.handle.find_by_path("one.wav").unwrap().unwrap();
+        // Cue created in Crate without pos_ms (frame-only): count_unportable_cues surfaces it (Q-41)
+        crate::cue_edit::write(
+            &lib.handle,
+            uid,
+            crate::cue_edit::Edit::Put {
+                slot: Some(0),
+                kind: "cue".into(),
+                name: "FrameCue".into(),
+                pos_frames: 44_100,
+                end_frames: None,
+                colour: None,
+            },
+        )
+        .unwrap();
+
+        let mut picked = HashMap::new();
+        picked.insert(uid, "one.wav".into());
+        assert_eq!(count_unportable_cues(&lib.handle, &picked), 1);
 
         drop(lib);
         let _ = std::fs::remove_dir_all(&d);

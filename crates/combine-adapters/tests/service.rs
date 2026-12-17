@@ -362,7 +362,7 @@ fn mem_mb() -> (f64, f64) {
 
 /// 100k tracks through the service: Strategy's budget is <= 60 s and <= 300 MB for the apply.
 #[test]
-#[ignore]
+#[ignore = "100k track adapter service scale benchmark; run --ignored explicitly"]
 fn apply_100k_tracks_via_the_service_inside_the_budget() {
     const N: usize = 100_000;
     let t = Instant::now();

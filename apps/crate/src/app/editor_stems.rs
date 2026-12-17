@@ -73,7 +73,7 @@ impl EngineStatus {
         }
         let mut missing = Vec::new();
         if self.exe.is_none() {
-            missing.push("stem engine (DECKS / Harvesta)");
+            missing.push("stem engine (DECKS)");
         }
         if !self.has_ort {
             missing.push("onnxruntime.dll");
@@ -82,7 +82,7 @@ impl EngineStatus {
             missing.push("htdemucs.onnx");
         }
         format!(
-            "Stems not installed ({}) â€” open Combine Package Manager -> Stems & Packs to download it.",
+            "Stems not installed ({}) — open Combine Package Manager -> Stems & Packs to download it.",
             missing.join(", ")
         )
     }
@@ -1507,7 +1507,7 @@ pub fn tab(ui: &mut egui::Ui, ctx: &egui::Context, lib_dir: Option<&Path>, song_
                     "This track has no file to separate.".to_string()
                 } else {
                     format!(
-                        "Install Photon or DECKS/Harvesta and place onnxruntime.dll + htdemucs.onnx in {}",
+                        "Install Photon or DECKS and place onnxruntime.dll + htdemucs.onnx in {}",
                         st.engine.checked_models_dir.display()
                     )
                 });
@@ -1664,7 +1664,7 @@ pub fn tab(ui: &mut egui::Ui, ctx: &egui::Context, lib_dir: Option<&Path>, song_
                     .inner_margin(egui::Margin::same(8))
                     .show(ui, |ui| {
                         ui.set_width(ui.available_width());
-                        ui.label(RichText::new(*title).size(12.0).strong().color(*col));
+                        ui.label(RichText::new(*title).font(theme::semibold(12.0)).color(*col));
                         ui.label(RichText::new(*desc).size(10.0).color(theme::GREY));
                         ui.add_space(4.0);
                         if i == 0 {
@@ -1895,7 +1895,7 @@ fn tab_fixture(ui: &mut egui::Ui) {
                     .inner_margin(egui::Margin::same(8))
                     .show(ui, |ui| {
                         ui.set_width(ui.available_width());
-                        ui.label(RichText::new(*title).size(12.0).strong().color(*col));
+                        ui.label(RichText::new(*title).font(theme::semibold(12.0)).color(*col));
                         ui.label(RichText::new(*desc).size(10.0).color(theme::GREY));
                         ui.add_space(4.0);
                         if i == 0 {

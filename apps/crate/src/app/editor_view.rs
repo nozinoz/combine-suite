@@ -1514,7 +1514,7 @@ if self.shot.is_some() && std::env::var_os("CRATE_SHOT_EDITOR_AUDIO").is_some() 
         }
     }
 
-    /// DECKS-style Advanced Deck panel (`CUE | GRID | TRIM` â€” no `MOVE` tab).
+    /// DECKS-style Advanced Deck panel (`CUE | GRID | TRIM` — no `MOVE` tab).
     fn ed_adv_panel(&mut self, ui: &mut egui::Ui, uid: [u8; 16], beats: Option<Beats>) {
         let total_w = ui.available_width();
         let sw_w = 54.0;
@@ -1548,7 +1548,7 @@ if self.shot.is_some() && std::env::var_os("CRATE_SHOT_EDITOR_AUDIO").is_some() 
         });
     }
 
-    /// DECKS CUE sub-panel: 8-cell hotcue bar (via `combine_deck_ui`) + cue management row (`â—€| |â–¶ â–¾ pos name | â–¾ Type â€¹ â–¼ â€º ðŸ—‘ MAP`).
+    /// DECKS CUE sub-panel: 8-cell hotcue bar (via `combine_deck_ui`) + cue management row (`◀| |▶ ▾ pos name | ▾ Type ‹ ▼ › 🗑 MAP`).
     fn ed_adv_cue(&mut self, ui: &mut egui::Ui, uid: [u8; 16], width: f32) {
         let cues = self.ed.cues.clone();
         let slots: Vec<combine_deck_ui::HotcueSlot> = (0..8i64)

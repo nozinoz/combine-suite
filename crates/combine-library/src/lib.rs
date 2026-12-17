@@ -50,6 +50,15 @@ impl Role {
             Role::Background => 2,
         }
     }
+
+    /// SQLite busy_timeout per caller role: Gig never blocks (50 ms -> session fallback), Prep gets 5 s, Background gets 250 ms.
+    pub fn busy_timeout(self) -> Duration {
+        match self {
+            Role::Gig => Duration::from_millis(50),
+            Role::Prep => Duration::from_millis(5000),
+            Role::Background => Duration::from_millis(250),
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -62,6 +71,8 @@ pub enum WriteTarget {
 pub enum ErrorCode {
     /// Performance mode: the library is read-only for everyone but the gig journal.
     PerformanceMode,
+    /// SQLite busy / locked beyond the caller's role timeout.
+    Busy,
     Closed,
     NotFound,
     Conflict { current_rev: i64 },
@@ -76,6 +87,22 @@ pub struct Refused {
 
 fn refused(code: ErrorCode, plain: &str) -> Refused {
     Refused { code, plain: plain.to_string() }
+}
+
+fn is_busy_err(e: &rusqlite::Error) -> bool {
+    matches!(
+        e,
+        rusqlite::Error::SqliteFailure(f, _)
+            if matches!(f.code, rusqlite::ErrorCode::DatabaseBusy | rusqlite::ErrorCode::DatabaseLocked)
+    )
+}
+
+fn storage_or_busy(e: rusqlite::Error) -> Refused {
+    if is_busy_err(&e) {
+        refused(ErrorCode::Busy, "The library database is busy right now.")
+    } else {
+        storage(e)
+    }
 }
 
 fn storage(e: impl std::fmt::Display) -> Refused {
@@ -177,13 +204,13 @@ pub struct Folded {
 type Reply<T> = SyncSender<Result<T, Refused>>;
 
 enum Write {
-    InsertRecords(Vec<NewRecord>, Reply<Saved>),
+    InsertRecords(Role, Vec<NewRecord>, Reply<Saved>),
     AddPlay { role: Role, record: [u8; 16], deck: String, reply: Reply<Saved> },
     SaveCue { role: Role, record: [u8; 16], slot: i64, pos_frames: i64, if_rev: Option<i64>, reply: Reply<Saved> },
     SetPerformanceMode(bool, Reply<()>),
     FoldIn(Reply<Folded>),
-    Run(Hook, Reply<Saved>),
-    MemoryCue { record: [u8; 16], pos_frames: i64, sample_rate: u32, reply: Reply<Saved> },
+    Run(Role, Hook, Reply<Saved>),
+    MemoryCue { role: Role, record: [u8; 16], pos_frames: i64, sample_rate: u32, reply: Reply<Saved> },
     Hold(Duration, Sender<()>),
     Close(Reply<()>),
 }
@@ -211,6 +238,7 @@ struct Queues {
 }
 
 struct Shared {
+    db_path: PathBuf,
     m: Mutex<Queues>,
     cv: Condvar,
     closed: AtomicBool,
@@ -218,6 +246,36 @@ struct Shared {
     /// hook batches that held the owner thread longer than SLOW_BATCH_MS, and the longest one
     slow_batches: AtomicU64,
     max_batch_ms: AtomicU64,
+}
+
+/// Active `PRAGMA data_version` change subscription; drops its background watcher cleanly when dropped.
+pub struct Subscription {
+    stop: Arc<AtomicBool>,
+    focused: Arc<AtomicBool>,
+    join: Option<JoinHandle<()>>,
+}
+
+impl Subscription {
+    /// Hint whether the UI is active (250 ms polling) or idle/unfocused (1000 ms polling).
+    pub fn set_focused(&self, focused: bool) {
+        self.focused.store(focused, Ordering::Relaxed);
+    }
+
+    pub fn stop(mut self) {
+        self.stop.store(true, Ordering::SeqCst);
+        if let Some(j) = self.join.take() {
+            let _ = j.join();
+        }
+    }
+}
+
+impl Drop for Subscription {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::SeqCst);
+        if let Some(j) = self.join.take() {
+            let _ = j.join();
+        }
+    }
 }
 
 /// What callers hold: cloneable, only sends messages.
@@ -255,13 +313,34 @@ fn open_session(path: &Path, start_rev: i64) -> rusqlite::Result<Connection> {
     Ok(c)
 }
 
+/// Recover any orphaned WAL frames on an existing database before `c4-crate-schema`'s read-only header check (`Q-62`).
+fn recover_wal_before_open(db: &Path) {
+    let Ok(meta) = std::fs::metadata(db) else { return };
+    if meta.len() == 0 {
+        return;
+    }
+    let mut wal_os = db.as_os_str().to_os_string();
+    wal_os.push("-wal");
+    let wal = PathBuf::from(wal_os);
+    if !wal.exists() {
+        return;
+    }
+    if let Ok(c) = Connection::open(db) {
+        let _ = c.busy_timeout(Duration::from_millis(5000));
+        let _ = c.query_row("SELECT count(*) FROM sqlite_master", [], |r| r.get::<_, i64>(0));
+        let _ = c.query_row("PRAGMA wal_checkpoint(PASSIVE)", [], |_| Ok(()));
+    }
+}
+
 impl LibraryService {
     /// Open (or create and migrate) the library at `db`; `session` is where gig writes go in
     /// performance mode. Returns the service (to wait for its end) and the handle.
     pub fn start(db: &Path, session: &Path) -> Result<(LibraryService, LibraryHandle), Refused> {
+        recover_wal_before_open(db);
         let lib = cs::open(db).map_err(|e| storage(format!("{e:?}")))?;
         let conn = lib.conn;
         let shared = Arc::new(Shared {
+            db_path: db.to_path_buf(),
             m: Mutex::new(Queues { q: [VecDeque::new(), VecDeque::new(), VecDeque::new()] }),
             cv: Condvar::new(),
             closed: AtomicBool::new(false),
@@ -346,14 +425,17 @@ impl Owner {
                 return true;
             }
             Write::FoldIn(reply) => {
+                let _ = self.conn.busy_timeout(Role::Prep.busy_timeout());
                 let r = self.fold_in();
                 let _ = reply.send(r);
             }
-            Write::Run(mut f, reply) => {
+            Write::Run(role, mut f, reply) => {
+                let _ = self.conn.busy_timeout(role.busy_timeout());
                 let r = self.run_hook(&mut f);
                 let _ = reply.send(r);
             }
-            Write::MemoryCue { record, pos_frames, sample_rate, reply } => {
+            Write::MemoryCue { role, record, pos_frames, sample_rate, reply } => {
+                let _ = self.conn.busy_timeout(role.busy_timeout());
                 let _ = reply.send(self.memory_cue(record, pos_frames, sample_rate));
             }
             Write::Hold(d, done) => {
@@ -361,17 +443,21 @@ impl Owner {
                 let _ = done.send(());
             }
             Write::SetPerformanceMode(on, reply) => {
+                let _ = self.conn.busy_timeout(Role::Gig.busy_timeout());
                 let r = self.set_mode(on);
                 let _ = reply.send(r);
             }
-            Write::InsertRecords(recs, reply) => {
+            Write::InsertRecords(role, recs, reply) => {
+                let _ = self.conn.busy_timeout(role.busy_timeout());
                 let r = self.insert_records(recs);
                 let _ = reply.send(r);
             }
             Write::AddPlay { role, record, deck, reply } => {
+                let _ = self.conn.busy_timeout(role.busy_timeout());
                 let _ = reply.send(self.add_play(role, record, &deck));
             }
             Write::SaveCue { role, record, slot, pos_frames, if_rev, reply } => {
+                let _ = self.conn.busy_timeout(role.busy_timeout());
                 let _ = reply.send(self.save_cue(role, record, slot, pos_frames, if_rev));
             }
         }
@@ -380,7 +466,7 @@ impl Owner {
 
     fn refuse(&self, w: Write, code: ErrorCode, plain: &str) {
         match w {
-            Write::InsertRecords(_, r) => {
+            Write::InsertRecords(_, _, r) => {
                 let _ = r.send(Err(refused(code, plain)));
             }
             Write::AddPlay { reply, .. } | Write::SaveCue { reply, .. } => {
@@ -392,13 +478,21 @@ impl Owner {
             Write::FoldIn(r) => {
                 let _ = r.send(Err(refused(code, plain)));
             }
-            Write::Run(_, r) | Write::MemoryCue { reply: r, .. } => {
+            Write::Run(_, _, r) | Write::MemoryCue { reply: r, .. } => {
                 let _ = r.send(Err(refused(code, plain)));
             }
             Write::Hold(_, d) => {
                 let _ = d.send(());
             }
         }
+    }
+
+    fn ensure_session(&mut self) -> Result<&Connection, Refused> {
+        if self.session.is_none() {
+            let start = self.rev();
+            self.session = Some(open_session(&self.session_path, start).map_err(storage)?);
+        }
+        self.session.as_ref().ok_or_else(|| storage("no session journal"))
     }
 
     fn rev(&self) -> i64 {
@@ -549,12 +643,36 @@ impl Owner {
             .map_err(storage)?;
             return Ok(Saved { rev: 0, to: WriteTarget::SessionJournal, count: 1 });
         }
-        let id = self.record_id(&record)?;
-        let tx = self.conn.transaction().map_err(storage)?;
-        let rev = cs::next_rev(&tx).map_err(storage)?;
-        tx.execute("INSERT INTO play(uid, record, played_at, deck, rev) VALUES (?1, ?2, ?3, ?4, ?5)", params![&cs::new_uid()[..], id, cs::now_ms(), deck, rev]).map_err(storage)?;
-        tx.commit().map_err(storage)?;
-        Ok(Saved { rev, to: WriteTarget::Library, count: 1 })
+        let mut try_lib = || -> Result<Saved, Refused> {
+            let id = self.conn
+                .query_row("SELECT id FROM record WHERE uid = ?1", [&record[..]], |r| r.get::<_, i64>(0))
+                .optional()
+                .map_err(storage_or_busy)?
+                .ok_or_else(|| refused(ErrorCode::NotFound, "That song is not in the library."))?;
+            let tx = self.conn.transaction().map_err(storage_or_busy)?;
+            let rev = cs::next_rev(&tx).map_err(storage_or_busy)?;
+            tx.execute(
+                "INSERT INTO play(uid, record, played_at, deck, rev) VALUES (?1, ?2, ?3, ?4, ?5)",
+                params![&cs::new_uid()[..], id, cs::now_ms(), deck, rev],
+            )
+            .map_err(storage_or_busy)?;
+            tx.commit().map_err(storage_or_busy)?;
+            Ok(Saved { rev, to: WriteTarget::Library, count: 1 })
+        };
+        match try_lib() {
+            Ok(s) => Ok(s),
+            Err(e) if e.code == ErrorCode::Busy && role == Role::Gig => {
+                // Gig never blocks: spill into the session journal if an external lock outlasted 50 ms
+                let s = self.ensure_session()?;
+                s.execute(
+                    "INSERT INTO session_play(uid, record_uid, played_at, deck) VALUES (?1, ?2, ?3, ?4)",
+                    params![&cs::new_uid()[..], &record[..], cs::now_ms(), deck],
+                )
+                .map_err(storage)?;
+                Ok(Saved { rev: 0, to: WriteTarget::SessionJournal, count: 1 })
+            }
+            Err(e) => Err(e),
+        }
     }
 
     fn save_cue(&mut self, role: Role, record: [u8; 16], slot: i64, pos: i64, if_rev: Option<i64>) -> Result<Saved, Refused> {
@@ -570,25 +688,45 @@ impl Owner {
             .map_err(storage)?;
             return Ok(Saved { rev: 0, to: WriteTarget::SessionJournal, count: 1 });
         }
-        let id = self.record_id(&record)?;
-        let tx = self.conn.transaction().map_err(storage)?;
-        let cur: i64 = tx.query_row("SELECT rev FROM record WHERE id = ?1", [id], |r| r.get(0)).map_err(storage)?;
-        if let Some(want) = if_rev {
-            if want != cur {
-                return Err(refused(ErrorCode::Conflict { current_rev: cur }, "This song changed since you read it."));
+        let mut try_lib = || -> Result<Saved, Refused> {
+            let id = self.conn
+                .query_row("SELECT id FROM record WHERE uid = ?1", [&record[..]], |r| r.get::<_, i64>(0))
+                .optional()
+                .map_err(storage_or_busy)?
+                .ok_or_else(|| refused(ErrorCode::NotFound, "That song is not in the library."))?;
+            let tx = self.conn.transaction().map_err(storage_or_busy)?;
+            let cur: i64 = tx.query_row("SELECT rev FROM record WHERE id = ?1", [id], |r| r.get(0)).map_err(storage_or_busy)?;
+            if let Some(want) = if_rev {
+                if want != cur {
+                    return Err(refused(ErrorCode::Conflict { current_rev: cur }, "This song changed since you read it."));
+                }
             }
+            let rev = cs::next_rev(&tx).map_err(storage_or_busy)?;
+            let t = cs::now_ms();
+            tx.execute("DELETE FROM cue WHERE record = ?1 AND kind = 'hot' AND slot = ?2", params![id, slot]).map_err(storage_or_busy)?;
+            tx.execute(
+                "INSERT INTO cue(uid, record, kind, bank, slot, pos_frames, name, modified_at, rev) VALUES (?1, ?2, 'hot', 'hot', ?3, ?4, '', ?5, ?6)",
+                params![&cs::new_uid()[..], id, slot, pos, t, rev],
+            )
+            .map_err(storage_or_busy)?;
+            tx.execute("UPDATE record SET rev = ?1, modified_at = ?2 WHERE id = ?3", params![rev, t, id]).map_err(storage_or_busy)?;
+            tx.commit().map_err(storage_or_busy)?;
+            Ok(Saved { rev, to: WriteTarget::Library, count: 1 })
+        };
+        match try_lib() {
+            Ok(s) => Ok(s),
+            Err(e) if e.code == ErrorCode::Busy && role == Role::Gig => {
+                // Gig never blocks: spill into the session journal if an external lock outlasted 50 ms
+                let s = self.ensure_session()?;
+                s.execute(
+                    "INSERT INTO session_cue(uid, record_uid, slot, pos_frames, written_at) VALUES (?1, ?2, ?3, ?4, ?5)",
+                    params![&cs::new_uid()[..], &record[..], slot, pos, cs::now_ms()],
+                )
+                .map_err(storage)?;
+                Ok(Saved { rev: 0, to: WriteTarget::SessionJournal, count: 1 })
+            }
+            Err(e) => Err(e),
         }
-        let rev = cs::next_rev(&tx).map_err(storage)?;
-        let t = cs::now_ms();
-        tx.execute("DELETE FROM cue WHERE record = ?1 AND kind = 'hot' AND slot = ?2", params![id, slot]).map_err(storage)?;
-        tx.execute(
-            "INSERT INTO cue(uid, record, kind, bank, slot, pos_frames, name, modified_at, rev) VALUES (?1, ?2, 'hot', 'hot', ?3, ?4, '', ?5, ?6)",
-            params![&cs::new_uid()[..], id, slot, pos, t, rev],
-        )
-        .map_err(storage)?;
-        tx.execute("UPDATE record SET rev = ?1, modified_at = ?2 WHERE id = ?3", params![rev, t, id]).map_err(storage)?;
-        tx.commit().map_err(storage)?;
-        Ok(Saved { rev, to: WriteTarget::Library, count: 1 })
     }
 
     /// FoldIn (after a gig): lay the session journal into the library, a batch at a time, whole
@@ -859,7 +997,7 @@ impl LibraryHandle {
 
     /// Prep and background imports: batches of 50, whole or absent each.
     pub fn insert_records(&self, role: Role, recs: Vec<NewRecord>) -> Result<Saved, Refused> {
-        self.write(role, |r| Write::InsertRecords(recs, r))
+        self.write(role, |r| Write::InsertRecords(role, recs, r))
     }
 
     pub fn add_play(&self, role: Role, record: [u8; 16], deck: &str) -> Result<Saved, Refused> {
@@ -874,12 +1012,12 @@ impl LibraryHandle {
     /// Run batches on the owner thread (Prep or Background; see `BatchTx`). Returns when the
     /// closure said `Done`; `count` is the number of batches.
     pub fn run_write(&self, role: Role, f: impl FnMut(&BatchTx) -> Result<Progress, Refused> + Send + 'static) -> Result<Saved, Refused> {
-        self.write(role, |r| Write::Run(Box::new(f), r))
+        self.write(role, |r| Write::Run(role, Box::new(f), r))
     }
 
     /// Add a memory cue; one within 5 ms of an existing memory cue replaces it.
     pub fn save_memory_cue(&self, role: Role, record: [u8; 16], pos_frames: i64, sample_rate: u32) -> Result<Saved, Refused> {
-        self.write(role, |r| Write::MemoryCue { record, pos_frames, sample_rate, reply: r })
+        self.write(role, |r| Write::MemoryCue { role, record, pos_frames, sample_rate, reply: r })
     }
 
     pub fn get_record(&self, uid: [u8; 16]) -> Result<RecordView, Refused> {
@@ -903,6 +1041,46 @@ impl LibraryHandle {
 
     pub fn set_performance_mode(&self, on: bool) -> Result<(), Refused> {
         self.write(Role::Gig, |r| Write::SetPerformanceMode(on, r))
+    }
+
+    /// Subscribe to database mutations via SQLite `PRAGMA data_version` (250 ms focused, 1000 ms unfocused).
+    /// Fires `on_change(rev)` whenever another connection or process updates the library.
+    pub fn subscribe(&self, on_change: impl Fn(i64) + Send + 'static) -> Result<Subscription, Refused> {
+        if self.shared.closed.load(Ordering::SeqCst) {
+            return Err(self.closed());
+        }
+        let db = self.shared.db_path.clone();
+        let conn = open_reader(&db).map_err(storage)?;
+        let _ = conn.busy_timeout(Duration::ZERO);
+        let mut last_dv: i64 = conn.query_row("PRAGMA data_version", [], |r| r.get(0)).unwrap_or(0);
+        let mut last_rev: i64 = cs::meta_get(&conn, "rev").ok().flatten().and_then(|v| v.parse().ok()).unwrap_or(0);
+        let stop = Arc::new(AtomicBool::new(false));
+        let focused = Arc::new(AtomicBool::new(true));
+        let stop_w = stop.clone();
+        let foc_w = focused.clone();
+        let shared = self.shared.clone();
+        let join = std::thread::spawn(move || {
+            let mut waited_ms = 0u64;
+            while !stop_w.load(Ordering::Relaxed) && !shared.closed.load(Ordering::Relaxed) {
+                std::thread::sleep(Duration::from_millis(50));
+                waited_ms += 50;
+                let interval_ms = if foc_w.load(Ordering::Relaxed) { 250 } else { 1000 };
+                if waited_ms < interval_ms {
+                    continue;
+                }
+                waited_ms = 0;
+                if let Ok(dv) = conn.query_row("PRAGMA data_version", [], |r| r.get::<_, i64>(0)) {
+                    if dv != last_dv {
+                        last_dv = dv;
+                        if let Some(rev) = cs::meta_get(&conn, "rev").ok().flatten().and_then(|v| v.parse::<i64>().ok()) {
+                            last_rev = rev;
+                        }
+                        on_change(last_rev);
+                    }
+                }
+            }
+        });
+        Ok(Subscription { stop, focused, join: Some(join) })
     }
 
     /// Ends the service: queued requests are refused as closed, the WAL is checkpointed.

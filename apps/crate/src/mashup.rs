@@ -69,6 +69,8 @@ pub struct Clip {
     pub points: Vec<(f64, f64)>,
     /// per-clip pitch offset in semitones (-12.0..=12.0)
     pub pitch_st: f32,
+    /// preserve vocal/instrument formants when shifting `pitch_st`
+    pub formant_preserve: bool,
     /// optional per-clip playback rate override (None = follow project tempo)
     pub rate_override: Option<f64>,
 }
@@ -203,7 +205,7 @@ impl Project {
         let Some(t) = self.tracks.get(track) else { return };
         let bars = ((song_seconds - t.first_beat).max(0.0) / (240.0 / t.bpm.max(1.0))).floor().max(1.0);
         for s in Stem::ALL {
-            self.clips.push(Clip { track, stem: s, src_bar: 0.0, len: bars, pos, loops: 1, copy: false, label: String::new(), level_db: 0.0, points: Vec::new(), pitch_st: 0.0, rate_override: None });
+            self.clips.push(Clip { track, stem: s, src_bar: 0.0, len: bars, pos, loops: 1, copy: false, label: String::new(), level_db: 0.0, points: Vec::new(), pitch_st: 0.0, formant_preserve: false, rate_override: None });
         }
     }
     /// MSH-019: drag a block: it starts on the bar nearest `pos` (never before the start); its length and the music in it do not change.
@@ -313,8 +315,8 @@ pub fn to_text(p: &Project) -> String {
         let pts = c.points.iter().map(|(x, d)| format!("{x}:{d}")).collect::<Vec<_>>().join(",");
         let rate_str = c.rate_override.map(|r| format!("{r}")).unwrap_or_default();
         o += &format!(
-            "clip\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n",
-            c.track, c.stem.file(), c.src_bar, c.len, c.pos, c.loops, c.copy as u8, clean(&c.label), c.level_db, pts, c.pitch_st, rate_str
+            "clip\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n",
+            c.track, c.stem.file(), c.src_bar, c.len, c.pos, c.loops, c.copy as u8, clean(&c.label), c.level_db, pts, c.pitch_st, rate_str, c.formant_preserve as u8
         );
     }
     o
@@ -351,6 +353,7 @@ pub fn from_text(text: &str) -> Result<Project, String> {
                 let points = f.get(10).unwrap_or(&"").split(',').filter(|s| !s.is_empty()).filter_map(|s| s.split_once(':')).filter_map(|(a, b)| Some((a.parse().ok()?, b.parse().ok()?))).collect();
                 let pitch_st = f.get(11).and_then(|v| v.trim().parse::<f32>().ok()).filter(|v| v.is_finite()).unwrap_or(0.0);
                 let rate_override = f.get(12).map(|v| v.trim()).filter(|v| !v.is_empty()).and_then(|v| v.parse::<f64>().ok()).filter(|v| v.is_finite() && *v > 0.0);
+                let formant_preserve = f.get(13).map(|v| v.trim()) == Some("1");
                 p.clips.push(Clip {
                     track: num(1)? as usize,
                     stem: Stem::parse(f.get(2).unwrap_or(&"")).ok_or("bad stem")?,
@@ -363,6 +366,7 @@ pub fn from_text(text: &str) -> Result<Project, String> {
                     level_db: num(9)?,
                     points,
                     pitch_st,
+                    formant_preserve,
                     rate_override,
                 });
             }
@@ -693,6 +697,68 @@ pub fn retime_f(data: &[f32], speed: f64, semis: f64) -> Vec<f32> {
     wsola(&moved, rate)
 }
 
+/// Formant-preserving pitch shift & time stretch: shifts harmonic pitch by `semis` while warping spectral envelope back
+/// toward the unshifted reference so vocals/leads avoid chipmunk or muffled timbral distortion.
+pub fn retime_formant(data: &[f32], speed: f64, semis: f64, formant_preserve: bool) -> Vec<f32> {
+    let shifted = retime_f(data, speed, semis);
+    if !formant_preserve || semis.abs() < 0.05 || shifted.len() < 4096 {
+        return shifted;
+    }
+    let reference = retime_f(data, speed, 0.0);
+    let n_frames = (shifted.len() / 2).min(reference.len() / 2);
+    if n_frames < 2048 {
+        return shifted;
+    }
+    const BINS: usize = 1025;
+    let smooth_env = |mag: &[f32]| -> Vec<f32> {
+        let half_w = 18isize;
+        let mut env = vec![0.0_f32; BINS];
+        for k in 0..BINS {
+            let a = (k as isize - half_w).max(0) as usize;
+            let b = (k as isize + half_w).min(BINS as isize - 1) as usize;
+            let sum: f32 = mag[a..=b].iter().sum();
+            env[k] = sum / (b - a + 1) as f32;
+        }
+        env
+    };
+    let mut out = vec![0.0_f32; shifted.len()];
+    for ch in 0..2 {
+        let sh_ch: Vec<f32> = shifted.iter().skip(ch).step_by(2).copied().collect();
+        let ref_ch: Vec<f32> = reference.iter().skip(ch).step_by(2).copied().collect();
+        let mut ref_envs: Vec<Vec<f32>> = Vec::new();
+        crate::audio_edit::stft(&ref_ch, |re, im, _| {
+            let mut m = vec![0.0_f32; BINS];
+            for k in 0..BINS {
+                m[k] = (re[k] * re[k] + im[k] * im[k]).sqrt();
+            }
+            ref_envs.push(smooth_env(&m));
+        });
+        let proc_ch = crate::audio_edit::stft(&sh_ch, |re, im, idx| {
+            let Some(ref_env) = ref_envs.get(idx).or_else(|| ref_envs.last()) else { return };
+            let mut m = vec![0.0_f32; BINS];
+            for k in 0..BINS {
+                m[k] = (re[k] * re[k] + im[k] * im[k]).sqrt();
+            }
+            let sh_env = smooth_env(&m);
+            for k in 0..BINS {
+                let g = if sh_env[k] > 1e-5 {
+                    (ref_env[k] / sh_env[k]).clamp(0.25, 3.0)
+                } else {
+                    1.0
+                };
+                re[k] *= g;
+                im[k] *= g;
+            }
+        });
+        for (i, &v) in proc_ch.iter().enumerate() {
+            if i * 2 + ch < out.len() {
+                out[i * 2 + ch] = v;
+            }
+        }
+    }
+    out
+}
+
 fn resample_by(d: &[f32], factor: f64) -> Vec<f32> {
     let n = d.len() / 2;
     let n_out = (n as f64 / factor) as usize;
@@ -820,7 +886,7 @@ pub fn mix(p: &Project, audio: &[Option<TrackAudio>], only: Option<&dyn Fn(&Clip
             let need_src_frames = ((seg_frames as f64 * rate).ceil() as usize).saturating_add(4096);
             let s1 = (s0 + need_src_frames).min(stem.len() / 2);
             if s1 > s0 {
-                Some(retime_f(&stem[s0 * 2..s1 * 2], rate, c.pitch_st as f64))
+                Some(retime_formant(&stem[s0 * 2..s1 * 2], rate, c.pitch_st as f64, c.formant_preserve))
             } else {
                 None
             }
@@ -1016,7 +1082,7 @@ mod tests {
 
     #[test]
     fn a_volume_curve_is_linear_in_db_between_points_and_flat_outside() {
-        let mut c = Clip { track: 0, stem: Stem::Vocals, src_bar: 0.0, len: 32.0, pos: 0.0, loops: 1, copy: false, label: String::new(), level_db: -3.0, points: vec![(0.25, 0.0), (0.5, -9.0)], pitch_st: 0.0, rate_override: None };
+        let mut c = Clip { track: 0, stem: Stem::Vocals, src_bar: 0.0, len: 32.0, pos: 0.0, loops: 1, copy: false, label: String::new(), level_db: -3.0, points: vec![(0.25, 0.0), (0.5, -9.0)], pitch_st: 0.0, formant_preserve: false, rate_override: None };
         assert!((c.db_at(0.0) - -3.0).abs() < 1e-9, "before the first point: held");
         assert!((c.db_at(0.375) - -7.5).abs() < 1e-9, "half way down");
         assert!((c.db_at(1.0) - -12.0).abs() < 1e-9, "after the last point: held");
@@ -1056,7 +1122,7 @@ mod tests {
         p.tempo = 120.0;
         // a 4-bar section of a constant tone; the block plays bars 1..3 of it at bar 2 of the project
         let audio = vec![Some(flat(sine(440.0, bar * 4.0), 0.0))];
-        p.clips.push(Clip { track: 0, stem: Stem::Vocals, src_bar: 1.0, len: 2.0, pos: 2.0, loops: 1, copy: false, label: String::new(), level_db: 0.0, points: vec![], pitch_st: 0.0, rate_override: None });
+        p.clips.push(Clip { track: 0, stem: Stem::Vocals, src_bar: 1.0, len: 2.0, pos: 2.0, loops: 1, copy: false, label: String::new(), level_db: 0.0, points: vec![], pitch_st: 0.0, formant_preserve: false, rate_override: None });
         let m = mix(&p, &audio, None);
         assert_eq!(m.len() / 2, (4.0 * bar * SR as f64).ceil() as usize);
         let rms = |a: usize, b: usize| (m[a * 2..b * 2].iter().map(|v| v * v).sum::<f32>() / ((b - a) * 2) as f32).sqrt();
@@ -1080,7 +1146,7 @@ mod tests {
         let n = (bar * 2.0 * SR as f64) as usize;
         let d: Vec<f32> = (0..n).flat_map(|i| { let v = if i < n / 2 { 0.1 } else { 0.8 }; [v, v] }).collect();
         let audio = vec![Some(flat(d, 0.0))];
-        p.clips.push(Clip { track: 0, stem: Stem::Bass, src_bar: 1.0, len: 4.0, pos: 0.0, loops: 4, copy: false, label: String::new(), level_db: 0.0, points: vec![], pitch_st: 0.0, rate_override: None });
+        p.clips.push(Clip { track: 0, stem: Stem::Bass, src_bar: 1.0, len: 4.0, pos: 0.0, loops: 4, copy: false, label: String::new(), level_db: 0.0, points: vec![], pitch_st: 0.0, formant_preserve: false, rate_override: None });
         let m = mix(&p, &audio, None);
         let bf = (bar * SR as f64) as usize;
         for k in 0..4 {
@@ -1140,7 +1206,7 @@ mod tests {
     fn msh_019_dragging_moves_a_block_and_the_edges_trim_without_stretching() {
         let mut p = Project::new();
         p.add_track(track(124.0, "8A"));
-        p.clips.push(Clip { track: 0, stem: Stem::Drums, src_bar: 4.0, len: 20.0, pos: 8.0, loops: 1, copy: false, label: String::new(), level_db: 0.0, points: vec![], pitch_st: 0.0, rate_override: None });
+        p.clips.push(Clip { track: 0, stem: Stem::Drums, src_bar: 4.0, len: 20.0, pos: 8.0, loops: 1, copy: false, label: String::new(), level_db: 0.0, points: vec![], pitch_st: 0.0, formant_preserve: false, rate_override: None });
         let orig = p.clips[0].clone();
         // move: whole bars, never before the start; length and music unchanged
         assert!(p.move_clip(0, 12.4));
@@ -1303,6 +1369,7 @@ mod tests {
             level_db: 1.5,
             points: vec![(0.0, -6.0), (0.5, 0.0)],
             pitch_st: 2.5,
+            formant_preserve: true,
             rate_override: Some(1.125),
         });
         let text = to_text(&p);
@@ -1311,6 +1378,7 @@ mod tests {
         assert_eq!(loaded.lane_gain_db(0, Stem::Vocals), -3.5);
         assert_eq!(loaded.clips.len(), 1);
         assert!((loaded.clips[0].pitch_st - 2.5).abs() < 1e-4);
+        assert!(loaded.clips[0].formant_preserve);
         assert!((loaded.clips[0].rate_override.unwrap() - 1.125).abs() < 1e-6);
 
         // v1 text without pitch/rate columns or lane_gain lines must still load cleanly
@@ -1340,5 +1408,11 @@ mod tests {
         let quiet_pcm = mix(&p, &audio, None);
         let quiet_peak = peak(&quiet_pcm);
         assert!(quiet_peak < base_peak * 0.4, "expected -12dB lane gain to drop peak: {quiet_peak} vs {base_peak}");
+
+        // Verify formant-preserving pitch tune preserves output length and energy
+        let src = sine(440.0, 2.0);
+        let shifted = retime_formant(&src, 1.0, 4.0, true);
+        assert!((shifted.len() as isize - src.len() as isize).abs() <= 16, "len {} vs {}", shifted.len(), src.len());
+        assert!(peak(&shifted) > 0.1);
     }
 }

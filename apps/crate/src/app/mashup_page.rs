@@ -162,7 +162,7 @@ impl Mashup {
         m.p.add_track(mk("Sample track 03", 124.0, "8A", 3));
         m.p.add_track(mk("Sample track 12", 123.0, "8A", 12));
         m.p.name = "Untitled mashup".into();
-        let cl = |track: usize, stem: Stem, src: f64, pos: f64, len: f64, label: &str, loops: u32, copy: bool| Clip { track, stem, src_bar: src, len, pos, loops, copy, label: label.into(), level_db: 0.0, points: Vec::new(), pitch_st: 0.0, rate_override: None };
+        let cl = |track: usize, stem: Stem, src: f64, pos: f64, len: f64, label: &str, loops: u32, copy: bool| Clip { track, stem, src_bar: src, len, pos, loops, copy, label: label.into(), level_db: 0.0, points: Vec::new(), pitch_st: 0.0, formant_preserve: false, rate_override: None };
         m.p.clips = vec![
             cl(0, Stem::Vocals, 0.0, 16.0, 12.0, "verse 1", 1, false),
             cl(0, Stem::Vocals, 0.0, 40.0, 12.0, "copy", 1, true),
@@ -756,7 +756,7 @@ impl CrateApp {
                 if let Some(p) = busy {
                     ui.label(RichText::new(format!("making stems {:.0}%", p * 100.0)).size(11.0).color(theme::WARN));
                 } else if m.no_stems.contains(&i) {
-                    ui.label(RichText::new("no stems yet \u{00B7} open Harvesta to make them").size(11.0).color(theme::WARN));
+                    ui.label(RichText::new("no stems yet \u{00B7} click Separate stems or open DECKS to make them").size(11.0).color(theme::WARN));
                 } else if m.audio.get(i).is_some_and(|a| a.is_none()) && m.loading.iter().any(|l| l.track == i) {
                     ui.label(RichText::new("loading stems\u{2026}").size(11.0).color(theme::GREY));
                 }
@@ -1178,7 +1178,7 @@ impl CrateApp {
                 .range(-24.0..=6.0)
                 .speed(0.2)
                 .custom_formatter(|v, _| if v.abs() < 0.05 { "0dB".into() } else { format!("{v:+.0}") }),
-        ).on_hover_text("Lane gain (dB) Â· drag or double-click to reset");
+        ).on_hover_text("Lane gain (dB) · drag or double-click to reset");
         if gain_resp.double_clicked() {
             lane_db = 0.0;
         }
@@ -1187,7 +1187,7 @@ impl CrateApp {
             m.dirty = true;
         }
         // M and S
-        let (mr, sr) = (Rect::from_min_size(pos2(left.left() + 115.0, left.center().y - 10.0), vec2(21.0, 20.0)), Rect::from_min_size(pos2(left.left() + 138.0, left.center().y - 10.0), vec2(21.0, 20.0)));
+        let (mr, sr) = (Rect::from_min_size(pos2(left.left() + 114.0, left.center().y - 10.0), vec2(20.0, 20.0)), Rect::from_min_size(pos2(left.left() + 136.0, left.center().y - 10.0), vec2(20.0, 20.0)));
         let (muted, solo) = (m.p.is_muted(ti, s), m.p.is_soloed(ti, s));
         for (r, text, on, fill, id) in [(mr, "M", muted, Color32::from_rgb(0xC8, 0x4B, 0x43), 0), (sr, "S", solo, Color32::from_rgb(0xD9, 0xA4, 0x2B), 1)] {
             ui.painter().rect_filled(r, 5.0, if on { fill } else { theme::BOARD_RAISE });
@@ -1202,19 +1202,19 @@ impl CrateApp {
         let (lvl_l, lvl_r) = lane_stereo_level(&m.p, &m.audio, ti, s, m.last_pos_bar, playing);
         let peak_lin = lvl_l.max(lvl_r);
         let clipping = peak_lin >= 0.99;
-        let meter = Rect::from_min_size(pos2(left.right() - 46.0, left.center().y - 11.0), vec2(32.0, 10.0));
+        let meter = Rect::from_min_size(pos2(left.right() - 48.0, left.center().y - 10.0), vec2(32.0, 9.0));
         for (ch, lvl) in [(0, lvl_l), (1, lvl_r)] {
-            let y0 = meter.top() + ch as f32 * 6.0;
-            let bar = Rect::from_min_size(pos2(meter.left(), y0), vec2(meter.width(), 4.0));
-            ui.painter().rect_filled(bar, 2.0, theme::LINE);
+            let y0 = meter.top() + ch as f32 * 5.0;
+            let bar = Rect::from_min_size(pos2(meter.left(), y0), vec2(meter.width(), 3.5));
+            ui.painter().rect_filled(bar, 1.5, theme::LINE);
             let fill_w = (bar.width() * lvl.clamp(0.0, 1.0)).max(0.0);
             if fill_w > 0.5 {
                 let col_bar = if lvl > 0.9 { Color32::from_rgb(0xFF, 0x5A, 0x4E) } else { c32 };
-                ui.painter().rect_filled(Rect::from_min_size(bar.min, vec2(fill_w, 4.0)), 2.0, col_bar);
+                ui.painter().rect_filled(Rect::from_min_size(bar.min, vec2(fill_w, 3.5)), 1.5, col_bar);
             }
         }
         // Red clip LED dot to the right of meter bars
-        let clip_led = Rect::from_min_size(pos2(meter.right() + 2.0, meter.top()), vec2(5.0, 10.0));
+        let clip_led = Rect::from_min_size(pos2(meter.right() + 3.0, meter.top()), vec2(5.0, 8.5));
         ui.painter().rect_filled(clip_led, 1.5, if clipping { Color32::from_rgb(0xFF, 0x3E, 0x3E) } else { Color32::from_rgb(0x2A, 0x1A, 0x1A) });
         let db_lbl = if clipping {
             "CLIP".to_string()
@@ -1224,7 +1224,7 @@ impl CrateApp {
             "-inf".to_string()
         };
         ui.painter().text(
-            pos2(left.right() - 7.0, left.center().y + 7.0),
+            pos2(left.right() - 8.0, meter.bottom() + 6.5),
             egui::Align2::RIGHT_CENTER,
             db_lbl,
             egui::FontId::monospace(8.5),
@@ -1362,7 +1362,7 @@ impl CrateApp {
                     ui.painter().rect_filled(hr, 2.0, Color32::WHITE);
                     ui.painter().vline(hr.center().x, hr.top() + 6.0..=hr.bottom() - 6.0, egui::Stroke::new(1.0, Color32::from_rgb(0x55, 0x58, 0x60)));
                 }
-                // MSH-017: the label of the block being edited, "bars 33-64 Â· 32 bars"
+                // MSH-017: the label of the block being edited, "bars 33-64 · 32 bars"
                 let label = format!("bars {}\u{2013}{} \u{00B7} {} bars", c.pos.round() as i64 + 1, (c.pos + c.len).round() as i64, c.len.round() as i64);
                 let g = ui.painter().layout_no_wrap(label, egui::FontId::proportional(10.5), Color32::WHITE);
                 let tag = Rect::from_center_size(pos2(r.center().x, r.top() + 14.0), g.size() + vec2(10.0, 4.0));
@@ -1605,6 +1605,9 @@ impl CrateApp {
                                 ui.label(RichText::new("Pitch shift").size(12.0).color(theme::GREY));
                             });
                             if ui.add(egui::DragValue::new(&mut cc.pitch_st).range(-12.0..=12.0).speed(0.25).suffix(" st")).changed() {
+                                m.dirty = true;
+                            }
+                            if ui.checkbox(&mut cc.formant_preserve, "Formant").on_hover_text("Preserve vocal and instrument formants while pitch shifting").changed() {
                                 m.dirty = true;
                             }
                             if cc.pitch_st.abs() > 0.01 && ui.small_button("0").on_hover_text("Reset pitch").clicked() {
@@ -2171,6 +2174,7 @@ mod tests {
             level_db: 0.0,
             points: Vec::new(),
             pitch_st: 0.0,
+            formant_preserve: false,
             rate_override: None,
         });
         let frames = (mashup::bar_seconds(120.0) * 4.0 * mashup::SR as f64) as usize;

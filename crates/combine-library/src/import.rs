@@ -94,6 +94,27 @@ impl LibraryHandle {
         })
     }
 
+    /// Recover any unfinished `import_run` rows (`finished IS NULL`) left by a killed process (`Q-62`), keeping committed rows and undo metadata intact.
+    pub fn recover_unfinished_imports(&self, role: Role) -> Result<usize, Refused> {
+        self.run_value(role, move |b| {
+            let tx = b.tx();
+            let pending: i64 = tx
+                .query_row("SELECT count(*) FROM import_run WHERE finished IS NULL", [], |r| r.get(0))
+                .map_err(storage)?;
+            if pending == 0 {
+                return Ok(0);
+            }
+            let _ = b.next_rev()?;
+            let n = tx
+                .execute(
+                    "UPDATE import_run SET finished = ?1, undo_state = COALESCE(undo_state, 'available') WHERE finished IS NULL",
+                    [cs::now_ms()],
+                )
+                .map_err(storage)?;
+            Ok(n)
+        })
+    }
+
     /// Run one closure as a single hook batch and hand back its value.
     pub(crate) fn run_value<T: Send + 'static>(&self, role: Role, f: impl FnOnce(&BatchTx) -> Result<T, Refused> + Send + 'static) -> Result<T, Refused> {
         let slot: Arc<Mutex<Option<T>>> = Arc::new(Mutex::new(None));
