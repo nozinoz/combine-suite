@@ -191,7 +191,7 @@ pub fn paint_filter(ctx: &egui::Context, tint: Tint) {
     if !GPU_READY.load(std::sync::atomic::Ordering::SeqCst) {
         return;
     }
-    let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Debug, egui::Id::new("hv_dark_booth_filter")));
+    let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Debug, egui::Id::unique("hv_dark_booth_filter")));
     painter.add(egui_wgpu::Callback::new_paint_callback(ctx.content_rect(), FilterCallback { rgb: tint.multiply() }));
 }
 

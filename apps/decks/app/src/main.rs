@@ -8,37 +8,47 @@ pub fn version() -> &'static str {
 }
 
 mod app;
+#[allow(dead_code)]
 mod echocancel;
 mod session_end;
+#[allow(dead_code)]
 mod stripe;
 mod frameprof;
 mod screen_rate;
 mod surface_guard;
 #[cfg(test)]
 mod budgets;
+#[allow(dead_code)]
 mod gpu;
 mod audio;
 mod browser_logic;
+#[allow(dead_code)]
 mod collection;
 mod cruise;
+#[allow(dead_code)]
 mod datafolder;
 mod db2;
 mod devprobe;
 mod djmode;
 mod dropin;
 mod engine;
+#[allow(dead_code)]
 mod fx;
+#[allow(dead_code)]
 mod pipe_door_server;
 #[cfg(test)]
 mod fx_fit;
 mod grid;
 mod crash;
 mod health;
+#[allow(dead_code)]
 mod heatguard;
 #[cfg(windows)]
 mod install;
 mod memguard;
+#[allow(dead_code)]
 mod keyboard;
+#[allow(dead_code)]
 mod controllers;
 mod controllers_hercules;
 mod controllers_pio2;
@@ -48,11 +58,14 @@ mod controllers_roland;
 mod capture;
 mod layouts;
 mod library;
+#[allow(dead_code)]
 mod old_names;
+#[allow(dead_code)]
 mod looprec;
 // HV-114: the Loop Recorder's earlier loops, kept in the data folder (used by the list next to the recorder)
 #[allow(dead_code)]
 mod loop_move;
+#[allow(dead_code)]
 mod loop_store;
 // HV-121: the stems model as its own hash-checked download (1.0.1)
 #[allow(dead_code)]
@@ -72,9 +85,12 @@ mod deck_pick;
 #[allow(dead_code)]
 mod ui_loop_list;
 mod ui_loops_view;
+#[allow(dead_code)]
 mod midi;
 mod mixer;
+#[allow(dead_code)]
 mod keydetect;
+#[allow(dead_code)]
 mod darkbooth;
 mod cheatsheet;
 mod keymatch;
@@ -85,6 +101,7 @@ mod audioprobe;
 #[global_allocator]
 static PROBE_ALLOC: audioprobe::ProbeAlloc = audioprobe::ProbeAlloc;
 
+#[allow(dead_code)]
 mod stream;
 mod keyhybrid;
 #[cfg(test)]
@@ -93,17 +110,25 @@ mod loadcost;
 mod gridprobe;
 pub use combine_engine::{autogrid, clean_dsp, dsp_pick, isolator, truepeak};
 mod pattern;
+#[allow(dead_code)]
 mod remix;
 mod outputs;
+#[allow(dead_code)]
 mod power;
+#[allow(dead_code)]
 mod pregig;
+#[allow(dead_code)]
 mod rectracklist;
+#[allow(dead_code)]
 mod pregigfix;
 mod recorder;
+#[allow(dead_code)]
 mod rig;
+#[allow(dead_code)]
 mod firstrun;
 mod handover;
 pub use combine_io::testtone;
+#[allow(dead_code)]
 mod ui_firstrun;
 mod ui_guide;
 mod ui_oldcopy;
@@ -117,19 +142,25 @@ mod hv230_tests;
 mod hv231_tests;
 #[cfg(test)]
 mod hv230s2_tests;
+#[allow(dead_code)]
 mod rt;
 mod safe_write;
 mod single;
 mod build_info;
 // HV-142: the guard around OpenVINO's compiled-model cache
 mod ov_cache;
+#[allow(dead_code)]
 mod stems;
 mod stems_store;
 mod nistem;
+#[allow(dead_code)]
 mod stemdeck;
+#[allow(dead_code)]
 mod stemjobs;
 mod stemmask;
+#[allow(dead_code)]
 mod livestems;
+#[allow(dead_code)]
 mod stretch;
 mod workpool;
 #[cfg(test)]
@@ -156,17 +187,22 @@ mod prefs_tidy_tests;
 mod prefs_save_tests;
 #[cfg(windows)]
 mod setup;
+#[allow(dead_code)]
 mod ctl_rigs;
 mod ui_rigs;
 mod shotstate;
+#[allow(dead_code)]
 mod setups;
 mod soak;
 mod testrun;
 mod logo;
 mod splash;
 mod crate_sync;
+#[allow(dead_code)]
 mod crate_library_reader;
+#[allow(dead_code)]
 mod console_telemetry;
+#[allow(dead_code)]
 mod v2_engine_bridge;
 mod sys;
 mod stabtrace;
@@ -176,6 +212,7 @@ mod tempo_hv183;
 mod syscheck;
 mod tags;
 mod traktor_commands;
+#[allow(dead_code)]
 mod track;
 mod transport;
 mod ui_browser;
@@ -183,6 +220,7 @@ mod ui_deck;
 mod ui_ceditor;
 mod ui_dialogs;
 mod ui_vinyl;
+#[allow(dead_code)]
 mod ui_addctl;
 mod ui_controller;
 mod ui_devices;
@@ -190,25 +228,35 @@ mod ui_main;
 mod ui_master;
 mod prefs_search;
 mod prefs_summary;
+#[allow(dead_code)]
 mod prefs_tidy;
 mod ui_prefs2;
+#[allow(dead_code)]
 mod loopdeck;
+#[allow(dead_code)]
 mod kgroup;
 mod ui_loopdeck;
+#[allow(dead_code)]
 mod ui_loopicons;
 mod brand;
 mod ui_remix;
+#[allow(dead_code)]
 mod ui_settings;
 mod ui_x1map;
+#[allow(dead_code)]
 mod rollback;
 mod update;
 #[cfg(test)]
 mod hv148_wording;
 mod keylock_bench;
+#[allow(dead_code)]
 mod wave;
 mod widgets;
+#[cfg(windows)]
+mod win_ffi;
 mod winstate;
 mod witness;
+#[allow(dead_code)]
 mod x1;
 
 use std::path::PathBuf;
@@ -306,6 +354,7 @@ fn main() -> eframe::Result<()> {
     let mut deck_size_arg: Option<String> = None;
     let mut no_mixer = false;
     let mut shot_state: Option<String> = None;
+    let mut wave_mode_arg: Option<widgets::WaveMode> = None;
     let mut i = 1;
     while i < args.len() {
         if args[i] == "--screenshot" && i + 1 < args.len() {
@@ -356,6 +405,9 @@ fn main() -> eframe::Result<()> {
             no_mixer = true;
         } else if args[i] == "--decks" && i + 1 < args.len() {
             decks_arg = args[i + 1].parse().ok();
+            i += 1;
+        } else if args[i] == "--wave-mode" && i + 1 < args.len() {
+            wave_mode_arg = widgets::WaveMode::from_name(&args[i + 1]);
             i += 1;
         } else if args[i] == "--analyze-all" {
             // HV-021/049: fill the analysis cache for the whole collection, with no window and no
@@ -507,12 +559,31 @@ fn main() -> eframe::Result<()> {
                 surface_guard::install_handler(&rs.device);
                 surface_guard::start_test_fault(rs.device.clone());
             }
+            let is_shot = shot.is_some();
             let mut a = app::App::new(cc, shot, four);
             if !test_run {
                 brand::watch_theme(&cc.egui_ctx);
             }
             // layout, decks, deck sizes, mixer and mixing mode: app::ShotOpts (shared with the visual tests)
-            app::ShotOpts { layout: layout_arg.clone(), decks: decks_arg, deck_size: deck_size_arg.clone(), external, no_mixer }.apply(&mut a);
+            app::ShotOpts { layout: layout_arg.clone(), decks: decks_arg, deck_size: deck_size_arg.clone(), external, no_mixer, wave_mode: wave_mode_arg }.apply(&mut a);
+            if is_shot && decks_arg == Some(4) {
+                let e = a.engine.clone();
+                let mut eng = e.lock().unwrap();
+                for d in 2..4 {
+                    if eng.decks[d].track.is_none() {
+                        let demo = &library::DEMOS[d % library::DEMOS.len()];
+                        let t = track::demo_track(demo.title, demo.bpm, demo.bars, demo.root, demo.style);
+                        a.entries[d].bpm = Some(t.bpm);
+                        a.entries[d].seconds = Some(t.seconds());
+                        a.entries[d].key = t.key;
+                        let b = t.beat_frames();
+                        let off = t.grid_offset;
+                        eng.decks[d].load(std::sync::Arc::new(t), Some(d));
+                        eng.decks[d].pos = off + b * (64.0 + 16.0 * d as f64);
+                        eng.decks[d].cue = off;
+                    }
+                }
+            }
             if rec_panel {
                 a.global[1] = app::GlobalPanel::AudioRecorder;
             }

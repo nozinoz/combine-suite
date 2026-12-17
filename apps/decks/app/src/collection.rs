@@ -1385,7 +1385,6 @@ fn rekordbox_xml_in(key_mode: u8, name: &str, list: &[&Entry], paths: Option<&[P
                 (CueType::Cue, None) => o.push_str(&format!("<POSITION_MARK Name=\"{nm}\" Type=\"0\" Start=\"{:.3}\" Num=\"-1\"/>\n", c.pos)),
                 (CueType::FadeIn, None) => o.push_str(&format!("<POSITION_MARK Name=\"{nm}\" Type=\"1\" Start=\"{:.3}\" Num=\"-1\"/>\n", c.pos)),
                 (CueType::FadeOut, None) => o.push_str(&format!("<POSITION_MARK Name=\"{nm}\" Type=\"2\" Start=\"{:.3}\" Num=\"-1\"/>\n", c.pos)),
-                _ => {}
             }
         }
         o.push_str("</TRACK>\n");

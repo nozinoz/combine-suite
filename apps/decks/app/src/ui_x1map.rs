@@ -251,7 +251,7 @@ fn picture(ui: &mut Ui, st: &mut X1Ui, serial: &str, map: &x1::Mapping, clashes:
         for (col, id) in cells.iter().enumerate() {
             let Some(c) = Control::from_id(id) else { continue };
             let r = Rect::from_min_size(pos2(frame.left() + 4.0 + col as f32 * (w + GAP), y), vec2(w, CELL_H));
-            let resp = ui.interact(r, egui::Id::new(("x1cell", *id)), Sense::click());
+            let resp = ui.interact(r, egui::Id::unique(("x1cell", *id)), Sense::click());
             if resp.clicked() {
                 clicked = Some(c);
             }

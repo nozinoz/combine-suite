@@ -678,7 +678,7 @@ impl App {
             .truncate()
             .selected_text(cur)
             // Traktor's thin chevron instead of egui's filled triangle
-            .icon(move |ui, _r, v, _open| {
+            .icon(move |ui, _r, _v, _open| {
                 // Traktor: a 10 x 5 px chevron 12 px from the box's right edge
                 let c = pos2(lay.right() - 12.5, lay.center().y + 0.5);
                 ui.painter().add(egui::Shape::line(vec![c + vec2(-4.2, -1.8), c + vec2(0.0, 2.3), c + vec2(4.2, -1.8)], Stroke::new(1.8, grey(240))));
@@ -1700,6 +1700,7 @@ pub fn loop_buttons(state: looprec::State, has_undo: bool, has_redo: bool) -> (b
 
 impl MasterUi {
     /// Tests: the stored loop the Loop Recorder holds.
+    #[cfg(test)]
     pub fn lr_origin_for_test(&self) -> Option<String> {
         self.lr_origin.clone()
     }

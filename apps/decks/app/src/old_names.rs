@@ -1,7 +1,10 @@
-//! Old names, used only to find and migrate existing installs (1.1.1 and older called themselves by another
-//! name). Nothing here is shown to the user, and nothing the app creates carries these names: they are only
-//! looked for (a running old copy, an old exe, shortcut, Settings > Apps entry, scheduled task, folder).
-//! Every other file of the program is free of them; this is the one place.
+//! Old names, used only to find and migrate existing installs (1.1.1 and older called themselves by
+//! Harvesta PRO; 1.x/2.0.0 used Harvesta env/copy). Nothing here is shown to the user as the active
+//! product name (`PRIMARY_APP_NAME` is `"DECKS"`): these are kept strictly as backward-compatible
+//! migration and env-alias markers.
+
+pub const PRIMARY_APP_NAME: &str = "DECKS";
+pub const LEGACY_APP_NAME: &str = "Harvesta";
 
 pub const NAME: &str = "Harvesta PRO";
 pub const EXE: &str = "harvesta_pro.exe";

@@ -1956,7 +1956,7 @@ impl App {
             }
         });
         // a scroll-bar drag moved egui's offset away from ours: take it, snapped to a row
-        let shown = out.state.offset().y;
+        let shown = out.state.clamped_offset().y;
         let egui_max = (out.content_size.y - out.inner_rect.height()).max(0.0);
         self.list_off = if (shown - off.min(egui_max)).abs() > 0.5 {
             ui.ctx().request_repaint();
@@ -2043,7 +2043,7 @@ impl App {
             if r.top() > lr.bottom() {
                 break;
             }
-            let resp = ui.interact(r, ui.id().with(("remix-set-row", id)), Sense::click());
+            let resp = ui.interact(r, ui.scope_id().with(("remix-set-row", id)), Sense::click());
             if resp.hovered() {
                 ui.painter().rect_filled(r, CornerRadius::ZERO, grey(40));
             }
@@ -2127,7 +2127,7 @@ impl App {
             label(ui, pos2(strip.left() + 10.0, strip.center().y), Align2::LEFT_CENTER, &words, 12.0, TEXT);
             let running = if is_waves { waves.is_some() } else { run.is_some() };
             let b = Rect::from_min_size(pos2(strip.right() - 110.0, strip.top() + 3.0), vec2(100.0, h - 6.0));
-            let resp = ui.interact(b, ui.id().with(if is_waves { "waves-btn" } else { "reanalyse-btn" }), Sense::click());
+            let resp = ui.interact(b, ui.scope_id().with(if is_waves { "waves-btn" } else { "reanalyse-btn" }), Sense::click());
             ui.painter().rect_stroke(b, CornerRadius::from(3.0), Stroke::new(1.0, grey(if resp.hovered() { 160 } else { 100 })), egui::StrokeKind::Inside);
             label(ui, b.center(), Align2::CENTER_CENTER, if running { "Stop" } else if is_waves { "Prepare" } else { "Re-analyse" }, 12.0, TEXT);
             if !resp.clicked() {
@@ -2309,7 +2309,7 @@ impl App {
                 }
                 if cell.is_some() {
                     if let Some(w) = status.words() {
-                        ui.interact(cr, ui.id().with(("stem-status", r.i)), Sense::hover()).on_hover_text(w);
+                        ui.interact(cr, ui.scope_id().with(("stem-status", r.i)), Sense::hover()).on_hover_text(w);
                     }
                 }
             }
@@ -2662,7 +2662,7 @@ impl App {
         let err = self.message.starts_with("Could not");
         // HV-139 (hold): a separation waiting for the processor to cool says so, and the whole text is the click that starts it now
         let hold = self.stem_jobs.hold_text();
-        if hold.is_some() && ui.interact(Rect::from_min_max(st.min, pos2(st.left() + 420.0, st.bottom())), ui.id().with("heat-hold-start"), Sense::click()).on_hover_text("Start the waiting separation now, whatever the temperature").clicked() {
+        if hold.is_some() && ui.interact(Rect::from_min_max(st.min, pos2(st.left() + 420.0, st.bottom())), ui.scope_id().with("heat-hold-start"), Sense::click()).on_hover_text("Start the waiting separation now, whatever the temperature").clicked() {
             self.stem_jobs.override_hold();
         }
         let left = match &hold {
@@ -2685,7 +2685,7 @@ impl App {
             .text(pos2(st.left(), st.center().y), Align2::LEFT_CENTER, &shown, font(STATUS_FONT), if err { Color32::from_rgb(235, 120, 90) } else { STATUS_TEXT });
         let hover = crate::memguard::hover_text(left);
         if shown != left || hover != left {
-            ui.interact(Rect::from_min_max(st.min, pos2(clip_right, st.bottom())), ui.id().with("status-message"), Sense::hover()).on_hover_text(hover);
+            ui.interact(Rect::from_min_max(st.min, pos2(clip_right, st.bottom())), ui.scope_id().with("status-message"), Sense::hover()).on_hover_text(hover);
         }
     }
 

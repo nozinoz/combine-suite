@@ -2176,7 +2176,6 @@ impl Engine {
             self.looprec.lock_lost = true;
             self.lr_expect = Some(beat0 + beat_inc * frames as f64);
             return (beat0, beat_inc);
-            crate::health::event("loop_lock", &format!("the source deck {} stopped, ejected or loaded another track: the loop follows the Master Clock", crate::app::deck_name(d)));
         } else if l >= 0 {
             self.looprec.lock_deck = -1;
         }

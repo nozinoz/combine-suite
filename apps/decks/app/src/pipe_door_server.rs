@@ -402,9 +402,9 @@ mod win_pipe {
         ) -> i32;
         fn FlushFileBuffers(hFile: Handle) -> i32;
         fn DisconnectNamedPipe(hNamedPipe: Handle) -> i32;
-        fn CloseHandle(hObject: Handle) -> i32;
         fn GetLastError() -> u32;
     }
+    use crate::win_ffi::CloseHandle;
 
     struct PipeHandle(Handle);
     unsafe impl Send for PipeHandle {}

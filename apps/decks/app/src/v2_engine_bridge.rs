@@ -1,4 +1,4 @@
-//! DECKS v2.0.0 in-process `combine-engine` cutover & live Master Audio Tap (`\\.\pipe\combine-pcm-tap`).
+//! DECKS v2.0.9 in-process `combine-engine` cutover & live Master Audio Tap (`\\.\pipe\combine-pcm-tap`).
 //!
 //! Wires `EngineGraph`, `MasterBus`, `FlightRecorder`, and `MasterTapProducer` / `MasterTapConsumer`
 //! so DECKS runs on `combine-engine` in-process and streams conditioned stereo `f32` PCM frames
@@ -285,8 +285,8 @@ mod tests {
                 sec_attrs: *mut c_void,
             ) -> *mut c_void;
             fn ConnectNamedPipe(pipe: *mut c_void, overlapped: *mut c_void) -> i32;
-            fn CloseHandle(h: *mut c_void) -> i32;
         }
+        use crate::win_ffi::CloseHandle;
 
         let pipe_name = format!(r"\\.\pipe\combine-pcm-tap-v2-test-{}", std::process::id());
         let mut bridge = V2EngineBridge::with_pipe_name(48_000.0, pipe_name.clone());

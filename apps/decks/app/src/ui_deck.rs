@@ -1159,7 +1159,7 @@ impl App {
         } else if micro {
             (col_r - 7.0, Align2::RIGHT_CENTER)
         } else { (col_r - TEMPO_HANDLE_W * 0.5, Align2::CENTER_CENTER) };
-        label(ui, pos2(lx, cap_y(cap_cy, big)), la, deck_name(d), big, if focus { DECK_FOCUS } else { DECK_TEXT });
+        label(ui, pos2(lx, cap_y(cap_cy, big)), la, crate::app::deck_bank_name(d, self.deck_bank_eh), big, if focus { DECK_FOCUS } else { DECK_TEXT });
         // the letter menu (1.F2): flavour | playback source | Flux Mode. Flavours Harvesta does
         // not have are greyed; the deck size is on the header double-click and in Preferences.
         let mut toggle_flux = false;

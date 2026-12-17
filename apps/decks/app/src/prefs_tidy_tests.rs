@@ -20,7 +20,7 @@ fn run(page: usize, frames: usize, setup: impl FnOnce(&mut crate::app::App)) -> 
     let ctx = egui::Context::default();
     let cc = eframe::CreationContext::_new_kittest(ctx.clone());
     let mut app = crate::app::App::new(&cc, Some(PathBuf::from("headless.png")), false);
-    crate::app::ShotOpts { layout: Some("Mixer".into()), decks: None, deck_size: None, external: false, no_mixer: false }.apply(&mut app);
+    crate::app::ShotOpts { layout: Some("Mixer".into()), decks: None, deck_size: None, external: false, no_mixer: false, wave_mode: None }.apply(&mut app);
     app.show_settings = true;
     app.prefs_full = false;
     app.settings_page = page;
@@ -232,7 +232,7 @@ fn overflow_findings() -> Vec<String> {
             let ctx = egui::Context::default();
             let cc = eframe::CreationContext::_new_kittest(ctx.clone());
             let mut app = crate::app::App::new(&cc, Some(PathBuf::from("headless.png")), false);
-            crate::app::ShotOpts { layout: Some("Mixer".into()), decks: None, deck_size: None, external: false, no_mixer: false }.apply(&mut app);
+            crate::app::ShotOpts { layout: Some("Mixer".into()), decks: None, deck_size: None, external: false, no_mixer: false, wave_mode: None }.apply(&mut app);
             app.show_settings = true;
             app.prefs_full = false;
             // HV-277: two X1 units are found, so "Your controllers" lists them with the keyboard

@@ -40,10 +40,10 @@ pub struct Stripe {
 /// Traktor's overview): Ultraviolet and Spectrum use the traced pipeline (state-variable bands, HSL floors),
 /// Infrared and X-Ray keep the earlier one (one-pole bands, HSV floors), which is closer for them, until
 /// the mid band's trace lands and all four are measured again. Index = `Wavedisplay.ColorMode`.
-pub const TRACED: [bool; 4] = [true, false, false, true];
+pub const TRACED: [bool; 5] = [true, false, false, true, true];
 
 pub fn traced(mode: u8) -> bool {
-    TRACED[(mode as usize).min(3)]
+    TRACED[(mode as usize).min(4)]
 }
 
 /// A state-variable stage (Chamberlin form) of damping 2.0 (Q 0.5): the low-pass, band-pass and high-pass

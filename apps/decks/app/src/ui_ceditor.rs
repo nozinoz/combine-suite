@@ -508,7 +508,7 @@ impl App {
                 ui.painter().rect_filled(tr, CornerRadius { nw: 10, ne: 10, sw: 0, se: 0 }, TITLE);
                 ui.painter().text(tr.center(), Align2::CENTER_CENTER, format!("Controller editor \u{b7} {}", ed.layout.name), egui::FontId::proportional(14.0), MUTED);
                 let x = Rect::from_center_size(pos2(tr.right() - 18.0, tr.center().y), vec2(24.0, 24.0));
-                if ui.interact(x, ui.id().with("close"), Sense::click()).clicked() {
+                if ui.interact(x, ui.scope_id().with("close"), Sense::click()).clicked() {
                     open = false;
                 }
                 ui.painter().text(x.center(), Align2::CENTER_CENTER, "\u{d7}", egui::FontId::proportional(18.0), MUTED);
@@ -681,7 +681,7 @@ fn picture_view(ui: &mut Ui, ed: &mut CEditor, map: &mut Mapping, open: &mut boo
             let mut clicked = None;
             for (i, h) in shown.iter().enumerate() {
                 let r = Rect::from_min_size(pos2(pr.left() + h.rect[0] / sw * pr.width(), pr.top() + h.rect[1] / sh * pr.height()), vec2(h.rect[2] / sw * pr.width(), h.rect[3] / sh * pr.height()));
-                let resp = ui.interact(r, ui.id().with(("hot", i)), Sense::click());
+                let resp = ui.interact(r, ui.scope_id().with(("hot", i)), Sense::click());
                 if resp.clicked() {
                     clicked = Some(i);
                 }

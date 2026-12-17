@@ -153,12 +153,12 @@ mod win {
     unsafe extern "system" {
         fn CreateFileW(name: *const u16, access: u32, share: u32, security: *mut u8, disposition: u32, flags: u32, template: isize) -> isize;
         fn DeviceIoControl(h: isize, code: u32, inb: *mut u8, inn: u32, outb: *mut u8, outn: u32, ret: *mut u32, ov: *mut u8) -> i32;
-        fn CloseHandle(h: isize) -> i32;
         fn GetLastError() -> u32;
         fn LoadLibraryW(name: *const u16) -> isize;
         fn GetProcAddress(module: isize, name: *const u8) -> usize;
         fn LocalFree(mem: *mut u8) -> isize;
     }
+    use crate::win_ffi::close_handle as CloseHandle;
 
     fn wide(s: &str) -> Vec<u16> {
         s.encode_utf16().chain(Some(0)).collect()

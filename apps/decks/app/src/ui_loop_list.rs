@@ -347,7 +347,7 @@ impl LoopListState {
                             _ => {
                                 let name = RichText::new(&it.name).color(if usable { Color32::from_gray(225) } else { Color32::from_gray(120) });
                                 if usable {
-                                    let resp = ui.dnd_drag_source(egui::Id::new(("hv114-loop", &it.id)), LoopDrag(it.id.clone()), |ui| {
+                                    let resp = ui.dnd_drag_source(egui::Id::unique(("hv114-loop", &it.id)), LoopDrag(it.id.clone()), |ui| {
                                         ui.set_min_width(150.0);
                                         ui.label(name);
                                     });

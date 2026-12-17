@@ -315,9 +315,9 @@ fn decks_cell(ui: &mut Ui, cr: egui::Rect, p: &crate::deck_pick::Pick, open: boo
     let top = cr.center().y - (box_h + note_h) / 2.0;
     let w = cr.width().min(72.0);
     let b = egui::Rect::from_min_size(egui::pos2(cr.center().x - w / 2.0, top), egui::vec2(w, box_h));
-    let r = ui.interact(b, ui.id().with(("decks", i)), egui::Sense::click()).on_hover_text("Which Harvesta deck each of this controller's decks drives");
+    let r = ui.interact(b, ui.scope_id().with(("decks", i)), egui::Sense::click()).on_hover_text("Which Harvesta deck each of this controller's decks drives");
     if open {
-        ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("deck_pick_anchor"), b));
+        ui.ctx().data_mut(|d| d.insert_temp(egui::Id::unique("deck_pick_anchor"), b));
     }
     let line = if open { Color32::from_rgb(0x4c, 0x9a, 0xff) } else if r.hovered() { Color32::from_rgb(0x7a, 0x7a, 0x7a) } else { Color32::from_rgb(0x4a, 0x4a, 0x4a) };
     let p_ = ui.painter();
@@ -353,14 +353,14 @@ fn pick_panel(ui: &mut Ui, rows: &[TableRow], kb: &mut KbState) {
         pick_set(None);
         return;
     };
-    let Some(anchor) = ui.ctx().data(|d| d.get_temp::<egui::Rect>(egui::Id::new("deck_pick_anchor"))) else { return };
+    let Some(anchor) = ui.ctx().data(|d| d.get_temp::<egui::Rect>(egui::Id::unique("deck_pick_anchor"))) else { return };
     let mut p = row.pick.clone().unwrap();
     let before = p.now;
     // the board's colours: grey for the arrow and the notes, near-white labels, the primary blue for Done
     let (grey, label) = (Color32::from_rgb(0x9a, 0x9a, 0x9a), Color32::from_rgb(0xe6, 0xe6, 0xe6));
     let letters = ["A", "B", "C", "D"];
     let mut done = false;
-    egui::Area::new(egui::Id::new(("deck_pick_popover", &key))).order(egui::Order::Foreground).pivot(egui::Align2::RIGHT_TOP).fixed_pos(anchor.right_bottom() + egui::vec2(0.0, if p.changed() { 20.0 } else { 4.0 })).show(ui.ctx(), |ui| {
+    egui::Area::new(egui::Id::unique(("deck_pick_popover", &key))).order(egui::Order::Foreground).pivot(egui::Align2::RIGHT_TOP).fixed_pos(anchor.right_bottom() + egui::vec2(0.0, if p.changed() { 20.0 } else { 4.0 })).show(ui.ctx(), |ui| {
         egui::Frame::popup(ui.style()).fill(Color32::from_rgb(0x26, 0x26, 0x26)).stroke(egui::Stroke::new(1.0, Color32::from_rgb(0x4a, 0x4a, 0x4a))).inner_margin(10.0).corner_radius(6.0).show(ui, |ui| {
             ui.set_width(340.0);
             ui.label(RichText::new(format!("{} · {}: which Harvesta deck each controller deck drives", row.model, row.unit)).strong().color(Color32::WHITE));
@@ -705,14 +705,14 @@ fn draw_table(ui: &mut Ui, rows: &[TableRow], can_remove: bool) -> (Option<RowEd
                 badge(ui.painter(), sr, c, &r.status, txt);
             }
             let ic = egui::Rect::from_min_size(egui::pos2(rect.right() - ws[5], rect.top()), egui::vec2(ws[5], ROW_H));
-            let iresp = ui.interact(ic, ui.id().with(("edit", i)), egui::Sense::click()).on_hover_text("Edit this controller (opens its Advanced device setup)");
+            let iresp = ui.interact(ic, ui.scope_id().with(("edit", i)), egui::Sense::click()).on_hover_text("Edit this controller (opens its Advanced device setup)");
             pencil(ui.painter(), ic, if iresp.hovered() { Color32::WHITE } else { txt });
             if r.driver == "—" {
                 let dr = egui::Rect::from_min_size(egui::pos2(rect.left() + ws[0] + ws[1] + ws[2] + ws[3], rect.top()), egui::vec2(ws[4], ROW_H));
                 if let Some(li) = r.link {
                     // A2: the link takes the place of the dash
                     let l = &crate::driver_links::LINKS[li];
-                    let lr = ui.interact(dr.shrink2(egui::vec2(4.0, 8.0)), ui.id().with(("drvlink", i)), egui::Sense::click());
+                    let lr = ui.interact(dr.shrink2(egui::vec2(4.0, 8.0)), ui.scope_id().with(("drvlink", i)), egui::Sense::click());
                     let c = if lr.hovered() { Color32::WHITE } else { Color32::from_rgb(0x7a, 0xb7, 0xff) };
                     let (words, arrow) = link_text(l);
                     let g = ui.painter().layout(words.to_string(), egui::FontId::proportional(12.0), c, ws[4] - 18.0);
@@ -737,7 +737,7 @@ fn draw_table(ui: &mut Ui, rows: &[TableRow], can_remove: bool) -> (Option<RowEd
                         link_hit = Some(li);
                     }
                 } else {
-                    let nr = ui.interact(dr, ui.id().with(("drv", i)), egui::Sense::hover());
+                    let nr = ui.interact(dr, ui.scope_id().with(("drv", i)), egui::Sense::hover());
                     if crate::shotstate::hdr(8) {
                         // screenshots only (`--shot-state tbl=hover-notread`): the tooltip as it shows with the mouse over the cell
                         egui::Tooltip::for_widget(&nr).show(|ui| ui.label("not read"));

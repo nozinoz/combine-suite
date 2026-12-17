@@ -478,7 +478,7 @@ pub fn step_list(ui: &mut Ui, w: f32, now: usize, states: &dyn Fn(Step) -> State
 /// guide opens is above it), above the app's own panels.
 pub fn dim_behind(ctx: &egui::Context) {
     let screen = ctx.content_rect();
-    egui::Area::new(egui::Id::new("guide-dim")).order(egui::Order::Background).fixed_pos(screen.min).interactable(true).show(ctx, |ui| {
+    egui::Area::new(egui::Id::unique("guide-dim")).order(egui::Order::Background).fixed_pos(screen.min).interactable(true).show(ctx, |ui| {
         let (r, _) = ui.allocate_exact_size(screen.size(), Sense::click_and_drag());
         ui.painter().rect_filled(r, CornerRadius::ZERO, Color32::from_black_alpha(190));
     });

@@ -193,7 +193,6 @@ impl App {
         use crate::loopdeck::LANES;
         use crate::looprec::{SIZES, Source, State};
         use crate::rt::LaneOp;
-        use crate::loopdeck::recording_size;
         ui.painter().rect_filled(r, CornerRadius::ZERO, WAVE_BG);
         ui.ctx().request_repaint_after(std::time::Duration::from_millis(60));
         let (bpm, sr) = (eng.master_bpm(), eng.out_sr);
@@ -668,7 +667,6 @@ impl App {
             let (left_w, right_w) = (crate::loopdeck::dims::LARGE_LEFT, crate::loopdeck::dims::LARGE_RIGHT);
             let lane_l = lx + left_w + gap_c;
             let lane_w = (rx0 - right_w - gap_c - lane_l).max(40.0);
-            let fill = egui::Color32::from_rgb(0x26, 0x26, 0x26);
             let (ink, dim) = (egui::Color32::from_rgb(0xe2, 0xe2, 0xe2), egui::Color32::from_rgb(0x8a, 0x8a, 0x8a));
             let red = egui::Color32::from_rgb(0xff, 0x6b, 0x6b);
             // the beat ruler: one cell per beat, a bar start taller and brighter

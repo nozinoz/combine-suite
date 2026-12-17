@@ -154,12 +154,12 @@ impl ThemeWatch {
                 .spawn(move || {
                     let (h, re, se) = (hk as HKEY, re as *mut std::ffi::c_void, se as *mut std::ffi::c_void);
                     // SAFETY (all calls here): handles stay open until this thread closes them below (the stop event until Drop has joined us)
-                    let arm = || unsafe { RegNotifyChangeKeyValue(h, 0, REG_NOTIFY_CHANGE_LAST_SET, re, 1) } == 0;
+                    let arm = || RegNotifyChangeKeyValue(h, 0, REG_NOTIFY_CHANGE_LAST_SET, re, 1) == 0;
                     let mut armed = arm();
                     let _ = armed_tx.send(armed); // start() waits for this: a change after it returns is heard
                     while armed {
                         let both = [re, se];
-                        let r = unsafe { WaitForMultipleObjects(2, both.as_ptr(), 0, INFINITE) };
+                        let r = WaitForMultipleObjects(2, both.as_ptr(), 0, INFINITE);
                         if r != 0 {
                             break; // the stop event (or a failure)
                         }
@@ -168,10 +168,8 @@ impl ThemeWatch {
                         on_change();
                     }
                     // SAFETY: the key and the change event are ours alone
-                    unsafe {
-                        RegCloseKey(h);
-                        CloseHandle(re);
-                    }
+                    RegCloseKey(h);
+                    CloseHandle(re);
                     thread_open.fetch_sub(2, Ordering::SeqCst);
                 })
                 .ok();
@@ -247,7 +245,7 @@ pub fn stop_theme_watch() {
 /// One of the embedded pictures as an egui texture, made once per `key` (mipmapped, so a small drawing of a big file stays smooth).
 pub fn texture(ctx: &eframe::egui::Context, key: &'static str, bytes: &[u8]) -> eframe::egui::TextureHandle {
     use eframe::egui;
-    let id = egui::Id::new(("hv244_texture", key));
+    let id = egui::Id::unique(("hv244_texture", key));
     if let Some(t) = ctx.data(|d| d.get_temp::<egui::TextureHandle>(id)) {
         return t;
     }

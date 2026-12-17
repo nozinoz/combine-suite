@@ -2713,9 +2713,9 @@ mod win {
         fn ResetEvent(h: isize) -> i32;
         fn WaitForSingleObject(h: isize, ms: u32) -> u32;
         fn CancelIoEx(h: isize, ov: *mut Overlapped) -> i32;
-        fn CloseHandle(h: isize) -> i32;
         fn GetLastError() -> u32;
     }
+    use crate::win_ffi::close_handle as CloseHandle;
     const DIGCF_PRESENT: u32 = 0x2;
     const DIGCF_DEVICEINTERFACE: u32 = 0x10;
     const GENERIC_RW: u32 = 0xC000_0000;

@@ -11,9 +11,6 @@ use crate::ui_deck::{DECKS_GAP, DeckSize, WINDOW_EDGE};
 use crate::wave::draw_waveform;
 use crate::widgets::*;
 
-/// Width of the slim mixer column between four decks: two 59 px channels either side of a 2 px
-/// black line (Traktor's Extended layout, 02-main-4decks-loaded.png 1860-1979).
-const MIXER_W: f32 = 120.0;
 /// Width of the full mixer between two decks: two 123 px channels either side of a 2 px black
 /// line (Traktor's Mixer layout, layouts/mixer.png 1796-2043).
 const MIXER2_W: f32 = 248.0;
@@ -31,8 +28,7 @@ const FX_SINGLE_W: f32 = 390.0;
 const FX_GROUP_W: f32 = 365.0;
 const AUDIO_REC_W: f32 = 430.0;
 const LOOP_REC_W: f32 = 361.0;
-/// Cap heights in the crossfader row: the A B / C D letters and the knob labels.
-const XF_CAP: f32 = 9.0;
+/// Cap height in the crossfader row knob labels.
 const XF_LABEL_CAP: f32 = 7.0;
 /// Kill button colour.
 const KILL_RED: Color32 = Color32::from_rgb(210, 40, 30);
@@ -237,6 +233,74 @@ impl App {
         for x in [m.left() - 6.0, m.right() + 5.0] {
             ui.painter().rect_filled(Rect::from_min_size(pos2(x, full.top()), vec2(2.0, full.height())), CornerRadius::ZERO, Color32::BLACK);
         }
+        // Part 1 #6 / #10 & V2-057 HUD prep: compact controls in the flanking trays when space permits
+        // (kept clear of the Master box + visual parity region borders)
+        let left_tray_w = (m.left() - 24.0) - (edge[0] + 4.0);
+        if left_tray_w >= 54.0 {
+            let bw = left_tray_w.min(82.0);
+            let bx = m.left() - 24.0 - bw;
+            let bank_r = Rect::from_min_size(pos2(bx, r.top() + 8.0), vec2(bw, 26.0));
+            let bank_lbl = if self.deck_bank_eh { "DECKS E-H" } else { "DECKS A-D" };
+            if flat(ui, bank_r, "hud_bank_eh", bank_lbl, self.deck_bank_eh, DECK_BLUE)
+                .on_hover_text("Toggle active deck bank between A-D and E-H (8-deck UI prep)")
+                .clicked()
+            {
+                self.deck_bank_eh = !self.deck_bank_eh;
+            }
+            let wm = wave_mode();
+            let w_short = match wm {
+                WaveMode::Ultraviolet => "WAVE: UV",
+                WaveMode::Infrared => "WAVE: IR",
+                WaveMode::XRay => "WAVE: XRAY",
+                WaveMode::Spectrum => "WAVE: SPEC",
+                WaveMode::ThreeBand => "3-BAND",
+            };
+            let wave_r = Rect::from_min_size(pos2(bx, r.top() + 42.0), vec2(bw, 26.0));
+            let wave_col = if wm == WaveMode::ThreeBand { Color32::from_rgb(0x00, 0x54, 0xD8) } else { DECK_BLUE };
+            if flat(ui, wave_r, "hud_wave_mode", w_short, wm == WaveMode::ThreeBand, wave_col)
+                .on_hover_text(format!("Waveform colour mode: {} (click to cycle)", wm.name()))
+                .clicked()
+            {
+                let next = WaveMode::from_index((wm.index() + 1) % WAVE_MODES.len() as u8);
+                set_wave_mode(next);
+            }
+        }
+        let right_tray_w = (edge[1] - 4.0) - (m.right() + 24.0);
+        if right_tray_w >= 54.0 {
+            let bw = right_tray_w.min(84.0);
+            let bx = m.right() + 24.0;
+            let fill_r = Rect::from_min_size(pos2(bx, r.top() + 8.0), vec2(bw, 24.0));
+            if flat(ui, fill_r, "hud_drum_fill", "FILL", self.drum_fill_on, FX_ORANGE)
+                .on_hover_text("Beat-locked Drum Fill trigger (UI prep)")
+                .clicked()
+            {
+                self.drum_fill_on = !self.drum_fill_on;
+            }
+            let divs = ["1/4", "1/8", "1/16", "1/32"];
+            let div_r = Rect::from_min_size(pos2(bx, r.top() + 35.0), vec2(bw, 18.0));
+            if flat(ui, div_r, "hud_fill_div", divs[(self.drum_fill_div as usize).min(3)], self.drum_fill_on, Color32::from_rgb(0xB4, 0x64, 0x00))
+                .on_hover_text("Drum Fill roll division (click to cycle 1/4 .. 1/32)")
+                .clicked()
+            {
+                self.drum_fill_div = (self.drum_fill_div + 1) % 4;
+            }
+            let dens_r = Rect::from_min_size(pos2(bx, r.top() + 56.0), vec2(bw, 14.0));
+            let dresp = ui.interact(dens_r, ui.scope_id().with("hud_fill_dens"), egui::Sense::click_and_drag());
+            if dresp.clicked() || dresp.dragged() {
+                if let Some(pp) = dresp.interact_pointer_pos() {
+                    self.drum_fill_density = ((pp.x - dens_r.left()) / dens_r.width().max(1.0)).clamp(0.0, 1.0);
+                }
+            }
+            ui.painter().rect_filled(dens_r, CornerRadius::from(1.0), grey(34));
+            let fill_w = dens_r.width() * self.drum_fill_density.clamp(0.0, 1.0);
+            ui.painter().rect_filled(
+                Rect::from_min_size(dens_r.min, vec2(fill_w, dens_r.height())),
+                CornerRadius::from(1.0),
+                if self.drum_fill_on { FX_ORANGE } else { grey(90) },
+            );
+            label(ui, dens_r.center(), Align2::CENTER_CENTER, format!("DENS {:.0}%", self.drum_fill_density * 100.0), 8.5, Color32::WHITE);
+            dresp.on_hover_text("Drum Fill density (click or drag)");
+        }
     }
 
     /// One FX unit in the global section (manual 817-862, review 3.V6, 3.V8): the unit number in
@@ -364,12 +428,13 @@ impl App {
                         *pick = Some((id.1, k));
                     }
                 }
-                // Traktor's mod-pack effects: listed, not built yet (the manual does not describe them)
-                ui.separator();
-                for name in fx::UNAVAILABLE_FX {
-                    ui.add_enabled_ui(false, |ui| ui.selectable_label(false, name))
-                        .inner
-                        .on_disabled_hover_text("This Traktor effect is not built and not scheduled for a release yet");
+                if !fx::UNAVAILABLE_FX.is_empty() {
+                    ui.separator();
+                    for name in fx::UNAVAILABLE_FX {
+                        ui.add_enabled_ui(false, |ui| ui.selectable_label(false, name))
+                            .inner
+                            .on_disabled_hover_text("This effect is not available yet");
+                    }
                 }
             });
         };

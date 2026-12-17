@@ -178,7 +178,7 @@ impl crate::app::App {
         }
         rs.sel = rs.sel.min(rs.list.len() - 1);
         let sel = rs.sel;
-        let (name, original, active) = (rs.list[sel].name.clone(), rs.list[sel].original.clone(), rs.active.as_deref() == Some(&rs.list[sel].name));
+        let (name, _original, active) = (rs.list[sel].name.clone(), rs.list[sel].original.clone(), rs.active.as_deref() == Some(&rs.list[sel].name));
         // the board: the rigs as buttons, then "+ New rig"
         ui.horizontal_wrapped(|ui| {
             // RIG-005/010/014: each rig carries its own tags: "original" on a rig that is not a copy, "new copy" on a copy not yet in use, "in use" on the rig in use
@@ -309,16 +309,16 @@ impl crate::app::App {
             let list = rs.list.clone();
             let cur2 = cur.clone();
             let back2 = back.clone();
-            egui::Area::new(egui::Id::new("shot_rig_menu")).order(egui::Order::Foreground).fixed_pos(ui.min_rect().left_bottom() + egui::vec2(0.0, 26.0)).show(ui.ctx(), |ui| {
+            egui::Area::new(egui::Id::unique("shot_rig_menu")).order(egui::Order::Foreground).fixed_pos(ui.min_rect().left_bottom() + egui::vec2(0.0, 26.0)).show(ui.ctx(), |ui| {
                 egui::Frame::popup(ui.style()).show(ui, |ui| {
                     ui.set_min_width(157.0);
                     for r in &list {
                         let tag = if r.name == cur2 { "  (in use)" } else if r.original.is_none() { "  (original)" } else { "" };
-                        ui.selectable_label(r.name == cur2, format!("{}{tag}", r.name));
+                        let _ = ui.selectable_label(r.name == cur2, format!("{}{tag}", r.name));
                     }
                     if let Some(b) = &back2 {
                         ui.separator();
-                        ui.button(format!("\u{21A9} Switch back to {b}"));
+                        let _ = ui.button(format!("\u{21A9} Switch back to {b}"));
                         ui.label(RichText::new("The original stays as it was; switching back does not delete the copy.").small().color(Color32::from_gray(120)));
                     }
                 });

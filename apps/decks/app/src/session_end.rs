@@ -96,11 +96,10 @@ mod imp {
     #[link(name = "user32")]
     unsafe extern "system" {
         fn EnumThreadWindows(thread: u32, f: EnumProc, l: isize) -> i32;
-        fn IsWindowVisible(hwnd: Hwnd) -> i32;
         fn GetWindowRect(hwnd: Hwnd, r: *mut RectI) -> i32;
-        fn PostMessageW(hwnd: Hwnd, msg: u32, w: usize, l: isize) -> i32;
         fn ShutdownBlockReasonCreate(hwnd: Hwnd, reason: *const u16) -> i32;
     }
+    use crate::win_ffi::{IsWindowVisible, PostMessageW};
     #[link(name = "kernel32")]
     unsafe extern "system" {
         fn GetCurrentThreadId() -> u32;

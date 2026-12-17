@@ -28,12 +28,6 @@ pub const TEXT_DIM: Color32 = Color32::from_rgb(120, 120, 120);
 pub const DECK_TEXT: Color32 = Color32::from_rgb(0xaf, 0xaf, 0xaf);
 /// Deck background.
 pub const DECK_BG: Color32 = Color32::from_rgb(0x1A, 0x1A, 0x1E);
-/// Analog Console canvas (`#121214`, `design/tokens.json`)
-pub const ANALOG_CANVAS: Color32 = Color32::from_rgb(0x12, 0x12, 0x14);
-/// Analog Console surface (`#1A1A1E`, `design/tokens.json`)
-pub const ANALOG_SURFACE: Color32 = Color32::from_rgb(0x1A, 0x1A, 0x1E);
-/// Analog Console accent (`#F59E0B`, `design/tokens.json`)
-pub const ANALOG_ACCENT: Color32 = Color32::from_rgb(0xF5, 0x9E, 0x0B);
 /// Behind the scrolling waveform: darker than the deck, for depth (HV-024, the user's pick over
 /// review 1.V6's match of the original's #181818).
 pub const WAVE_BG: Color32 = Color32::from_rgb(0x12, 0x12, 0x14);
@@ -1102,6 +1096,7 @@ pub fn wave_look() -> WaveLook {
     if v == 0 { WaveLook::Classic } else { WaveLook::Fitted }
 }
 
+#[cfg(test)]
 pub fn set_wave_look_unsaved(l: WaveLook) {
     WAVE_LOOK.store(u8::from(l == WaveLook::Fitted), std::sync::atomic::Ordering::Relaxed);
 }
@@ -1139,17 +1134,17 @@ fn spectrum_fitted(lo: f32, mid: f32, hi: f32) -> Color32 {
 }
 
 /// The waveform and stripe colour modes of Preferences > Decks Layout > Color Mode (manual
-/// 2462, 6923): Ultraviolet, Infrared, X-Ray and Spectrum. One mode for the waveform and the
-/// stripe together, shared by all decks and layouts.
+/// 2462, 6923): Ultraviolet, Infrared, X-Ray, Spectrum, plus CDJ-style 3-Band (`V2-057`).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum WaveMode {
     Ultraviolet,
     Infrared,
     XRay,
     Spectrum,
+    ThreeBand,
 }
-/// In the order of the original's list; the index is Traktor's `Wavedisplay.ColorMode`.
-pub const WAVE_MODES: [WaveMode; 4] = [WaveMode::Ultraviolet, WaveMode::Infrared, WaveMode::XRay, WaveMode::Spectrum];
+/// In the order of the settings list; indices 0..=3 match Traktor's `Wavedisplay.ColorMode`, 4 = 3-Band.
+pub const WAVE_MODES: [WaveMode; 5] = [WaveMode::Ultraviolet, WaveMode::Infrared, WaveMode::XRay, WaveMode::Spectrum, WaveMode::ThreeBand];
 impl WaveMode {
     pub fn name(self) -> &'static str {
         match self {
@@ -1157,14 +1152,38 @@ impl WaveMode {
             WaveMode::Infrared => "Infrared",
             WaveMode::XRay => "X-Ray",
             WaveMode::Spectrum => "Spectrum",
+            WaveMode::ThreeBand => "3-Band",
         }
     }
+    pub fn from_name(s: &str) -> Option<WaveMode> {
+        let s = s.trim();
+        if s.eq_ignore_ascii_case("3band") || s.eq_ignore_ascii_case("3-band") {
+            return Some(WaveMode::ThreeBand);
+        }
+        WAVE_MODES.iter().copied().find(|m| m.name().eq_ignore_ascii_case(s))
+    }
     pub fn from_index(i: u8) -> WaveMode {
-        WAVE_MODES[(i as usize).min(3)]
+        WAVE_MODES.get(i as usize).copied().unwrap_or(WaveMode::Spectrum)
     }
     pub fn index(self) -> u8 {
         WAVE_MODES.iter().position(|&m| m == self).unwrap_or(3) as u8
     }
+}
+
+/// CDJ-style 3-Band waveform colour (`V2-057`): `#0054D8` lows, `#B46400` mids, `#F2E8D0` highs on black.
+pub fn three_band_color(lo: f32, mid: f32, hi: f32) -> Color32 {
+    const LOW: [f32; 3] = [0x00 as f32, 0x54 as f32, 0xD8 as f32];
+    const MID: [f32; 3] = [0xB4 as f32, 0x64 as f32, 0x00 as f32];
+    const HIGH: [f32; 3] = [0xF2 as f32, 0xE8 as f32, 0xD0 as f32];
+    let (a, b, c) = (lo.max(0.0), mid.max(0.0), (hi * 3.4).max(0.0));
+    let m = a.max(b).max(c);
+    if !(m > 1e-4) {
+        return Color32::BLACK;
+    }
+    let (wa, wb, wc) = (a / m, b / m, c / m);
+    let wsum = (wa + wb + wc).max(1e-6);
+    let ch = |i: usize| ((wa * LOW[i] + wb * MID[i] + wc * HIGH[i]) / wsum).round().clamp(0.0, 255.0) as u8;
+    Color32::from_rgb(ch(0), ch(1), ch(2))
 }
 
 static WAVE_MODE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(u8::MAX);
@@ -1249,6 +1268,7 @@ pub fn mode_color(mode: WaveMode, lo: f32, mid: f32, hi: f32) -> Color32 {
     let fitted = wave_look() == WaveLook::Fitted;
     let stops = match mode {
         WaveMode::Spectrum => return spectrum_color(lo, mid, hi),
+        WaveMode::ThreeBand => return three_band_color(lo, mid, hi),
         WaveMode::Ultraviolet if fitted => &ULTRAVIOLET_FIT,
         WaveMode::Infrared if fitted => &INFRARED_FIT,
         WaveMode::XRay if fitted => &XRAY_FIT,

@@ -439,6 +439,12 @@ pub struct App {
     pub win: crate::winstate::Tracker,
     /// HV-085: the rig guide and rig profiles.
     pub rig: crate::ui_rig::RigUi,
+    /// Part 1 #10 UI prep: 8-deck bank toggle (false = A-D, true = E-H).
+    pub deck_bank_eh: bool,
+    /// Part 1 #6 UI prep: beat-locked drum fill trigger & controls.
+    pub drum_fill_on: bool,
+    pub drum_fill_density: f32,
+    pub drum_fill_div: u8,
 }
 
 impl App {
@@ -692,6 +698,10 @@ impl App {
             test: None,
             win: crate::winstate::Tracker::default(),
             rig: Default::default(),
+            deck_bank_eh: false,
+            drum_fill_on: false,
+            drum_fill_density: 0.5,
+            drum_fill_div: 2,
         };
         // First start (no saved preferences yet): open Preferences > Audio Setup so the shop
         // speakers can be chosen, the way the reference picture shows the original.
@@ -2125,6 +2135,15 @@ pub fn deck_name(d: usize) -> &'static str {
     ["A", "B", "C", "D"][d.min(3)]
 }
 
+/// Deck letter for 8-deck UI prep (`A-D` when `bank_eh` is false, `E-H` when true).
+pub fn deck_bank_name(d: usize, bank_eh: bool) -> &'static str {
+    if bank_eh {
+        ["E", "F", "G", "H"][d.min(3)]
+    } else {
+        deck_name(d)
+    }
+}
+
 /// Saved preferences.
 pub struct Settings {
     pub four_decks: bool,
@@ -2212,6 +2231,7 @@ pub fn note_close(reason: &str) {
 }
 
 /// The reason noted so far (tests).
+#[cfg(test)]
 pub fn close_reason() -> Option<String> {
     CLOSE_REASON.lock().ok().and_then(|g| g.clone())
 }
@@ -3140,10 +3160,14 @@ pub struct ShotOpts {
     pub deck_size: Option<String>,
     pub external: bool,
     pub no_mixer: bool,
+    pub wave_mode: Option<crate::widgets::WaveMode>,
 }
 
 impl ShotOpts {
     pub fn apply(&self, a: &mut App) {
+        if let Some(m) = self.wave_mode {
+            crate::widgets::set_wave_mode_unsaved(m);
+        }
         if let Some(l) = self.layout.as_deref().and_then(Layout::from_name) {
             a.set_screen_layout(l);
         }

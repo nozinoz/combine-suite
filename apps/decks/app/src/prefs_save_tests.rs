@@ -32,7 +32,7 @@ impl Session {
         let ctx = egui::Context::default();
         let cc = eframe::CreationContext::_new_kittest(ctx.clone());
         let mut app = crate::app::App::new(&cc, Some(PathBuf::from("headless.png")), false);
-        crate::app::ShotOpts { layout: Some("Mixer".into()), decks: None, deck_size: None, external, no_mixer: false }.apply(&mut app);
+        crate::app::ShotOpts { layout: Some("Mixer".into()), decks: None, deck_size: None, external, no_mixer: false, wave_mode: None }.apply(&mut app);
         app.show_settings = true;
         app.prefs_full = false;
         app.settings_page = PAGES.iter().position(|p| *p == page).unwrap();

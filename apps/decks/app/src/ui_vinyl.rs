@@ -57,7 +57,7 @@ fn groove_picture(n: usize) -> ColorImage {
 }
 
 fn grooves(ctx: &egui::Context) -> TextureHandle {
-    let id = egui::Id::new("hv288-grooves");
+    let id = egui::Id::unique("hv288-grooves");
     if let Some(t) = ctx.data(|d| d.get_temp::<TextureHandle>(id)) {
         return t;
     }
@@ -236,7 +236,7 @@ impl App {
             .iter()
             .enumerate()
             .map(|(i, img)| {
-                let id = egui::Id::new(("hv288-cover", i));
+                let id = egui::Id::unique(("hv288-cover", i));
                 ui.ctx().data(|d| d.get_temp::<TextureHandle>(id)).unwrap_or_else(|| {
                     let t = ui.ctx().load_texture(format!("vinyl-cover-{i}"), (**img).clone(), TextureOptions::LINEAR);
                     ui.ctx().data_mut(|d| d.insert_temp(id, t.clone()));
@@ -306,7 +306,7 @@ impl App {
             // grab and scratch: a hand on the record holds it, dragging turns it, letting go plays on
             let hit = Rect::from_center_size(c, vec2(rad * 2.0, rad * 2.0)).intersect(quad);
             let resp = ui.interact(hit, ui.scope_id().with(("vinyl-record", d)), Sense::click_and_drag());
-            let key = egui::Id::new(("vinyl-grab", d));
+            let key = egui::Id::unique(("vinyl-grab", d));
             let rel = |pt: egui::Pos2| (pt - c).angle();
             if resp.drag_started() && track.is_some() {
                 if let Some(pt) = resp.interact_pointer_pos().filter(|pt| (*pt - c).length() <= rad) {
@@ -420,7 +420,7 @@ impl App {
     /// mock-up's pixels and drawn at `MIX_SCALE`): the master block on top (the EFFECTS section, then MASTER and ISOLATOR), four channel strips below in Traktor's order C, A, B, D (with two
     /// records C and D are greyed).
     fn vinyl_mixer(&mut self, ui: &mut Ui, eng: &mut Engine, m: Rect, n: usize) {
-        use crate::widgets::{DECK_BLUE, HOTCUE_BLUE, KNOB_ARC, TEXT_DIM, icon_toggle, knob, label, lit_box};
+        use crate::widgets::{DECK_BLUE, HOTCUE_BLUE, KNOB_ARC, icon_toggle, knob, label, lit_box};
         let p = ui.painter().clone();
         let s = MIX_SCALE;
         // the held peaks of the channel rings

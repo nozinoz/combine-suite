@@ -1323,20 +1323,18 @@ mod win {
         pub fn GetSystemPowerStatus(status: *mut PowerStatus) -> i32;
         pub fn OpenProcess(access: u32, inherit: i32, pid: u32) -> isize;
         pub fn QueryFullProcessImageNameW(process: isize, flags: u32, name: *mut u16, size: *mut u32) -> i32;
-        pub fn CloseHandle(h: isize) -> i32;
         pub fn GetProcessTimes(process: isize, creation: *mut u64, exit: *mut u64, kernel: *mut u64, user: *mut u64) -> i32;
         pub fn GetLastError() -> u32;
     }
     #[link(name = "user32")]
     unsafe extern "system" {
         pub fn EnumWindows(cb: unsafe extern "system" fn(isize, isize) -> i32, lparam: isize) -> i32;
-        pub fn IsWindowVisible(hwnd: *mut core::ffi::c_void) -> i32;
         pub fn GetWindow(hwnd: isize, cmd: u32) -> isize;
         pub fn GetWindowLongW(hwnd: isize, index: i32) -> i32;
         pub fn GetWindowTextW(hwnd: isize, text: *mut u16, max: i32) -> i32;
         pub fn GetWindowThreadProcessId(hwnd: isize, pid: *mut u32) -> u32;
-        pub fn PostMessageW(hwnd: *mut core::ffi::c_void, msg: u32, w: usize, l: isize) -> i32;
     }
+    pub use crate::win_ffi::{IsWindowVisible, PostMessageW, close_handle as CloseHandle};
     #[link(name = "advapi32")]
     unsafe extern "system" {
         pub fn RegOpenKeyExW(key: isize, sub: *const u16, options: u32, sam: u32, out: *mut isize) -> i32;

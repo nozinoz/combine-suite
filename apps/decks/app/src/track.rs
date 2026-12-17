@@ -397,7 +397,7 @@ fn load_file_opts(dir: &Path, path: &Path, title: String, artist: String, allow_
 fn load_streamed(dir: &Path, path: &Path, title: String, artist: String, stamp: Option<FileStamp>) -> Result<(Track, LoadTook), String> {
     use crate::stream::{ChunkSource, FileSource, StreamBuf};
     let t0 = Instant::now();
-    let mut src = FileSource::open(path, Timeline::Traktor)?;
+    let src = FileSource::open(path, Timeline::Traktor)?;
     let (sr, frames) = (src.sr(), src.frames() as usize);
     let decode = t0.elapsed();
     let t1 = Instant::now();
@@ -500,7 +500,7 @@ pub(crate) fn streamed_detect(src: &mut crate::stream::FileSource, sr: u32, fram
 /// before, so that what earlier versions saved is not reused.
 const ANALYSIS_VERSION: u32 = 3;
 
-/// How many times a full waveform and tempo analysis ran (tests: a load with a stored analysis adds none).
+// How many times a full waveform and tempo analysis ran (tests: a load with a stored analysis adds none).
 thread_local! {
     pub static ANALYSES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// HV-183: the slow tempo and the snare ratio when this thread's last tempo search doubled it (taken by

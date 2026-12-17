@@ -220,7 +220,7 @@ pub fn render_with(spec: &RenderSpec, setup: impl FnOnce(&mut crate::app::App)) 
     let ctx = egui::Context::default();
     let cc = eframe::CreationContext::_new_kittest(ctx.clone());
     let mut app = crate::app::App::new(&cc, Some(PathBuf::from("headless.png")), false);
-    crate::app::ShotOpts { layout: Some(spec.layout.clone()), decks: spec.decks, deck_size: spec.deck_size.clone(), external: spec.external, no_mixer: spec.no_mixer }.apply(&mut app);
+    crate::app::ShotOpts { layout: Some(spec.layout.clone()), decks: spec.decks, deck_size: spec.deck_size.clone(), external: spec.external, no_mixer: spec.no_mixer, wave_mode: None }.apply(&mut app);
     if spec.empty_decks {
         let mut eng = app.engine.lock().unwrap();
         for d in eng.decks.iter_mut() {
@@ -1187,7 +1187,7 @@ fn the_track_list_follows_the_selection() {
     let ctx = egui::Context::default();
     let cc = eframe::CreationContext::_new_kittest(ctx.clone());
     let mut app = crate::app::App::new(&cc, Some(PathBuf::from("headless.png")), false);
-    crate::app::ShotOpts { layout: Some("Browser".into()), decks: None, deck_size: None, external: false, no_mixer: false }.apply(&mut app);
+    crate::app::ShotOpts { layout: Some("Browser".into()), decks: None, deck_size: None, external: false, no_mixer: false, wave_mode: None }.apply(&mut app);
     // enough rows to scroll: copies of the demo entries
     let base = app.entries.clone();
     assert!(!base.is_empty(), "the headless app has no entries");

@@ -133,11 +133,11 @@ mod win {
     unsafe extern "system" {
         fn CreateMutexW(attrs: *const core::ffi::c_void, initial_owner: i32, name: *const u16) -> isize;
         fn GetLastError() -> u32;
-        fn CloseHandle(h: isize) -> i32;
         fn GetCurrentProcessId() -> u32;
         fn OpenProcess(access: u32, inherit: i32, pid: u32) -> isize;
         fn QueryFullProcessImageNameW(h: isize, flags: u32, buf: *mut u16, size: *mut u32) -> i32;
     }
+    use crate::win_ffi::{close_handle as CloseHandle, is_window_visible as IsWindowVisible, post_message_w as PostMessageW};
 
     /// The full path of the program a process runs (None when it cannot be asked: a window of an elevated or protected program is then
     /// never taken as ours).
@@ -162,13 +162,11 @@ mod win {
         fn GetWindowTextW(h: isize, buf: *mut u16, max: i32) -> i32;
         fn GetClassNameW(h: isize, buf: *mut u16, max: i32) -> i32;
         fn GetWindowThreadProcessId(h: isize, pid: *mut u32) -> u32;
-        fn IsWindowVisible(h: isize) -> i32;
         fn IsIconic(h: isize) -> i32;
         fn ShowWindow(h: isize, cmd: i32) -> i32;
         fn SetForegroundWindow(h: isize) -> i32;
         fn BringWindowToTop(h: isize) -> i32;
         fn keybd_event(vk: u8, scan: u8, flags: u32, extra: usize);
-        fn PostMessageW(h: isize, msg: u32, wparam: usize, lparam: isize) -> i32;
     }
 
     /// Creates the named mutex. `None` if it exists already (another copy holds it).

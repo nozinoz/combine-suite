@@ -1121,8 +1121,8 @@ impl WatchSource for CpalWatch {
 mod devnotify {
     use std::ffi::c_void;
     use std::sync::Arc;
-    use std::sync::atomic::Ordering::{AcqRel, Release};
-    use std::sync::atomic::{AtomicBool, AtomicU32};
+    use std::sync::atomic::Ordering::AcqRel;
+    use std::sync::atomic::AtomicU32;
 
     #[repr(C)]
     #[derive(Clone, Copy, PartialEq)]
@@ -2735,7 +2735,6 @@ fn visible_windows() -> Vec<isize> {
     unsafe extern "system" {
         fn EnumWindows(each: unsafe extern "system" fn(isize, isize) -> i32, param: isize) -> i32;
         fn GetWindowThreadProcessId(window: isize, process: *mut u32) -> u32;
-        fn IsWindowVisible(window: isize) -> i32;
     }
     #[link(name = "kernel32")]
     unsafe extern "system" {
@@ -2746,7 +2745,7 @@ fn visible_windows() -> Vec<isize> {
         let found = unsafe { &mut *(param as *mut (u32, Vec<isize>)) };
         let mut pid = 0u32;
         // SAFETY: both calls only read the window handle Windows passed in
-        if unsafe { GetWindowThreadProcessId(window, &mut pid) } != 0 && pid == found.0 && unsafe { IsWindowVisible(window) } != 0 {
+        if unsafe { GetWindowThreadProcessId(window, &mut pid) } != 0 && pid == found.0 && unsafe { crate::win_ffi::is_window_visible(window) } != 0 {
             found.1.push(window);
         }
         1
@@ -4789,8 +4788,11 @@ mod tests {
             first_ms.last(),
             boosts.first()
         );
+        let stream_held = crate::sys::stream_audio_threads_held();
+        drop(sup);
+        drop(_link);
         let held = crate::sys::audio_threads_held();
-        eprintln!("MMCSS registrations still held: {held}");
+        eprintln!("MMCSS registrations still held: stream={stream_held}, total={held}");
         REAL_REG.store(false, Release);
         let (h0, h1) = (counts[4] as f64, counts[n - 1] as f64);
         assert!(h1 <= h0 * 1.02 + 5.0, "handles grow with each reopen: {h0} after 5, {h1} after {n}: {counts:?}");
@@ -4798,6 +4800,7 @@ mod tests {
         assert!(p1 <= p0 * 1.03 + 2.0 * 1048576.0, "private memory grows with each reopen: {:.1} MB after 5, {:.1} MB after {n}", mb(private[4]), mb(private[n - 1]));
         assert_eq!(first_ms.len(), n, "every stream called back within {} ms", wait.as_millis());
         assert_eq!(boosts.len(), n, "every stream's callback thread is boosted once");
+        assert_eq!(stream_held, 0, "an MMCSS stream registration outlived its stream");
         assert_eq!(held, 0, "an MMCSS registration outlived its stream");
     }
 

@@ -157,9 +157,17 @@ thread_local! {
 /// found in the trace, whose safe model is the stripe pipeline (band / track norm, HSV floors, gain 2,
 /// the Color Mode's function); with no track norm the fixed band mapping of `wave_color`.
 fn zoom_colour(lo: f32, mid: f32, hi: f32) -> Color32 {
+    let mode = wave_mode();
     let n = NORM.with(|c| c.get());
+    if mode == WaveMode::ThreeBand {
+        return if n > 0.0 {
+            three_band_color(lo / n, mid / n, hi / n)
+        } else {
+            three_band_color(lo, mid, hi)
+        };
+    }
     if n > 0.0 {
-        let [r, g, b] = crate::stripe::apply_mode(wave_mode().index(), crate::stripe::colour_for(crate::stripe::traced(wave_mode().index()), [lo / n, mid / n, hi / n]));
+        let [r, g, b] = crate::stripe::apply_mode(mode.index(), crate::stripe::colour_for(crate::stripe::traced(mode.index()), [lo / n, mid / n, hi / n]));
         return Color32::from_rgb((r * 255.0) as u8, (g * 255.0) as u8, (b * 255.0) as u8);
     }
     wave_color(lo, mid, hi)
@@ -256,7 +264,8 @@ fn build_chunk(first: i64, fpp_px: f64, frames: usize, wave: &[[f32; 6]], pcm: O
 #[allow(clippy::too_many_arguments)]
 pub fn draw_waveform_with(ui: &mut Ui, r: Rect, d: usize, deck: &mut Deck, o: &WaveOpts, zoom: &mut f32, default_zoom: f32, stems: Option<&StemRows>) {
     let p = ui.painter().with_clip_rect(r);
-    p.rect_filled(r, CornerRadius::ZERO, WAVE_BG);
+    let wave_bg = if wave_mode() == WaveMode::ThreeBand { Color32::BLACK } else { WAVE_BG };
+    p.rect_filled(r, CornerRadius::ZERO, wave_bg);
     // the zoom column at the right edge is the zoom buttons' alone: the waveform's mouse area
     // stops short of it, so a click on a zoom button never stops, cues or scratches the deck
     // (rc.39 review: "when i click on them the audio stops playing")
@@ -495,7 +504,7 @@ pub fn draw_waveform_with(ui: &mut Ui, r: Rect, d: usize, deck: &mut Deck, o: &W
     // playhead with top pentagon cap
     draw_playhead_needle(&p, r, px, PLAYHEAD, None);
     // zoom controls (manual 2468-2471), delegated to shared combine_deck_ui::draw_zoom_controls
-    match draw_zoom_controls(ui, r, ("zoom", d), WAVE_BG) {
+    match draw_zoom_controls(ui, r, ("zoom", d), wave_bg) {
         ZoomAction::In => *zoom = (*zoom + crate::ui_deck::ZOOM_STEP).min(1.0),
         ZoomAction::Reset => *zoom = default_zoom,
         ZoomAction::Out => *zoom = (*zoom - crate::ui_deck::ZOOM_STEP).max(-1.0),
@@ -532,7 +541,8 @@ pub const WARN_RED: Color32 = Color32::from_rgba_premultiplied(150, 0, 0, 0);
 /// (with SNAP and QUANT). #212121 background; the part already played is dimmed and darker.
 pub fn draw_overview(ui: &mut Ui, r: Rect, d: usize, deck: &mut Deck, o: &WaveOpts) {
     let p = ui.painter().with_clip_rect(r);
-    p.rect_filled(r, CornerRadius::ZERO, STRIPE_BG);
+    let stripe_bg = if wave_mode() == WaveMode::ThreeBand { Color32::BLACK } else { STRIPE_BG };
+    p.rect_filled(r, CornerRadius::ZERO, stripe_bg);
     let resp = ui.interact(r, ui.scope_id().with(("ov", d)), Sense::click_and_drag());
     let Some(t) = deck.track.clone() else {
         // empty deck: the stripe stays, with Traktor's start markers (HV-076): the stripe's first
@@ -583,7 +593,9 @@ pub fn draw_overview(ui: &mut Ui, r: Rect, d: usize, deck: &mut Deck, o: &WaveOp
         let c1 = ((x + 1) * sn / w).max(c0 + 1).min(sn);
         let cols = &st.cols[c0..c1.max(c0)];
         let hgt = cols.iter().map(|c| c.height).max().unwrap_or(0) as f32 / crate::stripe::HEIGHT_MAX;
-        let col = if !cols.is_empty() {
+        let col = if wave_mode() == WaveMode::ThreeBand {
+            three_band_color(s.lo, s.mid, s.hi)
+        } else if !cols.is_empty() {
             let m = cols.iter().fold([0.0f32; 3], |a, c| [a[0] + c.rgb[0], a[1] + c.rgb[1], a[2] + c.rgb[2]]).map(|v| v / cols.len() as f32);
             let [r, g, b] = crate::stripe::apply_mode(wave_mode().index(), m);
             Color32::from_rgb((r * 255.0) as u8, (g * 255.0) as u8, (b * 255.0) as u8)
@@ -1105,12 +1117,13 @@ mod tests {
         }
         let kick = (0.5, 0.05, 0.005);
         let cols: Vec<Color32> = WAVE_MODES.iter().map(|&m| mode_color(m, kick.0, kick.1, kick.2)).collect();
-        for i in 0..4 {
+        for i in 0..WAVE_MODES.len() {
             for j in 0..i {
                 assert_ne!(cols[i], cols[j], "{:?} vs {:?}", WAVE_MODES[i], WAVE_MODES[j]);
             }
         }
         assert_eq!(cols[3], spectrum_color(kick.0, kick.1, kick.2));
+        assert_eq!(cols[4], three_band_color(kick.0, kick.1, kick.2));
         // ultraviolet is blue-violet, infrared red-orange
         let uv = mode_color(WaveMode::Ultraviolet, 0.1, 0.1, 0.1);
         assert!(uv.b() > uv.g() + 60, "{uv:?}");
@@ -1124,6 +1137,22 @@ mod tests {
         assert_eq!(WaveMode::Spectrum.index(), 3, "ColorMode 3 is Spectrum");
         set_wave_mode_unsaved(WaveMode::XRay);
         assert_eq!(wave_color(0.5, 0.05, 0.005), mode_color(WaveMode::XRay, 0.5, 0.05, 0.005));
+        set_wave_mode_unsaved(WaveMode::Spectrum);
+    }
+
+    #[test]
+    fn three_band_mode_uses_cdj_palette_on_black_background() {
+        assert_eq!(WAVE_MODES.len(), 5);
+        assert_eq!(WaveMode::ThreeBand.name(), "3-Band");
+        assert_eq!(WaveMode::ThreeBand.index(), 4);
+        assert_eq!(WaveMode::from_name("3-Band"), Some(WaveMode::ThreeBand));
+        assert_eq!(WaveMode::from_name("3band"), Some(WaveMode::ThreeBand));
+        assert_eq!(three_band_color(1.0, 0.0, 0.0), Color32::from_rgb(0x00, 0x54, 0xD8));
+        assert_eq!(three_band_color(0.0, 1.0, 0.0), Color32::from_rgb(0xB4, 0x64, 0x00));
+        assert_eq!(three_band_color(0.0, 0.0, 1.0), Color32::from_rgb(0xF2, 0xE8, 0xD0));
+        assert_eq!(three_band_color(0.0, 0.0, 0.0), Color32::BLACK);
+        set_wave_mode_unsaved(WaveMode::ThreeBand);
+        assert_eq!(wave_color(1.0, 0.0, 0.0), Color32::from_rgb(0x00, 0x54, 0xD8));
         set_wave_mode_unsaved(WaveMode::Spectrum);
     }
 

@@ -52,6 +52,13 @@ pub fn apply(a: &mut App, spec: &str) {
                 a.prefs.decks = d.decks;
                 a.sync_decks();
             }
+            "wave" => {
+                if let Some(m) = crate::widgets::WaveMode::from_name(val) {
+                    crate::widgets::set_wave_mode_unsaved(m);
+                }
+            }
+            "eh" => a.deck_bank_eh = val != "off",
+            "fill" => a.drum_fill_on = val != "off",
             "ceditor" => {
                 // the Controller editor on the Mixtrack Pro FX mapping; `ceditor=learn` opens it in learn mode
                 let i = match a.kb.maps.iter().position(|m| m.name == crate::ui_ceditor::MIXTRACK_NAME) {
@@ -139,7 +146,7 @@ pub fn apply(a: &mut App, spec: &str) {
                     "skin-open" => open_combo("lm_skin"),
                     "rig-open" => open_combo("lm_rig"),
                     "picked" | "picked-keep" => {
-                        a.prefs.layouts.active = { if val == "picked-keep" { 2 } else { 6 } };
+                        a.prefs.layouts.active = if val == "picked-keep" { 2 } else { 6 };
                         a.prefs.decks = 2;
                         if let Some(l) = a.prefs.layouts.list.get(if val == "picked-keep" { 2 } else { 6 }) {
                             a.mx.lm_status = crate::ui_master::layout_status_line(l, 2);

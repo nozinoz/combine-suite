@@ -79,7 +79,7 @@ pub fn x1_sections(map: &x1::Mapping) -> Vec<Section> {
 /// Draws the sheet over the window (not clickable: it is shown while a key is held).
 pub fn show(ctx: &egui::Context, keyboard: &[Section], x1_units: &[Section]) {
     let screen = ctx.content_rect();
-    egui::Area::new(egui::Id::new("hv_cheat_sheet")).order(egui::Order::Foreground).interactable(false).anchor(Align2::CENTER_TOP, egui::vec2(0.0, 40.0)).show(ctx, |ui| {
+    egui::Area::new(egui::Id::unique("hv_cheat_sheet")).order(egui::Order::Foreground).interactable(false).anchor(Align2::CENTER_TOP, egui::vec2(0.0, 40.0)).show(ctx, |ui| {
         egui::Frame::popup(ui.style()).fill(Color32::from_rgb(12, 12, 12)).inner_margin(14.0).show(ui, |ui| {
             ui.set_max_width((screen.width() - 80.0).max(400.0));
             ui.label(RichText::new("Cheat sheet (held)").font(FontId::proportional(16.0)).strong());

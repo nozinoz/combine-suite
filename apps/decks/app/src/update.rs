@@ -363,7 +363,7 @@ fn agent() -> ureq::Agent {
         .into()
 }
 
-/// How many ureq clients THIS THREAD has built (per thread, so parallel tests do not disturb it; the test that the manifest check builds none in the parent).
+// How many ureq clients THIS THREAD has built (per thread, so parallel tests do not disturb it; the test that the manifest check builds none in the parent).
 thread_local! { static AGENTS_BUILT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
 /// 1.1.0 gate: the child that fetches the manifest gets this long; then it is killed.
 const CHILD_TIMEOUT: Duration = Duration::from_secs(30);

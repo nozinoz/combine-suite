@@ -54,6 +54,7 @@ pub fn count_usb_ids<S: AsRef<str>>(ids: &[S], vid: u16, pid: u16) -> usize {
 }
 
 /// Counts the USB devices of the vendor `vid` (any product), composite interfaces not counted.
+#[cfg(test)]
 pub fn count_usb_vendor<S: AsRef<str>>(ids: &[S], vid: u16) -> usize {
     let prefix = format!("USB\\VID_{vid:04X}&PID_");
     ids.iter()
@@ -569,8 +570,8 @@ pub fn foreground_program() -> Option<String> {
     unsafe extern "system" {
         fn OpenProcess(access: u32, inherit: i32, pid: u32) -> isize;
         fn QueryFullProcessImageNameW(h: isize, flags: u32, buf: *mut u16, len: *mut u32) -> i32;
-        fn CloseHandle(h: isize) -> i32;
     }
+    use crate::win_ffi::close_handle as CloseHandle;
     const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
     // SAFETY: plain Win32 calls with valid pointers to locals; the handle is closed below
     unsafe {
@@ -721,7 +722,7 @@ pub fn process_rss_bytes() -> Option<u64> {
 }
 
 /// Open handles of this process (HV-034: they must not grow with each reopen of the sound card).
-#[cfg(windows)]
+#[cfg(all(windows, test))]
 pub fn process_handles() -> Option<u32> {
     #[link(name = "kernel32")]
     unsafe extern "system" {
@@ -733,7 +734,7 @@ pub fn process_handles() -> Option<u32> {
     (unsafe { GetProcessHandleCount(GetCurrentProcess(), &mut n) } != 0).then_some(n)
 }
 
-#[cfg(not(windows))]
+#[cfg(all(not(windows), test))]
 pub fn process_handles() -> Option<u32> {
     None
 }
@@ -859,9 +860,9 @@ pub fn keep_awake(on: bool) -> Result<(), String> {
         fn PowerCreateRequest(context: *const ReasonContext) -> isize;
         fn PowerSetRequest(request: isize, kind: i32) -> i32;
         fn PowerClearRequest(request: isize, kind: i32) -> i32;
-        fn CloseHandle(handle: isize) -> i32;
         fn GetLastError() -> u32;
     }
+    use crate::win_ffi::close_handle as CloseHandle;
     const POWER_REQUEST_CONTEXT_SIMPLE_STRING: u32 = 1;
     const DISPLAY_REQUIRED: i32 = 0;
     const SYSTEM_REQUIRED: i32 = 1;
@@ -1078,9 +1079,9 @@ pub(crate) fn thread_ids() -> Vec<u32> {
         fn CreateToolhelp32Snapshot(flags: u32, pid: u32) -> isize;
         fn Thread32First(snap: isize, e: *mut ThreadEntry) -> i32;
         fn Thread32Next(snap: isize, e: *mut ThreadEntry) -> i32;
-        fn CloseHandle(h: isize) -> i32;
         fn GetCurrentProcessId() -> u32;
     }
+    use crate::win_ffi::close_handle as CloseHandle;
     let mut out = Vec::new();
     // SAFETY: a snapshot handle made and closed here; the entry struct has its size set as the API asks.
     unsafe {
@@ -1110,8 +1111,8 @@ pub(crate) fn set_thread_mask(tid: u32, mask: usize) -> usize {
     unsafe extern "system" {
         fn OpenThread(access: u32, inherit: i32, tid: u32) -> isize;
         fn SetThreadAffinityMask(thread: isize, mask: usize) -> usize;
-        fn CloseHandle(h: isize) -> i32;
     }
+    use crate::win_ffi::close_handle as CloseHandle;
     // SAFETY: a thread handle opened and closed here (THREAD_SET_INFORMATION | THREAD_QUERY_INFORMATION).
     unsafe {
         let h = OpenThread(0x20 | 0x40, 0, tid);
@@ -1139,8 +1140,8 @@ pub fn thread_mask_read_err(tid: u32) -> Result<usize, u32> {
         fn OpenThread(access: u32, inherit: i32, tid: u32) -> isize;
         fn GetThreadGroupAffinity(thread: isize, ga: *mut GroupAffinity) -> i32;
         fn GetLastError() -> u32;
-        fn CloseHandle(h: isize) -> i32;
     }
+    use crate::win_ffi::close_handle as CloseHandle;
     let mut err = 0;
     // THREAD_QUERY_INFORMATION, then THREAD_QUERY_LIMITED_INFORMATION for a thread that refuses the first
     for access in [0x40u32, 0x800] {
@@ -1768,6 +1769,13 @@ pub fn audio_threads_held() -> usize {
     MMCSS_HELD.lock().unwrap_or_else(|e| e.into_inner()).iter().filter(|e| e.1 != 0).count()
 }
 
+/// Stream-scoped MMCSS registrations still held (excludes long-lived engine/workpool threads
+/// tagged near `u64::MAX`, HV-034 tests).
+#[cfg(all(windows, test))]
+pub fn stream_audio_threads_held() -> usize {
+    MMCSS_HELD.lock().unwrap_or_else(|e| e.into_inner()).iter().filter(|e| e.1 != 0 && e.2 < u64::MAX - 1024).count()
+}
+
 /// Called on the thread that calls the audio back (the ASIO driver's own thread), on each
 /// stream's first callback, and again when the driver calls back on a new thread: the thread
 /// joins MMCSS as "Pro Audio" (once; WASAPI's thread in cpal already has) and is never
@@ -1953,12 +1961,7 @@ pub fn dll_directory(_: &std::path::Path) {}
 #[cfg(windows)]
 pub fn file_version(path: &std::path::Path) -> Option<(u16, u16)> {
     use std::os::windows::ffi::OsStrExt;
-    #[link(name = "version")]
-    unsafe extern "system" {
-        fn GetFileVersionInfoSizeW(name: *const u16, handle: *mut u32) -> u32;
-        fn GetFileVersionInfoW(name: *const u16, handle: u32, len: u32, data: *mut u8) -> i32;
-        fn VerQueryValueW(block: *const u8, sub: *const u16, buf: *mut *const u8, len: *mut u32) -> i32;
-    }
+    use crate::win_ffi::{GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW};
     let w: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
     let root: Vec<u16> = "\\".encode_utf16().take(1).chain([0]).collect();
     // SAFETY: the buffer is the size Windows asks for; VS_FIXEDFILEINFO is read within it
@@ -1969,15 +1972,15 @@ pub fn file_version(path: &std::path::Path) -> Option<(u16, u16)> {
             return None;
         }
         let mut buf = vec![0u8; n as usize];
-        if GetFileVersionInfoW(w.as_ptr(), 0, n, buf.as_mut_ptr()) == 0 {
+        if GetFileVersionInfoW(w.as_ptr(), 0, n, buf.as_mut_ptr().cast()) == 0 {
             return None;
         }
-        let (mut info, mut len) = (std::ptr::null::<u8>(), 0u32);
-        if VerQueryValueW(buf.as_ptr(), root.as_ptr(), &mut info, &mut len) == 0 || len < 52 || info.is_null() {
+        let (mut info, mut len) = (std::ptr::null_mut::<core::ffi::c_void>(), 0u32);
+        if VerQueryValueW(buf.as_ptr().cast(), root.as_ptr(), &mut info, &mut len) == 0 || len < 52 || info.is_null() {
             return None;
         }
         // VS_FIXEDFILEINFO: dwSignature, dwStrucVersion, then dwFileVersionMS (major << 16 | minor)
-        let ms = u32::from_le_bytes(std::slice::from_raw_parts(info.add(8), 4).try_into().ok()?);
+        let ms = u32::from_le_bytes(std::slice::from_raw_parts((info as *const u8).add(8), 4).try_into().ok()?);
         Some(((ms >> 16) as u16, (ms & 0xFFFF) as u16))
     }
 }
@@ -2192,8 +2195,8 @@ pub fn process_elevated() -> Option<bool> {
     #[link(name = "kernel32")]
     unsafe extern "system" {
         fn GetCurrentProcess() -> isize;
-        fn CloseHandle(h: isize) -> i32;
     }
+    use crate::win_ffi::close_handle as CloseHandle;
     const TOKEN_QUERY: u32 = 0x8;
     const TOKEN_ELEVATION: u32 = 20;
     let mut token = 0isize;
@@ -2230,8 +2233,8 @@ pub fn process_integrity() -> Option<&'static str> {
     #[link(name = "kernel32")]
     unsafe extern "system" {
         fn GetCurrentProcess() -> isize;
-        fn CloseHandle(h: isize) -> i32;
     }
+    use crate::win_ffi::close_handle as CloseHandle;
     const TOKEN_QUERY: u32 = 0x8;
     const TOKEN_INTEGRITY_LEVEL: u32 = 25;
     let mut token = 0isize;
@@ -2573,10 +2576,10 @@ mod tests {
         unsafe extern "system" {
             fn CreateThread(sa: *const c_void, stack: usize, start: unsafe extern "system" fn(*mut c_void) -> u32, param: *mut c_void, flags: u32, id: *mut u32) -> isize;
             fn WaitForSingleObject(h: isize, ms: u32) -> u32;
-            fn CloseHandle(h: isize) -> i32;
             fn TerminateThread(h: isize, code: u32) -> i32;
             fn Sleep(ms: u32);
         }
+        use crate::win_ffi::close_handle as CloseHandle;
         static BOOSTED: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
         const STREAM: u64 = 0xB00_0034;
         // SAFETY (both): thread entry points; `param` is unused

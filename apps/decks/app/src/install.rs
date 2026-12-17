@@ -480,12 +480,7 @@ pub const PRODUCT_NAME: &str = "Harvesta";
 /// Reads the VERSIONINFO of the exe at `path` (None: no resource, or not readable).
 #[cfg(windows)]
 pub fn version_info_of(path: &Path) -> Option<VersionInfo> {
-    #[link(name = "version")]
-    unsafe extern "system" {
-        fn GetFileVersionInfoSizeW(file: *const u16, handle: *mut u32) -> u32;
-        fn GetFileVersionInfoW(file: *const u16, handle: u32, len: u32, data: *mut std::ffi::c_void) -> i32;
-        fn VerQueryValueW(block: *const std::ffi::c_void, sub: *const u16, buf: *mut *mut std::ffi::c_void, len: *mut u32) -> i32;
-    }
+    use crate::win_ffi::{GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW};
     let file = wide(&path.to_string_lossy());
     // SAFETY: the buffer is as large as Windows said; the strings queried point into it and are copied out before it is dropped.
     unsafe {

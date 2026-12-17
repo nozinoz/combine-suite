@@ -14,10 +14,18 @@ use crate::widgets::{SELECT_BLUE, grey};
 
 const ACCENT: Color32 = Color32::from_rgb(0x44, 0x8b, 0xf6);
 
+fn pick_env_with_legacy(primary: Option<String>, legacy: Option<String>) -> Option<String> {
+    primary.filter(|s| !s.is_empty()).or_else(|| legacy.filter(|s| !s.is_empty()))
+}
+
+fn env_with_legacy(primary: &str, legacy: &str) -> Option<String> {
+    pick_env_with_legacy(std::env::var(primary).ok(), std::env::var(legacy).ok())
+}
+
 fn style(ctx: &egui::Context) {
-    // Harvesta's own face, as in the app; HARVESTA_SETUP_SCALE=1.5 shows the window at 150 % text size (for the screenshots)
+    // DECKS' own face, as in the app; DECKS_SETUP_SCALE=1.5 (or HARVESTA_SETUP_SCALE) shows the window at 150 % text size (for the screenshots)
     crate::widgets::install_ui_font(ctx);
-    if let Some(k) = std::env::var("HARVESTA_SETUP_SCALE").ok().and_then(|v| v.parse::<f32>().ok()) {
+    if let Some(k) = env_with_legacy("DECKS_SETUP_SCALE", "HARVESTA_SETUP_SCALE").and_then(|v| v.parse::<f32>().ok()) {
         ctx.set_pixels_per_point(k);
     }
     let mut style = (*ctx.global_style()).clone();
@@ -40,8 +48,8 @@ fn options(title: &str, size: [f32; 2]) -> eframe::NativeOptions {
     let mut o = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size({
-                // HARVESTA_SETUP_SCALE (screenshots): a window that is that much bigger on screen, as Windows' text-size scaling makes it
-                let k = std::env::var("HARVESTA_SETUP_SCALE").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(1.0);
+                // DECKS_SETUP_SCALE / HARVESTA_SETUP_SCALE (screenshots): a window that is that much bigger on screen, as Windows' text-size scaling makes it
+                let k = env_with_legacy("DECKS_SETUP_SCALE", "HARVESTA_SETUP_SCALE").and_then(|v| v.parse::<f32>().ok()).unwrap_or(1.0);
                 [size[0] * k, size[1] * k]
             })
             .with_resizable(false)
@@ -71,7 +79,7 @@ pub fn run_setup() -> eframe::Result<()> {
                 format!("{} ({:?})", i.name, i.backend)
             });
             let mut s = Setup::new(graphics);
-            if let Some((page, path)) = std::env::var("HARVESTA_SETUP_SHOT").ok().and_then(|v| v.split_once(':').map(|(p, f)| (p.parse::<usize>().unwrap_or(0), PathBuf::from(f)))) {
+            if let Some((page, path)) = env_with_legacy("DECKS_SETUP_SHOT", "HARVESTA_SETUP_SHOT").and_then(|v| v.split_once(':').map(|(p, f)| (p.parse::<usize>().unwrap_or(0), PathBuf::from(f)))) {
                 s.page = [Page::Welcome, Page::Check, Page::Options, Page::Installing, Page::Done][page.min(4)];
                 if s.page == Page::Check {
                     s.run_checks(&cc.egui_ctx);
@@ -88,12 +96,12 @@ pub fn run_setup() -> eframe::Result<()> {
 
 pub fn run_uninstall() -> eframe::Result<()> {
     eframe::run_native(
-        "Harvesta Uninstall",
-        options("Uninstall Harvesta", WINDOW),
+        "DECKS Uninstall",
+        options("Uninstall DECKS", WINDOW),
         Box::new(|cc| {
             style(&cc.egui_ctx);
             let mut u = Uninstall::new();
-            if let Some((state, path)) = std::env::var("HARVESTA_UNINSTALL_SHOT").ok().and_then(|v| v.split_once(':').map(|(p, f)| (p.parse::<usize>().unwrap_or(0), PathBuf::from(f)))) {
+            if let Some((state, path)) = env_with_legacy("DECKS_UNINSTALL_SHOT", "HARVESTA_UNINSTALL_SHOT").and_then(|v| v.split_once(':').map(|(p, f)| (p.parse::<usize>().unwrap_or(0), PathBuf::from(f)))) {
                 u.open = state == 2;
                 if state == 1 {
                     u.result = Some(Ok(()));
@@ -125,7 +133,7 @@ struct Progress {
     notes: Vec<String>,
 }
 
-const STEPS: [&str; 4] = ["Getting ready", "Copying Harvesta", "Adding shortcuts and the Settings > Apps entry", "Removing older copies of Harvesta"];
+const STEPS: [&str; 4] = ["Getting ready", "Copying DECKS", "Adding shortcuts and the Settings > Apps entry", "Removing older copies of DECKS"];
 
 struct Setup {
     page: Page,
@@ -512,7 +520,7 @@ impl Setup {
                 }
             }
             Page::Done => {
-                if primary(ui, "Start Harvesta", true) {
+                if primary(ui, "Start DECKS", true) {
                     install::launch(&PathBuf::from(self.dir.trim().trim_end_matches('\\')));
                     ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                 }
@@ -526,14 +534,14 @@ impl Setup {
 
     fn welcome(&mut self, ui: &mut Ui) {
         match &self.installed {
-            Some((_, v)) => head(ui, "Update Harvesta", &format!("Version {v} is installed. Setup updates it to {}. Your settings, collection and recordings stay.", crate::version())),
-            None if install::needs_admin(Path::new(self.dir.trim())) => head(ui, "Install Harvesta", &format!("Installs version {} for all users in {}. Windows asks for permission once; updates then need no asking.", crate::version(), self.dir.trim())),
-            None => head(ui, "Install Harvesta", &format!("Installs version {} in {}, for your Windows user. Windows does not ask for permission.", crate::version(), self.dir.trim())),
+            Some((_, v)) => head(ui, "Update DECKS", &format!("Version {v} is installed. Setup updates it to {}. Your settings, collection and recordings stay.", crate::version())),
+            None if install::needs_admin(Path::new(self.dir.trim())) => head(ui, "Install DECKS", &format!("Installs version {} for all users in {}. Windows asks for permission once; updates then need no asking.", crate::version(), self.dir.trim())),
+            None => head(ui, "Install DECKS", &format!("Installs version {} in {}, for your Windows user. Windows does not ask for permission.", crate::version(), self.dir.trim())),
         }
         if let Some((d, _)) = &self.installed {
             if install::needs_admin(d) && !install::needs_admin(Path::new(self.dir.trim())) {
                 ui.add_space(6.0);
-                ui.add(egui::Label::new(RichText::new(format!("It moves Harvesta from {} to your own folder; your settings, collection and recordings stay. Windows asks once to remove the old copy; if you say No, the old copy stays and both work.", d.display())).color(grey(150))).wrap());
+                ui.add(egui::Label::new(RichText::new(format!("It moves DECKS from {} to your own folder; your settings, collection and recordings stay. Windows asks once to remove the old copy; if you say No, the old copy stays and both work.", d.display())).color(grey(150))).wrap());
             }
         }
         // HV-175: Harvesta's own question before Windows' permission prompt; No is the default (the box is off)
@@ -568,7 +576,7 @@ impl Setup {
         let (title, line) = match worst {
             Level::Block => ("Setup cannot go on yet", "The item marked in red has to be sorted out first.".to_string()),
             Level::Warn => ("Ready to install", format!("{warns} thing{} to look at: you can install now and sort {} out later.", if warns == 1 { "" } else { "s" }, if warns == 1 { "it" } else { "them" })),
-            _ => ("Ready to install", "Everything Harvesta needs is here.".to_string()),
+            _ => ("Ready to install", "Everything DECKS needs is here.".to_string()),
         };
         head(ui, title, &line);
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
@@ -579,11 +587,11 @@ impl Setup {
     }
 
     fn options_page(&mut self, ui: &mut Ui) {
-        head(ui, "Options", "Where Harvesta goes and which shortcuts it adds.");
+        head(ui, "Options", "Where DECKS goes and which shortcuts it adds.");
         ui.horizontal(|ui| {
             ui.add(egui::TextEdit::singleline(&mut self.dir).desired_width(340.0));
             if ui.button("Browse...").clicked() {
-                if let Some(mut d) = rfd::FileDialog::new().set_title("Install Harvesta in").set_directory(&self.dir).pick_folder() {
+                if let Some(mut d) = rfd::FileDialog::new().set_title("Install DECKS in").set_directory(&self.dir).pick_folder() {
                     if !d.file_name().is_some_and(|n| n.eq_ignore_ascii_case("Harvesta")) {
                         d.push("Harvesta");
                     }
@@ -612,14 +620,14 @@ impl Setup {
             ui.checkbox(&mut self.db2, install::consent::DB2_SETUP_YES);
         }
         if install::running_in(&dir) {
-            ui.label(RichText::new("Harvesta is open: Setup replaces it now; restart it for the new version.").small().color(Color32::from_rgb(230, 170, 50)));
+            ui.label(RichText::new("DECKS is open: Setup replaces it now; restart it for the new version.").small().color(Color32::from_rgb(230, 170, 50)));
         }
         // the long explanations stay behind one link (HV-164 brief: "More about this")
         egui::CollapsingHeader::new(RichText::new("More about this").small().color(grey(150))).show(ui, |ui| {
             if let Some(free) = syscheck::free_space(&dir) {
                 ui.label(RichText::new(format!("About 45 MB needed; {:.1} GB free there.", free as f64 / 1e9)).small().color(grey(140)));
             }
-            ui.add(egui::Label::new(RichText::new("Older copies of Harvesta that Setup finds (other folders, Downloads, the Desktop) are removed. Your own files are never touched.").small().color(grey(120))).wrap());
+            ui.add(egui::Label::new(RichText::new("Older copies of DECKS that Setup finds (other folders, Downloads, the Desktop) are removed. Your own files are never touched.").small().color(grey(120))).wrap());
         });
     }
 
@@ -635,15 +643,15 @@ impl Setup {
         ui.add(egui::ProgressBar::new(step as f32 / STEPS.len() as f32).fill(ACCENT).desired_height(6.0));
         if let Some(Err(e)) = result {
             ui.add_space(10.0);
-            note(ui, Color32::from_rgb(220, 70, 60), &format!("Harvesta was not installed: {e}"));
+            note(ui, Color32::from_rgb(220, 70, 60), &format!("DECKS was not installed: {e}"));
         }
     }
 
     fn done_page(&mut self, ui: &mut Ui) {
-        head(ui, &format!("Harvesta {} is installed", crate::version()), &format!("It is in {}{}. To remove it later: Windows Settings > Apps.", self.dir.trim(), if self.start_menu { " and on the Start menu" } else { "" }));
+        head(ui, &format!("DECKS {} is installed", crate::version()), &format!("It is in {}{}. To remove it later: Windows Settings > Apps.", self.dir.trim(), if self.start_menu { " and on the Start menu" } else { "" }));
         let cleaned = self.progress.lock().map(|g| g.cleaned.clone()).unwrap_or_default();
         if !cleaned.removed.is_empty() {
-            ui.label(RichText::new(format!("Removed {} older cop{} of Harvesta, so only this version is left.", cleaned.removed.len(), if cleaned.removed.len() == 1 { "y" } else { "ies" })).color(Color32::from_rgb(90, 190, 110)));
+            ui.label(RichText::new(format!("Removed {} older cop{} of DECKS, so only this version is left.", cleaned.removed.len(), if cleaned.removed.len() == 1 { "y" } else { "ies" })).color(Color32::from_rgb(90, 190, 110)));
         }
         for n in self.progress.lock().map(|g| g.notes.clone()).unwrap_or_default() {
             ui.add(egui::Label::new(RichText::new(n).small().color(Color32::from_rgb(230, 170, 50))).wrap());
@@ -806,15 +814,15 @@ impl eframe::App for Uninstall {
         }
         egui::CentralPanel::default().frame(page_frame()).show(ui, |ui| match &self.result {
             None if self.working.is_some() => {
-                head(ui, "Uninstalling...", if self.closing { "Closing Harvesta first (it saves). If it asks whether to save, answer in its window." } else { "Removing Harvesta." });
+                head(ui, "Uninstalling...", if self.closing { "Closing DECKS first (it saves). If it asks whether to save, answer in its window." } else { "Removing DECKS." });
                 ui.spinner();
             }
             None => {
                 let dir = install::installed().map(|(d, _)| d.display().to_string()).unwrap_or_default();
                 let from = if dir.is_empty() { String::new() } else { format!(" from {dir}") };
-                head(ui, "Uninstall Harvesta", &format!("Removes version {}{from}, its shortcuts and its Settings > Apps entry.", crate::version()));
+                head(ui, "Uninstall DECKS", &format!("Removes version {}{from}, its shortcuts and its Settings > Apps entry.", crate::version()));
                 if self.open {
-                    ui.label(RichText::new("Harvesta is open: it is closed first (it saves, as when you quit).").small().color(Color32::from_rgb(230, 170, 50)));
+                    ui.label(RichText::new("DECKS is open: it is closed first (it saves, as when you quit).").small().color(Color32::from_rgb(230, 170, 50)));
                 }
                 ui.checkbox(&mut self.remove_data, install::consent::DATA_REMOVE_YES);
                 ui.label(RichText::new(install::consent::DATA_REMOVE_NOTE).small().color(grey(140)));
@@ -823,7 +831,7 @@ impl eframe::App for Uninstall {
                     ui.label(RichText::new(install::consent::DB2_REMOVE_NOTE).small().color(grey(140)));
                 }
             }
-            Some(Ok(())) => head(ui, "Harvesta has been removed", "Thank you for using it."),
+            Some(Ok(())) => head(ui, "DECKS has been removed", "Thank you for using it."),
             Some(Err(e)) => {
                 head(ui, "Not uninstalled", "Something stopped the removal.");
                 note(ui, Color32::from_rgb(220, 70, 60), &format!("Could not uninstall: {e}"));
@@ -887,5 +895,13 @@ mod tests {
         for t in [install::consent::OLD_COPY_TITLE, install::consent::OLD_COPY_YES, install::consent::DB2_SETUP_TITLE, install::consent::DB2_SETUP_BODY] {
             assert!(!t.split(|c: char| !c.is_ascii_alphanumeric()).any(|w| w == "PRO"), "{t}");
         }
+    }
+
+    #[test]
+    fn decks_env_is_primary_with_harvesta_fallback() {
+        assert_eq!(pick_env_with_legacy(Some("0:new.png".into()), Some("1:old.png".into())).as_deref(), Some("0:new.png"));
+        assert_eq!(pick_env_with_legacy(None, Some("1:old.png".into())).as_deref(), Some("1:old.png"));
+        assert_eq!(pick_env_with_legacy(Some(String::new()), Some("1:old.png".into())).as_deref(), Some("1:old.png"));
+        assert_eq!(pick_env_with_legacy(None, None), None);
     }
 }

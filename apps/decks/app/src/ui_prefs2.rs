@@ -9,7 +9,7 @@ use crate::engine::Engine;
 use crate::fx;
 use crate::mixer::{self, EQ_TYPES, FILTER_TYPES, LIMITER_TYPES, LimiterType};
 use crate::ui_settings::{
-    EYE_LAYOUT, WHY_FULLSCREEN, WHY_INPUT_DECK, WHY_NI_MIXER, WHY_USAGE, gap, hint, rlabel, row, scale, section, section_eye, tk_check, tk_check_off, tk_combo_off, tk_radio, tk_radios, tk_slider,
+    EYE_LAYOUT, WHY_FULLSCREEN, WHY_INPUT_DECK, WHY_NI_MIXER, WHY_USAGE, gap, hint, rlabel, row, scale, tk_check, tk_check_off, tk_combo_off, tk_radio, tk_radios, tk_slider,
 };
 use crate::widgets::*;
 
@@ -69,11 +69,11 @@ fn limiter_type_combo(ui: &mut Ui, id: &str, cur: &mut LimiterType, changed: &mu
 fn headroom_combo(ui: &mut Ui, id: &str, cur: &mut f32, changed: &mut bool) {
     if crate::shotstate::combo_wanted("headroom") && id == "headroom" {
         // screenshots only (`--shot-state headroom=open`): the list drawn open under the box (MIX-136)
-        egui::Area::new(egui::Id::new("shot_headroom")).order(egui::Order::Foreground).fixed_pos(ui.next_widget_position() + vec2(0.0, 24.0)).show(ui.ctx(), |ui| {
+        egui::Area::new(egui::Id::unique("shot_headroom")).order(egui::Order::Foreground).fixed_pos(ui.next_widget_position() + vec2(0.0, 24.0)).show(ui.ctx(), |ui| {
             egui::Frame::popup(ui.style()).show(ui, |ui| {
                 ui.set_min_width(100.0 * scale());
                 for h in mixer::HEADROOMS {
-                    ui.selectable_label(*cur == h, mixer::headroom_name(h));
+                    let _ = ui.selectable_label(*cur == h, mixer::headroom_name(h));
                 }
             });
         });
@@ -776,12 +776,12 @@ impl App {
                 ui.add_enabled_ui(vinyl, |ui| {
                     if crate::shotstate::combo_wanted("lm_skin") {
                         // screenshots only (`--shot-state lay=skin-open`): the list drawn open under the box
-                        egui::Area::new(egui::Id::new("shot_lm_skin")).order(egui::Order::Foreground).fixed_pos(ui.next_widget_position() + vec2(0.0, 24.0)).show(ui.ctx(), |ui| {
+                        egui::Area::new(egui::Id::unique("shot_lm_skin")).order(egui::Order::Foreground).fixed_pos(ui.next_widget_position() + vec2(0.0, 24.0)).show(ui.ctx(), |ui| {
                             egui::Frame::popup(ui.style()).show(ui, |ui| {
                                 ui.set_min_width(180.0 * scale());
-                                ui.selectable_label(cur.is_none(), "Keep current");
+                                let _ = ui.selectable_label(cur.is_none(), "Keep current");
                                 for s in crate::setups::Skin::CHOICES {
-                                    ui.selectable_label(cur == Some(s), s.name());
+                                    let _ = ui.selectable_label(cur == Some(s), s.name());
                                 }
                             });
                         });
@@ -825,12 +825,12 @@ impl App {
                 let mut pick: Option<Option<String>> = None;
                 if crate::shotstate::combo_wanted("lm_rig") {
                     // screenshots only (`--shot-state lay=rig-open`): the list drawn open under the box
-                    egui::Area::new(egui::Id::new("shot_lm_rig")).order(egui::Order::Foreground).fixed_pos(ui.next_widget_position() + vec2(0.0, 24.0)).show(ui.ctx(), |ui| {
+                    egui::Area::new(egui::Id::unique("shot_lm_rig")).order(egui::Order::Foreground).fixed_pos(ui.next_widget_position() + vec2(0.0, 24.0)).show(ui.ctx(), |ui| {
                         egui::Frame::popup(ui.style()).show(ui, |ui| {
                             ui.set_min_width(180.0 * scale());
-                            ui.selectable_label(cur.is_none(), "Keep current");
+                            let _ = ui.selectable_label(cur.is_none(), "Keep current");
                             for r in &self.kb.rigs.list {
-                                ui.selectable_label(cur.as_deref() == Some(&r.name), r.menu_text());
+                                let _ = ui.selectable_label(cur.as_deref() == Some(&r.name), r.menu_text());
                             }
                         });
                     });

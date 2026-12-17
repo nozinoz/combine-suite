@@ -200,7 +200,7 @@ impl App {
         ui.painter().rect_filled(head, CornerRadius::ZERO, Color32::from_gray(38));
         for (c, name, f) in cols {
             let cr = Rect::from_min_max(pos2(xs(f), top), pos2(xs(f) + 60.0, top + HEAD));
-            let resp = ui.interact(cr, ui.id().with(("lvhead", name)), Sense::click());
+            let resp = ui.interact(cr, ui.scope_id().with(("lvhead", name)), Sense::click());
             let on = scol == c;
             ui.painter().text(pos2(xs(f), top + HEAD / 2.0), Align2::LEFT_CENTER, if on { format!("{name} {}", if sasc { "^" } else { "v" }) } else { name.to_string() }, FontId::proportional(11.0), if on { Color32::WHITE } else { Color32::from_gray(170) });
             if resp.clicked() {
@@ -236,7 +236,7 @@ impl App {
                     let store = self.mx.loops.store();
                     let fresh = std::mem::take(&mut self.mx.loops.lv.rename_fresh);
                     if let Some((id, text)) = &mut self.mx.loops.lv.renaming {
-                        let eid = ui.id().with(("lvrename", id.as_str()));
+                        let eid = ui.scope_id().with(("lvrename", id.as_str()));
                         let r = rename_box(ui, nr, eid, text, fresh);
                         let (enter, esc) = ui.input(|i| (i.key_pressed(egui::Key::Enter), i.key_pressed(egui::Key::Escape)));
                         if esc {

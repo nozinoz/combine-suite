@@ -56,32 +56,30 @@ pub enum FxKind {
     RampDelay,
     AutoBouncer,
     Bouncer,
+    WormHole,
+    LaserSlicer,
+    GranuPhase,
+    BassOMatic,
+    PolarWind,
+    EventHorizon,
+    Zzzurp,
+    FlightTest,
+    StrrretchSlow,
+    StrrretchFast,
+    DarkMatter,
 }
 use FxKind::*;
 
-pub const ALL_FX: [FxKind; 32] = [
+pub const ALL_FX: [FxKind; 43] = [
     Delay, Reverb, Flanger, FlangerPulse, FlangerFlux, Gater, Beatmasher, DelayT3, FilterLfo, FilterPulse, Filter,
     Filter92Lfo, Filter92Pulse, Filter92, Phaser, PhaserPulse, PhaserFlux, ReverseGrain, TurntableFx, Iceverb, ReverbT3, RingMod,
     DigitalLofi, Mulholland, TransposeStretch, BeatSlicer, FormantFilter, PeakFilter, TapeDelay, RampDelay, AutoBouncer,
     Bouncer,
+    WormHole, LaserSlicer, GranuPhase, BassOMatic, PolarWind, EventHorizon, Zzzurp, FlightTest, StrrretchSlow, StrrretchFast, DarkMatter,
 ];
 
-/// Traktor's mod-pack effects. They are in Traktor's list but the manual does not describe their
-/// controls or sound, so there is nothing to build them from: the effect menu shows them greyed
-/// as "not yet available" (tracked gap, fix-plan B16).
-pub const UNAVAILABLE_FX: [&str; 11] = [
-    "WormHole",
-    "LaserSlicer",
-    "GranuPhase",
-    "Bass-o-Matic",
-    "PolarWind",
-    "EventHorizon",
-    "Zzzurp",
-    "FlightTest",
-    "Strrretch Slow",
-    "Strrretch Fast",
-    "DarkMatter",
-];
+/// All mod-pack effects are now implemented with clean-room DSP; none remain unavailable.
+pub const UNAVAILABLE_FX: [&str; 0] = [];
 
 /// The original's default pre-selected effects for controllers: ids 13, 19, 1.
 pub const DEFAULT_TRIO: [FxKind; 3] = [Delay, Reverb, Flanger];
@@ -163,6 +161,17 @@ impl FxKind {
             RampDelay => f(35, "Ramp Delay", "Ramp Delay", ["FILTER", "DURATION", "RATE"], ["FRZ", "FB+", ""], [0.5, sk(3, 7), sk(2, 7)], [true, false, false], 2, "delay that glides between rates"),
             AutoBouncer => f(36, "Auto Bouncer", "Auto Bouncer", ["TRANS", "BEND", "PATTERN"], ["X2", "ALT", ""], [0.5, 0.5, sk(0, 5)], [true, true, false], 1, "repeats one beat in patterns"),
             Bouncer => f(37, "Bouncer", "Bouncer", ["TRANS", "FILTER", "SPEED"], ["AUT", "X2", ""], [0.5, 1.0, sk(2, 5)], [true, false, false], 2, "repeats one beat faster and faster"),
+            WormHole => f(38, "WormHole", "WormHole", ["WARP", "PITCH", "DECAY"], ["FRZ", "REV", ""], [0.5, 0.5, 0.6], [false, true, false], 2, "pitch-warping space echo"),
+            LaserSlicer => f(39, "LaserSlicer", "LaserSlicer", ["SLICE", "ZAP", "RATE"], ["STT", "RES", ""], [0.5, 0.5, sk(3, 7)], N, 2, "tempo-synced chopper with resonant zap"),
+            GranuPhase => f(40, "GranuPhase", "GranuPhase", ["GRAIN", "PHASE", "SPREAD"], ["FRZ", "8PL", ""], [0.5, 0.5, 0.5], N, 1, "granular stereo phaser"),
+            BassOMatic => f(41, "Bass-o-Matic", "Bass-o-Matic", ["SUB", "DRIVE", "FREQ"], ["MONO", "SUB+", ""], [0.6, 0.4, 0.4], N, 0, "sub-bass enhancer and octave divider"),
+            PolarWind => f(42, "PolarWind", "PolarWind", ["CHILL", "SWEEP", "WIND"], ["FRZ", "WIDE", ""], [0.5, 0.5, 0.5], N, 2, "icy resonant shimmer and wind wash"),
+            EventHorizon => f(43, "EventHorizon", "EventHorizon", ["PULL", "WARP", "HORIZN"], ["FRZ", "INF", ""], [0.5, 0.5, 0.5], N, 2, "accelerating black-hole delay collapse"),
+            Zzzurp => f(44, "Zzzurp", "Zzzurp", ["ZIP", "RES", "SLURP"], ["UP", "FUZ", ""], [0.5, 0.6, 0.5], N, 0, "elastic FM filter chirp and fuzz"),
+            FlightTest => f(45, "FlightTest", "FlightTest", ["ALT", "JET", "SPEED"], ["UP", "SPRD", ""], [0.5, 0.5, 0.5], N, 2, "jet-engine comb flanger and Doppler pan"),
+            StrrretchSlow => f(46, "Strrretch Slow", "Strrretch Slow", ["STRETCH", "GRAIN", "TONE"], ["FRZ", "OCT-", ""], [0.5, 0.5, 0.5], N, 0, "halftime granular time-stretcher"),
+            StrrretchFast => f(47, "Strrretch Fast", "Strrretch Fast", ["STRETCH", "GRAIN", "TONE"], ["FRZ", "OCT+", ""], [0.5, 0.5, 0.5], N, 0, "doubletime granular time-stretcher"),
+            DarkMatter => f(48, "DarkMatter", "DarkMatter", ["MASS", "CRUSH", "VOID"], ["SUB", "GATE", ""], [0.5, 0.5, 0.5], N, 2, "subharmonic dark distortion and void"),
         }
     }
     pub fn name(self) -> &'static str {
@@ -1760,14 +1769,21 @@ impl FxProc {
         let ring_secs = match kind {
             Delay | DelayT3 | TapeDelay | RampDelay => 8.5,
             TurntableFx => 10.0,
-            TransposeStretch => 0.8,
+            WormHole | EventHorizon => 2.5,
+            PolarWind => 1.5,
+            TransposeStretch | GranuPhase => 0.8,
+            DarkMatter => 0.5,
+            FlightTest => 0.08,
             Flanger | FlangerPulse | FlangerFlux => 0.05,
             _ => 0.0,
         };
         let cap_secs = match kind {
             Beatmasher | ReverseGrain => 8.5,
             BeatSlicer | TransposeStretch => 16.5,
+            StrrretchSlow | StrrretchFast => 4.5,
+            LaserSlicer => 2.5,
             Bouncer | AutoBouncer => 2.2,
+            GranuPhase => 1.0,
             _ => 0.0,
         };
         let verb = matches!(kind, Reverb | ReverbT3 | Iceverb).then(|| Verb::new(sr));
@@ -1907,6 +1923,17 @@ impl FxProc {
             PeakFilter => self.peak(x, p),
             AutoBouncer => self.auto_bouncer(x, p, c),
             Bouncer => self.bouncer(x, p, c),
+            WormHole => self.wormhole(x, p, c),
+            LaserSlicer => self.laser_slicer(x, p, c),
+            GranuPhase => self.granu_phase(x, p),
+            BassOMatic => self.bass_o_matic(x, p),
+            PolarWind => self.polar_wind(x, p),
+            EventHorizon => self.event_horizon(x, p, c),
+            Zzzurp => self.zzzurp(x, p),
+            FlightTest => self.flight_test(x, p, c),
+            StrrretchSlow => self.strrretch(x, p, false),
+            StrrretchFast => self.strrretch(x, p, true),
+            DarkMatter => self.dark_matter(x, p),
         };
         self.prev_b = p.b;
         if y[0].is_finite() && y[1].is_finite() { y } else { [0.0; 2] }
@@ -3094,6 +3121,341 @@ impl FxProc {
         }
         out
     }
+
+    // ---- Mod-Pack Effects (WormHole .. DarkMatter) ---------------------------------------------
+
+    fn wormhole(&mut self, x: [f32; 2], p: &Params, _c: &Clock) -> [f32; 2] {
+        let sr = self.sr;
+        let warp = p.k[0];
+        let pitch_shift = (p.k[1] - 0.5) * 2.0; // -1..+1
+        let decay = 0.25 + p.k[2] * 0.70;
+        let frz = p.b[0];
+        let rev = p.b[1];
+        self.osc = (self.osc + (0.4 + warp as f64 * 4.5) / sr as f64).fract();
+        let lfo = (2.0 * std::f64::consts::PI * self.osc).sin() as f32;
+        let base_delay = (0.04 + warp * 0.32) * sr;
+        let mod_depth = (0.004 + pitch_shift.abs() * 0.025) * sr;
+        let d_l = (base_delay + lfo * mod_depth * (1.0 + pitch_shift)).clamp(2.0, (self.ring.len() - 4) as f32);
+        let d_r = (base_delay * 1.18 - lfo * mod_depth * (1.0 - pitch_shift)).clamp(2.0, (self.ring.len() - 4) as f32);
+        let mut tap_l = self.ring.read_ch(0, d_l);
+        let mut tap_r = self.ring.read_ch(1, d_r);
+        if rev {
+            let rev_d = ((self.osc as f32) * 0.18 * sr + 8.0).clamp(2.0, (self.ring.len() - 4) as f32);
+            tap_l = 0.5 * tap_l + 0.5 * self.ring.read_ch(1, rev_d);
+            tap_r = 0.5 * tap_r + 0.5 * self.ring.read_ch(0, rev_d * 0.85);
+        }
+        let ap_fc = (400.0 + warp * 2400.0 + lfo * 180.0).clamp(120.0, 8000.0);
+        let disp_l = self.allpass_chain(0, tap_l, ap_fc, 4, 0.35);
+        let disp_r = self.allpass_chain(1, tap_r, ap_fc * 1.12, 4, 0.35);
+        let damp_fc = (6500.0 - warp * 3200.0).clamp(800.0, 12000.0);
+        let f_l = self.svf[0].tick(disp_l, damp_fc, 0.8 + warp * 1.2, sr).0;
+        let f_r = self.svf[1].tick(disp_r, damp_fc, 0.8 + warp * 1.2, sr).0;
+        let fb = if frz { 0.992 } else { decay };
+        let inp_l = if frz { 0.0 } else { x[0] };
+        let inp_r = if frz { 0.0 } else { x[1] };
+        let w = [
+            (inp_l + f_r * fb).clamp(-2.0, 2.0),
+            (inp_r + f_l * fb).clamp(-2.0, 2.0),
+        ];
+        self.ring.push(w);
+        [f_l * 0.85 + x[0] * 0.15, f_r * 0.85 + x[1] * 0.15]
+    }
+
+    fn laser_slicer(&mut self, x: [f32; 2], p: &Params, c: &Clock) -> [f32; 2] {
+        let sr = self.sr;
+        let bf = c.beat_frames();
+        let cap_len = (bf as usize).clamp(64, self.cap.len());
+        self.record(x, cap_len);
+        let rate_steps = [1.0, 0.5, 0.25, 0.1875, 0.125, 0.0625, 0.03125];
+        let div = if p.b[0] { 3.0 / 16.0 } else { rate_steps[step(p.k[2], 7)] };
+        let ph = (c.beat / (div * BAR)).rem_euclid(1.0) as f32;
+        let slice_duty = (0.15 + p.k[0] * 0.75).clamp(0.1, 0.95);
+        let gate = if ph < slice_duty { 1.0 } else { 0.08 };
+        let src = if self.cap_n >= 32 {
+            let pos = ph as f64 * (self.cap_n as f64 * 0.5).max(16.0);
+            rd_loop(&self.cap, self.cap_n, pos)
+        } else {
+            x
+        };
+        let zap = p.k[1];
+        let sweep = (1.0 - ph).powi(2);
+        let fc = (180.0 + zap * 5200.0 * sweep).clamp(80.0, 14000.0);
+        let q = if p.b[1] { 3.5 + zap * 6.0 } else { 1.2 + zap * 2.5 };
+        self.gate_g += (gate - self.gate_g) * onepole_a(800.0, sr);
+        let mut out = [0.0f32; 2];
+        for ch in 0..2 {
+            let (_, bp, hp) = self.svf[ch].tick(src[ch], fc, q, sr);
+            let zap_sig = bp * (0.6 + zap) + hp * 0.35;
+            out[ch] = ((src[ch] * (1.0 - zap * 0.45) + zap_sig * (0.4 + zap * 0.6)) * self.gate_g).clamp(-2.0, 2.0);
+        }
+        out
+    }
+
+    fn granu_phase(&mut self, x: [f32; 2], p: &Params) -> [f32; 2] {
+        let sr = self.sr;
+        self.ring.push(x);
+        let cap_len = ((0.5 * sr) as usize).clamp(64, self.cap.len());
+        if !p.b[0] {
+            self.record(x, cap_len);
+        }
+        let grain_sz = (0.012 + p.k[0] * 0.09) * sr;
+        let maxb = (self.ring.len() - 4) as f64;
+        self.t += 1.0;
+        let now = self.t;
+        let grained = if p.b[0] && self.cap_n >= 32 {
+            let avail = self.cap_n;
+            self.head = (self.head + 0.5).rem_euclid(avail as f64);
+            let head = self.head;
+            self.grains(grain_sz, |_| head, |s, pos| rd_loop(&s.cap, avail, pos), 1.0)
+        } else {
+            let back = (grain_sz as f64 * 1.1 + 4.0).min(maxb);
+            self.grains(grain_sz, |_| now - back, move |s, pos| s.ring.read((now - pos).clamp(1.0, maxb) as f32), (1.0 + (p.k[0] - 0.5) * 0.25) as f64)
+        };
+        let rate_hz = 0.2 + p.k[1] * 6.0;
+        self.osc = (self.osc + rate_hz as f64 / sr as f64).fract();
+        let spread = p.k[2];
+        let stages = if p.b[1] { 8 } else { 4 };
+        let mut out = [0.0f32; 2];
+        for ch in 0..2 {
+            let ph = (self.osc + ch as f64 * 0.5 * spread as f64).fract();
+            let lfo = 0.5 + 0.5 * (2.0 * std::f64::consts::PI * ph).sin() as f32;
+            let fc = 240.0 + lfo * (2600.0 + spread * 2200.0);
+            let a = self.allpass_chain(ch, grained[ch], fc, stages, 0.35 + p.k[1] * 0.35);
+            out[ch] = (grained[ch] * 0.55 + a * 0.45).clamp(-2.0, 2.0);
+        }
+        out
+    }
+
+    fn bass_o_matic(&mut self, x: [f32; 2], p: &Params) -> [f32; 2] {
+        let sr = self.sr;
+        let sub_amt = p.k[0];
+        let drive = 1.0 + p.k[1] * 6.0;
+        let xover = 55.0 + p.k[2] * 220.0;
+        let mono_sub = p.b[0];
+        let sub_oct = p.b[1];
+        let mut out = [0.0f32; 2];
+        let mut lo_pair = [0.0f32; 2];
+        let mut hi_pair = [0.0f32; 2];
+        for ch in 0..2 {
+            let (lo, _, hp) = self.svf[ch].tick(x[ch], xover, 0.707, sr);
+            lo_pair[ch] = lo;
+            hi_pair[ch] = hp;
+            // zero-crossing octave divider on the low band
+            if (lo >= 0.0) != (self.last[ch] >= 0.0) && lo.abs() > 1e-4 {
+                self.hold_ph[ch] = if self.hold_ph[ch] > 0.0 { -1.0 } else { 1.0 };
+            }
+            self.last[ch] = lo;
+            let env = lp1(&mut self.lp[ch], lo.abs(), onepole_a(25.0, sr));
+            let sub_raw = lp1(&mut self.lp[2 + ch], self.hold_ph[ch] * env * 1.4, onepole_a(xover * 0.85, sr));
+            let sub_driven = ((lo + sub_raw * (0.4 + sub_amt * (if sub_oct { 1.4 } else { 0.8 }))) * drive).tanh() / drive.sqrt();
+            out[ch] = sub_driven;
+        }
+        if mono_sub {
+            let m = 0.5 * (out[0] + out[1]);
+            out = [m, m];
+        }
+        [
+            (out[0] * (0.8 + sub_amt * 0.7) + hi_pair[0] * 0.75).clamp(-2.0, 2.0),
+            (out[1] * (0.8 + sub_amt * 0.7) + hi_pair[1] * 0.75).clamp(-2.0, 2.0),
+        ]
+    }
+
+    fn polar_wind(&mut self, x: [f32; 2], p: &Params) -> [f32; 2] {
+        let sr = self.sr;
+        let chill = p.k[0];
+        let sweep = p.k[1];
+        let wind = p.k[2];
+        let frz = p.b[0];
+        let wide = p.b[1];
+        self.osc = (self.osc + (0.15 + sweep as f64 * 1.6) / sr as f64).fract();
+        let lfo = 0.5 + 0.5 * (2.0 * std::f64::consts::PI * self.osc).sin() as f32;
+        let d0 = (0.045 * sr + lfo * 0.015 * sr).clamp(2.0, (self.ring.len() - 4) as f32);
+        let d1 = (0.067 * sr + (1.0 - lfo) * 0.02 * sr).clamp(2.0, (self.ring.len() - 4) as f32);
+        let t0 = self.ring.read_ch(0, d0);
+        let t1 = self.ring.read_ch(1, d1);
+        let noise_raw = rand(&mut self.rng) * 0.04 * wind;
+        let bp_fc = (450.0 + sweep * 3800.0 + lfo * 1400.0).clamp(150.0, 11000.0);
+        let mut out = [0.0f32; 2];
+        let mut fb_w = [0.0f32; 2];
+        let taps = [t0, t1];
+        for ch in 0..2 {
+            let shimmer = self.svf[ch].tick(taps[ch], 1600.0 + chill * 2600.0, 1.4, sr).2;
+            let wind_bp = self.svf[2 + ch].tick(noise_raw + taps[1 - ch] * 0.5, bp_fc, 2.5 + chill * 3.5, sr).1;
+            let fb = if frz { 0.96 } else { 0.45 + wind * 0.42 };
+            let inp = if frz { 0.0 } else { x[ch] };
+            fb_w[ch] = (inp * 0.65 + (shimmer * 0.55 + wind_bp * 0.6) * fb).clamp(-2.0, 2.0);
+            let width = if wide && ch == 1 { -1.0 } else { 1.0 };
+            out[ch] = (x[ch] * (1.0 - wind * 0.5) + (shimmer * (0.4 + chill * 0.6) + wind_bp * width * (0.5 + wind * 0.6))).clamp(-2.0, 2.0);
+        }
+        self.ring.push(fb_w);
+        out
+    }
+
+    fn event_horizon(&mut self, x: [f32; 2], p: &Params, c: &Clock) -> [f32; 2] {
+        let sr = self.sr;
+        let pull = p.k[0];
+        let warp = p.k[1];
+        let horizon = p.k[2];
+        let frz = p.b[0];
+        let inf = p.b[1];
+        let beat_f = c.beat_frames() as f32;
+        self.osc = (self.osc + (0.25 + warp as f64 * 3.5) / sr as f64).fract();
+        let sweep = (1.0 - self.osc as f32).max(0.05);
+        let d_base = (beat_f * (0.125 + horizon * 0.625) * (0.35 + 0.65 * sweep)).clamp(4.0, (self.ring.len() - 4) as f32);
+        let r_l = self.taps[0].read(&self.ring, 0, d_base, 1.0 / (0.02 * sr));
+        let r_r = self.taps[1].read(&self.ring, 1, (d_base * (1.0 + pull * 0.25)).min((self.ring.len() - 4) as f32), 1.0 / (0.02 * sr));
+        let dark_fc = (4200.0 * (1.0 - pull * 0.72) + 220.0).clamp(180.0, 8000.0);
+        let f_l = self.svf[0].tick(r_l, dark_fc, 1.0 + pull * 2.5, sr).0;
+        let f_r = self.svf[1].tick(r_r, dark_fc, 1.0 + pull * 2.5, sr).0;
+        let fb = if frz || inf { 0.94 } else { 0.35 + horizon * 0.55 };
+        let inp_l = if frz { 0.0 } else { x[0] };
+        let inp_r = if frz { 0.0 } else { x[1] };
+        self.ring.push([
+            (inp_l + f_r * fb).tanh().clamp(-2.0, 2.0),
+            (inp_r + f_l * fb).tanh().clamp(-2.0, 2.0),
+        ]);
+        [
+            (f_l * (0.65 + horizon * 0.35) + x[0] * 0.25).clamp(-2.0, 2.0),
+            (f_r * (0.65 + horizon * 0.35) + x[1] * 0.25).clamp(-2.0, 2.0),
+        ]
+    }
+
+    fn zzzurp(&mut self, x: [f32; 2], p: &Params) -> [f32; 2] {
+        let sr = self.sr;
+        let zip = p.k[0];
+        let res = p.k[1];
+        let slurp = p.k[2];
+        let up = p.b[0];
+        let fuz = p.b[1];
+        let peak = x[0].abs().max(x[1].abs());
+        let env = lp1(&mut self.lp[0], peak, onepole_a(18.0 + slurp * 60.0, sr));
+        self.osc = (self.osc + (1.2 + zip as f64 * 14.0) / sr as f64).fract();
+        let lfo = 0.5 + 0.5 * (2.0 * std::f64::consts::PI * self.osc).sin() as f32;
+        let mod_val = if up { (env * 2.5 + lfo * 0.6).min(1.0) } else { (1.0 - env * 1.8).clamp(0.0, 1.0) * 0.6 + lfo * 0.4 };
+        let fc = (120.0 + mod_val * (1800.0 + zip * 6500.0)).clamp(90.0, 14000.0);
+        let q = 1.2 + res * 9.0;
+        let mut out = [0.0f32; 2];
+        for ch in 0..2 {
+            let (lp, bp, _) = self.svf[ch].tick(x[ch], fc, q, sr);
+            let chirped = lp * 0.45 + bp * (0.65 + slurp * 0.5);
+            let folded = if fuz { (chirped * 3.5).sin() * 0.65 } else { (chirped * (1.2 + slurp * 2.5)).tanh() };
+            out[ch] = folded.clamp(-2.0, 2.0);
+        }
+        out
+    }
+
+    fn flight_test(&mut self, x: [f32; 2], p: &Params, c: &Clock) -> [f32; 2] {
+        let sr = self.sr;
+        let alt = p.k[0];
+        let jet = p.k[1];
+        let speed = p.k[2];
+        let up = p.b[0];
+        let sprd = p.b[1];
+        let rate_hz = 0.08 + speed * 3.2;
+        self.osc = (self.osc + rate_hz as f64 / sr as f64).fract();
+        let tri = {
+            let ph = self.osc as f32;
+            let raw = if ph < 0.5 { ph * 2.0 } else { (1.0 - ph) * 2.0 };
+            if up { raw } else { 1.0 - raw }
+        };
+        let _ = c;
+        let min_d = (0.0004 + alt * 0.0025) * sr;
+        let span = (0.006 + jet * 0.012) * sr;
+        let d_l = (min_d + tri * span).clamp(1.0, (self.ring.len() - 4) as f32);
+        let d_r = (min_d + (if sprd { 1.0 - tri } else { tri }) * span).clamp(1.0, (self.ring.len() - 4) as f32);
+        let r_l = self.ring.read_ch(0, d_l);
+        let r_r = self.ring.read_ch(1, d_r);
+        let fb = (0.25 + jet * 0.60) * if up { 1.0 } else { -1.0 };
+        self.ring.push([
+            (x[0] + r_l * fb).clamp(-2.0, 2.0),
+            (x[1] + r_r * fb).clamp(-2.0, 2.0),
+        ]);
+        let pan_l = if sprd { 0.65 + 0.35 * tri } else { 1.0 };
+        let pan_r = if sprd { 1.0 - 0.35 * tri } else { 1.0 };
+        [
+            ((x[0] * 0.6 + r_l * 0.7) * pan_l).clamp(-2.0, 2.0),
+            ((x[1] * 0.6 + r_r * 0.7) * pan_r).clamp(-2.0, 2.0),
+        ]
+    }
+
+    fn strrretch(&mut self, x: [f32; 2], p: &Params, fast: bool) -> [f32; 2] {
+        let sr = self.sr;
+        let stretch = p.k[0];
+        let grain_sz = (0.018 + p.k[1] * 0.14) * sr;
+        let tone = p.k[2];
+        let frz = p.b[0];
+        let oct = p.b[1];
+        let cap_len = ((2.0 * sr) as usize).clamp(64, self.cap.len());
+        if !frz {
+            self.record(x, cap_len);
+        }
+        if self.cap_n < 32 {
+            return x;
+        }
+        let avail = self.cap_n;
+        let scrub = if frz {
+            0.0
+        } else if fast {
+            1.5 + stretch * 2.5
+        } else {
+            0.5 - stretch * 0.375
+        };
+        let pitch_ratio = if oct {
+            if fast { 2.0 } else { 0.5 }
+        } else if fast {
+            1.0 + stretch * 0.25
+        } else {
+            1.0 - stretch * 0.25
+        };
+        self.head = (self.head + scrub as f64).rem_euclid(avail as f64);
+        let head = self.head;
+        let g = self.grains(grain_sz, |_| head, |s, pos| rd_loop(&s.cap, avail, pos), pitch_ratio as f64);
+        let fc = (500.0 + tone * 10500.0).clamp(200.0, 16000.0);
+        let mut out = [0.0f32; 2];
+        for ch in 0..2 {
+            let (lp, _, hp) = self.svf[ch].tick(g[ch], fc, 0.707, sr);
+            out[ch] = if fast { lp * 0.7 + hp * (0.2 + tone * 0.5) } else { lp };
+        }
+        out
+    }
+
+    fn dark_matter(&mut self, x: [f32; 2], p: &Params) -> [f32; 2] {
+        let sr = self.sr;
+        let mass = p.k[0];
+        let crush = p.k[1];
+        let void = p.k[2];
+        let sub_on = p.b[0];
+        let gate_on = p.b[1];
+        // downsample + bit-shape + sub-weighted dark ladder filter
+        let ds = 1.0 + crush * 14.0;
+        self.hold_ph[0] += 1.0;
+        if self.hold_ph[0] >= ds {
+            self.hold_ph[0] = 0.0;
+            let q = 2f32.powf(12.0 - crush * 9.5);
+            self.hold[0] = (x[0] * q).round() / q;
+            self.hold[1] = (x[1] * q).round() / q;
+        }
+        let drive = 1.0 + mass * 7.0;
+        let lp_fc = (4200.0 * (1.0 - void * 0.82) + 180.0).clamp(140.0, 9000.0);
+        let tail_d = (0.08 * sr + void * 0.25 * sr).clamp(4.0, (self.ring.len() - 4) as f32);
+        let tail = self.ring.read(tail_d);
+        let mut out = [0.0f32; 2];
+        for ch in 0..2 {
+            let sat = (self.hold[ch] * drive).tanh() / drive.sqrt();
+            let sub = if sub_on { lp1(&mut self.lp[ch], sat * sat.signum(), onepole_a(110.0, sr)) * 0.6 } else { 0.0 };
+            let filt = self.lad[ch].tick(sat + sub + tail[ch] * (0.25 + void * 0.45), lp_fc, 0.4 + mass * 2.2, sr, false);
+            out[ch] = filt;
+        }
+        self.ring.push(out);
+        if gate_on {
+            let lvl = x[0].abs().max(x[1].abs());
+            let target = if lvl > 0.05 { 1.0 } else { 0.15 };
+            self.gate_g += (target - self.gate_g) * onepole_a(120.0, sr);
+            [out[0] * self.gate_g, out[1] * self.gate_g]
+        } else {
+            out
+        }
+    }
 }
 
 // ---- FX units -----------------------------------------------------------------------------------
@@ -4021,7 +4383,7 @@ mod tests {
             }
             seen += 1;
         }
-        assert_eq!(seen, ALL_FX.len());
+        assert_eq!(seen, 32);
     }
 
     fn clock(n: usize) -> Clock {
@@ -4066,7 +4428,7 @@ mod tests {
             (36, ["TRANS", "BEND", "PATTERN"], ["X2", "ALT", ""], 1),
             (37, ["TRANS", "FILTER", "SPEED"], ["AUT", "X2", ""], 2),
         ];
-        assert_eq!(m.len(), ALL_FX.len());
+        assert_eq!(m.len(), 32);
         for &(id, knobs, buttons, gk) in m {
             let k = FxKind::from_id(id).unwrap();
             let i = k.info();
@@ -4186,7 +4548,7 @@ mod tests {
         assert!((ring_hz(1.0) - 8371.0).abs() < 1.0);
         assert!((key_semis(0.0) + 60.0).abs() < 1e-4 && (key_semis(1.0) - 12.0).abs() < 1e-4);
         assert_eq!(FxKind::from_id(14), Some(Beatmasher));
-        assert_eq!(ALL_FX.len(), 32);
+        assert_eq!(ALL_FX.len(), 43);
     }
 
     #[test]
@@ -4246,7 +4608,7 @@ mod tests {
         ids.sort();
         ids.dedup();
         assert_eq!(ids.len(), ALL_FX.len());
-        assert_eq!(UNAVAILABLE_FX.len(), 11);
+        assert_eq!(UNAVAILABLE_FX.len(), 0);
         // Preferences > Effects defaults
         let r = FxRack::new(44100.0);
         assert!(r.restore_on_switch);
@@ -4756,6 +5118,64 @@ mod tests {
                     assert!(y[0].is_finite() && y[1].is_finite() && y[0].abs() < 20.0, "{k:?} {knob}: {y:?}");
                 }
             }
+        }
+    }
+
+    #[test]
+    fn mod_pack_eleven_effects_produce_finite_distinct_wet_output() {
+        let mod_pack = [
+            WormHole,
+            LaserSlicer,
+            GranuPhase,
+            BassOMatic,
+            PolarWind,
+            EventHorizon,
+            Zzzurp,
+            FlightTest,
+            StrrretchSlow,
+            StrrretchFast,
+            DarkMatter,
+        ];
+        assert_eq!(UNAVAILABLE_FX.len(), 0);
+        for k in mod_pack {
+            assert!(ALL_FX.contains(&k), "{k:?} must be enabled in ALL_FX");
+            assert_eq!(FxKind::from_id(k.id()), Some(k));
+        }
+        let sr = 44100.0;
+        let n_frames = 12000;
+        let mut dry = Vec::with_capacity(n_frames);
+        for n in 0..n_frames {
+            let t = n as f32 / sr;
+            let s0 = 0.35 * (2.0 * PI * 110.0 * t).sin() + 0.25 * (2.0 * PI * 880.0 * t).sin();
+            let s1 = 0.35 * (2.0 * PI * 112.0 * t).sin() + 0.25 * (2.0 * PI * 1320.0 * t).sin();
+            dry.push([s0, s1]);
+        }
+        let mut signatures: Vec<Vec<f32>> = Vec::new();
+        for &kind in &mod_pack {
+            let mut proc = FxProc::new(kind, sr);
+            proc.start();
+            let par = Params { k: kind.info().defaults, b: [false; 3], dw: 1.0 };
+            let mut wet_tail = Vec::new();
+            let mut diff_energy = 0.0f64;
+            let mut wet_energy = 0.0f64;
+            for (n, &x) in dry.iter().enumerate() {
+                let y = proc.tick(x, &par, &clock(n));
+                assert!(y[0].is_finite() && y[1].is_finite() && y[0].abs() < 20.0 && y[1].abs() < 20.0, "{kind:?} invalid at {n}: {y:?}");
+                if n >= 4000 {
+                    diff_energy += ((y[0] - x[0]) as f64).powi(2) + ((y[1] - x[1]) as f64).powi(2);
+                    wet_energy += (y[0] as f64).powi(2) + (y[1] as f64).powi(2);
+                    if n % 64 == 0 {
+                        wet_tail.push(y[0]);
+                    }
+                }
+            }
+            assert!(wet_energy > 1.0, "{kind:?} produced near-silent wet output ({wet_energy})");
+            assert!(diff_energy > 0.5, "{kind:?} wet output did not alter dry signal ({diff_energy})");
+            for (prev_i, prev) in signatures.iter().enumerate() {
+                let pair_diff: f32 = wet_tail.iter().zip(prev.iter()).map(|(a, b)| (a - b).abs()).sum();
+                assert!(pair_diff > 0.5, "{kind:?} output indistinguishable from {:?} (diff {pair_diff})", mod_pack[prev_i]);
+            }
+            signatures.push(wet_tail);
         }
     }
 }

@@ -83,9 +83,9 @@ mod win {
     unsafe extern "system" {
         pub fn CreateFileW(name: *const u16, access: u32, share: u32, security: *mut u8, disposition: u32, flags: u32, template: isize) -> isize;
         pub fn DeviceIoControl(h: isize, code: u32, inb: *mut u8, inn: u32, outb: *mut u8, outn: u32, ret: *mut u32, ov: *mut u8) -> i32;
-        pub fn CloseHandle(h: isize) -> i32;
         pub fn GetLastError() -> u32;
     }
+    use crate::win_ffi::close_handle as CloseHandle;
 
     /// The first present DB2 interface's path (`\\?\USB#VID_0A4A&PID_FFD2#...#{02b63b79-...}`),
     /// or None when the DB2 is not on USB. `want_path` false only asks whether there is one.
