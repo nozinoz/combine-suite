@@ -155,101 +155,192 @@ impl TrellisApp {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
     }
-}
 
-impl eframe::App for TrellisApp {
-    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
-        let ctx = ui.ctx().clone();
-        egui::CentralPanel::default()
-            .frame(egui::Frame::new().fill(BG).inner_margin(24))
+    fn render_workspace(&mut self, ui: &mut egui::Ui) {
+        egui::Frame::new()
+            .fill(BG)
+            .inner_margin(20)
             .show(ui, |ui| {
-                ui.vertical(|ui| {
-                    ui.label(RichText::new("Combine : Trellis").size(22.0).color(TEXT).strong());
-                    ui.label(
-                        RichText::new(format!(
-                            "Controller Cue & BeatTick Automation Studio · {} · {:.1} BPM · {} bars",
-                            self.project.name, self.project.bpm, self.project.bars
-                        ))
-                        .size(12.5)
-                        .color(MUTED),
-                    );
-                });
-                ui.add_space(8.0);
-                ui.horizontal_wrapped(|ui| {
-                        if ui.button("Filter Sweep Preset").clicked() {
-                            let tick = BeatTick((self.cursor_beats as i64) * BeatTick::TICKS_PER_BEAT);
-                            self.project.apply_preset(0, TrellisPreset::FilterSweep, tick);
-                            self.status = Some("Added FilterSweep preset breakpoint".into());
-                        }
-                        if ui.button("Echo Build Preset").clicked() {
-                            let tick = BeatTick((self.cursor_beats as i64) * BeatTick::TICKS_PER_BEAT);
-                            self.project.apply_preset(0, TrellisPreset::EchoBuild, tick);
-                            self.status = Some("Added EchoBuild preset breakpoint".into());
-                        }
-                        if ui.button("Export JSON").clicked() {
-                            let out = std::env::temp_dir().join("trellis-sequence.json");
-                            self.status = match self.project.save_json(&out) {
-                                Ok(()) => Some(format!("Saved sequence to {}", out.display())),
-                                Err(e) => Some(e),
-                            };
-                        }
-                        if ui.button("Export PerfCapture JSON").clicked() {
-                            let out = std::env::temp_dir().join("trellis-perfcapture.json");
-                            self.status = match self.perf_script.save_json(&out) {
-                                Ok(()) => Some(format!("Saved PerfCapture script to {}", out.display())),
-                                Err(e) => Some(e),
-                            };
-                        }
-                        if ui.button("Export Bank").clicked() {
-                            let bank = TrellisBank {
-                                schema: sequence::TRELLIS_BANK_SCHEMA.into(),
-                                bank_name: self.project.name.clone(),
-                                projects: vec![self.project.clone()],
-                            };
-                            let out = std::env::temp_dir().join("trellis-bank.json");
-                            self.status = match bank.save_json(&out) {
-                                Ok(()) => Some(format!("Saved Trellis bank -> {}", out.display())),
-                                Err(e) => Some(e),
-                            };
-                        }
-                        if ui.button("Sync -> PerfCapture").clicked() {
-                            self.perf_script = self.project.to_perfcapture();
-                            self.status = Some(format!(
-                                "Synced {} events into PerfCapture script",
-                                self.perf_script.events.len()
-                            ));
-                        }
-                        if ui.button("Import Console Curves").clicked() {
-                            let path = std::env::temp_dir().join("trellis-console-curves.json");
-                            self.status = match ShowControlCurveExport::load_json(&path) {
-                                Ok(curves) => {
-                                    self.project = TrellisProject::from_console_curves(&curves);
-                                    Some(format!(
-                                        "Imported Console curves ({} lanes)",
-                                        self.project.lanes.len()
+                egui::Frame::new()
+                    .fill(PANEL)
+                    .stroke(Stroke::new(1.0, LINE))
+                    .corner_radius(8.0)
+                    .inner_margin(egui::Margin::symmetric(14, 10))
+                    .show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.horizontal(|ui| {
+                            ui.vertical(|ui| {
+                                ui.label(
+                                    RichText::new("Combine : Trellis")
+                                        .size(20.0)
+                                        .color(TEXT)
+                                        .strong(),
+                                );
+                                ui.label(
+                                    RichText::new(format!(
+                                        "Controller Cue & BeatTick Automation Studio · {} · {:.1} BPM · {} bars",
+                                        self.project.name, self.project.bpm, self.project.bars
                                     ))
-                                }
-                                Err(e) => Some(e),
-                            };
-                        }
-                        if ui.button("Export Console Curves").clicked() {
-                            let curves = self.project.to_console_curves(25.0);
-                            let out = std::env::temp_dir().join("trellis-console-curves.json");
-                            self.status = match curves.save_json(&out) {
-                                Ok(()) => Some(format!(
-                                    "Saved Console curves ({} lanes) -> {}",
-                                    curves.lanes.len(),
-                                    out.display()
-                                )),
-                                Err(e) => Some(e),
-                            };
-                        }
-                });
+                                    .size(12.0)
+                                    .color(MUTED),
+                                );
+                            });
+
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    ui.spacing_mut().item_spacing.x = 8.0;
+
+                                    let sync_btn = egui::Button::new(
+                                        RichText::new("Sync -> PerfCapture")
+                                            .size(12.5)
+                                            .strong()
+                                            .color(Color32::WHITE),
+                                    )
+                                    .fill(Color32::from_rgb(0x1E, 0x42, 0x6E))
+                                    .stroke(Stroke::new(1.2, ACCENT))
+                                    .corner_radius(5.0)
+                                    .min_size(egui::vec2(0.0, 28.0));
+                                    if ui.add(sync_btn).clicked() {
+                                        self.perf_script = self.project.to_perfcapture();
+                                        self.status = Some(format!(
+                                            "Synced {} events into PerfCapture script",
+                                            self.perf_script.events.len()
+                                        ));
+                                    }
+
+                                    ui.menu_button(
+                                        RichText::new("Export ▼").size(12.0).color(TEXT),
+                                        |ui| {
+                                            if ui.button("Export JSON").clicked() {
+                                                let out = std::env::temp_dir()
+                                                    .join("trellis-sequence.json");
+                                                self.status = match self.project.save_json(&out) {
+                                                    Ok(()) => Some(format!(
+                                                        "Saved sequence to {}",
+                                                        out.display()
+                                                    )),
+                                                    Err(e) => Some(e),
+                                                };
+                                                ui.close();
+                                            }
+                                            if ui.button("Export PerfCapture JSON").clicked() {
+                                                let out = std::env::temp_dir()
+                                                    .join("trellis-perfcapture.json");
+                                                self.status =
+                                                    match self.perf_script.save_json(&out) {
+                                                        Ok(()) => Some(format!(
+                                                            "Saved PerfCapture script to {}",
+                                                            out.display()
+                                                        )),
+                                                        Err(e) => Some(e),
+                                                    };
+                                                ui.close();
+                                            }
+                                            if ui.button("Export Bank").clicked() {
+                                                let bank = TrellisBank {
+                                                    schema: sequence::TRELLIS_BANK_SCHEMA.into(),
+                                                    bank_name: self.project.name.clone(),
+                                                    projects: vec![self.project.clone()],
+                                                };
+                                                let out =
+                                                    std::env::temp_dir().join("trellis-bank.json");
+                                                self.status = match bank.save_json(&out) {
+                                                    Ok(()) => Some(format!(
+                                                        "Saved Trellis bank -> {}",
+                                                        out.display()
+                                                    )),
+                                                    Err(e) => Some(e),
+                                                };
+                                                ui.close();
+                                            }
+                                            if ui.button("Export Console Curves").clicked() {
+                                                let curves = self.project.to_console_curves(25.0);
+                                                let out = std::env::temp_dir()
+                                                    .join("trellis-console-curves.json");
+                                                self.status = match curves.save_json(&out) {
+                                                    Ok(()) => Some(format!(
+                                                        "Saved Console curves ({} lanes) -> {}",
+                                                        curves.lanes.len(),
+                                                        out.display()
+                                                    )),
+                                                    Err(e) => Some(e),
+                                                };
+                                                ui.close();
+                                            }
+                                        },
+                                    );
+
+                                    ui.menu_button(
+                                        RichText::new("Import ▼").size(12.0).color(TEXT),
+                                        |ui| {
+                                            if ui.button("Import Console Curves").clicked() {
+                                                let path = std::env::temp_dir()
+                                                    .join("trellis-console-curves.json");
+                                                self.status = match ShowControlCurveExport::load_json(
+                                                    &path,
+                                                ) {
+                                                    Ok(curves) => {
+                                                        self.project =
+                                                            TrellisProject::from_console_curves(
+                                                                &curves,
+                                                            );
+                                                        Some(format!(
+                                                            "Imported Console curves ({} lanes)",
+                                                            self.project.lanes.len()
+                                                        ))
+                                                    }
+                                                    Err(e) => Some(e),
+                                                };
+                                                ui.close();
+                                            }
+                                        },
+                                    );
+
+                                    ui.menu_button(
+                                        RichText::new("Presets ▼").size(12.0).color(TEXT),
+                                        |ui| {
+                                            if ui.button("Filter Sweep Preset").clicked() {
+                                                let tick = BeatTick(
+                                                    (self.cursor_beats as i64)
+                                                        * BeatTick::TICKS_PER_BEAT,
+                                                );
+                                                self.project.apply_preset(
+                                                    0,
+                                                    TrellisPreset::FilterSweep,
+                                                    tick,
+                                                );
+                                                self.status = Some(
+                                                    "Added FilterSweep preset breakpoint".into(),
+                                                );
+                                                ui.close();
+                                            }
+                                            if ui.button("Echo Build Preset").clicked() {
+                                                let tick = BeatTick(
+                                                    (self.cursor_beats as i64)
+                                                        * BeatTick::TICKS_PER_BEAT,
+                                                );
+                                                self.project.apply_preset(
+                                                    0,
+                                                    TrellisPreset::EchoBuild,
+                                                    tick,
+                                                );
+                                                self.status = Some(
+                                                    "Added EchoBuild preset breakpoint".into(),
+                                                );
+                                                ui.close();
+                                            }
+                                        },
+                                    );
+                                },
+                            );
+                        });
+                    });
                 if let Some(st) = &self.status {
                     ui.add_space(6.0);
                     ui.label(RichText::new(st).size(12.0).color(OK_TEXT));
                 }
-                ui.add_space(16.0);
+                ui.add_space(12.0);
 
                 ui.horizontal(|ui| {
                     ui.label(RichText::new("Inspect Beat:").size(12.5).color(MUTED));
@@ -541,6 +632,17 @@ impl eframe::App for TrellisApp {
                         });
                 });
             });
+    }
+}
+
+impl eframe::App for TrellisApp {
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        let ctx = ui.ctx().clone();
+        egui::CentralPanel::default()
+            .frame(egui::Frame::NONE)
+            .show(ui, |ui| {
+                self.render_workspace(ui);
+            });
         self.step_screenshot(&ctx);
     }
 }
@@ -588,7 +690,27 @@ mod tests {
     fn build_info_reports_v030() {
         assert_eq!(
             BUILD_INFO,
-            "app=trellis version=0.3.0 scope=authoring transport=json"
+            "app=trellis version=0.3.1 scope=authoring transport=json"
         );
+    }
+
+    #[test]
+    fn trellis_renders_headless_without_panics() {
+        let ctx = egui::Context::default();
+        let cli = Cli::default();
+        let mut app = TrellisApp::new(&ctx, &cli);
+        let mut raw = egui::RawInput::default();
+        raw.screen_rect = Some(egui::Rect::from_min_size(
+            Pos2::ZERO,
+            egui::Vec2::new(1180.0, 740.0),
+        ));
+        let mut out = ctx.run_ui(raw, |ui| {
+            egui::CentralPanel::default()
+                .frame(egui::Frame::NONE)
+                .show(ui, |ui| {
+                    app.render_workspace(ui);
+                });
+        });
+        out.textures_delta.clear();
     }
 }

@@ -549,13 +549,31 @@ impl CrateApp {
     pub(super) fn track_panel_collapsed_ui_for(&mut self, label: &str, ui: &mut egui::Ui) {
         ui.vertical_centered(|ui| {
             if ui.button("\u{2039}").on_hover_text("Expand panel (Ctrl+B)").clicked() {
-                self.toggle_panel();
+                if self.page == super::Page::Library && self.sel_row.is_none() {
+                    self.empty_panel_open = true;
+                } else {
+                    self.toggle_panel();
+                }
             }
         });
         let galley = ui.painter().layout_no_wrap(label.to_string(), egui::FontId::proportional(12.0), theme::GREY);
         let rect = ui.max_rect();
         let pos = egui::pos2(rect.center().x - galley.size().y / 2.0, rect.top() + 56.0 + galley.size().x);
         ui.painter().add(egui::epaint::TextShape::new(pos, galley, theme::GREY).with_angle(-std::f32::consts::FRAC_PI_2));
+    }
+
+    /// Compact empty-state rail when no track is selected and the user expanded the hint drawer.
+    pub(super) fn track_panel_empty_ui(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("SELECTED TRACK").size(11.0).extra_letter_spacing(0.4).color(theme::GREY));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui.button("\u{203A}").on_hover_text("Collapse panel").clicked() {
+                    self.empty_panel_open = false;
+                }
+            });
+        });
+        ui.add_space(6.0);
+        ui.label(RichText::new("Select a track to inspect waveform, cues, and file info.").size(12.0).color(theme::GREY));
     }
 }
 

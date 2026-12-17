@@ -423,6 +423,67 @@ impl CrateApp {
                     ui.add_space(6.0);
                 }
 
+                let recordings_empty = !fixture() && with_cat(&self.dir, |l, _| l.is_empty());
+                if recordings_empty {
+                    ui.add_space(48.0);
+                    let card_w = ui.available_width().min(440.0);
+                    let side_pad = ((ui.available_width() - card_w) / 2.0).max(0.0);
+                    ui.horizontal(|ui| {
+                        ui.add_space(side_pad);
+                        egui::Frame::new()
+                            .fill(theme::BOARD_PANEL)
+                            .stroke(egui::Stroke::new(1.0, theme::BOARD_LINE))
+                            .corner_radius(10.0)
+                            .inner_margin(egui::Margin::same(24))
+                            .show(ui, |ui| {
+                                ui.set_width((card_w - 48.0).max(200.0));
+                                ui.vertical_centered(|ui| {
+                                    egui::Frame::new()
+                                        .fill(theme::BOARD_RAISE)
+                                        .stroke(egui::Stroke::new(1.0, theme::LINE2))
+                                        .corner_radius(12.0)
+                                        .inner_margin(egui::Margin::symmetric(10, 3))
+                                        .show(ui, |ui| {
+                                            ui.label(RichText::new("\u{25CF} RECORDINGS").size(10.5).color(theme::GREY));
+                                        });
+                                    ui.add_space(10.0);
+                                    ui.label(RichText::new("No recordings yet").font(theme::semibold(17.0)).color(theme::TEXT));
+                                    ui.add_space(6.0);
+                                    ui.add(
+                                        egui::Label::new(
+                                            RichText::new("Record a set in DECKS or drop audio files into your library's Recordings folder.")
+                                                .size(12.5)
+                                                .color(theme::GREY),
+                                        )
+                                        .wrap(),
+                                    );
+                                    ui.add_space(16.0);
+                                    ui.horizontal(|ui| {
+                                        let total_bw = 82.0 + 10.0 + 110.0;
+                                        ui.add_space(((ui.available_width() - total_bw) / 2.0).max(0.0));
+                                        let rescan = egui::Button::new(RichText::new("Rescan").size(12.5).color(theme::TEXT))
+                                            .fill(theme::BOARD_RAISE)
+                                            .stroke(egui::Stroke::new(1.0, theme::LINE2))
+                                            .corner_radius(6.0)
+                                            .min_size(egui::vec2(82.0, 30.0));
+                                        if ui.add(rescan).on_hover_text("Rescan Recordings folders").clicked() {
+                                            *CAT.lock().unwrap() = None;
+                                        }
+                                        ui.add_space(10.0);
+                                        let decks = egui::Button::new(RichText::new("Open DECKS").font(theme::semibold(12.5)).color(egui::Color32::from_rgb(0x12, 0x12, 0x14)))
+                                            .fill(theme::ACCENT)
+                                            .corner_radius(6.0)
+                                            .min_size(egui::vec2(110.0, 30.0));
+                                        if ui.add(decks).on_hover_text("Launch DECKS to record a mix").clicked() {
+                                            super::launch_decks();
+                                        }
+                                    });
+                                });
+                            });
+                    });
+                    return;
+                }
+
                 ui.add_space(12.0);
                 // REC-013: the waveform panel, 90 px high; real peaks computed on a background thread
                 let (wave, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 90.0), egui::Sense::hover());
@@ -567,7 +628,7 @@ impl CrateApp {
         // REC-008..010: one row per recording in <library>\Recordings and DECKS Recordings, newest first
         let rows: Vec<(String, String, bool)> = with_cat(&self.dir, |l, s| l.iter().enumerate().map(|(i, r)| (recordings::label(r), recordings::length_text(r.seconds), *s == Some(i))).collect());
         if rows.is_empty() {
-            super::empty_state::empty_box(ui, "No recordings yet");
+            ui.label(RichText::new("No recordings found").size(12.0).color(theme::GREY));
         }
         let mut click = None;
         for (i, (name, len, on)) in rows.iter().enumerate() {

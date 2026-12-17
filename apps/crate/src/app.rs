@@ -77,6 +77,8 @@ pub struct CrateApp {
     editing: Option<([u8; 16], table::Column, String)>,
     /// the row last clicked: its edited tags show the amber bar under the table
     sel_row: Option<[u8; 16]>,
+    /// tracks the previous selected row so Library auto-expands the right rail on selection
+    last_sel_row: Option<[u8; 16]>,
     /// follows another window's writes (data_version polling); None without a library
     poller: Option<crate::live::Poller>,
     /// watches `<library_dir>/sync/link-import.json` for Combine Link SQLite imports
@@ -143,8 +145,14 @@ pub struct CrateApp {
     all_total: Option<u64>,
     /// the track right-click menu: where, the row clicked, the rows it works on
     track_menu: Option<(egui::Pos2, [u8; 16], Vec<[u8; 16]>)>,
-    /// the Library tree's fixed rows: 0 none, 1 Missing files, 2 Recently added (the table shows a search over the whole library)
+    /// the Library tree's fixed rows: 0 none, 1 Missing files, 2 Recently added, 3 Inbox: new arrivals
     quick: u8,
+    /// persisted Inbox triage state (marked Done arrivals & Hide inbox from main library)
+    inbox_triage: crate::inbox::TriageState,
+    /// selected arrival keys in the Library Inbox triage view
+    inbox_picked: std::collections::HashSet<String>,
+    /// whether the empty right-hand rail hint drawer was manually expanded while no track is selected
+    empty_panel_open: bool,
     /// the footer's import lines, looked up at most every 5 s
     footer: Option<(std::time::Instant, String, String)>,
     /// (missing files, recently added) counts for those rows, looked up at most every 5 s
@@ -411,7 +419,7 @@ impl CrateApp {
                 });
             }
         }
-        let mut app = CrateApp { analysis: None, panel_wave: None, panel_spec: None, panel_glide: combine_wave::Glide::default(), vinyl: vinyl_view::VinylCache::default(), panel_source: None, rail: crate::rail::Rail::load(&dir), rail_menu: std::env::var_os("CRATE_SHOT_RAIL_MENU").is_some().then(|| egui::pos2(8.0, 8.0)), rail_dlg: std::env::var_os("CRATE_SHOT_RAIL_DLG").is_some(), smart_ed: organise_page::SmartEd::start(), gm_tab: std::env::var("CRATE_SHOT_GM_TAB").ok().and_then(|t| t.parse().ok()).unwrap_or(0), gm_query: String::new(), editor: None, editor_tab: Default::default(), editor_wave: None, browser: Default::default(), editor_grid: None, editor_run: None, ed: Default::default(), ed_reanalyse: None, tag_dlg: None, link_watcher: crate::sync_bridge::LinkImportWatcher::new(&dir_for_panel), rec_watcher: if shot_is_none { Some(crate::recordings::RecordingsWatcher::start(&dir_for_panel, { let c = ctx.clone(); move || c.request_repaint() })) } else { None }, link_notice: None, library, dir, stage: Stage::Idle, table, source, tree: Vec::new(), selected: None, shot, pre: crate::prelisten_ui::Pre::new(), play: None, editing: None, sel_row: picked_at_start.iter().next().copied(), poller, visible: (0, 40), picked: picked_at_start, anchor: None, tags: None, tag_text: String::new(), new_tag: None, tag_note: None, view, all_total: None, track_menu: None, quick: 0, footer: None, quick_counts: None, lookup_batch: None, lookup_ctx: Some(ctx.clone()), panel_open: crate::views::load_panel(&dir_for_panel) && std::env::var_os("CRATE_SHOT_PANEL_CLOSED").is_none(), tree_open: crate::views::load_tree(&dir_for_panel), covers: Default::default(), grouped: crate::grouped::Groups::new(), page: if std::env::var_os("CRATE_SHOT_PAGE_RECORDINGS").is_some() { Page::Recordings } else if std::env::var_os("CRATE_SHOT_PAGE_MASHUP").is_some() { Page::Mashup } else if std::env::var_os("CRATE_SHOT_PAGE_GETMUSIC").is_some() { Page::GetMusic } else if std::env::var_os("CRATE_SHOT_PAGE_ORGANISE").is_some() { Page::Organise } else if std::env::var_os("CRATE_SHOT_PAGE_HOME").is_some() { Page::Home } else if std::env::var_os("CRATE_SHOT_PAGE_IMPORT").is_some() { Page::Import } else if std::env::var_os("CRATE_SHOT_PAGE_PREFS").is_some() { Page::Prefs } else if std::env::var_os("CRATE_SHOT_PAGE_GIGS").is_some() { Page::Gigs } else if std::env::var_os("CRATE_SHOT_PAGE_EXPORT").is_some() { Page::Export } else if std::env::var_os("CRATE_SHOT_PAGE_SETUP").is_some() || (shot_is_none && first_run) { Page::Setup } else if shot_is_none { Page::Home } else { Page::Library }, traktor_found: import_page::traktor_found(), import_from: import_page::Src::Usb, mixxx_found: crate::mixxx_import::default_db().is_some(), mixxx_file: None, other_file: None, mixxx_opts: Default::default(), traktor_file: None, import_note: None, keep: Default::default(), gigs: None, gig_list: Vec::new(), gig_pick: None, gig_menu: None, open_gigs: Vec::new(), gig_view: None, new_gig: None, slot_name: String::new(), slot_focus: false, slot_rename: None, slot_menu: None, gig_lists: Vec::new(), open_lists: Default::default(), list_rename: None, list_name: String::new(), list_focus: false, gigs_list_view: false, add_to_gig: None, add_songs: None, add_request: false, times_dlg: None, export: export_page::ExportState::load(&dir_for_panel), setup: { let mut s = setup_page::SetupState::load(&dir_for_panel); if let Some(n) = std::env::var("CRATE_SHOT_SETUP_STEP").ok().and_then(|n| n.parse::<usize>().ok()) { s.step = n.min(6); } s }, rules_dlg: None, gig_copy: None, gig_tracks: Default::default(), list_sel: None, tick_menu: None, gig_fixes: None, gig_check: None, files: std::collections::HashMap::new(), row_state: Default::default(), panel_cues: None, relink_dlg: None, dup_dlg: None, stems_dlg: None, remote_browse: Default::default(), heavy_job_confirm: None, stem_batch: None, last_import: std::env::var_os("CRATE_SHOT_FOOTER").map(|_| "Import done: 3,311 of 3,311 tracks, 0 skipped".to_string()) };
+        let mut app = CrateApp { analysis: None, panel_wave: None, panel_spec: None, panel_glide: combine_wave::Glide::default(), vinyl: vinyl_view::VinylCache::default(), panel_source: None, rail: crate::rail::Rail::load(&dir), rail_menu: std::env::var_os("CRATE_SHOT_RAIL_MENU").is_some().then(|| egui::pos2(8.0, 8.0)), rail_dlg: std::env::var_os("CRATE_SHOT_RAIL_DLG").is_some(), smart_ed: organise_page::SmartEd::start(), gm_tab: std::env::var("CRATE_SHOT_GM_TAB").ok().and_then(|t| t.parse().ok()).unwrap_or(0), gm_query: String::new(), editor: None, editor_tab: Default::default(), editor_wave: None, browser: Default::default(), editor_grid: None, editor_run: None, ed: Default::default(), ed_reanalyse: None, tag_dlg: None, link_watcher: crate::sync_bridge::LinkImportWatcher::new(&dir_for_panel), rec_watcher: if shot_is_none { Some(crate::recordings::RecordingsWatcher::start(&dir_for_panel, { let c = ctx.clone(); move || c.request_repaint() })) } else { None }, link_notice: None, library, dir, stage: Stage::Idle, table, source, tree: Vec::new(), selected: None, shot, pre: crate::prelisten_ui::Pre::new(), play: None, editing: None, sel_row: picked_at_start.iter().next().copied(), last_sel_row: picked_at_start.iter().next().copied(), poller, visible: (0, 40), picked: picked_at_start, anchor: None, tags: None, tag_text: String::new(), new_tag: None, tag_note: None, view, all_total: None, track_menu: None, quick: 0, inbox_triage: crate::inbox::load_triage(&dir_for_panel), inbox_picked: Default::default(), empty_panel_open: false, footer: None, quick_counts: None, lookup_batch: None, lookup_ctx: Some(ctx.clone()), panel_open: crate::views::load_panel(&dir_for_panel) && std::env::var_os("CRATE_SHOT_PANEL_CLOSED").is_none(), tree_open: crate::views::load_tree(&dir_for_panel), covers: Default::default(), grouped: crate::grouped::Groups::new(), page: if std::env::var_os("CRATE_SHOT_PAGE_RECORDINGS").is_some() { Page::Recordings } else if std::env::var_os("CRATE_SHOT_PAGE_MASHUP").is_some() { Page::Mashup } else if std::env::var_os("CRATE_SHOT_PAGE_GETMUSIC").is_some() { Page::GetMusic } else if std::env::var_os("CRATE_SHOT_PAGE_ORGANISE").is_some() { Page::Organise } else if std::env::var_os("CRATE_SHOT_PAGE_HOME").is_some() { Page::Home } else if std::env::var_os("CRATE_SHOT_PAGE_IMPORT").is_some() { Page::Import } else if std::env::var_os("CRATE_SHOT_PAGE_PREFS").is_some() { Page::Prefs } else if std::env::var_os("CRATE_SHOT_PAGE_GIGS").is_some() { Page::Gigs } else if std::env::var_os("CRATE_SHOT_PAGE_EXPORT").is_some() { Page::Export } else if std::env::var_os("CRATE_SHOT_PAGE_SETUP").is_some() || (shot_is_none && first_run) { Page::Setup } else if shot_is_none { Page::Home } else { Page::Library }, traktor_found: import_page::traktor_found(), import_from: import_page::Src::Usb, mixxx_found: crate::mixxx_import::default_db().is_some(), mixxx_file: None, other_file: None, mixxx_opts: Default::default(), traktor_file: None, import_note: None, keep: Default::default(), gigs: None, gig_list: Vec::new(), gig_pick: None, gig_menu: None, open_gigs: Vec::new(), gig_view: None, new_gig: None, slot_name: String::new(), slot_focus: false, slot_rename: None, slot_menu: None, gig_lists: Vec::new(), open_lists: Default::default(), list_rename: None, list_name: String::new(), list_focus: false, gigs_list_view: false, add_to_gig: None, add_songs: None, add_request: false, times_dlg: None, export: export_page::ExportState::load(&dir_for_panel), setup: { let mut s = setup_page::SetupState::load(&dir_for_panel); if let Some(n) = std::env::var("CRATE_SHOT_SETUP_STEP").ok().and_then(|n| n.parse::<usize>().ok()) { s.step = n.min(6); } s }, rules_dlg: None, gig_copy: None, gig_tracks: Default::default(), list_sel: None, tick_menu: None, gig_fixes: None, gig_check: None, files: std::collections::HashMap::new(), row_state: Default::default(), panel_cues: None, relink_dlg: None, dup_dlg: None, stems_dlg: None, remote_browse: Default::default(), heavy_job_confirm: None, stem_batch: None, last_import: std::env::var_os("CRATE_SHOT_FOOTER").map(|_| "Import done: 3,311 of 3,311 tracks, 0 skipped".to_string()) };
         // CRATE_SHOT_RAIL_MOVED=1 (RAIL-020): the rail after a drag of the last movable item to the top of the movable ones, shown in the customise dialog
         if app.shot.is_some() && std::env::var_os("CRATE_SHOT_PRELISTEN").is_some() {
             app.pre.title = "Wish I Didn't Miss You (John Morales M+M Mix)".to_string();
@@ -915,13 +923,32 @@ impl CrateApp {
         }
     }
 
-    /// A fixed row of the Library tree: the table shows a search over the whole library (1 missing files, 2 added in the last week).
+    /// A fixed row of the Library tree: 1 Missing files, 2 Recently added, 3 Inbox: new arrivals.
     fn select_quick(&mut self, q: u8) {
         self.quick = q;
         self.selected = None;
+        if q == 3 {
+            return;
+        }
         self.table.scope = Scope::Rule(if q == 1 { "missing:yes".to_string() } else { "added:7d".to_string() });
         if let Some(s) = &self.source {
             self.table.reset(s.as_ref());
+        }
+    }
+
+    pub(super) fn pending_arrivals(&self, ui: &egui::Ui) -> Vec<crate::inbox::Arrival> {
+        let raw = self.arrivals(ui);
+        crate::inbox::pending(&raw, &self.inbox_triage)
+    }
+
+    fn apply_inbox_hide_filter(&mut self) {
+        if self.quick != 3 && self.inbox_triage.hide_from_library {
+            let dir = &self.dir;
+            self.table.rows.retain(|r| {
+                r.path
+                    .as_deref()
+                    .map_or(true, |p| !crate::inbox::is_inbox_path(dir, p))
+            });
         }
     }
 
@@ -1208,19 +1235,7 @@ impl CrateApp {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.add_space(12.0);
                     if ui.add(egui::Button::new(RichText::new("Open DECKS").size(12.0)).corner_radius(8.0)).clicked() {
-                        let candidates: Vec<std::path::PathBuf> = [
-                            std::env::var_os("LOCALAPPDATA").map(|d| std::path::PathBuf::from(d).join("Combine").join("bin").join("decks").join("decks.exe")),
-                            std::env::var_os("LOCALAPPDATA").map(|d| std::path::PathBuf::from(d).join("Combine").join("apps").join("decks").join("decks.exe")),
-                            std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.join("decks.exe"))),
-                            Some(std::path::PathBuf::from("apps/decks/app/target/release/decks.exe")),
-                            Some(std::path::PathBuf::from("decks.exe")),
-                        ]
-                        .into_iter()
-                        .flatten()
-                        .collect();
-                        if let Some(exe) = candidates.into_iter().find(|p| p.exists() || p == std::path::Path::new("decks.exe")) {
-                            let _ = std::process::Command::new(&exe).spawn();
-                        }
+                        launch_decks();
                     }
                     ui.label(RichText::new(format!("This laptop \u{00B7} {lib_dir}")).size(11.0).color(theme::GREY))
                         .on_hover_text("Current library folder (change in Prefs)");
@@ -1344,14 +1359,13 @@ impl CrateApp {
                 self.quick_counts = Some((std::time::Instant::now(), missing, recent));
             }
             let (_, missing, recent) = self.quick_counts.unwrap_or((std::time::Instant::now(), 0, 0));
-            let inbox = self.arrivals(ui).len() as u64;
+            let inbox = self.pending_arrivals(ui).len() as u64;
             let mut quick: Option<u8> = None;
-            let mut open_inbox = false;
             if tree_row(ui, self.selected.is_none() && self.quick == 0, "\u{266A}", "All tracks", self.all_total, 0, None) {
                 picked = Some(None);
             }
-            if tree_row(ui, false, "\u{2193}", "Inbox: new arrivals", Some(inbox), 0, None) {
-                open_inbox = true;
+            if tree_row(ui, self.quick == 3, "\u{2193}", "Inbox: new arrivals", Some(inbox), 0, None) {
+                quick = Some(3);
             }
             if tree_row(ui, self.quick == 1, "!", "Missing files", Some(missing), 0, None) {
                 quick = Some(1);
@@ -1380,10 +1394,6 @@ impl CrateApp {
             }
             if let Some(q) = quick {
                 self.select_quick(q);
-            }
-            if open_inbox {
-                self.gm_tab = 1;
-                self.page = Page::GetMusic;
             }
             egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
                 tree_ui(ui, &self.tree, None, self.selected, &mut picked);
@@ -1443,7 +1453,27 @@ impl CrateApp {
         });
         }
         if self.page == Page::Library {
-            if self.panel_open {
+            if self.sel_row != self.last_sel_row {
+                if self.sel_row.is_some()
+                    && self.last_sel_row.is_none()
+                    && !(self.shot.is_some() && std::env::var_os("CRATE_SHOT_PANEL_CLOSED").is_some())
+                {
+                    self.panel_open = true;
+                }
+                self.last_sel_row = self.sel_row;
+            }
+            if self.sel_row.is_none() {
+                if self.empty_panel_open {
+                    egui::Panel::right("details").exact_size(220.0).show(ui, |ui| {
+                        self.track_panel_empty_ui(ui);
+                    });
+                } else {
+                    // auto-collapse empty right rail when no track is selected
+                    egui::Panel::right("details").exact_size(40.0).show(ui, |ui| {
+                        self.track_panel_collapsed_ui_for("Select a track", ui);
+                    });
+                }
+            } else if self.panel_open {
                 egui::Panel::right("details").exact_size(340.0).show(ui, |ui| {
                     self.track_panel_ui(ui);
                 });
@@ -1592,7 +1622,11 @@ impl CrateApp {
             // CRATE_SHOT_EDITOR_SAMPLE=1: the board's sample song (Sample track 03) with its grid (124 BPM, first beat 0:02.0) and its four cues; the playhead goes to 1:06.4
             let sample = std::env::var_os("CRATE_SHOT_EDITOR_SAMPLE").is_some();
             self.editor = self.table.rows.iter().find(|r| sample && r.title.as_deref() == Some("Sample track 03")).or(self.table.rows.first()).map(|r| r.uid);
-            if std::env::var_os("CRATE_SHOT_EDITOR_AUDIO").is_some() {
+            if std::env::var_os("CRATE_SHOT_EDITOR_AUDIO").is_some()
+                || ((std::env::var_os("CRATE_SHOT_EDITOR_TIP").is_some()
+                    || matches!(std::env::var("CRATE_SHOT_HOVER").ok().as_deref(), Some("audacity" | "EDT-006")))
+                    && std::env::var_os("CRATE_SHOT_EDITOR_TAB").is_none())
+            {
                 if let Some(r) = self.table.rows.first().cloned() {
                     self.editor_tab = editor_page::Tab::Audio;
                     self.aud_enter(r.uid, r.path.clone(), r.title.clone().unwrap_or_default());
@@ -1600,6 +1634,7 @@ impl CrateApp {
             }
             if std::env::var("CRATE_SHOT_EDITOR").as_deref() == Ok("cues") {
                 self.editor_tab = editor_page::Tab::Cues;
+                self.ed.adv_panel = editor_view::AdvPanel::Cue;
             }
             if std::env::var_os("CRATE_SHOT_TAGDLG").is_some() {
                 // test render: a sample preview of a tag write
@@ -1610,13 +1645,25 @@ impl CrateApp {
             let loaded = !shot_empty && std::env::var("CRATE_SHOT_EDITOR").as_deref() != Ok("empty") && (sample || std::env::var("CRATE_SHOT_EDITOR").as_deref() == Ok("loaded") || std::env::var_os("CRATE_SHOT_EDITOR_TAB").is_some());
             if let Ok(t) = std::env::var("CRATE_SHOT_EDITOR_TAB") {
                 self.editor_tab = match t.to_lowercase().as_str() {
-                    "beat grid" | "grid" => editor_page::Tab::Grid,
-                    "cue points" | "cues" => editor_page::Tab::Cues,
+                    "beat grid" | "grid" => {
+                        self.ed.adv_panel = editor_view::AdvPanel::Grid;
+                        editor_page::Tab::Grid
+                    }
+                    "cue points" | "cues" => {
+                        self.ed.adv_panel = editor_view::AdvPanel::Cue;
+                        editor_page::Tab::Cues
+                    }
                     "loops" | "loops, trim and gain" => editor_page::Tab::Loops,
+                    "audio" | "edit audio" => editor_page::Tab::Audio,
                     "format" => editor_page::Tab::Format,
                     "stems" => editor_page::Tab::Stems,
                     _ => editor_page::Tab::Info,
                 };
+                if self.editor_tab == editor_page::Tab::Audio {
+                    if let Some(r) = self.table.rows.first().cloned() {
+                        self.aud_enter(r.uid, r.path.clone(), r.title.clone().unwrap_or_default());
+                    }
+                }
             }
             // test renders: CRATE_SHOT_EDITOR_FIELDS=1 fills Composer, Colour, Grouping and Tags for the first song and edits its Genre (EDT-053, EDT-054)
             if std::env::var_os("CRATE_SHOT_EDITOR_FIELDS").is_some() {
@@ -1781,6 +1828,10 @@ impl CrateApp {
 impl CrateApp {
     /// Search box, header (click to sort, right-click for the column picker) and the rows, one page at a time.
     fn table_ui(&mut self, ui: &mut egui::Ui) {
+        if self.quick == 3 {
+            self.inbox_triage_ui(ui);
+            return;
+        }
         if self.source.is_none() {
             return;
         }
@@ -1983,6 +2034,7 @@ impl CrateApp {
             }
         }
         self.lookup_banner_ui(ui);
+        self.apply_inbox_hide_filter();
         let Some(src) = self.source.as_ref() else { return };
         let src = src.as_ref();
         if self.view == crate::views::View::Covers {
@@ -2334,9 +2386,354 @@ impl CrateApp {
         } else if near_end {
             self.table.load_more(src);
         }
+        let _ = src;
         if let Some(e) = &self.table.error {
             ui.label(RichText::new(e).color(egui::Color32::from_rgb(0xE3, 0xA2, 0x4A)));
         }
+        self.apply_inbox_hide_filter();
+    }
+
+    fn inbox_triage_ui(&mut self, ui: &mut egui::Ui) {
+        let pending = self.pending_arrivals(ui);
+        let visible_keys: std::collections::HashSet<String> =
+            pending.iter().map(crate::inbox::arrival_key).collect();
+        self.inbox_picked.retain(|k| visible_keys.contains(k));
+
+        let mut selected_done = false;
+        let mut all_done = false;
+        let mut toggle_hide = false;
+        let mut reset_done = false;
+        let mut open_get_music = false;
+
+        ui.add_space(6.0);
+        egui::Frame::new()
+            .fill(theme::BOARD_PANEL)
+            .stroke(egui::Stroke::new(1.0, theme::BOARD_LINE))
+            .corner_radius(8.0)
+            .inner_margin(egui::Margin::symmetric(12, 10))
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    let tree_lbl = if self.tree_open {
+                        "Hide playlists sidebar"
+                    } else {
+                        "Show playlists sidebar"
+                    };
+                    let tr_btn = egui::Button::new(
+                        RichText::new("\u{25E7}").color(if self.tree_open {
+                            theme::ACCENT_TEXT
+                        } else {
+                            theme::GREY
+                        }),
+                    )
+                    .fill(if self.tree_open {
+                        theme::SEL
+                    } else {
+                        egui::Color32::TRANSPARENT
+                    })
+                    .stroke(egui::Stroke::NONE)
+                    .corner_radius(4.0);
+                    if ui.add(tr_btn).on_hover_text(tree_lbl).clicked() {
+                        self.tree_open = !self.tree_open;
+                        let _ = crate::views::save_tree(&self.dir, self.tree_open);
+                    }
+                    ui.add_space(4.0);
+                    ui.label(
+                        RichText::new("Inbox: new arrivals")
+                            .font(theme::semibold(14.5))
+                            .color(theme::TEXT),
+                    );
+                    egui::Frame::new()
+                        .fill(theme::ACCENT_FILL)
+                        .stroke(egui::Stroke::new(1.0, theme::ACCENT_LINE))
+                        .corner_radius(10.0)
+                        .inner_margin(egui::Margin::symmetric(8, 2))
+                        .show(ui, |ui| {
+                            ui.label(
+                                RichText::new(format!("{} pending", pending.len()))
+                                    .size(11.0)
+                                    .color(theme::ACCENT_TEXT),
+                            );
+                        });
+                    if !self.inbox_picked.is_empty() {
+                        ui.label(
+                            RichText::new(format!("\u{00B7} {} selected", self.inbox_picked.len()))
+                                .size(11.5)
+                                .color(theme::TEXT_2),
+                        );
+                    }
+
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let sel_enabled = !self.inbox_picked.is_empty();
+                        let sel_btn = egui::Button::new(
+                            RichText::new("Selected Done").size(12.0).color(if sel_enabled {
+                                egui::Color32::from_rgb(0x12, 0x12, 0x14)
+                            } else {
+                                theme::GREY
+                            }),
+                        )
+                        .fill(if sel_enabled {
+                            theme::ACCENT
+                        } else {
+                            theme::BOARD_RAISE
+                        })
+                        .stroke(egui::Stroke::new(
+                            1.0,
+                            if sel_enabled {
+                                theme::ACCENT
+                            } else {
+                                theme::LINE2
+                            },
+                        ))
+                        .corner_radius(6.0);
+                        if ui.add_enabled(sel_enabled, sel_btn).clicked() {
+                            selected_done = true;
+                        }
+
+                        let all_enabled = !pending.is_empty();
+                        let all_btn = egui::Button::new(
+                            RichText::new("All Done").size(12.0).color(if all_enabled {
+                                theme::TEXT
+                            } else {
+                                theme::GREY
+                            }),
+                        )
+                        .fill(theme::BOARD_RAISE)
+                        .stroke(egui::Stroke::new(1.0, theme::LINE2))
+                        .corner_radius(6.0);
+                        if ui.add_enabled(all_enabled, all_btn).clicked() {
+                            all_done = true;
+                        }
+
+                        let mut hide = self.inbox_triage.hide_from_library;
+                        if ui
+                            .checkbox(
+                                &mut hide,
+                                RichText::new("Hide inbox from main library")
+                                    .size(11.5)
+                                    .color(theme::TEXT_2),
+                            )
+                            .changed()
+                        {
+                            toggle_hide = true;
+                        }
+                    });
+                });
+            });
+
+        ui.add_space(8.0);
+        if pending.is_empty() {
+            ui.add_space(36.0);
+            let card_w = ui.available_width().min(440.0);
+            let side_pad = ((ui.available_width() - card_w) / 2.0).max(0.0);
+            ui.horizontal(|ui| {
+                ui.add_space(side_pad);
+                egui::Frame::new()
+                    .fill(theme::BOARD_PANEL)
+                    .stroke(egui::Stroke::new(1.0, theme::BOARD_LINE))
+                    .corner_radius(10.0)
+                    .inner_margin(egui::Margin::same(24))
+                    .show(ui, |ui| {
+                        ui.set_width((card_w - 48.0).max(200.0));
+                        ui.vertical_centered(|ui| {
+                            ui.label(
+                                RichText::new("Inbox clear")
+                                    .font(theme::semibold(16.0))
+                                    .color(theme::TEXT),
+                            );
+                            ui.add_space(4.0);
+                            ui.label(
+                                RichText::new("New Soulseek downloads and Inbox folder drops appear here for triage.")
+                                    .size(12.0)
+                                    .color(theme::GREY),
+                            );
+                            ui.add_space(14.0);
+                            ui.horizontal(|ui| {
+                                if ui
+                                    .add(
+                                        egui::Button::new(RichText::new("Open Get music").size(12.0))
+                                            .fill(theme::BOARD_RAISE)
+                                            .stroke(egui::Stroke::new(1.0, theme::LINE2))
+                                            .corner_radius(6.0),
+                                    )
+                                    .clicked()
+                                {
+                                    open_get_music = true;
+                                }
+                                if !self.inbox_triage.done.is_empty()
+                                    && ui
+                                        .add(
+                                            egui::Button::new(
+                                                RichText::new("Restore triaged items")
+                                                    .size(12.0)
+                                                    .color(theme::GREY),
+                                            )
+                                            .fill(egui::Color32::TRANSPARENT)
+                                            .stroke(egui::Stroke::NONE),
+                                        )
+                                        .clicked()
+                                {
+                                    reset_done = true;
+                                }
+                            });
+                        });
+                    });
+            });
+        } else {
+            let now_ms = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_millis() as i64)
+                .unwrap_or(0);
+            let all_selected = pending
+                .iter()
+                .all(|a| self.inbox_picked.contains(&crate::inbox::arrival_key(a)));
+            ui.horizontal(|ui| {
+                ui.add_space(10.0);
+                let mut check_all = all_selected;
+                if ui.checkbox(&mut check_all, "").clicked() {
+                    if check_all {
+                        for a in &pending {
+                            self.inbox_picked.insert(crate::inbox::arrival_key(a));
+                        }
+                    } else {
+                        self.inbox_picked.clear();
+                    }
+                }
+                ui.label(RichText::new("File").size(11.5).color(theme::GREY));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.add_space(16.0);
+                    ui.label(RichText::new("Status").size(11.5).color(theme::GREY));
+                    ui.add_space(48.0);
+                    ui.label(RichText::new("Arrived").size(11.5).color(theme::GREY));
+                    ui.add_space(44.0);
+                    ui.label(RichText::new("Size").size(11.5).color(theme::GREY));
+                });
+            });
+            ui.separator();
+            egui::ScrollArea::vertical()
+                .auto_shrink([false, false])
+                .id_salt("lib-inbox-triage")
+                .show(ui, |ui| {
+                    ui.spacing_mut().item_spacing.y = 0.0;
+                    for a in &pending {
+                        let key = crate::inbox::arrival_key(a);
+                        let picked = self.inbox_picked.contains(&key);
+                        let (rect, resp) = ui.allocate_exact_size(
+                            egui::vec2(ui.available_width(), 34.0),
+                            egui::Sense::click(),
+                        );
+                        if picked {
+                            ui.painter()
+                                .rect_filled(rect, 0.0, egui::Color32::from_rgb(0x24, 0x30, 0x3F));
+                        } else if resp.hovered() {
+                            ui.painter()
+                                .rect_filled(rect, 0.0, egui::Color32::from_rgb(0x18, 0x18, 0x1D));
+                        }
+                        ui.painter().hline(
+                            rect.x_range(),
+                            rect.bottom() - 0.5,
+                            egui::Stroke::new(1.0, theme::BOARD_ROW_LINE),
+                        );
+
+                        let tb = egui::Rect::from_center_size(
+                            egui::pos2(rect.left() + 20.0, rect.center().y),
+                            egui::vec2(14.0, 14.0),
+                        );
+                        export_page::mark(ui.painter(), tb.center(), picked as u8, 14.0, &|c| c);
+
+                        let size_s = crate::inbox::size_text(a.size);
+                        let age_s = home_page::age_text(a.modified_ms, now_ms);
+                        let right_reserve = 260.0;
+                        let name_w = (rect.width() - 42.0 - right_reserve).max(120.0);
+                        let mut job = egui::text::LayoutJob::simple_singleline(
+                            a.name.clone(),
+                            egui::FontId::proportional(13.0),
+                            theme::TEXT,
+                        );
+                        job.wrap.max_width = name_w;
+                        job.wrap.max_rows = 1;
+                        job.wrap.overflow_character = Some('\u{2026}');
+                        let ng = ui.painter().layout_job(job);
+                        ui.painter().galley(
+                            egui::pos2(rect.left() + 40.0, rect.center().y - ng.size().y / 2.0),
+                            ng,
+                            theme::TEXT,
+                        );
+
+                        ui.painter().text(
+                            egui::pos2(rect.right() - 200.0, rect.center().y),
+                            egui::Align2::RIGHT_CENTER,
+                            size_s,
+                            egui::FontId::proportional(12.0),
+                            theme::GREY,
+                        );
+                        ui.painter().text(
+                            egui::pos2(rect.right() - 108.0, rect.center().y),
+                            egui::Align2::RIGHT_CENTER,
+                            age_s,
+                            egui::FontId::proportional(12.0),
+                            theme::GREY,
+                        );
+                        ui.painter().text(
+                            egui::pos2(rect.right() - 16.0, rect.center().y),
+                            egui::Align2::RIGHT_CENTER,
+                            "New arrival",
+                            egui::FontId::proportional(11.5),
+                            theme::OK_TEXT,
+                        );
+
+                        if resp.clicked() {
+                            if picked {
+                                self.inbox_picked.remove(&key);
+                            } else {
+                                self.inbox_picked.insert(key);
+                            }
+                        }
+                    }
+                });
+        }
+
+        if selected_done {
+            let items: Vec<&crate::inbox::Arrival> = pending
+                .iter()
+                .filter(|a| self.inbox_picked.contains(&crate::inbox::arrival_key(a)))
+                .collect();
+            crate::inbox::mark_done(&mut self.inbox_triage, &items);
+            self.inbox_picked.clear();
+            let _ = crate::inbox::save_triage(&self.dir, &self.inbox_triage);
+        } else if all_done {
+            crate::inbox::mark_all_done(&mut self.inbox_triage, &pending);
+            self.inbox_picked.clear();
+            let _ = crate::inbox::save_triage(&self.dir, &self.inbox_triage);
+        } else if toggle_hide {
+            self.inbox_triage.hide_from_library = !self.inbox_triage.hide_from_library;
+            let _ = crate::inbox::save_triage(&self.dir, &self.inbox_triage);
+            if let Some(src) = &self.source {
+                self.table.reset(src.as_ref());
+            }
+            self.apply_inbox_hide_filter();
+        } else if reset_done {
+            self.inbox_triage.done.clear();
+            let _ = crate::inbox::save_triage(&self.dir, &self.inbox_triage);
+        }
+        if open_get_music {
+            self.page = Page::GetMusic;
+        }
+    }
+}
+
+pub(super) fn launch_decks() {
+    let candidates: Vec<std::path::PathBuf> = [
+        std::env::var_os("LOCALAPPDATA").map(|d| std::path::PathBuf::from(d).join("Combine").join("bin").join("decks").join("decks.exe")),
+        std::env::var_os("LOCALAPPDATA").map(|d| std::path::PathBuf::from(d).join("Combine").join("apps").join("decks").join("decks.exe")),
+        std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.join("decks.exe"))),
+        Some(std::path::PathBuf::from("apps/decks/app/target/release/decks.exe")),
+        Some(std::path::PathBuf::from("decks.exe")),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    if let Some(exe) = candidates.into_iter().find(|p| p.exists() || p == std::path::Path::new("decks.exe")) {
+        let _ = std::process::Command::new(&exe).spawn();
     }
 }
 

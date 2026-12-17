@@ -187,3 +187,112 @@ fn waveform_keeps_exact_size_and_position_across_tabs_and_edit_audio() {
     drop(app);
     let _ = std::fs::remove_dir_all(dir);
 }
+
+fn push_shape_text(shape: &egui::epaint::Shape, out: &mut Vec<String>) {
+    match shape {
+        egui::epaint::Shape::Text(t) => out.push(t.galley.text().to_string()),
+        egui::epaint::Shape::Vec(v) => {
+            for s in v {
+                push_shape_text(s, out);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn collect_text(shapes: &[eframe::epaint::ClippedShape]) -> Vec<String> {
+    let mut out = Vec::new();
+    for cs in shapes {
+        push_shape_text(&cs.shape, &mut out);
+    }
+    out
+}
+
+#[test]
+fn editor_uses_single_bottom_tab_axis_moves_audacity_to_audio_and_keeps_kgt_shortcuts() {
+    let (ctx, mut app, uid, dir) = rig("mode_axis");
+    app.editor = Some(uid);
+    let synth = crate::app::editor_page::WaveLoad::synthetic(uid);
+    *synth.pcm.lock().unwrap() = Some((44_100, std::sync::Arc::new(vec![0.1; 44_100 * 2])));
+    app.editor_wave = Some(synth);
+
+    let run = |app: &mut CrateApp, events: Vec<Event>| {
+        let mut input = RawInput::default();
+        input.screen_rect = Some(egui::Rect::from_min_size(Pos2::ZERO, egui::vec2(1440.0, 900.0)));
+        input.events = events;
+        let mut out = ctx.run_ui(input, |ui| {
+            let c = ui.ctx().clone();
+            app.editor_window(&c);
+        });
+        out.textures_delta.clear();
+        collect_text(&out.shapes)
+    };
+
+    let _ = run(&mut app, vec![]);
+    let texts = run(&mut app, vec![]);
+    for tab in ["Track info", "Beat grid", "Cue points", "Gain & EQ", "Edit audio", "Format"] {
+        assert!(texts.iter().any(|t| t == tab), "missing bottom tab {tab:?}; got={texts:?}");
+    }
+    assert!(!texts.iter().any(|t| matches!(t.as_str(), "GRID" | "TRIM")), "redundant GRID/TRIM mini-tabs should be gone");
+    assert_eq!(texts.iter().filter(|t| t.as_str() == "CUE").count(), 1, "only the transport CUE button should remain");
+    assert!(!texts.iter().any(|t| t.contains("Open in Audacity")), "Audacity should not sit in top-right header");
+
+    let key = |k: Key| vec![Event::Key { key: k, physical_key: Some(k), pressed: true, repeat: false, modifiers: Modifiers::NONE }];
+    run(&mut app, key(Key::G));
+    assert!(app.ed.adv_panel == super::super::editor_view::AdvPanel::Grid);
+    run(&mut app, key(Key::T));
+    assert!(app.ed.adv_panel == super::super::editor_view::AdvPanel::Trim);
+    run(&mut app, key(Key::K));
+    assert!(app.ed.adv_panel == super::super::editor_view::AdvPanel::Cue);
+
+    app.editor_tab = super::super::editor_page::Tab::Audio;
+    app.aud_enter(uid, None, "A".into());
+    let _ = run(&mut app, vec![]);
+    let audio_texts = run(&mut app, vec![]);
+    assert!(audio_texts.iter().any(|t| t.contains("Open in Audacity")), "Open in Audacity lives inside Edit audio tab; got={audio_texts:?}");
+
+    super::super::editor_audio::forget();
+    drop(app);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn empty_home_and_recordings_render_compact_onboarding_and_empty_card() {
+    let dir = std::env::temp_dir().join(format!("crate-empty-pages-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let ctx = egui::Context::default();
+    let mut app = CrateApp::with_ctx(&ctx, dir.clone(), None);
+
+    fn run_page(
+        ctx: &egui::Context,
+        app: &mut CrateApp,
+        f: impl FnOnce(&mut CrateApp, &mut egui::Ui),
+    ) -> Vec<String> {
+        let mut input = RawInput::default();
+        input.screen_rect = Some(egui::Rect::from_min_size(Pos2::ZERO, egui::vec2(1440.0, 800.0)));
+        let mut f = Some(f);
+        let mut out = ctx.run_ui(input, |ui| {
+            if let Some(f) = f.take() {
+                f(app, ui);
+            }
+        });
+        out.textures_delta.clear();
+        collect_text(&out.shapes)
+    }
+
+    let home_texts = run_page(&ctx, &mut app, |a, ui| a.home_ui(ui));
+    assert!(home_texts.iter().any(|t| t == "Import folder"));
+    assert!(home_texts.iter().any(|t| t == "Configure Soulseek / Devices"));
+    assert!(home_texts.iter().any(|t| t == "Create first gig"));
+    assert!(!home_texts.iter().any(|t| t == "NEXT GIG"));
+    assert!(!home_texts.iter().any(|t| t == "Tracks you add will show here"));
+
+    let rec_texts = run_page(&ctx, &mut app, |a, ui| a.recordings_ui(ui));
+    assert!(rec_texts.iter().any(|t| t == "No recordings yet"));
+    assert!(rec_texts.iter().any(|t| t == "Rescan"));
+    assert!(rec_texts.iter().any(|t| t == "Open DECKS"));
+    assert!(!rec_texts.iter().any(|t| t == "Select a recording to see its tracks"));
+
+    drop(app);
+    let _ = std::fs::remove_dir_all(dir);
+}

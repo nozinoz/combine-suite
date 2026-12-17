@@ -230,7 +230,7 @@ impl CrateApp {
         AUD.with(|s| *s.borrow_mut() = Some(a));
     }
 
-    /// Inline header row inside the bottom Edit audio tab (`Editing audio · N changes | Discard | Save as new file ▾`).
+    /// Inline header row inside the bottom Edit audio tab (`Editing audio · N changes | Open in Audacity ▾ | Discard | Save as new file ▾`).
     pub(super) fn aud_inline_header(&mut self, ui: &mut egui::Ui) -> Option<HeaderAct> {
         let mut act = None;
         let n = unsaved();
@@ -250,6 +250,37 @@ impl CrateApp {
                 }
                 if ui.add_enabled(n > 0, egui::Button::new(RichText::new("Discard").size(11.5)).corner_radius(5.0)).clicked() {
                     act = Some(HeaderAct::Discard);
+                }
+                let tip = "Your chosen external editor, set in Preferences";
+                let aud_btn = ui.add(
+                    egui::Button::new(RichText::new("Open in Audacity \u{25BE}").size(11.5).color(theme::TEXT))
+                        .fill(theme::BOARD_RAISE)
+                        .stroke(egui::Stroke::new(1.0, theme::LINE2))
+                        .corner_radius(5.0),
+                );
+                let brect = aud_btn.rect;
+                let _ = aud_btn.on_hover_text(tip);
+                let show_audacity_tip = std::env::var_os("CRATE_SHOT_EDITOR_TIP").is_some()
+                    || matches!(std::env::var("CRATE_SHOT_HOVER").ok().as_deref(), Some("audacity" | "EDT-006"));
+                if show_audacity_tip {
+                    let g = ui.painter().layout_no_wrap(tip.to_string(), egui::FontId::proportional(12.0), theme::TEXT);
+                    let tw = g.size().x + 16.0;
+                    let x = brect.left().clamp(8.0, (ui.ctx().content_rect().right() - tw - 8.0).max(8.0));
+                    let pos = egui::pos2(x, brect.bottom() + 6.0);
+                    egui::Area::new(egui::Id::unique("audacity-tip-layer"))
+                        .order(egui::Order::Tooltip)
+                        .fixed_pos(pos)
+                        .interactable(false)
+                        .show(ui.ctx(), |ui| {
+                            egui::Frame::new()
+                                .fill(theme::BOARD_RAISE)
+                                .stroke(egui::Stroke::new(1.0, theme::LINE2))
+                                .corner_radius(4.0)
+                                .inner_margin(egui::Margin::symmetric(8, 5))
+                                .show(ui, |ui| {
+                                    ui.label(RichText::new(tip).size(12.0).color(theme::TEXT));
+                                });
+                        });
                 }
             });
         });

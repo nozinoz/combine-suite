@@ -60,6 +60,8 @@ pub fn apply(a: &mut App, spec: &str) {
             "eh" => {
                 let on = val != "off";
                 a.deck_bank_eh = on;
+                a.hybrid_bar_open = on;
+                a.hybrid_collapsed = !on;
                 if on {
                     use combine_engine::deck_dsp::DeckKind;
                     a.v2_runtime.eh_slots[0].kind = DeckKind::Synth;
@@ -72,6 +74,8 @@ pub fn apply(a: &mut App, spec: &str) {
             }
             "fill" => {
                 a.drum_fill_on = val != "off";
+                a.fill_tray_open = a.drum_fill_on;
+                a.fill_collapsed = !a.drum_fill_on;
                 if a.drum_fill_on {
                     a.drum_fill_density = 0.75;
                     a.v2_runtime.shared.trigger_drum_fill_buildup();

@@ -233,19 +233,27 @@ impl App {
         for x in [m.left() - 6.0, m.right() + 5.0] {
             ui.painter().rect_filled(Rect::from_min_size(pos2(x, full.top()), vec2(2.0, full.height())), CornerRadius::ZERO, Color32::BLACK);
         }
-        // Part 1 #6 / #10 & V2-057 HUD prep: compact controls in the flanking trays when space permits
-        // (kept clear of the Master box + visual parity region borders)
+        // Part 1 #6 / #10 & V2-057 HUD prep: context-collapsible hybrid toggles in the flanking trays
+        // (kept clear of the Master box + visual parity region borders; WAVE mode stays untouched)
         let left_tray_w = (m.left() - 24.0) - (edge[0] + 4.0);
         if left_tray_w >= 54.0 {
             let bw = left_tray_w.min(82.0);
             let bx = m.left() - 24.0 - bw;
-            let bank_r = Rect::from_min_size(pos2(bx, r.top() + 8.0), vec2(bw, 26.0));
-            let bank_lbl = if self.deck_bank_eh { "DECKS E-H" } else { "DECKS A-D" };
-            if flat(ui, bank_r, "hud_bank_eh", bank_lbl, self.deck_bank_eh, DECK_BLUE)
-                .on_hover_text("Toggle active deck bank between A-D and E-H (8-deck UI prep)")
+            let eh_open = self.hybrid_bar_expanded();
+            let eh_act = self.hybrid_state_active();
+            let bank_r = Rect::from_min_size(pos2(bx, r.top() + 12.0), vec2(bw, 19.0));
+            let bank_lbl = if eh_open {
+                "E-H \u{25be}"
+            } else if eh_act {
+                "E-H \u{25b8} \u{2022}"
+            } else {
+                "E-H \u{25b8}"
+            };
+            if hybrid_pill(ui, bank_r, "hud_bank_eh", bank_lbl, eh_open, eh_act, DECK_BLUE)
+                .on_hover_text("Expand / collapse E-H hybrid bank, Inserts, PerfCap & Macro bar")
                 .clicked()
             {
-                self.deck_bank_eh = !self.deck_bank_eh;
+                self.toggle_hybrid_bar();
             }
             let wm = wave_mode();
             let w_short = match wm {
@@ -269,47 +277,21 @@ impl App {
         if right_tray_w >= 54.0 {
             let bw = right_tray_w.min(84.0);
             let bx = m.right() + 24.0;
-            let fill_w = ((bw - 2.0) * 0.56).floor();
-            let bld_w = bw - fill_w - 2.0;
-            let fill_r = Rect::from_min_size(pos2(bx, r.top() + 8.0), vec2(fill_w, 24.0));
-            if flat(ui, fill_r, "hud_drum_fill", "FILL", self.drum_fill_on, FX_ORANGE)
-                .on_hover_text("Beat-locked Drum Fill trigger")
-                .clicked()
-            {
-                self.drum_fill_on = !self.drum_fill_on;
-            }
-            let bld_active = self.v2_runtime.shared.buildup_active.load(std::sync::atomic::Ordering::Relaxed);
-            let bld_r = Rect::from_min_size(pos2(fill_r.right() + 2.0, r.top() + 8.0), vec2(bld_w, 24.0));
-            if flat(ui, bld_r, "hud_drum_bld", "BLD", bld_active, KILL_RED)
-                .on_hover_text("Arm / cancel phrase-locked Drum Fill buildup sweep + drop crash")
-                .clicked()
-            {
-                self.v2_runtime.shared.trigger_drum_fill_buildup();
-            }
-            let divs = ["1/4", "1/8", "1/16", "1/32"];
-            let div_r = Rect::from_min_size(pos2(bx, r.top() + 35.0), vec2(bw, 18.0));
-            if flat(ui, div_r, "hud_fill_div", divs[(self.drum_fill_div as usize).min(3)], self.drum_fill_on, Color32::from_rgb(0xB4, 0x64, 0x00))
-                .on_hover_text("Drum Fill roll division (click to cycle 1/4 .. 1/32)")
-                .clicked()
-            {
-                self.drum_fill_div = (self.drum_fill_div + 1) % 4;
-            }
-            let dens_r = Rect::from_min_size(pos2(bx, r.top() + 56.0), vec2(bw, 14.0));
-            let dresp = ui.interact(dens_r, ui.scope_id().with("hud_fill_dens"), egui::Sense::click_and_drag());
-            if dresp.clicked() || dresp.dragged() {
-                if let Some(pp) = dresp.interact_pointer_pos() {
-                    self.drum_fill_density = ((pp.x - dens_r.left()) / dens_r.width().max(1.0)).clamp(0.0, 1.0);
+            let fill_open = self.fill_tray_expanded();
+            let fill_act = self.fill_state_active();
+            if !fill_open {
+                let pill_r = Rect::from_min_size(pos2(bx, r.top() + 12.0), vec2(bw, 19.0));
+                let lbl = if fill_act { "FILL \u{25b8} \u{2022}" } else { "FILL \u{25b8}" };
+                if hybrid_pill(ui, pill_r, "hud_drum_fill_pill", lbl, false, fill_act, FX_ORANGE)
+                    .on_hover_text("Expand Drum Fill & Buildup controls (FILL | BLD, division, density)")
+                    .clicked()
+                {
+                    self.toggle_fill_tray();
                 }
+            } else {
+                let box_r = Rect::from_min_size(pos2(bx, r.top() + 4.0), vec2(bw, (r.height() - 8.0).max(60.0)));
+                self.fill_stack_controls(ui, box_r, true);
             }
-            ui.painter().rect_filled(dens_r, CornerRadius::from(1.0), grey(34));
-            let fill_px = dens_r.width() * self.drum_fill_density.clamp(0.0, 1.0);
-            ui.painter().rect_filled(
-                Rect::from_min_size(dens_r.min, vec2(fill_px, dens_r.height())),
-                CornerRadius::from(1.0),
-                if self.drum_fill_on { FX_ORANGE } else { grey(90) },
-            );
-            label(ui, dens_r.center(), Align2::CENTER_CENTER, format!("DENS {:.0}%", self.drum_fill_density * 100.0), 8.5, Color32::WHITE);
-            dresp.on_hover_text("Drum Fill density (click or drag)");
         }
     }
 
@@ -816,11 +798,19 @@ impl App {
         ui.painter().rect_filled(ui.max_rect(), CornerRadius::ZERO, Color32::BLACK);
         let g = DECKS_GAP;
         let full_r = ui.max_rect().shrink2(vec2(WINDOW_EDGE - g, 0.0));
-        let eh_h = if self.deck_bank_eh && full_r.height() >= 220.0 { 68.0 } else { 0.0 };
+        let want_eh = self.hybrid_bar_expanded();
+        let fx_shown = self.prefs.show_global && !self.mx.browser_max;
+        let want_fill_bar = !want_eh && !fx_shown && self.fill_tray_expanded();
+        let strip_h = self.hybrid_strip_h();
+        let eh_h = if strip_h > 0.0 && full_r.height() >= strip_h + 120.0 { strip_h } else { 0.0 };
         let r = Rect::from_min_size(full_r.min, vec2(full_r.width(), (full_r.height() - eh_h).max(60.0)));
         if eh_h > 0.0 {
             let eh_r = Rect::from_min_size(pos2(full_r.left() + g, r.bottom()), vec2(full_r.width() - 2.0 * g, eh_h - g));
-            self.eh_hybrid_bar(ui, eh_r, eng);
+            if want_eh {
+                self.eh_hybrid_bar(ui, eh_r, eng, !fx_shown && self.fill_tray_expanded());
+            } else if want_fill_bar {
+                self.fill_inline_bar(ui, eh_r);
+            }
         }
         if !self.layout.has_mixer() || self.mixer_shown(eng).no_channels() {
             // no mixer: the decks side by side across the window, one (Preparation, picture 32)
@@ -925,15 +915,208 @@ impl App {
         }
     }
 
+    /// True when any E-H hybrid synth, plugin insert, PerfCapture, or macro script state is active.
+    pub fn hybrid_state_active(&self) -> bool {
+        use crate::v2_engine_bridge::MacroScriptRuntime;
+        self.deck_bank_eh
+            || self.v2_runtime.eh_slots.iter().any(|s| s.active)
+            || self.v2_runtime.plugins.chain_enabled
+            || self.v2_runtime.perf.recording
+            || !self.v2_runtime.scripts.loaded_scripts().is_empty()
+    }
+
+    /// True when Drum Fill or Buildup is currently active.
+    pub fn fill_state_active(&self) -> bool {
+        self.drum_fill_on
+            || self
+                .v2_runtime
+                .shared
+                .buildup_active
+                .load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// Whether the E-H / Inserts / PerfCap / Macro bar is currently expanded.
+    pub fn hybrid_bar_expanded(&self) -> bool {
+        !self.hybrid_collapsed && (self.hybrid_bar_open || self.hybrid_state_active())
+    }
+
+    /// Whether the Drum Fill / Buildup controls are currently expanded.
+    pub fn fill_tray_expanded(&self) -> bool {
+        !self.fill_collapsed && (self.fill_tray_open || self.fill_state_active())
+    }
+
+    /// Single-click toggle for the E-H hybrid bar.
+    pub fn toggle_hybrid_bar(&mut self) {
+        if self.hybrid_bar_expanded() {
+            self.hybrid_bar_open = false;
+            self.hybrid_collapsed = true;
+            if !self.v2_runtime.eh_slots.iter().any(|s| s.active) {
+                self.deck_bank_eh = false;
+            }
+        } else {
+            self.hybrid_collapsed = false;
+            self.hybrid_bar_open = true;
+            self.deck_bank_eh = true;
+        }
+    }
+
+    /// Single-click toggle for the Drum Fill / Buildup tray.
+    pub fn toggle_fill_tray(&mut self) {
+        if self.fill_tray_expanded() {
+            self.fill_tray_open = false;
+            self.fill_collapsed = true;
+        } else {
+            self.fill_collapsed = false;
+            self.fill_tray_open = true;
+        }
+    }
+
+    /// Extra vertical height reserved at the bottom of `decks_area` when a collapsible hybrid strip is expanded.
+    pub fn hybrid_strip_h(&self) -> f32 {
+        let fx_shown = self.prefs.show_global && !self.mx.browser_max;
+        if self.hybrid_bar_expanded() {
+            68.0
+        } else if !fx_shown && self.fill_tray_expanded() {
+            30.0
+        } else {
+            0.0
+        }
+    }
+
+    fn fill_density_slider(&mut self, ui: &mut Ui, dens_r: Rect) {
+        let dresp = ui.interact(dens_r, ui.scope_id().with("hud_fill_dens"), egui::Sense::click_and_drag());
+        if dresp.clicked() || dresp.dragged() {
+            if let Some(pp) = dresp.interact_pointer_pos() {
+                self.drum_fill_density = ((pp.x - dens_r.left()) / dens_r.width().max(1.0)).clamp(0.0, 1.0);
+            }
+        }
+        ui.painter().rect_filled(dens_r, CornerRadius::from(1.0), grey(34));
+        let fill_px = dens_r.width() * self.drum_fill_density.clamp(0.0, 1.0);
+        ui.painter().rect_filled(
+            Rect::from_min_size(dens_r.min, vec2(fill_px, dens_r.height())),
+            CornerRadius::from(1.0),
+            if self.drum_fill_on { FX_ORANGE } else { grey(90) },
+        );
+        label(
+            ui,
+            dens_r.center(),
+            Align2::CENTER_CENTER,
+            format!("DENS {:.0}%", self.drum_fill_density * 100.0),
+            8.5,
+            Color32::WHITE,
+        );
+        dresp.on_hover_text("Drum Fill density (click or drag)");
+    }
+
+    fn fill_stack_controls(&mut self, ui: &mut Ui, box_r: Rect, show_header: bool) {
+        let bw = box_r.width();
+        let bx = box_r.left();
+        let mut y = box_r.top();
+        if show_header {
+            let hdr_r = Rect::from_min_size(pos2(bx, y), vec2(bw, 15.0));
+            if hybrid_pill(ui, hdr_r, "hud_drum_fill_collapse", "FILL \u{25be}", true, self.fill_state_active(), FX_ORANGE)
+                .on_hover_text("Collapse Drum Fill & Buildup controls")
+                .clicked()
+            {
+                self.toggle_fill_tray();
+            }
+            y += 17.0;
+        }
+        let fill_h = if show_header { 20.0 } else { 19.0 };
+        let fill_w = ((bw - 2.0) * 0.56).floor();
+        let bld_w = bw - fill_w - 2.0;
+        let fill_r = Rect::from_min_size(pos2(bx, y), vec2(fill_w, fill_h));
+        if flat(ui, fill_r, "hud_drum_fill", "FILL", self.drum_fill_on, FX_ORANGE)
+            .on_hover_text("Beat-locked Drum Fill trigger")
+            .clicked()
+        {
+            self.drum_fill_on = !self.drum_fill_on;
+        }
+        let bld_active = self.v2_runtime.shared.buildup_active.load(std::sync::atomic::Ordering::Relaxed);
+        let bld_r = Rect::from_min_size(pos2(fill_r.right() + 2.0, y), vec2(bld_w, fill_h));
+        if flat(ui, bld_r, "hud_drum_bld", "BLD", bld_active, KILL_RED)
+            .on_hover_text("Arm / cancel phrase-locked Drum Fill buildup sweep + drop crash")
+            .clicked()
+        {
+            self.v2_runtime.shared.trigger_drum_fill_buildup();
+        }
+        let y_div = y + fill_h + 2.0;
+        let divs = ["1/4", "1/8", "1/16", "1/32"];
+        let div_r = Rect::from_min_size(pos2(bx, y_div), vec2(bw, 16.0));
+        if flat(
+            ui,
+            div_r,
+            "hud_fill_div",
+            divs[(self.drum_fill_div as usize).min(3)],
+            self.drum_fill_on,
+            Color32::from_rgb(0xB4, 0x64, 0x00),
+        )
+        .on_hover_text("Drum Fill roll division (click to cycle 1/4 .. 1/32)")
+        .clicked()
+        {
+            self.drum_fill_div = (self.drum_fill_div + 1) % 4;
+        }
+        let dens_r = Rect::from_min_size(pos2(bx, y_div + 18.0), vec2(bw, 14.0));
+        self.fill_density_slider(ui, dens_r);
+    }
+
+    fn fill_inline_bar(&mut self, ui: &mut Ui, r: Rect) {
+        ui.painter().rect_filled(r, CornerRadius::from(2.0), grey(22));
+        ui.painter().rect_stroke(r, CornerRadius::from(2.0), Stroke::new(1.0, grey(52)), egui::StrokeKind::Inside);
+        let cy = r.center().y;
+        let pill_r = Rect::from_min_size(pos2(r.left() + 6.0, cy - 9.5), vec2(58.0, 19.0));
+        if hybrid_pill(ui, pill_r, "inline_fill_collapse", "FILL \u{25be}", true, self.fill_state_active(), FX_ORANGE)
+            .on_hover_text("Collapse Drum Fill & Buildup bar")
+            .clicked()
+        {
+            self.toggle_fill_tray();
+        }
+        let fill_r = Rect::from_min_size(pos2(pill_r.right() + 6.0, cy - 9.5), vec2(48.0, 19.0));
+        if flat(ui, fill_r, "hud_drum_fill", "FILL", self.drum_fill_on, FX_ORANGE)
+            .on_hover_text("Beat-locked Drum Fill trigger")
+            .clicked()
+        {
+            self.drum_fill_on = !self.drum_fill_on;
+        }
+        let bld_active = self.v2_runtime.shared.buildup_active.load(std::sync::atomic::Ordering::Relaxed);
+        let bld_r = Rect::from_min_size(pos2(fill_r.right() + 4.0, cy - 9.5), vec2(44.0, 19.0));
+        if flat(ui, bld_r, "hud_drum_bld", "BLD", bld_active, KILL_RED)
+            .on_hover_text("Arm / cancel phrase-locked Drum Fill buildup sweep + drop crash")
+            .clicked()
+        {
+            self.v2_runtime.shared.trigger_drum_fill_buildup();
+        }
+        let divs = ["1/4", "1/8", "1/16", "1/32"];
+        let div_r = Rect::from_min_size(pos2(bld_r.right() + 6.0, cy - 9.5), vec2(48.0, 19.0));
+        if flat(
+            ui,
+            div_r,
+            "hud_fill_div",
+            divs[(self.drum_fill_div as usize).min(3)],
+            self.drum_fill_on,
+            Color32::from_rgb(0xB4, 0x64, 0x00),
+        )
+        .on_hover_text("Drum Fill roll division (click to cycle 1/4 .. 1/32)")
+        .clicked()
+        {
+            self.drum_fill_div = (self.drum_fill_div + 1) % 4;
+        }
+        let dens_w = (r.right() - 8.0 - (div_r.right() + 8.0)).clamp(70.0, 160.0);
+        let dens_r = Rect::from_min_size(pos2(div_r.right() + 8.0, cy - 8.0), vec2(dens_w, 16.0));
+        self.fill_density_slider(ui, dens_r);
+    }
+
     /// DECKS v2.1.0 8-Deck Hybrid Bank (E-H Synth / StemRemix / LiveInput) + Plugin Inserts + PerfCapture + Macro Script bar.
-    fn eh_hybrid_bar(&mut self, ui: &mut Ui, r: Rect, eng: &mut Engine) {
+    fn eh_hybrid_bar(&mut self, ui: &mut Ui, r: Rect, eng: &mut Engine, inline_fill: bool) {
         use crate::v2_engine_bridge::{EH_DECKS, MacroScriptRuntime, SynthOscMode, deck_kind_label, next_deck_kind};
 
         ui.painter().rect_filled(r, CornerRadius::from(2.0), grey(22));
         ui.painter().rect_stroke(r, CornerRadius::from(2.0), Stroke::new(1.0, grey(52)), egui::StrokeKind::Inside);
 
-        let side_w = 270.0_f32.min((r.width() * 0.30).floor());
-        let slots_w = (r.width() - side_w - 8.0).max(200.0);
+        let side_w = 312.0_f32.min((r.width() * 0.34).floor());
+        let fill_col_w = if inline_fill { 96.0 } else { 0.0 };
+        let fill_gap = if inline_fill { 4.0 } else { 0.0 };
+        let slots_w = (r.width() - side_w - fill_col_w - fill_gap - 8.0).max(200.0);
         let card_w = ((slots_w - 15.0) / EH_DECKS as f32).floor();
         let names = ["DECK E", "DECK F", "DECK G", "DECK H"];
 
@@ -988,14 +1171,23 @@ impl App {
             );
         }
 
-        // Right control strip: Plugin Inserts, PerfCapture, Macro Scripts, Door TCP status.
+        if inline_fill {
+            let fr = Rect::from_min_size(
+                pos2(r.right() - side_w - fill_col_w - 6.0, r.top() + 3.0),
+                vec2(fill_col_w, r.height() - 6.0),
+            );
+            self.fill_stack_controls(ui, fr, false);
+        }
+
+        // Right control strip: Plugin Inserts, PerfCapture, Macro Scripts, collapse pill, Door TCP status.
         let sr = Rect::from_min_size(pos2(r.right() - side_w - 2.0, r.top() + 3.0), vec2(side_w, r.height() - 6.0));
         ui.painter().rect_filled(sr, CornerRadius::from(2.0), grey(26));
-        let plug_r = Rect::from_min_size(pos2(sr.left() + 4.0, sr.top() + 4.0), vec2(78.0, 18.0));
+        let hide_w = 42.0;
+        let plug_r = Rect::from_min_size(pos2(sr.left() + 4.0, sr.top() + 4.0), vec2(66.0, 18.0));
         if flat(ui, plug_r, "v2_plugin_chain", "INSERTS", self.v2_runtime.plugins.chain_enabled, DECK_BLUE).clicked() {
             self.v2_runtime.plugins.chain_enabled = !self.v2_runtime.plugins.chain_enabled;
         }
-        let perf_r = Rect::from_min_size(pos2(plug_r.right() + 4.0, sr.top() + 4.0), vec2(84.0, 18.0));
+        let perf_r = Rect::from_min_size(pos2(plug_r.right() + 4.0, sr.top() + 4.0), vec2(74.0, 18.0));
         if flat(ui, perf_r, "v2_perf_rec", if self.v2_runtime.perf.recording { "REC MIX" } else { "PERF CAP" }, self.v2_runtime.perf.recording, KILL_RED).clicked() {
             if self.v2_runtime.perf.recording {
                 self.v2_runtime.perf.stop_recording();
@@ -1004,7 +1196,8 @@ impl App {
                 self.v2_runtime.perf.start_recording(eng.out_sr as u32, 8, [false; 8], [1.0; 8], eng.master_vol);
             }
         }
-        let mac_r = Rect::from_min_size(pos2(perf_r.right() + 4.0, sr.top() + 4.0), vec2((sr.right() - perf_r.right() - 8.0).max(40.0), 18.0));
+        let mac_w = (sr.right() - perf_r.right() - hide_w - 12.0).max(40.0);
+        let mac_r = Rect::from_min_size(pos2(perf_r.right() + 4.0, sr.top() + 4.0), vec2(mac_w, 18.0));
         let sc_cnt = self.v2_runtime.scripts.loaded_scripts().len();
         if flat(ui, mac_r, "v2_macro_reload", &format!("MACRO ({sc_cnt})"), sc_cnt > 0, FX_PATTERN_GREEN).clicked() {
             let dir = crate::library::data_dir().join("scripts");
@@ -1013,6 +1206,13 @@ impl App {
                 self.apply_script_command(cmd, eng);
             }
             self.message = format!("Loaded {n} macro script(s) from scripts/.");
+        }
+        let hide_r = Rect::from_min_size(pos2(sr.right() - hide_w - 4.0, sr.top() + 4.0), vec2(hide_w, 18.0));
+        if hybrid_pill(ui, hide_r, "v2_hybrid_hide", "E-H \u{25be}", true, self.hybrid_state_active(), DECK_BLUE)
+            .on_hover_text("Collapse E-H hybrid bar")
+            .clicked()
+        {
+            self.toggle_hybrid_bar();
         }
         let svc_txt = match self.v2_runtime.service.tcp_addr() {
             Some(a) => format!("DOOR TCP {a}"),
@@ -1653,6 +1853,36 @@ impl App {
     }
 }
 
+/// Slim single-click context-collapse toggle pill used for secondary hybrid strips (`E-H`, `FILL`).
+pub(crate) fn hybrid_pill(
+    ui: &mut Ui,
+    rect: Rect,
+    id: &str,
+    label_txt: &str,
+    expanded: bool,
+    active: bool,
+    accent: Color32,
+) -> egui::Response {
+    let resp = ui.interact(rect, ui.scope_id().with(id), egui::Sense::click());
+    let p = ui.painter();
+    let (fill, stroke_col, tc) = if active {
+        let tc = if crate::darkbooth::active() { text_on(accent) } else { Color32::WHITE };
+        (lit_fill(accent, resp.hovered()), accent, tc)
+    } else if expanded {
+        let fill = if resp.hovered() { grey(54) } else { grey(42) };
+        (fill, grey(86), TEXT)
+    } else {
+        let fill = if resp.hovered() { grey(44) } else { grey(30) };
+        let tc = if resp.hovered() { TEXT } else { grey(160) };
+        (fill, grey(58), tc)
+    };
+    p.rect_filled(rect, CornerRadius::from(3.0), fill);
+    p.rect_stroke(rect, CornerRadius::from(3.0), Stroke::new(1.0, stroke_col), egui::StrokeKind::Inside);
+    let size = (rect.height() * 0.54).clamp(8.0, 11.5);
+    p.text(rect.center(), Align2::CENTER_CENTER, label_txt, font(size), tc);
+    resp
+}
+
 /// The two-deck mixer column is as wide as Traktor 4.4.1 draws it for the ticked groups (measured per combination, 3 Dec).
 /// No channel controls at all (both groups unticked) draws no column; the caller checks `no_channels` before asking.
 fn mixer2_w(sh: &crate::app::MixerShown) -> f32 {
@@ -1700,5 +1930,73 @@ mod mixer_width_tests {
             }
         }
         assert!(drawn >= 72, "{drawn}");
+    }
+
+    #[test]
+    fn context_collapsible_hybrid_bars_stay_collapsed_by_default_and_expand_when_active() {
+        let _g = crate::visual_tests::render_lock().lock().unwrap_or_else(|e| e.into_inner());
+        crate::app::HEADLESS.store(true, std::sync::atomic::Ordering::SeqCst);
+        let ctx = egui::Context::default();
+        let cc = eframe::CreationContext::_new_kittest(ctx);
+        let mut app = crate::app::App::new(&cc, Some(std::path::PathBuf::from("headless.png")), false);
+
+        // Standard 2-deck, 4-deck, Parallel, and Vinyl views stay collapsed with 0 extra strip height.
+        for (layout, decks) in [
+            ("Mixer", 2u8),
+            ("Extended", 4u8),
+            ("Parallel", 2u8),
+            ("Parallel", 4u8),
+            ("Vinyl", 2u8),
+        ] {
+            let base_h = {
+                crate::app::ShotOpts { layout: Some(layout.into()), decks: Some(decks), ..Default::default() }.apply(&mut app);
+                assert!(!app.hybrid_bar_expanded(), "{layout} {decks}d should collapse E-H bar by default");
+                assert!(!app.fill_tray_expanded(), "{layout} {decks}d should collapse Fill tray by default");
+                assert_eq!(app.hybrid_strip_h(), 0.0, "{layout} {decks}d should reserve 0px extra height");
+                app.decks_panel_h()
+            };
+            // Single click expands and collapses cleanly.
+            app.toggle_hybrid_bar();
+            assert!(app.hybrid_bar_expanded());
+            assert_eq!(app.hybrid_strip_h(), 68.0);
+            assert_eq!(app.decks_panel_h(), base_h + 68.0);
+            app.toggle_hybrid_bar();
+            assert!(!app.hybrid_bar_expanded());
+            assert_eq!(app.decks_panel_h(), base_h);
+        }
+
+        // `--decks 8` auto-expands E-H hybrid bar.
+        crate::app::ShotOpts { layout: Some("Extended".into()), decks: Some(8), ..Default::default() }.apply(&mut app);
+        assert!(app.deck_bank_eh);
+        assert!(app.hybrid_bar_expanded());
+        assert_eq!(app.hybrid_strip_h(), 68.0);
+
+        // Reset back to 2-deck Mixer, then verify Inserts / PerfCap / Macro / Fill states auto-expand.
+        crate::app::ShotOpts { layout: Some("Mixer".into()), decks: Some(2), ..Default::default() }.apply(&mut app);
+        assert!(!app.hybrid_bar_expanded());
+
+        app.v2_runtime.plugins.chain_enabled = true;
+        assert!(app.hybrid_bar_expanded());
+        app.v2_runtime.plugins.chain_enabled = false;
+        assert!(!app.hybrid_bar_expanded());
+
+        app.v2_runtime.perf.recording = true;
+        assert!(app.hybrid_bar_expanded());
+        app.v2_runtime.perf.recording = false;
+        assert!(!app.hybrid_bar_expanded());
+
+        app.drum_fill_on = true;
+        assert!(app.fill_tray_expanded());
+        app.drum_fill_on = false;
+        assert!(!app.fill_tray_expanded());
+
+        // Parallel inline Fill strip adds 30px only when expanded in non-global layout.
+        crate::app::ShotOpts { layout: Some("Parallel".into()), decks: Some(2), ..Default::default() }.apply(&mut app);
+        assert_eq!(app.hybrid_strip_h(), 0.0);
+        app.toggle_fill_tray();
+        assert!(app.fill_tray_expanded());
+        assert_eq!(app.hybrid_strip_h(), 30.0);
+        app.toggle_fill_tray();
+        assert_eq!(app.hybrid_strip_h(), 0.0);
     }
 }

@@ -701,7 +701,7 @@ impl GrooveboxPattern {
     /// step notes, velocities, swing, and accents for Trellis automation import.
     pub fn to_cscript(&self) -> String {
         let mut out = String::new();
-        out.push_str("# Combine Synth v0.3.0 Groovebox Pattern Dump (Trellis / DECKS .cscript)\n");
+        out.push_str("# Combine Synth v0.3.1 Groovebox Pattern Dump (Trellis / DECKS .cscript)\n");
         out.push_str(&format!("# @schema {GROOVEBOX_PATTERN_SCHEMA}\n"));
         out.push_str(&format!("# @pattern {}\n", self.name));
         out.push_str(&format!("# @bpm {:.1}\n", self.bpm));
@@ -790,6 +790,225 @@ impl GrooveboxPattern {
         std::fs::write(path, self.to_cscript())
             .map_err(|e| format!("Failed writing .cscript file: {e}"))
     }
+
+    /// Parses and validates a Trellis/DECKS `.cscript` pattern script into a `GrooveboxPattern`
+    /// plus a summary of executable rules and active step triggers.
+    pub fn from_cscript(raw: &str) -> Result<(Self, CscriptSummary), String> {
+        let mut pat = Self::empty("Custom .cscript", 126.0);
+        let mut summary = CscriptSummary::default();
+
+        for (line_idx, line) in raw.lines().enumerate() {
+            let line_no = line_idx + 1;
+            let trimmed = line.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            if let Some(comment) = trimmed.strip_prefix('#') {
+                let c = comment.trim();
+                if let Some(name) = c.strip_prefix("@pattern ") {
+                    let n = name.trim();
+                    if !n.is_empty() {
+                        pat.name = n.to_string();
+                    }
+                } else if let Some(bpm_s) = c.strip_prefix("@bpm ") {
+                    let bpm: f32 = bpm_s
+                        .trim()
+                        .parse()
+                        .map_err(|_| format!("Line {line_no}: invalid @bpm value '{bpm_s}'"))?;
+                    pat.bpm = bpm.clamp(40.0, 240.0);
+                } else if let Some(swing_s) = c.strip_prefix("@swing ") {
+                    let swing: f32 = swing_s
+                        .trim()
+                        .parse()
+                        .map_err(|_| format!("Line {line_no}: invalid @swing value '{swing_s}'"))?;
+                    pat.swing = swing.clamp(0.0, 0.75);
+                } else if let Some(trellis) = c.strip_prefix("@trellis ") {
+                    parse_trellis_step_line(trellis, line_no, &mut pat, &mut summary)?;
+                }
+                continue;
+            }
+
+            let Some(rest) = trimmed.strip_prefix("on ") else {
+                return Err(format!(
+                    "Line {line_no}: expected comment '#' or 'on <trigger> -> <action>'"
+                ));
+            };
+            let Some((trig, action)) = rest.split_once("->") else {
+                return Err(format!(
+                    "Line {line_no}: missing '->' in rule '{trimmed}'"
+                ));
+            };
+            if trig.trim().is_empty() || action.trim().is_empty() {
+                return Err(format!(
+                    "Line {line_no}: empty trigger or action in rule '{trimmed}'"
+                ));
+            }
+            summary.rules.push(trimmed.to_string());
+        }
+
+        Ok((pat.sanitized(), summary))
+    }
+}
+
+/// Summary produced when validating/applying a `.cscript` buffer.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct CscriptSummary {
+    pub rules: Vec<String>,
+    pub active_steps: usize,
+    pub drum_hits: usize,
+    pub synth_hits: usize,
+}
+
+fn parse_trellis_step_line(
+    trellis: &str,
+    line_no: usize,
+    pat: &mut GrooveboxPattern,
+    summary: &mut CscriptSummary,
+) -> Result<(), String> {
+    let mut step_idx: Option<usize> = None;
+    let mut triggers_str: Option<&str> = None;
+
+    for tok in trellis.split_whitespace() {
+        if let Some(v) = tok.strip_prefix("step=") {
+            let s: usize = v
+                .parse()
+                .map_err(|_| format!("Line {line_no}: invalid step number '{v}'"))?;
+            if !(1..=NUM_STEPS).contains(&s) {
+                return Err(format!("Line {line_no}: step {s} out of 1..={NUM_STEPS}"));
+            }
+            step_idx = Some(s - 1);
+        } else if let Some(v) = tok.strip_prefix("triggers=") {
+            triggers_str = Some(v);
+        }
+    }
+
+    let Some(s_idx) = step_idx else {
+        return Ok(());
+    };
+    let Some(trigs) = triggers_str else {
+        return Ok(());
+    };
+
+    summary.active_steps += 1;
+    for raw_tag in split_trellis_tags(trigs) {
+        let Some((kind, inner)) = raw_tag.split_once('(') else {
+            continue;
+        };
+        let inner = inner.strip_suffix(')').unwrap_or(inner).trim();
+        let kind_lc = kind.trim().to_ascii_lowercase();
+
+        if kind_lc == "poly" {
+            let (note_voicing, vel_s) = inner
+                .split_once(',')
+                .ok_or_else(|| format!("Line {line_no}: invalid poly tag '{raw_tag}'"))?;
+            let (note_s, voicing_s) = note_voicing
+                .split_once(':')
+                .ok_or_else(|| format!("Line {line_no}: invalid poly note/voicing '{note_voicing}'"))?;
+            let root_note = parse_midi_note_name(note_s.trim())
+                .ok_or_else(|| format!("Line {line_no}: invalid MIDI note '{note_s}'"))?;
+            let voicing = parse_chord_voicing(voicing_s.trim())
+                .ok_or_else(|| format!("Line {line_no}: unknown voicing '{voicing_s}'"))?;
+            let (vel, accent) = parse_vel_accent(vel_s.trim(), line_no)?;
+            pat.synth_lane[s_idx] = SynthLaneStep {
+                active: true,
+                root_note,
+                voicing,
+                velocity: vel,
+                accent,
+                gate: 0.50,
+            };
+            summary.synth_hits += 1;
+        } else if let Some(pad_idx) = drum_tag_to_pad(&kind_lc) {
+            let (vel, accent) = parse_vel_accent(inner, line_no)?;
+            pat.pad_steps[pad_idx][s_idx] = GrooveStep {
+                active: true,
+                velocity: vel,
+                accent,
+            };
+            summary.drum_hits += 1;
+        }
+    }
+
+    Ok(())
+}
+
+fn split_trellis_tags(input: &str) -> Vec<&str> {
+    let mut out = Vec::new();
+    let mut depth = 0usize;
+    let mut start = 0usize;
+    for (i, ch) in input.char_indices() {
+        match ch {
+            '(' => depth += 1,
+            ')' => depth = depth.saturating_sub(1),
+            ',' if depth == 0 => {
+                let slice = input[start..i].trim();
+                if !slice.is_empty() {
+                    out.push(slice);
+                }
+                start = i + 1;
+            }
+            _ => {}
+        }
+    }
+    let tail = input[start..].trim();
+    if !tail.is_empty() {
+        out.push(tail);
+    }
+    out
+}
+
+fn parse_vel_accent(raw: &str, line_no: usize) -> Result<(f32, bool), String> {
+    let accent = raw.ends_with('!');
+    let num = raw.trim_end_matches('!').trim();
+    let vel: f32 = num
+        .parse()
+        .map_err(|_| format!("Line {line_no}: invalid velocity '{raw}'"))?;
+    Ok((vel.clamp(0.0, 1.0), accent))
+}
+
+fn drum_tag_to_pad(tag: &str) -> Option<usize> {
+    match tag {
+        "kick" => Some(LANE_KICK_PAD),
+        "snare" => Some(LANE_SNARE_PAD),
+        "cl_hat" | "closed_hat" => Some(LANE_CLOSED_HAT_PAD),
+        "op_hat" | "open_hat" => Some(LANE_OPEN_HAT_PAD),
+        "clap" => Some(LANE_CLAP_PAD),
+        "perc" => Some(LANE_PERC_PAD),
+        _ => None,
+    }
+}
+
+fn parse_chord_voicing(label: &str) -> Option<ChordVoicing> {
+    ChordVoicing::ALL
+        .into_iter()
+        .find(|v| v.label().eq_ignore_ascii_case(label))
+}
+
+fn parse_midi_note_name(s: &str) -> Option<u8> {
+    let bytes = s.as_bytes();
+    if bytes.len() < 2 {
+        return None;
+    }
+    let base = match bytes[0].to_ascii_uppercase() {
+        b'C' => 0i32,
+        b'D' => 2,
+        b'E' => 4,
+        b'F' => 5,
+        b'G' => 7,
+        b'A' => 9,
+        b'B' => 11,
+        _ => return None,
+    };
+    let (accidental, oct_str) = if bytes[1] == b'#' {
+        (1i32, &s[2..])
+    } else if bytes[1] == b'b' {
+        (-1i32, &s[2..])
+    } else {
+        (0i32, &s[1..])
+    };
+    let oct: i32 = oct_str.parse().ok()?;
+    let midi = (oct + 1) * 12 + base + accidental;
+    (0..=127).contains(&midi).then_some(midi as u8)
 }
 
 /// Active synthesized drum voice state.
@@ -1341,5 +1560,29 @@ mod tests {
         assert!(res.peak_abs > 0.1, "groovebox WAV bounce must be audible");
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn cscript_roundtrip_parses_metadata_lanes_and_rejects_bad_rules() {
+        let pat = GrooveboxPattern::deep_house_swing();
+        let script = pat.to_cscript();
+        let (parsed, summary) = GrooveboxPattern::from_cscript(&script).unwrap();
+        assert_eq!(parsed.name, pat.name);
+        assert!((parsed.bpm - pat.bpm).abs() < 0.1);
+        assert!((parsed.swing - pat.swing).abs() < 0.01);
+        for &(pad_idx, _) in &CORE_DRUM_LANES {
+            assert_eq!(parsed.pad_steps[pad_idx], pat.pad_steps[pad_idx]);
+        }
+        for s in 0..NUM_STEPS {
+            assert_eq!(parsed.synth_lane[s].active, pat.synth_lane[s].active);
+            assert_eq!(parsed.synth_lane[s].root_note, pat.synth_lane[s].root_note);
+            assert_eq!(parsed.synth_lane[s].voicing, pat.synth_lane[s].voicing);
+        }
+        assert!(summary.rules.len() >= 10);
+        assert!(summary.drum_hits > 0);
+        assert!(summary.synth_hits > 0);
+
+        let err = GrooveboxPattern::from_cscript("invalid_line_without_on").unwrap_err();
+        assert!(err.contains("Line 1"));
     }
 }

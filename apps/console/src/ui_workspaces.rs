@@ -10,10 +10,10 @@ use crate::show_control::{
 use crate::show_recorder::{ChapterKind, RecorderConfig, ShowRecorderEngine};
 use crate::telemetry::TelemetrySnapshot;
 use crate::ui::{
-    draw_peak_meter_horiz, kv_badge, pill, ConsoleUiState, ACCENT_BLUE, AUDIOLINK_CYAN, BG,
-    DANGER_FILL, DANGER_LINE, DANGER_RED, DIVIDER, GOLD, INFO_FILL, INFO_LINE, MUTED, OK_FILL,
-    OK_GREEN, OK_LINE, PANEL, PANEL_RAISE, STEM_PURPLE, TEXT, TEXT_2, WARN_AMBER, WARN_FILL,
-    WARN_LINE,
+    draw_peak_meter_horiz, kv_badge, pill, ConsoleUiState, ShowInspectorTab, ACCENT_BLUE,
+    AUDIOLINK_CYAN, BG, DANGER_FILL, DANGER_LINE, DANGER_RED, DIVIDER, GOLD, INFO_FILL, INFO_LINE,
+    MUTED, OK_FILL, OK_GREEN, OK_LINE, PANEL, PANEL_RAISE, STEM_PURPLE, TEXT, TEXT_2, WARN_AMBER,
+    WARN_FILL, WARN_LINE,
 };
 use combine_engine::console_protocols::ConsoleProtocol;
 use combine_engine::dlive_midi::{DliveMessage, DliveTarget};
@@ -82,18 +82,6 @@ pub fn render_show_control(
                     }
                     if ui.button("Conform Console").clicked() {
                         ctrl.conform_console();
-                    }
-                    if ui.button("Export PerfCapture").clicked() {
-                        let out = std::env::temp_dir().join("console-perfcapture.json");
-                        let snap = TelemetrySnapshot::default();
-                        ui_state.perfcapture_status =
-                            match crate::perf_capture::export_perfcapture_json(&out, &snap, ctrl) {
-                                Ok(n) => Some(format!(
-                                    "Exported PerfCapture ({n} events) -> {}",
-                                    out.display()
-                                )),
-                                Err(e) => Some(e),
-                            };
                     }
                     if ui
                         .selectable_label(ctrl.chase_enabled, RichText::new("CHASE").strong())
@@ -169,15 +157,21 @@ pub fn render_show_control(
             });
         });
 
-    // Main split: Left Timeline Lanes (70%) + Right Cue List & Console State (30%)
+    // Main split: Left Timeline Lanes + Right GO & 3-Tab Inspector, plus pinned footer status strip
     let avail = ui.available_rect_before_wrap();
     let gap = 8.0;
-    let right_w = 340.0;
+    let footer_h = 34.0;
+    let split_h = (avail.height() - footer_h - gap).max(260.0);
+    let right_w = 370.0;
     let left_w = (avail.width() - right_w - gap).max(400.0);
-    let left_rect = Rect::from_min_size(avail.min, Vec2::new(left_w, avail.height()));
+    let left_rect = Rect::from_min_size(avail.min, Vec2::new(left_w, split_h));
     let right_rect = Rect::from_min_size(
         Pos2::new(left_rect.right() + gap, avail.top()),
-        Vec2::new(right_w, avail.height()),
+        Vec2::new(right_w, split_h),
+    );
+    let footer_rect = Rect::from_min_size(
+        Pos2::new(avail.left(), left_rect.bottom() + gap),
+        Vec2::new(avail.width(), footer_h),
     );
 
     ui.scope_builder(egui::UiBuilder::new().max_rect(left_rect), |ui| {
@@ -188,7 +182,7 @@ pub fn render_show_control(
             .inner_margin(egui::Margin::same(10))
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
-                ui.set_min_height((left_rect.height() - 22.0).max(200.0));
+                ui.set_min_height((split_h - 22.0).max(200.0));
 
                 let max_frames =
                     (ctrl.ref_duration_secs * ctrl.project.rate.exact_fps()).max(6_000.0) as f32;
@@ -339,182 +333,615 @@ pub fn render_show_control(
             .inner_margin(egui::Margin::same(10))
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
-                ui.set_min_height((right_rect.height() - 22.0).max(200.0));
+                ui.set_min_height((split_h - 22.0).max(200.0));
 
-                // Next / Then Cue Preview
-                let upcoming: Vec<(usize, &CueEvent)> = ctrl
-                    .project
-                    .cues
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, c)| c.frame >= ctrl.playhead_frame)
-                    .collect();
-                ui.label(RichText::new("CUE LIST (NEXT / THEN)").size(11.5).strong().color(TEXT));
-                ui.add_space(4.0);
-                let next_txt = upcoming
-                    .first()
-                    .map(|(_, c)| {
-                        format!(
-                            "NEXT: {} ({})",
-                            c.name,
-                            Timecode::from_total_frames(c.frame, ctrl.project.rate)
-                        )
-                    })
-                    .unwrap_or_else(|| "NEXT: —".to_string());
-                let then_txt = upcoming
-                    .get(1)
-                    .map(|(_, c)| {
-                        format!(
-                            "THEN: {} ({})",
-                            c.name,
-                            Timecode::from_total_frames(c.frame, ctrl.project.rate)
-                        )
-                    })
-                    .unwrap_or_else(|| "THEN: —".to_string());
-                pill(ui, &next_txt, INFO_FILL, INFO_LINE, ACCENT_BLUE);
-                ui.label(RichText::new(then_txt).monospace().size(10.5).color(TEXT_2));
-                ui.separator();
-
-                let list_h = (ui.available_height() * 0.28).clamp(80.0, 150.0);
-                let mut jump_to = None;
-                egui::ScrollArea::vertical()
-                    .id_salt("show-cue-list-scroll")
-                    .max_height(list_h)
-                    .show(ui, |ui| {
-                        for (idx, cue) in ctrl.project.cues.iter().enumerate() {
-                            let selected = ctrl.selected_cue_idx == Some(idx);
-                            let tc_str = Timecode::from_total_frames(cue.frame, ctrl.project.rate);
-                            let row = format!("{tc_str}  {}", cue.name);
-                            if ui
-                                .selectable_label(
-                                    selected,
-                                    RichText::new(row).monospace().size(11.0).color(if selected {
-                                        TEXT
-                                    } else {
-                                        TEXT_2
-                                    }),
-                                )
-                                .clicked()
-                            {
-                                ctrl.selected_cue_idx = Some(idx);
-                                jump_to = Some(cue.frame);
-                            }
-                        }
-                    });
-                if let Some(f) = jump_to {
-                    ctrl.step_to_frame(f);
-                }
-
-                ui.separator();
-                ui.label(RichText::new("CHASE TARGET STATE").size(11.0).strong().color(TEXT));
-                kv_badge(
-                    ui,
-                    "ACTIVE SCENE",
-                    &desired
-                        .active_scene
-                        .map_or_else(|| "—".into(), |s| format!("{s:03}")),
-                    GOLD,
-                );
-                kv_badge(
-                    ui,
-                    "ACTIVE CHAPTER",
-                    &desired
-                        .active_chapter
-                        .and_then(|id| ctrl.project.chapters.iter().find(|c| c.id == id))
-                        .map_or_else(|| "—".into(), |c| c.name.clone()),
-                    TEXT_2,
-                );
-                kv_badge(
-                    ui,
-                    "FADERS / MUTES",
-                    &format!("{} / {}", desired.faders.len(), desired.mutes.len()),
-                    ACCENT_BLUE,
-                );
-
-                ui.separator();
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new("DMX LIGHTING").size(10.5).strong().color(TEXT));
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.checkbox(&mut lighting.config.sacn_enabled, "sACN");
-                        ui.checkbox(&mut lighting.config.artnet_enabled, "Art-Net");
-                        ui.checkbox(&mut lighting.config.enabled, "On");
-                    });
+                // Top Priority Block: Next / Then Cue Preview + High-Contrast GO / Next Cue Trigger
+                let next_cue_info = ctrl
+                    .next_cue()
+                    .map(|(idx, c)| (idx, c.name.clone(), c.frame));
+                let then_cue_info = next_cue_info.as_ref().and_then(|(_, _, nf)| {
+                    ctrl.project
+                        .cues
+                        .iter()
+                        .filter(|c| c.enabled && c.frame > *nf)
+                        .min_by_key(|c| c.frame)
+                        .map(|c| (c.name.clone(), c.frame))
                 });
-                let dmx = lighting.stats.last_dmx_preview;
-                ui.label(
-                    RichText::new(format!(
-                        "Mst:{} Beat:{} Stems:{} Sc:{} TC:{:02}:{:02} | AN:{} sACN:{}",
-                        dmx[0],
-                        dmx[4],
-                        dmx[5],
-                        dmx[6],
-                        dmx[7],
-                        dmx[8],
-                        lighting.stats.artnet_packets_sent,
-                        lighting.stats.sacn_packets_sent
+
+                egui::Frame::new()
+                    .fill(PANEL_RAISE)
+                    .stroke(Stroke::new(
+                        1.0,
+                        if next_cue_info.is_some() {
+                            OK_LINE
+                        } else {
+                            DIVIDER
+                        },
                     ))
-                    .monospace()
-                    .size(9.5)
-                    .color(AUDIOLINK_CYAN),
-                );
-
-                ui.separator();
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new("PILOT-TONE FAILOVER").size(10.5).strong().color(TEXT));
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        match ctrl.pilot_failover.state.active_source {
-                            FailoverSource::Main => pill(ui, "MAIN", OK_FILL, OK_LINE, OK_GREEN),
-                            FailoverSource::Backup => {
-                                pill(ui, "BACKUP", DANGER_FILL, DANGER_LINE, DANGER_RED)
+                    .corner_radius(4.0)
+                    .inner_margin(egui::Margin::same(9))
+                    .show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.horizontal(|ui| {
+                            ui.label(
+                                RichText::new("CUE LIST · NEXT / GO")
+                                    .size(11.0)
+                                    .strong()
+                                    .color(GOLD),
+                            );
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    let total = ctrl.project.cues.len();
+                                    let label = match &next_cue_info {
+                                        Some((idx, _, _)) => format!("Cue {} / {total}", idx + 1),
+                                        None => format!("{total} cues · End"),
+                                    };
+                                    ui.label(
+                                        RichText::new(label)
+                                            .monospace()
+                                            .size(10.0)
+                                            .color(MUTED),
+                                    );
+                                },
+                            );
+                        });
+                        ui.add_space(3.0);
+                        match &next_cue_info {
+                            Some((_, name, frame)) => {
+                                let tc_str = Timecode::from_total_frames(*frame, ctrl.project.rate);
+                                ui.horizontal(|ui| {
+                                    pill(ui, "NEXT", INFO_FILL, INFO_LINE, ACCENT_BLUE);
+                                    ui.label(
+                                        RichText::new(format!("{name}  ({tc_str})"))
+                                            .size(12.0)
+                                            .strong()
+                                            .color(TEXT),
+                                    );
+                                });
+                            }
+                            None => {
+                                ui.label(
+                                    RichText::new("NEXT: End of cue list")
+                                        .size(11.5)
+                                        .color(MUTED),
+                                );
                             }
                         }
-                    });
-                });
-                ui.horizontal(|ui| {
-                    ui.checkbox(&mut ctrl.pilot_failover.config.enabled, "Armed");
-                    if ui.button("Test Dropout").clicked() {
-                        let _ = ctrl.simulate_pilot_dropout();
-                    }
-                    if ui.button("Reset Main").clicked() {
-                        let _ = ctrl.reset_pilot_to_main();
-                    }
-                });
-                ui.label(
-                    RichText::new(&ctrl.pilot_failover.state.last_event)
-                        .size(9.5)
-                        .color(TEXT_2),
-                );
+                        let then_txt = then_cue_info
+                            .as_ref()
+                            .map(|(name, frame)| {
+                                format!(
+                                    "THEN: {} ({})",
+                                    name,
+                                    Timecode::from_total_frames(*frame, ctrl.project.rate)
+                                )
+                            })
+                            .unwrap_or_else(|| "THEN: —".to_string());
+                        ui.label(RichText::new(then_txt).monospace().size(10.0).color(TEXT_2));
+                        ui.add_space(6.0);
 
-                ui.separator();
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new("STAGE LINK PERFORMERS").size(10.5).strong().color(TEXT));
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.label(
-                            RichText::new(format!("{} online", ctrl.stage_link.performers.len()))
-                                .size(9.5)
-                                .color(AUDIOLINK_CYAN),
-                        );
+                        let has_next = next_cue_info.is_some();
+                        let go_btn = egui::Button::new(
+                            RichText::new(if has_next {
+                                "GO  ·  NEXT CUE"
+                            } else {
+                                "GO  ·  END OF SHOW"
+                            })
+                            .size(13.5)
+                            .strong()
+                            .color(if has_next { Color32::WHITE } else { MUTED }),
+                        )
+                        .min_size(Vec2::new(ui.available_width(), 34.0))
+                        .fill(if has_next {
+                            Color32::from_rgb(0x1B, 0x5E, 0x3A)
+                        } else {
+                            BG
+                        })
+                        .stroke(Stroke::new(
+                            1.5,
+                            if has_next { OK_GREEN } else { DIVIDER },
+                        ))
+                        .corner_radius(4.0);
+                        if ui.add_enabled(has_next, go_btn).clicked() {
+                            ctrl.trigger_next_cue();
+                        }
                     });
+
+                ui.add_space(6.0);
+
+                // 3-Tab Inspector Bar: Cues & Chase | DMX & Pilot-Tone | Stage Link
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 4.0;
+                    for &tab in ShowInspectorTab::ALL {
+                        let active = ui_state.show_inspector_tab == tab;
+                        let btn = egui::Button::new(
+                            RichText::new(tab.label())
+                                .size(11.0)
+                                .strong()
+                                .color(if active { TEXT } else { MUTED }),
+                        )
+                        .fill(if active { INFO_FILL } else { PANEL_RAISE })
+                        .stroke(Stroke::new(
+                            1.0,
+                            if active { ACCENT_BLUE } else { DIVIDER },
+                        ))
+                        .corner_radius(3.0);
+                        if ui.add(btn).clicked() {
+                            ui_state.show_inspector_tab = tab;
+                        }
+                    }
                 });
-                for p in ctrl.stage_link.performers.iter().take(4) {
-                    ui.horizontal(|ui| {
-                        let role_col = match p.role.as_str() {
-                            "Master" => GOLD,
-                            "DJ" => OK_GREEN,
-                            _ => ACCENT_BLUE,
-                        };
-                        ui.label(RichText::new(&p.role).size(9.5).strong().color(role_col));
-                        ui.label(RichText::new(&p.name).size(10.0).color(TEXT_2));
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            ui.label(
-                                RichText::new(format!("{:.0}bpm φ{:.1}", p.bpm, p.phase))
+                ui.separator();
+
+                match ui_state.show_inspector_tab {
+                    ShowInspectorTab::CuesAndChase => {
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new("CUE LIST").size(11.0).strong().color(TEXT));
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    ui.label(
+                                        RichText::new("Click cue to jump")
+                                            .size(10.0)
+                                            .color(MUTED),
+                                    );
+                                },
+                            );
+                        });
+                        ui.add_space(3.0);
+
+                        let list_h = (ui.available_height() - 126.0).clamp(120.0, 320.0);
+                        let mut jump_to = None;
+                        egui::Frame::new()
+                            .fill(BG)
+                            .stroke(Stroke::new(1.0, DIVIDER))
+                            .corner_radius(3.0)
+                            .inner_margin(egui::Margin::same(6))
+                            .show(ui, |ui| {
+                                ui.set_width(ui.available_width());
+                                egui::ScrollArea::vertical()
+                                    .id_salt("show-cue-list-scroll")
+                                    .max_height(list_h)
+                                    .show(ui, |ui| {
+                                        ui.set_width(ui.available_width());
+                                        for (idx, cue) in ctrl.project.cues.iter().enumerate() {
+                                            let selected = ctrl.selected_cue_idx == Some(idx);
+                                            let is_next = next_cue_info
+                                                .as_ref()
+                                                .is_some_and(|(ni, _, _)| *ni == idx);
+                                            let tc_str = Timecode::from_total_frames(
+                                                cue.frame,
+                                                ctrl.project.rate,
+                                            );
+                                            let (tag, tag_col) = match cue.kind {
+                                                CueKind::Scene { .. } => ("SCN", GOLD),
+                                                CueKind::Mute { .. } => ("MUTE", DANGER_RED),
+                                                CueKind::HpfEnable { .. } => ("HPF", AUDIOLINK_CYAN),
+                                                CueKind::Action { .. } => ("ACT", STEM_PURPLE),
+                                            };
+                                            let prefix = if is_next { "> " } else { "  " };
+                                            let row = format!(
+                                                "{prefix}{tc_str}  [{tag}]  {}",
+                                                cue.name
+                                            );
+                                            let text_col = if selected {
+                                                TEXT
+                                            } else if is_next {
+                                                OK_GREEN
+                                            } else {
+                                                TEXT_2
+                                            };
+                                            if ui
+                                                .selectable_label(
+                                                    selected,
+                                                    RichText::new(row)
+                                                        .monospace()
+                                                        .size(11.0)
+                                                        .color(text_col),
+                                                )
+                                                .clicked()
+                                            {
+                                                ctrl.selected_cue_idx = Some(idx);
+                                                jump_to = Some(cue.frame);
+                                            }
+                                            let _ = tag_col;
+                                        }
+                                    });
+                            });
+                        if let Some(f) = jump_to {
+                            ctrl.step_to_frame(f);
+                        }
+
+                        ui.add_space(6.0);
+                        ui.separator();
+                        ui.label(
+                            RichText::new("CHASE TARGET STATE")
+                                .size(11.0)
+                                .strong()
+                                .color(TEXT),
+                        );
+                        ui.add_space(2.0);
+                        kv_badge(
+                            ui,
+                            "ACTIVE SCENE",
+                            &desired
+                                .active_scene
+                                .map_or_else(|| "—".into(), |s| format!("{s:03}")),
+                            GOLD,
+                        );
+                        kv_badge(
+                            ui,
+                            "ACTIVE CHAPTER",
+                            &desired
+                                .active_chapter
+                                .and_then(|id| ctrl.project.chapters.iter().find(|c| c.id == id))
+                                .map_or_else(|| "—".into(), |c| c.name.clone()),
+                            TEXT_2,
+                        );
+                        kv_badge(
+                            ui,
+                            "FADERS / MUTES",
+                            &format!("{} / {}", desired.faders.len(), desired.mutes.len()),
+                            ACCENT_BLUE,
+                        );
+                        kv_badge(
+                            ui,
+                            "CONSOLE SYNC",
+                            if !ctrl.chase_enabled {
+                                "CHASE PAUSED"
+                            } else if conformed {
+                                "MATCHED"
+                            } else {
+                                "DIFF PENDING"
+                            },
+                            if !ctrl.chase_enabled {
+                                MUTED
+                            } else if conformed {
+                                OK_GREEN
+                            } else {
+                                WARN_AMBER
+                            },
+                        );
+                    }
+                    ShowInspectorTab::DmxAndPilotTone => {
+                        egui::ScrollArea::vertical()
+                            .id_salt("show-dmx-pilot-scroll")
+                            .show(ui, |ui| {
+                                ui.horizontal(|ui| {
+                                    ui.label(
+                                        RichText::new("DMX LIGHTING")
+                                            .size(11.0)
+                                            .strong()
+                                            .color(TEXT),
+                                    );
+                                    ui.with_layout(
+                                        egui::Layout::right_to_left(egui::Align::Center),
+                                        |ui| {
+                                            ui.checkbox(&mut lighting.config.sacn_enabled, "sACN");
+                                            ui.checkbox(
+                                                &mut lighting.config.artnet_enabled,
+                                                "Art-Net",
+                                            );
+                                            ui.checkbox(&mut lighting.config.enabled, "On");
+                                        },
+                                    );
+                                });
+                                ui.add_space(4.0);
+                                ui.label(
+                                    RichText::new(format!(
+                                        "Art-Net U{} -> {}  ·  sACN U{} -> {}",
+                                        lighting.config.artnet_universe,
+                                        lighting.config.artnet_target,
+                                        lighting.config.sacn_universe,
+                                        lighting.config.sacn_target
+                                    ))
                                     .monospace()
-                                    .size(9.5)
+                                    .size(10.0)
+                                    .color(MUTED),
+                                );
+                                let dmx = lighting.stats.last_dmx_preview;
+                                ui.add_space(4.0);
+                                egui::Frame::new()
+                                    .fill(BG)
+                                    .stroke(Stroke::new(1.0, DIVIDER))
+                                    .corner_radius(3.0)
+                                    .inner_margin(egui::Margin::same(8))
+                                    .show(ui, |ui| {
+                                        ui.set_width(ui.available_width());
+                                        ui.label(
+                                            RichText::new(format!(
+                                                "Mst:{}  Beat:{}  Stems:{}  Sc:{}  TC:{:02}:{:02}",
+                                                dmx[0], dmx[4], dmx[5], dmx[6], dmx[7], dmx[8]
+                                            ))
+                                            .monospace()
+                                            .size(11.0)
+                                            .color(AUDIOLINK_CYAN),
+                                        );
+                                        ui.label(
+                                            RichText::new(format!(
+                                                "TX Packets: Art-Net {}  ·  sACN {}",
+                                                lighting.stats.artnet_packets_sent,
+                                                lighting.stats.sacn_packets_sent
+                                            ))
+                                            .monospace()
+                                            .size(10.0)
+                                            .color(TEXT_2),
+                                        );
+                                    });
+                                if let Some(ref err) = lighting.stats.last_error {
+                                    ui.add_space(3.0);
+                                    ui.label(
+                                        RichText::new(format!("DMX Fault: {err}"))
+                                            .size(10.5)
+                                            .color(DANGER_RED),
+                                    );
+                                }
+
+                                ui.add_space(8.0);
+                                ui.separator();
+                                ui.horizontal(|ui| {
+                                    ui.label(
+                                        RichText::new("PILOT-TONE FAILOVER")
+                                            .size(11.0)
+                                            .strong()
+                                            .color(TEXT),
+                                    );
+                                    ui.with_layout(
+                                        egui::Layout::right_to_left(egui::Align::Center),
+                                        |ui| match ctrl.pilot_failover.state.active_source {
+                                            FailoverSource::Main => {
+                                                pill(ui, "MAIN", OK_FILL, OK_LINE, OK_GREEN)
+                                            }
+                                            FailoverSource::Backup => pill(
+                                                ui,
+                                                "BACKUP",
+                                                DANGER_FILL,
+                                                DANGER_LINE,
+                                                DANGER_RED,
+                                            ),
+                                        },
+                                    );
+                                });
+                                ui.add_space(4.0);
+                                ui.horizontal(|ui| {
+                                    ui.checkbox(&mut ctrl.pilot_failover.config.enabled, "Armed");
+                                    if ui.button("Test Dropout").clicked() {
+                                        let _ = ctrl.simulate_pilot_dropout();
+                                    }
+                                    if ui.button("Reset Main").clicked() {
+                                        let _ = ctrl.reset_pilot_to_main();
+                                    }
+                                });
+                                ui.add_space(3.0);
+                                ui.label(
+                                    RichText::new(&ctrl.pilot_failover.state.last_event)
+                                        .size(10.5)
+                                        .color(TEXT_2),
+                                );
+                            });
+                    }
+                    ShowInspectorTab::StageLink => {
+                        ui.horizontal(|ui| {
+                            ui.label(
+                                RichText::new("STAGE LINK PERFORMERS")
+                                    .size(11.0)
+                                    .strong()
+                                    .color(TEXT),
+                            );
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    ui.label(
+                                        RichText::new(format!(
+                                            "{} online · RX {}",
+                                            ctrl.stage_link.performers.len(),
+                                            ctrl.stage_link.packets_rx
+                                        ))
+                                        .monospace()
+                                        .size(10.0)
+                                        .color(AUDIOLINK_CYAN),
+                                    );
+                                },
+                            );
+                        });
+                        ui.horizontal(|ui| {
+                            let mut enabled = ctrl.stage_link.enabled;
+                            if ui.checkbox(&mut enabled, "Listen CLNK UDP").changed() {
+                                ctrl.stage_link.set_enabled(enabled);
+                            }
+                            ui.label(
+                                RichText::new(&ctrl.stage_link.listen_addr)
+                                    .monospace()
+                                    .size(10.0)
                                     .color(MUTED),
                             );
                         });
-                    });
+                        if let Some(ref err) = ctrl.stage_link.last_error {
+                            ui.label(
+                                RichText::new(format!("Stage Link Fault: {err}"))
+                                    .size(10.5)
+                                    .color(DANGER_RED),
+                            );
+                        }
+                        ui.add_space(4.0);
+                        egui::ScrollArea::vertical()
+                            .id_salt("show-stage-link-scroll")
+                            .show(ui, |ui| {
+                                if ctrl.stage_link.performers.is_empty() {
+                                    ui.label(
+                                        RichText::new("No Stage Link performers online")
+                                            .size(11.0)
+                                            .color(MUTED),
+                                    );
+                                }
+                                for p in &ctrl.stage_link.performers {
+                                    egui::Frame::new()
+                                        .fill(BG)
+                                        .stroke(Stroke::new(1.0, DIVIDER))
+                                        .corner_radius(3.0)
+                                        .inner_margin(egui::Margin::symmetric(8, 5))
+                                        .show(ui, |ui| {
+                                            ui.set_width(ui.available_width());
+                                            ui.horizontal(|ui| {
+                                                let role_col = match p.role.as_str() {
+                                                    "Master" => GOLD,
+                                                    "DJ" => OK_GREEN,
+                                                    _ => ACCENT_BLUE,
+                                                };
+                                                ui.label(
+                                                    RichText::new(&p.role)
+                                                        .size(10.0)
+                                                        .strong()
+                                                        .color(role_col),
+                                                );
+                                                ui.label(
+                                                    RichText::new(&p.name)
+                                                        .size(11.0)
+                                                        .color(TEXT),
+                                                );
+                                                ui.with_layout(
+                                                    egui::Layout::right_to_left(
+                                                        egui::Align::Center,
+                                                    ),
+                                                    |ui| {
+                                                        ui.label(
+                                                            RichText::new(format!(
+                                                                "{:.0}bpm φ{:.1}",
+                                                                p.bpm, p.phase
+                                                            ))
+                                                            .monospace()
+                                                            .size(10.0)
+                                                            .color(MUTED),
+                                                        );
+                                                    },
+                                                );
+                                            });
+                                        });
+                                    ui.add_space(4.0);
+                                }
+                            });
+                    }
                 }
+            });
+    });
+
+    // Pinned Compact Footer / Status Strip: critical connection & fault pills always visible
+    ui.scope_builder(egui::UiBuilder::new().max_rect(footer_rect), |ui| {
+        egui::Frame::new()
+            .fill(PANEL)
+            .stroke(Stroke::new(1.0, DIVIDER))
+            .corner_radius(4.0)
+            .inner_margin(egui::Margin::symmetric(10, 5))
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                let b_st = ctrl.bridge.status();
+                let ltc_t = ctrl.ltc_telemetry();
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("LINKS").size(10.0).strong().color(MUTED));
+
+                    if b_st.connected {
+                        let lbl = match b_st.transport {
+                            BridgeTransportMode::CombineLinkPipe => "BRIDGE: LINK",
+                            BridgeTransportMode::DirectTcp => "BRIDGE: TCP",
+                            BridgeTransportMode::Stopped => "BRIDGE: ON",
+                        };
+                        pill(ui, lbl, OK_FILL, OK_LINE, OK_GREEN);
+                    } else if b_st.running {
+                        pill(ui, "BRIDGE: RECONN", WARN_FILL, WARN_LINE, WARN_AMBER);
+                    } else {
+                        pill(ui, "BRIDGE: STANDBY", PANEL_RAISE, DIVIDER, MUTED);
+                    }
+
+                    if b_st.ptt_failover {
+                        pill(ui, "PTT FAULT", DANGER_FILL, DANGER_LINE, DANGER_RED);
+                    }
+
+                    match ctrl.pilot_failover.state.active_source {
+                        FailoverSource::Main => {
+                            let lbl = if ctrl.pilot_failover.config.enabled {
+                                "PILOT: MAIN"
+                            } else {
+                                "PILOT: DISARMED"
+                            };
+                            pill(ui, lbl, OK_FILL, OK_LINE, OK_GREEN);
+                        }
+                        FailoverSource::Backup => {
+                            pill(ui, "PILOT: BACKUP FAULT", DANGER_FILL, DANGER_LINE, DANGER_RED);
+                        }
+                    }
+
+                    if lighting.stats.last_error.is_some() {
+                        pill(ui, "DMX: FAULT", DANGER_FILL, DANGER_LINE, DANGER_RED);
+                    } else if lighting.config.enabled
+                        && (lighting.config.artnet_enabled || lighting.config.sacn_enabled)
+                    {
+                        pill(ui, "DMX: LIVE", INFO_FILL, INFO_LINE, AUDIOLINK_CYAN);
+                    } else {
+                        pill(ui, "DMX: OFF", PANEL_RAISE, DIVIDER, MUTED);
+                    }
+
+                    if ctrl.stage_link.last_error.is_some() {
+                        pill(ui, "STAGE LINK: ERR", DANGER_FILL, DANGER_LINE, DANGER_RED);
+                    } else if !ctrl.stage_link.performers.is_empty() {
+                        pill(
+                            ui,
+                            &format!("STAGE LINK: {}", ctrl.stage_link.performers.len()),
+                            INFO_FILL,
+                            INFO_LINE,
+                            AUDIOLINK_CYAN,
+                        );
+                    } else {
+                        pill(ui, "STAGE LINK: 0", PANEL_RAISE, DIVIDER, MUTED);
+                    }
+
+                    match ltc_t.lock_state {
+                        LtcLockState::Locked => pill(ui, "LTC: LOCK", OK_FILL, OK_LINE, OK_GREEN),
+                        LtcLockState::Acquiring => {
+                            pill(ui, "LTC: ACQ", WARN_FILL, WARN_LINE, WARN_AMBER)
+                        }
+                        LtcLockState::Unlocked => {
+                            pill(ui, "LTC: FREE", PANEL_RAISE, DIVIDER, MUTED)
+                        }
+                    }
+
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let fault = lighting
+                            .stats
+                            .last_error
+                            .as_deref()
+                            .or(ctrl.stage_link.last_error.as_deref());
+                        if let Some(err) = fault {
+                            ui.label(
+                                RichText::new(format!("ALERT: {err}"))
+                                    .size(10.5)
+                                    .strong()
+                                    .color(DANGER_RED),
+                            );
+                        } else if ctrl.pilot_failover.state.active_source == FailoverSource::Backup
+                            || b_st.ptt_failover
+                        {
+                            ui.label(
+                                RichText::new("ALERT: FAILOVER ACTIVE")
+                                    .size(10.5)
+                                    .strong()
+                                    .color(DANGER_RED),
+                            );
+                        } else if ctrl.chase_enabled && !conformed {
+                            ui.label(
+                                RichText::new("CONSOLE DIFF PENDING")
+                                    .size(10.5)
+                                    .color(WARN_AMBER),
+                            );
+                        } else {
+                            ui.label(
+                                RichText::new("ALL SHOW SYSTEMS NOMINAL")
+                                    .size(10.0)
+                                    .color(MUTED),
+                            );
+                        }
+                    });
+                });
             });
     });
 

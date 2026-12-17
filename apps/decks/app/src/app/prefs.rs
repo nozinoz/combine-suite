@@ -1209,6 +1209,10 @@ impl ShotOpts {
             // the deck count, e.g. for screenshots
             a.prefs.decks = n;
             a.sync_decks();
+            let eh = n > 4;
+            a.deck_bank_eh = eh;
+            a.hybrid_bar_open = eh;
+            a.hybrid_collapsed = false;
         }
         if self.external {
             // Mixing Mode External at start (screenshots of the External screens)

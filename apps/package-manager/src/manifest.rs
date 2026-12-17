@@ -119,49 +119,49 @@ pub fn default_suite_manifest() -> Vec<ComponentRelease> {
         .map(|id| {
             let (ver, sha256, download_url) = match id {
                 ComponentId::Decks => (
-                    SemVer { major: 2, minor: 1, patch: 1 },
+                    SemVer { major: 2, minor: 1, patch: 2 },
                     String::new(),
-                    "https://github.com/nozinoz/combine-suite-releases/releases/download/decks-v2.1.1/decks-v2.1.1-win64.zip".to_string(),
+                    "https://github.com/nozinoz/combine-suite-releases/releases/download/decks-v2.1.2/decks-v2.1.2-win64.zip".to_string(),
                 ),
                 ComponentId::Crate => (
-                    SemVer { major: 0, minor: 5, patch: 1 },
+                    SemVer { major: 0, minor: 5, patch: 2 },
                     String::new(),
-                    "https://github.com/nozinoz/combine-suite-releases/releases/download/crate-v0.5.1/crate-v0.5.1-win64.zip".to_string(),
+                    "https://github.com/nozinoz/combine-suite-releases/releases/download/crate-v0.5.2/crate-v0.5.2-win64.zip".to_string(),
                 ),
                 ComponentId::Console => (
-                    SemVer { major: 0, minor: 5, patch: 0 },
-                    String::new(),
-                    "https://github.com/nozinoz/combine-suite-releases/releases/download/console-v0.5.0/console-v0.5.0-win64.zip".to_string(),
-                ),
-                ComponentId::Trellis => (
-                    SemVer { major: 0, minor: 3, patch: 0 },
-                    String::new(),
-                    "https://github.com/nozinoz/combine-suite-releases/releases/download/trellis-v0.3.0/trellis-v0.3.0-win64.zip".to_string(),
-                ),
-                ComponentId::Kit => (
-                    SemVer { major: 0, minor: 3, patch: 0 },
-                    String::new(),
-                    "https://github.com/nozinoz/combine-suite-releases/releases/download/kit-v0.3.0/kit-v0.3.0-win64.zip".to_string(),
-                ),
-                ComponentId::Assist => (
-                    SemVer { major: 0, minor: 3, patch: 0 },
-                    String::new(),
-                    "https://github.com/nozinoz/combine-suite-releases/releases/download/assist-v0.3.0/assist-v0.3.0-win64.zip".to_string(),
-                ),
-                ComponentId::Link => (
-                    SemVer { major: 0, minor: 3, patch: 1 },
-                    String::new(),
-                    "https://github.com/nozinoz/combine-suite-releases/releases/download/link-v0.3.1/link-v0.3.1-win64.zip".to_string(),
-                ),
-                ComponentId::PackageManager => (
                     SemVer { major: 0, minor: 5, patch: 1 },
                     String::new(),
-                    "https://github.com/nozinoz/combine-suite-releases/releases/download/package-manager-v0.5.1/combine-package-manager-v0.5.1-windows-x64.zip".to_string(),
+                    "https://github.com/nozinoz/combine-suite-releases/releases/download/console-v0.5.1/console-v0.5.1-win64.zip".to_string(),
+                ),
+                ComponentId::Trellis => (
+                    SemVer { major: 0, minor: 3, patch: 1 },
+                    String::new(),
+                    "https://github.com/nozinoz/combine-suite-releases/releases/download/trellis-v0.3.1/trellis-v0.3.1-win64.zip".to_string(),
+                ),
+                ComponentId::Kit => (
+                    SemVer { major: 0, minor: 3, patch: 1 },
+                    String::new(),
+                    "https://github.com/nozinoz/combine-suite-releases/releases/download/kit-v0.3.1/kit-v0.3.1-win64.zip".to_string(),
+                ),
+                ComponentId::Assist => (
+                    SemVer { major: 0, minor: 3, patch: 1 },
+                    String::new(),
+                    "https://github.com/nozinoz/combine-suite-releases/releases/download/assist-v0.3.1/assist-v0.3.1-win64.zip".to_string(),
+                ),
+                ComponentId::Link => (
+                    SemVer { major: 0, minor: 3, patch: 2 },
+                    String::new(),
+                    "https://github.com/nozinoz/combine-suite-releases/releases/download/link-v0.3.2/link-v0.3.2-win64.zip".to_string(),
+                ),
+                ComponentId::PackageManager => (
+                    SemVer { major: 0, minor: 5, patch: 2 },
+                    String::new(),
+                    "https://github.com/nozinoz/combine-suite-releases/releases/download/package-manager-v0.5.2/combine-package-manager-v0.5.2-windows-x64.zip".to_string(),
                 ),
                 ComponentId::Synth => (
-                    SemVer { major: 0, minor: 3, patch: 0 },
+                    SemVer { major: 0, minor: 3, patch: 1 },
                     String::new(),
-                    "https://github.com/nozinoz/combine-suite-releases/releases/download/synth-v0.3.0/synth-v0.3.0-win64.zip".to_string(),
+                    "https://github.com/nozinoz/combine-suite-releases/releases/download/synth-v0.3.1/synth-v0.3.1-win64.zip".to_string(),
                 ),
             };
             ComponentRelease {
@@ -1745,15 +1745,15 @@ mod tests {
         let manifest = default_suite_manifest();
         assert_eq!(manifest.len(), ComponentId::ALL.len());
         let expected = [
-            (ComponentId::Decks, "2.1.1"),
-            (ComponentId::Crate, "0.5.1"),
-            (ComponentId::Console, "0.5.0"),
-            (ComponentId::Trellis, "0.3.0"),
-            (ComponentId::Kit, "0.3.0"),
-            (ComponentId::Assist, "0.3.0"),
-            (ComponentId::Link, "0.3.1"),
-            (ComponentId::PackageManager, "0.5.1"),
-            (ComponentId::Synth, "0.3.0"),
+            (ComponentId::Decks, "2.1.2"),
+            (ComponentId::Crate, "0.5.2"),
+            (ComponentId::Console, "0.5.1"),
+            (ComponentId::Trellis, "0.3.1"),
+            (ComponentId::Kit, "0.3.1"),
+            (ComponentId::Assist, "0.3.1"),
+            (ComponentId::Link, "0.3.2"),
+            (ComponentId::PackageManager, "0.5.2"),
+            (ComponentId::Synth, "0.3.1"),
         ];
         for (id, ver_str) in expected {
             let entry = manifest
@@ -1770,7 +1770,7 @@ mod tests {
             );
             assert!(entry.min_api_version <= combine_api::API_VERSION);
         }
-        assert_eq!(env!("CARGO_PKG_VERSION"), "0.5.1");
+        assert_eq!(env!("CARGO_PKG_VERSION"), "0.5.2");
     }
 
     #[test]
@@ -1814,9 +1814,9 @@ mod tests {
         assert_eq!(m[0].id, ComponentId::Decks);
         assert_eq!(m[0].version, SemVer { major: 1, minor: 3, patch: 0 });
         assert_eq!(m[0].download_url, "https://example.com/decks-win64.zip");
-        // Draft crate-v0.0.5 is ignored, so crate stays at default 0.5.1
+        // Draft crate-v0.0.5 is ignored, so crate stays at default 0.5.2
         assert_eq!(m[1].id, ComponentId::Crate);
-        assert_eq!(m[1].version, SemVer { major: 0, minor: 5, patch: 1 });
+        assert_eq!(m[1].version, SemVer { major: 0, minor: 5, patch: 2 });
     }
 
     #[test]
@@ -1964,10 +1964,10 @@ mod tests {
             .iter()
             .find(|r| r.id == ComponentId::Link)
             .expect("ComponentId::Link missing from default_suite_manifest");
-        assert_eq!(link_rel.version, SemVer { major: 0, minor: 3, patch: 1 });
+        assert_eq!(link_rel.version, SemVer { major: 0, minor: 3, patch: 2 });
         assert_eq!(
             link_rel.download_url,
-            "https://github.com/nozinoz/combine-suite-releases/releases/download/link-v0.3.1/link-v0.3.1-win64.zip"
+            "https://github.com/nozinoz/combine-suite-releases/releases/download/link-v0.3.2/link-v0.3.2-win64.zip"
         );
 
         let views = build_component_views(&manifest);
@@ -1980,7 +1980,7 @@ mod tests {
         assert_eq!(link_view.description, ComponentId::Link.description());
         assert!(link_view.description.contains("LAN library/gig sync"));
         assert!(link_view.description.contains("Combine Assist"));
-        assert_eq!(link_view.available_version, "0.3.1");
+        assert_eq!(link_view.available_version, "0.3.2");
         assert_eq!(link_view.download_url, link_rel.download_url);
 
         if component_is_on_disk(ComponentId::Link) {

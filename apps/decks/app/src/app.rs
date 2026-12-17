@@ -267,10 +267,16 @@ pub struct App {
     pub rig: crate::ui_rig::RigUi,
     /// Part 1 #10 UI prep: 8-deck bank toggle (false = A-D, true = E-H).
     pub deck_bank_eh: bool,
+    /// Context-collapsible UI state for the E-H hybrid / Inserts / PerfCap / Macro strip.
+    pub hybrid_bar_open: bool,
+    pub hybrid_collapsed: bool,
     /// Part 1 #6 UI prep: beat-locked drum fill trigger & controls.
     pub drum_fill_on: bool,
     pub drum_fill_density: f32,
     pub drum_fill_div: u8,
+    /// Context-collapsible UI state for the Drum Fill / Buildup strip.
+    pub fill_tray_open: bool,
+    pub fill_collapsed: bool,
     /// DECKS v2.1.0 runtime (EngineService/TCP door, 8-deck E-H hybrid, plugin host, PerfCapture, macro scripting).
     pub v2_runtime: Box<crate::v2_engine_bridge::V2AppRuntime>,
 }
@@ -531,9 +537,13 @@ impl App {
             win: crate::winstate::Tracker::default(),
             rig: Default::default(),
             deck_bank_eh: false,
+            hybrid_bar_open: false,
+            hybrid_collapsed: false,
             drum_fill_on: false,
             drum_fill_density: 0.5,
             drum_fill_div: 2,
+            fill_tray_open: false,
+            fill_collapsed: false,
             v2_runtime: Box::new(crate::v2_engine_bridge::V2AppRuntime::new(
                 shared,
                 crate::engine::CLOCK_DEFAULT_BPM as f32,

@@ -22,9 +22,35 @@ const TEXT_MUTED: Color32 = Color32::from_rgb(148, 163, 184);
 const TEXT_MAIN: Color32 = Color32::from_rgb(241, 245, 249);
 const DANGER: Color32 = Color32::from_rgb(239, 68, 68);
 
-pub const POPOVER_WIDTH: f32 = 540.0;
-pub const POPOVER_HEIGHT: f32 = 788.0;
+pub const POPOVER_WIDTH: f32 = 820.0;
+pub const POPOVER_HEIGHT: f32 = 640.0;
+pub const TWO_COLUMN_MIN_WIDTH: f32 = 760.0;
 const POPOVER_MARGIN: f32 = 12.0;
+
+/// Top-level navigation tabs for Combine Link.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LinkTab {
+    DevicesAndTransfers,
+    StageBridges,
+    Diagnostics,
+}
+
+impl LinkTab {
+    pub const ALL: [Self; 3] = [Self::DevicesAndTransfers, Self::StageBridges, Self::Diagnostics];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::DevicesAndTransfers => "Devices & Transfers",
+            Self::StageBridges => "Stage Bridges",
+            Self::Diagnostics => "Diagnostics",
+        }
+    }
+}
+
+/// Returns true when the available viewport width supports a two-column split.
+pub fn uses_two_column_layout(available_width: f32) -> bool {
+    available_width >= TWO_COLUMN_MIN_WIDTH
+}
 
 /// Computes the outer top-left position for a tray popover anchored near the bottom-right work area.
 pub fn compute_popover_outer_position(
@@ -118,6 +144,7 @@ struct ScreenshotCapture {
 pub struct CombineLinkApp {
     daemon: CombineLinkDaemon,
     tray: Option<TrayController>,
+    active_tab: LinkTab,
     default_folder_input: String,
     device_name_input: String,
     assist_endpoint_input: String,
@@ -154,6 +181,7 @@ impl CombineLinkApp {
         Self {
             daemon,
             tray,
+            active_tab: LinkTab::DevicesAndTransfers,
             default_folder_input,
             device_name_input,
             assist_endpoint_input,
@@ -340,7 +368,7 @@ impl CombineLinkApp {
                 );
                 ui.horizontal(|ui| {
                     let edit_resp = ui.add_sized(
-                        Vec2::new(ui.available_width() - 88.0, 24.0),
+                        Vec2::new((ui.available_width() - 88.0).max(80.0), 24.0),
                         egui::TextEdit::singleline(&mut prompt.chosen_dest_dir),
                     );
                     if edit_resp.lost_focus()
@@ -514,7 +542,7 @@ impl CombineLinkApp {
                 ui.checkbox(&mut offer.trust_sender, "Always trust this device on LAN");
                 ui.horizontal(|ui| {
                     ui.add_sized(
-                        Vec2::new(ui.available_width() - 88.0, 24.0),
+                        Vec2::new((ui.available_width() - 88.0).max(80.0), 24.0),
                         egui::TextEdit::singleline(&mut offer.chosen_dest_dir),
                     );
                     if ui.button("Browse...").clicked() {
@@ -596,7 +624,7 @@ impl CombineLinkApp {
             .corner_radius(8.0)
             .inner_margin(10.0)
             .show(ui, |ui| {
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     ui.label(
                         RichText::new(format!(
                             "LAN Devices ({} online)",
@@ -885,7 +913,7 @@ impl CombineLinkApp {
                 ui.add_space(4.0);
 
                 // dLive TCP + Pipe summary
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     if ui
                         .checkbox(&mut self.daemon.config.bridge_bus.dlive_enabled, "dLive TCP")
                         .changed()
@@ -944,7 +972,7 @@ impl CombineLinkApp {
                     );
                 });
 
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     ui.label(RichText::new("Scene:").size(11.0).color(TEXT_MUTED));
                     ui.add_sized(
                         Vec2::new(44.0, 20.0),
@@ -974,7 +1002,7 @@ impl CombineLinkApp {
                 ui.separator();
 
                 // Pilot Tone Trigger (PTT)
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     if ui
                         .checkbox(
                             &mut self.daemon.config.bridge_bus.pilot_tone.enabled,
@@ -1004,7 +1032,7 @@ impl CombineLinkApp {
                         }
                     });
                 });
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     ui.label(
                         RichText::new(format!(
                             "Tone {:.0} Hz · Thresh {:.0} dBFS · Holdover {} ms · Failover Scene:",
@@ -1032,7 +1060,7 @@ impl CombineLinkApp {
                 });
 
                 // Companion HTTP bus
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     if ui
                         .checkbox(
                             &mut self.daemon.config.bridge_bus.companion_enabled,
@@ -1427,7 +1455,7 @@ impl CombineLinkApp {
                 });
                 ui.add_space(4.0);
 
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     ui.label(RichText::new("Policy:").size(11.0).color(TEXT_MUTED));
                     for (pol, lbl) in [
                         (SyncDeltaPolicy::LastWriteWins, "LastWriteWins"),
@@ -1569,7 +1597,7 @@ impl CombineLinkApp {
                 });
                 ui.add_space(4.0);
 
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     if ui
                         .checkbox(
                             &mut self.daemon.config.stage_link.clock_enabled,
@@ -1645,7 +1673,7 @@ impl CombineLinkApp {
 
                 ui.separator();
 
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     if ui
                         .checkbox(
                             &mut self.daemon.config.stage_link.stage_audio_enabled,
@@ -1688,7 +1716,7 @@ impl CombineLinkApp {
 
                 ui.separator();
 
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     if ui
                         .checkbox(
                             &mut self.daemon.config.stage_link.guest_ws_enabled,
@@ -1762,7 +1790,7 @@ impl CombineLinkApp {
                 });
                 ui.add_space(4.0);
 
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     if ui
                         .checkbox(
                             &mut self.daemon.config.stage_link.prolink_enabled,
@@ -1851,6 +1879,656 @@ impl CombineLinkApp {
             self.daemon.apply_stage_link_settings();
         }
     }
+
+    fn render_pinned_header(
+        &mut self,
+        ui: &mut egui::Ui,
+        ctx: &egui::Context,
+        online_count: usize,
+        pending_count: usize,
+    ) {
+        let bus_status = self.daemon.bridge_bus_status();
+        let pl_st = self.daemon.prolink_status();
+        let conflict_count = self.daemon.pending_conflicts.len();
+        let active_transfer = self.daemon.active_transfer_banner().is_some();
+
+        ui.horizontal_wrapped(|ui| {
+            ui.label(
+                RichText::new("Combine Link")
+                    .size(17.5)
+                    .strong()
+                    .color(TEXT_MAIN),
+            );
+            ui.label(
+                RichText::new(concat!("v", env!("CARGO_PKG_VERSION")))
+                    .size(11.0)
+                    .color(TEXT_MUTED),
+            );
+            ui.label(RichText::new("● Online").size(11.5).color(ACCENT));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui.small_button("Hide").clicked() {
+                    self.hide_window(ctx);
+                }
+                let port = self
+                    .daemon
+                    .sync_addr()
+                    .map(|a| a.port())
+                    .unwrap_or(self.daemon.config.transfer_port);
+                ui.label(
+                    RichText::new(format!("{} · :{port}", self.daemon.config.device_name))
+                        .size(11.0)
+                        .color(TEXT_MUTED),
+                );
+            });
+        });
+
+        ui.add_space(4.0);
+        ui.horizontal_wrapped(|ui| {
+            status_pill(
+                ui,
+                &format!("LAN: {online_count}"),
+                if online_count > 0 { ACCENT } else { TEXT_MUTED },
+            );
+            let (tx_txt, tx_col) = if pending_count > 0 {
+                (format!("{pending_count} Pending"), WARN)
+            } else if active_transfer {
+                ("Transferring".to_string(), ACCENT)
+            } else {
+                ("Transfers Idle".to_string(), TEXT_MUTED)
+            };
+            status_pill(ui, &tx_txt, tx_col);
+            status_pill(
+                ui,
+                &if conflict_count > 0 {
+                    format!("{conflict_count} Clash")
+                } else {
+                    "Sync OK".to_string()
+                },
+                if conflict_count > 0 { WARN } else { ACCENT },
+            );
+            status_pill(
+                ui,
+                if bus_status.dlive_connected {
+                    "dLive Online"
+                } else if bus_status.pipe_active {
+                    "Pipe Ready"
+                } else {
+                    "dLive Standby"
+                },
+                if bus_status.dlive_connected {
+                    ACCENT
+                } else {
+                    TEXT_MUTED
+                },
+            );
+            let (pl_txt, pl_col) = if pl_st.locked {
+                (format!("ProDJ {:.1}", pl_st.locked_bpm), ACCENT)
+            } else if pl_st.running {
+                ("ProDJ Listen".to_string(), WARN)
+            } else {
+                ("ProDJ Off".to_string(), TEXT_MUTED)
+            };
+            status_pill(ui, &pl_txt, pl_col);
+            status_pill(
+                ui,
+                &format!("PIN {}", self.daemon.config.local_pairing_code),
+                ACCENT,
+            );
+        });
+
+        ui.add_space(6.0);
+        ui.horizontal_wrapped(|ui| {
+            for tab in LinkTab::ALL {
+                let selected = self.active_tab == tab;
+                let label = if tab == LinkTab::DevicesAndTransfers && pending_count > 0 {
+                    format!("{} ({pending_count})", tab.label())
+                } else {
+                    tab.label().to_string()
+                };
+                let fill = if selected {
+                    Color32::from_rgb(24, 52, 58)
+                } else {
+                    BG_CARD
+                };
+                let stroke = if selected {
+                    egui::Stroke::new(1.2, ACCENT)
+                } else {
+                    egui::Stroke::new(1.0, BORDER)
+                };
+                let text_col = if selected { TEXT_MAIN } else { TEXT_MUTED };
+                let btn = egui::Button::new(
+                    RichText::new(label)
+                        .size(12.0)
+                        .strong()
+                        .color(text_col),
+                )
+                .fill(fill)
+                .stroke(stroke)
+                .corner_radius(6.0);
+                if ui.add(btn).clicked() {
+                    self.active_tab = tab;
+                }
+            }
+        });
+        ui.add_space(4.0);
+        ui.separator();
+        ui.add_space(4.0);
+    }
+
+    fn render_pairing_and_device_card(&mut self, ui: &mut egui::Ui) {
+        egui::Frame::NONE
+            .fill(BG_CARD)
+            .stroke(egui::Stroke::new(1.0, BORDER))
+            .corner_radius(8.0)
+            .inner_margin(10.0)
+            .show(ui, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(
+                        RichText::new("Pairing & Device Folder")
+                            .size(13.0)
+                            .strong()
+                            .color(TEXT_MAIN),
+                    );
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.small_button("Regenerate").clicked() {
+                            self.daemon.regenerate_pairing_code();
+                        }
+                        ui.label(
+                            RichText::new(&self.daemon.config.local_pairing_code)
+                                .size(13.0)
+                                .strong()
+                                .color(ACCENT),
+                        );
+                        ui.label(
+                            RichText::new("Code:")
+                                .size(11.0)
+                                .color(TEXT_MUTED),
+                        );
+                    });
+                });
+                ui.add_space(4.0);
+                let mut req_code = self.daemon.config.require_pairing_code_for_untrusted;
+                if ui
+                    .checkbox(&mut req_code, "Require pairing code for untrusted peers")
+                    .changed()
+                {
+                    self.daemon.set_require_pairing_code_for_untrusted(req_code);
+                }
+
+                ui.add_space(4.0);
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(
+                        RichText::new("Device Name:")
+                            .size(11.5)
+                            .color(TEXT_MUTED),
+                    );
+                    let dev_w = (ui.available_width() - 96.0).clamp(110.0, 220.0);
+                    let dev_resp = ui.add_sized(
+                        Vec2::new(dev_w, 22.0),
+                        egui::TextEdit::singleline(&mut self.device_name_input),
+                    );
+                    if dev_resp.lost_focus()
+                        || (dev_resp.has_focus()
+                            && ui.input(|i| i.key_pressed(egui::Key::Enter)))
+                    {
+                        self.daemon.set_device_name(&self.device_name_input);
+                    }
+                });
+                ui.add_space(4.0);
+                ui.label(
+                    RichText::new("Incoming Folder:")
+                        .size(11.0)
+                        .color(TEXT_MUTED),
+                );
+                ui.horizontal(|ui| {
+                    let folder_w = (ui.available_width() - 126.0).max(80.0);
+                    let folder_resp = ui.add_sized(
+                        Vec2::new(folder_w, 24.0),
+                        egui::TextEdit::singleline(&mut self.default_folder_input),
+                    );
+                    if folder_resp.lost_focus()
+                        || (folder_resp.has_focus()
+                            && ui.input(|i| i.key_pressed(egui::Key::Enter)))
+                    {
+                        let trimmed = self.default_folder_input.trim();
+                        if !trimmed.is_empty() {
+                            self.daemon
+                                .set_default_dest_dir(std::path::PathBuf::from(trimmed));
+                        }
+                    }
+                    if ui.small_button("Browse...").clicked() {
+                        if let Some(dir) = rfd::FileDialog::new().pick_folder() {
+                            self.default_folder_input = dir.display().to_string();
+                            self.daemon.set_default_dest_dir(dir);
+                        }
+                    }
+                    if ui.small_button("Open").clicked() {
+                        Self::open_folder_in_explorer(&self.daemon.config.default_dest_dir);
+                    }
+                });
+                ui.add_space(4.0);
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(
+                        RichText::new(format!(
+                            "Crate DB: {}",
+                            self.daemon.config.library_db_path.display()
+                        ))
+                        .size(10.5)
+                        .color(TEXT_MUTED),
+                    );
+                    if ui.small_button("Pick DB...").clicked() {
+                        if let Some(db_file) = rfd::FileDialog::new()
+                            .add_filter("SQLite DB", &["db"])
+                            .pick_file()
+                        {
+                            self.daemon.set_library_db_path(db_file);
+                        }
+                    }
+                });
+            });
+    }
+
+    fn render_transfers_card(&mut self, ui: &mut egui::Ui) {
+        egui::Frame::NONE
+            .fill(BG_CARD)
+            .stroke(egui::Stroke::new(1.0, BORDER))
+            .corner_radius(8.0)
+            .inner_margin(10.0)
+            .show(ui, |ui| {
+                ui.label(
+                    RichText::new("Recent & Active Transfers")
+                        .size(13.0)
+                        .strong()
+                        .color(TEXT_MAIN),
+                );
+                ui.add_space(4.0);
+                if self.daemon.activities.is_empty() {
+                    ui.label(
+                        RichText::new("No transfers yet.")
+                            .size(11.5)
+                            .color(TEXT_MUTED),
+                    );
+                } else {
+                    let mut open_dir = None;
+                    for act in self.daemon.activities.iter().take(6) {
+                        ui.horizontal_wrapped(|ui| {
+                            ui.label(
+                                RichText::new(format!(
+                                    "{}: {}",
+                                    act.sender_name,
+                                    act.banner_text()
+                                ))
+                                .size(11.5)
+                                .color(TEXT_MAIN),
+                            );
+                            if let TransferStatus::Completed { dest_dir, .. } = &act.status {
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| {
+                                        if ui.small_button("Open Folder").clicked() {
+                                            open_dir = Some(dest_dir.clone());
+                                        }
+                                    },
+                                );
+                            }
+                        });
+                        if let TransferStatus::Receiving {
+                            completed_files,
+                            total_files,
+                            ..
+                        } = &act.status
+                        {
+                            let frac = if *total_files == 0 {
+                                1.0
+                            } else {
+                                *completed_files as f32 / *total_files as f32
+                            };
+                            ui.add(egui::ProgressBar::new(frac).desired_width(f32::INFINITY));
+                        }
+                    }
+                    if let Some(dir) = open_dir {
+                        Self::open_folder_in_explorer(&dir);
+                    }
+                }
+            });
+    }
+
+    fn render_suite_connectivity_card(
+        &mut self,
+        ui: &mut egui::Ui,
+        online_peers: &[combine_sync::PeerDevice],
+        snap: &crate::connectivity::LiveConnectivitySnapshot,
+    ) {
+        egui::Frame::NONE
+            .fill(BG_CARD)
+            .stroke(egui::Stroke::new(1.0, BORDER))
+            .corner_radius(8.0)
+            .inner_margin(10.0)
+            .show(ui, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(
+                        RichText::new("Suite Connectivity & Bridges")
+                            .size(13.0)
+                            .strong()
+                            .color(TEXT_MAIN),
+                    );
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.small_button("Probe Now").clicked() {
+                            self.daemon.probe_connectivity_now();
+                        }
+                    });
+                });
+                ui.add_space(4.0);
+
+                let mut dirty = false;
+
+                status_row(
+                    ui,
+                    snap.crate_running || snap.decks_running,
+                    "Local Suite Apps:",
+                    &snap.local_apps_status,
+                );
+                status_row(
+                    ui,
+                    snap.library_track_count.is_some(),
+                    "Crate / DECKS Library:",
+                    &snap.library_status,
+                );
+                status_row(
+                    ui,
+                    snap.ipc_sync_status.contains("active")
+                        || snap.ipc_sync_status.contains("IPC signal ready"),
+                    "Sync IPC:",
+                    &snap.ipc_sync_status,
+                );
+
+                ui.separator();
+
+                ui.horizontal_wrapped(|ui| {
+                    if ui
+                        .checkbox(
+                            &mut self.daemon.config.bridge.audio_streams_enabled,
+                            "Audio Streams",
+                        )
+                        .changed()
+                    {
+                        dirty = true;
+                    }
+                    ui.label(
+                        RichText::new(&snap.audio_status)
+                            .size(11.5)
+                            .color(if !online_peers.is_empty()
+                                && self.daemon.config.bridge.audio_streams_enabled
+                            {
+                                ACCENT
+                            } else {
+                                TEXT_MUTED
+                            }),
+                    );
+                });
+
+                ui.horizontal_wrapped(|ui| {
+                    if ui
+                        .checkbox(
+                            &mut self.daemon.config.bridge.midi_bridge_enabled,
+                            "MIDI Bridge",
+                        )
+                        .changed()
+                    {
+                        dirty = true;
+                    }
+                    ui.label(
+                        RichText::new(&snap.midi_status)
+                            .size(11.5)
+                            .color(if !online_peers.is_empty()
+                                && self.daemon.config.bridge.midi_bridge_enabled
+                            {
+                                ACCENT
+                            } else {
+                                TEXT_MUTED
+                            }),
+                    );
+                });
+
+                ui.horizontal_wrapped(|ui| {
+                    if ui
+                        .checkbox(
+                            &mut self.daemon.config.bridge.telemetry_clock_enabled,
+                            "Telemetry / Clock",
+                        )
+                        .changed()
+                    {
+                        dirty = true;
+                    }
+                    ui.label(
+                        RichText::new(&snap.engine_pipe_status)
+                            .size(11.5)
+                            .color(if snap.engine_pipe_connected {
+                                ACCENT
+                            } else {
+                                TEXT_MUTED
+                            }),
+                    );
+                });
+
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(RichText::new("Clock Role:").size(11.0).color(TEXT_MUTED));
+                    for role in ["Watch", "Dj", "Master"] {
+                        let selected = self.daemon.config.bridge.clock_role == role;
+                        if ui.selectable_label(selected, role).clicked() && !selected {
+                            self.daemon.config.bridge.clock_role = role.to_string();
+                            dirty = true;
+                        }
+                    }
+                });
+
+                ui.horizontal_wrapped(|ui| {
+                    if ui
+                        .checkbox(
+                            &mut self.daemon.config.bridge.combine_assist_enabled,
+                            "Combine Assist",
+                        )
+                        .changed()
+                    {
+                        dirty = true;
+                    }
+                    ui.label(
+                        RichText::new(&snap.combine_assist_status)
+                            .size(11.5)
+                            .color(if snap.combine_assist_connected {
+                                ACCENT
+                            } else {
+                                TEXT_MUTED
+                            }),
+                    );
+                });
+
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(
+                        RichText::new("Assist Endpoint:")
+                            .size(11.0)
+                            .color(TEXT_MUTED),
+                    );
+                    let assist_resp = ui.add_sized(
+                        Vec2::new(150.0, 20.0),
+                        egui::TextEdit::singleline(&mut self.assist_endpoint_input),
+                    );
+                    if assist_resp.lost_focus()
+                        || (assist_resp.has_focus()
+                            && ui.input(|i| i.key_pressed(egui::Key::Enter)))
+                    {
+                        let trimmed = self.assist_endpoint_input.trim().to_string();
+                        if trimmed != self.daemon.config.bridge.combine_assist_endpoint {
+                            self.daemon.config.bridge.combine_assist_endpoint = trimmed;
+                            dirty = true;
+                        }
+                    }
+                });
+
+                if dirty {
+                    self.daemon.save_config();
+                    self.daemon.probe_connectivity_now();
+                }
+            });
+    }
+
+    fn render_diagnostics_actions_card(&mut self, ui: &mut egui::Ui) {
+        let midi_log = self.daemon.bridge_bus_midi_log();
+        egui::Frame::NONE
+            .fill(BG_CARD)
+            .stroke(egui::Stroke::new(1.0, BORDER))
+            .corner_radius(8.0)
+            .inner_margin(10.0)
+            .show(ui, |ui| {
+                ui.label(
+                    RichText::new("Probe Actions & Config Log")
+                        .size(13.0)
+                        .strong()
+                        .color(TEXT_MAIN),
+                );
+                ui.add_space(4.0);
+                ui.horizontal_wrapped(|ui| {
+                    if ui
+                        .add_enabled(
+                            !self.daemon.diagnostics_running,
+                            egui::Button::new("Run Network Check").small(),
+                        )
+                        .clicked()
+                    {
+                        self.daemon.run_diagnostics_async();
+                    }
+                    if ui.small_button("Probe Suite Now").clicked() {
+                        self.daemon.probe_connectivity_now();
+                    }
+                    if ui
+                        .add_enabled(
+                            !self.daemon.stage_preflight_running,
+                            egui::Button::new("Run Stage Preflight").small(),
+                        )
+                        .clicked()
+                    {
+                        self.daemon.run_stage_link_preflight_async();
+                    }
+                    if ui.small_button("Open Incoming").clicked() {
+                        Self::open_folder_in_explorer(&self.daemon.config.default_dest_dir);
+                    }
+                    if ui.small_button("Clear MIDI Log").clicked() {
+                        self.daemon.bridge_bus().clear_midi_log();
+                    }
+                });
+                ui.add_space(4.0);
+                ui.label(
+                    RichText::new(format!("Config: {}", self.daemon.config_path.display()))
+                        .size(10.5)
+                        .color(TEXT_MUTED),
+                );
+                ui.label(
+                    RichText::new(format!(
+                        "Crate DB: {}",
+                        self.daemon.config.library_db_path.display()
+                    ))
+                    .size(10.5)
+                    .color(TEXT_MUTED),
+                );
+                if let Some(err) = &self.daemon.last_error {
+                    ui.add_space(4.0);
+                    ui.label(RichText::new(format!("Last Error: {err}")).size(11.0).color(DANGER));
+                }
+                if !midi_log.is_empty() {
+                    ui.add_space(4.0);
+                    ui.separator();
+                    ui.label(
+                        RichText::new(format!("Recent Bridge Bus Log ({})", midi_log.len()))
+                            .size(11.0)
+                            .strong()
+                            .color(TEXT_MUTED),
+                    );
+                    for entry in midi_log.iter().rev().take(6) {
+                        ui.label(
+                            RichText::new(format!("[{}] {}", entry.direction.label(), entry.summary))
+                                .size(10.5)
+                                .color(TEXT_MAIN),
+                        );
+                    }
+                }
+            });
+    }
+
+    fn render_devices_and_transfers_tab(
+        &mut self,
+        ui: &mut egui::Ui,
+        online_peers: &[combine_sync::PeerDevice],
+    ) {
+        self.render_pending_push_prompt(ui);
+        self.render_pending_pull_offers(ui);
+
+        if uses_two_column_layout(ui.available_width()) {
+            ui.columns(2, |cols| {
+                self.render_pairing_and_device_card(&mut cols[0]);
+                cols[0].add_space(8.0);
+                self.render_lan_and_trusted_peers(&mut cols[0], online_peers);
+                if self.daemon.remote_browser.peer.is_some() {
+                    cols[0].add_space(8.0);
+                    self.render_remote_browser_card(&mut cols[0]);
+                }
+
+                self.render_two_way_sync_card(&mut cols[1]);
+                cols[1].add_space(8.0);
+                self.render_transfers_card(&mut cols[1]);
+            });
+        } else {
+            self.render_pairing_and_device_card(ui);
+            ui.add_space(8.0);
+            self.render_lan_and_trusted_peers(ui, online_peers);
+            if self.daemon.remote_browser.peer.is_some() {
+                ui.add_space(8.0);
+                self.render_remote_browser_card(ui);
+            }
+            ui.add_space(8.0);
+            self.render_two_way_sync_card(ui);
+            ui.add_space(8.0);
+            self.render_transfers_card(ui);
+        }
+    }
+
+    fn render_stage_bridges_tab(&mut self, ui: &mut egui::Ui) {
+        if uses_two_column_layout(ui.available_width()) {
+            ui.columns(2, |cols| {
+                self.render_bridge_bus_card(&mut cols[0]);
+                self.render_prolink_card(&mut cols[1]);
+                cols[1].add_space(8.0);
+                self.render_stage_link_card(&mut cols[1]);
+            });
+        } else {
+            self.render_bridge_bus_card(ui);
+            ui.add_space(8.0);
+            self.render_prolink_card(ui);
+            ui.add_space(8.0);
+            self.render_stage_link_card(ui);
+        }
+    }
+
+    fn render_diagnostics_tab(
+        &mut self,
+        ui: &mut egui::Ui,
+        online_peers: &[combine_sync::PeerDevice],
+        snap: &crate::connectivity::LiveConnectivitySnapshot,
+    ) {
+        if uses_two_column_layout(ui.available_width()) {
+            ui.columns(2, |cols| {
+                self.render_diagnostics_card(&mut cols[0]);
+                cols[0].add_space(8.0);
+                self.render_diagnostics_actions_card(&mut cols[0]);
+                self.render_suite_connectivity_card(&mut cols[1], online_peers, snap);
+            });
+        } else {
+            self.render_diagnostics_card(ui);
+            ui.add_space(8.0);
+            self.render_suite_connectivity_card(ui, online_peers, snap);
+            ui.add_space(8.0);
+            self.render_diagnostics_actions_card(ui);
+        }
+    }
 }
 
 fn format_sync_field_value(val: &SyncFieldValue) -> String {
@@ -1929,443 +2607,49 @@ impl eframe::App for CombineLinkApp {
         let snap = self.daemon.connectivity_snapshot();
 
         egui::CentralPanel::default()
-            .frame(egui::Frame::NONE.fill(BG_MAIN).inner_margin(14.0))
+            .frame(egui::Frame::NONE.fill(BG_MAIN).inner_margin(12.0))
             .show(ui, |ui| {
-                // Header
-                ui.horizontal(|ui| {
-                    ui.label(
-                        RichText::new("Combine Link")
-                            .size(18.0)
-                            .strong()
-                            .color(TEXT_MAIN),
-                    );
-                    ui.label(
-                        RichText::new(concat!("v", env!("CARGO_PKG_VERSION")))
-                            .size(11.0)
-                            .color(TEXT_MUTED),
-                    );
-                    ui.label(RichText::new("● Online").size(12.0).color(ACCENT));
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui.small_button("Hide").clicked() {
-                            self.hide_window(&ctx);
+                self.render_pinned_header(ui, &ctx, online_peers.len(), pending_count);
+
+                egui::ScrollArea::vertical()
+                    .id_salt(("combine_link_tab_scroll", self.active_tab as u8))
+                    .show(ui, |ui| {
+                        match self.active_tab {
+                            LinkTab::DevicesAndTransfers => {
+                                self.render_devices_and_transfers_tab(ui, &online_peers);
+                            }
+                            LinkTab::StageBridges => {
+                                self.render_stage_bridges_tab(ui);
+                            }
+                            LinkTab::Diagnostics => {
+                                self.render_diagnostics_tab(ui, &online_peers, &snap);
+                            }
                         }
-                        let port = self
-                            .daemon
-                            .sync_addr()
-                            .map(|a| a.port())
-                            .unwrap_or(self.daemon.config.transfer_port);
-                        ui.label(
-                            RichText::new(format!("{} · :{port}", self.daemon.config.device_name))
-                                .size(11.5)
-                                .color(TEXT_MUTED),
-                        );
+
+                        if let Some(err) = &self.daemon.last_error {
+                            ui.add_space(6.0);
+                            ui.label(RichText::new(err).size(11.5).color(DANGER));
+                        }
                     });
-                });
-                ui.horizontal(|ui| {
-                    ui.label(
-                        RichText::new("Pairing Code:")
-                            .size(11.0)
-                            .color(TEXT_MUTED),
-                    );
-                    ui.label(
-                        RichText::new(&self.daemon.config.local_pairing_code)
-                            .size(12.5)
-                            .strong()
-                            .color(ACCENT),
-                    );
-                    if ui.small_button("Regenerate").clicked() {
-                        self.daemon.regenerate_pairing_code();
-                    }
-                    let mut req_code = self.daemon.config.require_pairing_code_for_untrusted;
-                    if ui
-                        .checkbox(&mut req_code, "Require for untrusted")
-                        .changed()
-                    {
-                        self.daemon.set_require_pairing_code_for_untrusted(req_code);
-                    }
-                });
-                ui.add_space(8.0);
-
-                egui::ScrollArea::vertical().show(ui, |ui| {
-                    self.render_pending_push_prompt(ui);
-                    self.render_pending_pull_offers(ui);
-                    self.render_lan_and_trusted_peers(ui, &online_peers);
-                    if self.daemon.remote_browser.peer.is_some() {
-                        ui.add_space(8.0);
-                        self.render_remote_browser_card(ui);
-                    }
-                    ui.add_space(8.0);
-                    self.render_two_way_sync_card(ui);
-
-                    ui.add_space(8.0);
-
-                    // Active & Recent Transfers card
-                    egui::Frame::NONE
-                        .fill(BG_CARD)
-                        .stroke(egui::Stroke::new(1.0, BORDER))
-                        .corner_radius(8.0)
-                        .inner_margin(10.0)
-                        .show(ui, |ui| {
-                            ui.label(
-                                RichText::new("Recent & Active Transfers")
-                                    .size(13.0)
-                                    .strong()
-                                    .color(TEXT_MAIN),
-                            );
-                            ui.add_space(4.0);
-                            if self.daemon.activities.is_empty() {
-                                ui.label(
-                                    RichText::new("No transfers yet.")
-                                        .size(11.5)
-                                        .color(TEXT_MUTED),
-                                );
-                            } else {
-                                let mut open_dir = None;
-                                for act in self.daemon.activities.iter().take(5) {
-                                    ui.horizontal(|ui| {
-                                        ui.label(
-                                            RichText::new(format!(
-                                                "{}: {}",
-                                                act.sender_name,
-                                                act.banner_text()
-                                            ))
-                                            .size(12.0)
-                                            .color(TEXT_MAIN),
-                                        );
-                                        if let TransferStatus::Completed { dest_dir, .. } =
-                                            &act.status
-                                        {
-                                            ui.with_layout(
-                                                egui::Layout::right_to_left(egui::Align::Center),
-                                                |ui| {
-                                                    if ui.small_button("Open Folder").clicked() {
-                                                        open_dir = Some(dest_dir.clone());
-                                                    }
-                                                },
-                                            );
-                                        }
-                                    });
-                                    if let TransferStatus::Receiving {
-                                        completed_files,
-                                        total_files,
-                                        ..
-                                    } = &act.status
-                                    {
-                                        let frac = if *total_files == 0 {
-                                            1.0
-                                        } else {
-                                            *completed_files as f32 / *total_files as f32
-                                        };
-                                        ui.add(
-                                            egui::ProgressBar::new(frac)
-                                                .desired_width(f32::INFINITY),
-                                        );
-                                    }
-                                }
-                                if let Some(dir) = open_dir {
-                                    Self::open_folder_in_explorer(&dir);
-                                }
-                            }
-                        });
-
-                    ui.add_space(8.0);
-                    self.render_diagnostics_card(ui);
-                    ui.add_space(8.0);
-                    self.render_bridge_bus_card(ui);
-                    ui.add_space(8.0);
-                    self.render_prolink_card(ui);
-                    ui.add_space(8.0);
-                    self.render_stage_link_card(ui);
-                    ui.add_space(8.0);
-
-                    // Live Suite Connectivity Panel (honest probed status, never fabricated)
-                    egui::Frame::NONE
-                        .fill(BG_CARD)
-                        .stroke(egui::Stroke::new(1.0, BORDER))
-                        .corner_radius(8.0)
-                        .inner_margin(10.0)
-                        .show(ui, |ui| {
-                            ui.horizontal(|ui| {
-                                ui.label(
-                                    RichText::new("Suite Connectivity & Bridges")
-                                        .size(13.0)
-                                        .strong()
-                                        .color(TEXT_MAIN),
-                                );
-                                ui.with_layout(
-                                    egui::Layout::right_to_left(egui::Align::Center),
-                                    |ui| {
-                                        if ui.small_button("Probe Now").clicked() {
-                                            self.daemon.probe_connectivity_now();
-                                        }
-                                    },
-                                );
-                            });
-                            ui.add_space(4.0);
-
-                            let mut dirty = false;
-
-                            status_row(
-                                ui,
-                                snap.crate_running || snap.decks_running,
-                                "Local Suite Apps:",
-                                &snap.local_apps_status,
-                            );
-                            status_row(
-                                ui,
-                                snap.library_track_count.is_some(),
-                                "Crate / DECKS Library:",
-                                &snap.library_status,
-                            );
-                            status_row(
-                                ui,
-                                snap.ipc_sync_status.contains("active")
-                                    || snap.ipc_sync_status.contains("IPC signal ready"),
-                                "Sync IPC:",
-                                &snap.ipc_sync_status,
-                            );
-
-                            ui.separator();
-
-                            ui.horizontal(|ui| {
-                                if ui
-                                    .checkbox(
-                                        &mut self.daemon.config.bridge.audio_streams_enabled,
-                                        "Audio Streams",
-                                    )
-                                    .changed()
-                                {
-                                    dirty = true;
-                                }
-                                ui.label(
-                                    RichText::new(&snap.audio_status)
-                                        .size(11.5)
-                                        .color(if !online_peers.is_empty()
-                                            && self.daemon.config.bridge.audio_streams_enabled
-                                        {
-                                            ACCENT
-                                        } else {
-                                            TEXT_MUTED
-                                        }),
-                                );
-                            });
-
-                            ui.horizontal(|ui| {
-                                if ui
-                                    .checkbox(
-                                        &mut self.daemon.config.bridge.midi_bridge_enabled,
-                                        "MIDI Bridge",
-                                    )
-                                    .changed()
-                                {
-                                    dirty = true;
-                                }
-                                ui.label(
-                                    RichText::new(&snap.midi_status)
-                                        .size(11.5)
-                                        .color(if !online_peers.is_empty()
-                                            && self.daemon.config.bridge.midi_bridge_enabled
-                                        {
-                                            ACCENT
-                                        } else {
-                                            TEXT_MUTED
-                                        }),
-                                );
-                            });
-
-                            ui.horizontal(|ui| {
-                                if ui
-                                    .checkbox(
-                                        &mut self.daemon.config.bridge.telemetry_clock_enabled,
-                                        "Telemetry / Clock",
-                                    )
-                                    .changed()
-                                {
-                                    dirty = true;
-                                }
-                                ui.label(
-                                    RichText::new(&snap.engine_pipe_status)
-                                        .size(11.5)
-                                        .color(if snap.engine_pipe_connected {
-                                            ACCENT
-                                        } else {
-                                            TEXT_MUTED
-                                        }),
-                                );
-                            });
-                            ui.horizontal(|ui| {
-                                ui.label(
-                                    RichText::new("Clock Role:")
-                                        .size(11.0)
-                                        .color(TEXT_MUTED),
-                                );
-                                for role in ["Watch", "Dj", "Master"] {
-                                    let selected =
-                                        self.daemon.config.bridge.clock_role == role;
-                                    if ui.selectable_label(selected, role).clicked() && !selected {
-                                        self.daemon.config.bridge.clock_role = role.to_string();
-                                        dirty = true;
-                                    }
-                                }
-                            });
-
-                            ui.horizontal(|ui| {
-                                if ui
-                                    .checkbox(
-                                        &mut self.daemon.config.bridge.combine_assist_enabled,
-                                        "Combine Assist",
-                                    )
-                                    .changed()
-                                {
-                                    dirty = true;
-                                }
-                                ui.label(
-                                    RichText::new(&snap.combine_assist_status)
-                                        .size(11.5)
-                                        .color(if snap.combine_assist_connected {
-                                            ACCENT
-                                        } else {
-                                            TEXT_MUTED
-                                        }),
-                                );
-                            });
-                            ui.horizontal(|ui| {
-                                ui.label(
-                                    RichText::new("Assist Endpoint:")
-                                        .size(11.0)
-                                        .color(TEXT_MUTED),
-                                );
-                                let assist_resp = ui.add_sized(
-                                    Vec2::new(150.0, 20.0),
-                                    egui::TextEdit::singleline(
-                                        &mut self.assist_endpoint_input,
-                                    ),
-                                );
-                                if assist_resp.lost_focus()
-                                    || (assist_resp.has_focus()
-                                        && ui.input(|i| i.key_pressed(egui::Key::Enter)))
-                                {
-                                    let trimmed = self.assist_endpoint_input.trim().to_string();
-                                    if trimmed != self.daemon.config.bridge.combine_assist_endpoint {
-                                        self.daemon.config.bridge.combine_assist_endpoint = trimmed;
-                                        dirty = true;
-                                    }
-                                }
-                            });
-
-                            if dirty {
-                                self.daemon.save_config();
-                                self.daemon.probe_connectivity_now();
-                            }
-                        });
-
-                    ui.add_space(8.0);
-
-                    // Settings card
-                    egui::Frame::NONE
-                        .fill(BG_CARD)
-                        .stroke(egui::Stroke::new(1.0, BORDER))
-                        .corner_radius(8.0)
-                        .inner_margin(10.0)
-                        .show(ui, |ui| {
-                            ui.label(
-                                RichText::new("Device & Incoming Folder")
-                                    .size(12.5)
-                                    .strong()
-                                    .color(TEXT_MAIN),
-                            );
-                            ui.add_space(4.0);
-                            ui.horizontal(|ui| {
-                                ui.label(
-                                    RichText::new("Device Name:")
-                                        .size(11.5)
-                                        .color(TEXT_MUTED),
-                                );
-                                let dev_resp = ui.add_sized(
-                                    Vec2::new(160.0, 22.0),
-                                    egui::TextEdit::singleline(&mut self.device_name_input),
-                                );
-                                if dev_resp.lost_focus()
-                                    || (dev_resp.has_focus()
-                                        && ui.input(|i| i.key_pressed(egui::Key::Enter)))
-                                {
-                                    self.daemon.set_device_name(&self.device_name_input);
-                                }
-                            });
-                            ui.add_space(4.0);
-                            ui.horizontal(|ui| {
-                                let folder_resp = ui.add_sized(
-                                    Vec2::new(ui.available_width() - 142.0, 24.0),
-                                    egui::TextEdit::singleline(&mut self.default_folder_input),
-                                );
-                                if folder_resp.lost_focus()
-                                    || (folder_resp.has_focus()
-                                        && ui.input(|i| i.key_pressed(egui::Key::Enter)))
-                                {
-                                    let trimmed = self.default_folder_input.trim();
-                                    if !trimmed.is_empty() {
-                                        self.daemon
-                                            .set_default_dest_dir(std::path::PathBuf::from(trimmed));
-                                    }
-                                }
-                                if ui.button("Browse...").clicked() {
-                                    if let Some(dir) = rfd::FileDialog::new().pick_folder() {
-                                        self.default_folder_input = dir.display().to_string();
-                                        self.daemon.set_default_dest_dir(dir);
-                                    }
-                                }
-                                if ui.button("Open").clicked() {
-                                    Self::open_folder_in_explorer(&self.daemon.config.default_dest_dir);
-                                }
-                            });
-                            ui.add_space(4.0);
-                            ui.horizontal(|ui| {
-                                ui.label(
-                                    RichText::new(format!(
-                                        "Crate DB: {}",
-                                        self.daemon.config.library_db_path.display()
-                                    ))
-                                    .size(10.5)
-                                    .color(TEXT_MUTED),
-                                );
-                                ui.with_layout(
-                                    egui::Layout::right_to_left(egui::Align::Center),
-                                    |ui| {
-                                        if ui.small_button("Pick DB...").clicked() {
-                                            if let Some(db_file) = rfd::FileDialog::new()
-                                                .add_filter("SQLite DB", &["db"])
-                                                .pick_file()
-                                            {
-                                                self.daemon.set_library_db_path(db_file);
-                                            }
-                                        }
-                                    },
-                                );
-                            });
-                            ui.add_space(2.0);
-                            ui.label(
-                                RichText::new(format!(
-                                    "Config: {}",
-                                    self.daemon.config_path.display()
-                                ))
-                                .size(10.5)
-                                .color(TEXT_MUTED),
-                            );
-                        });
-
-                    if let Some(err) = &self.daemon.last_error {
-                        ui.add_space(6.0);
-                        ui.label(RichText::new(err).size(11.5).color(DANGER));
-                    }
-                });
             });
 
         self.step_screenshot(&ctx);
     }
 }
 
+fn status_pill(ui: &mut egui::Ui, text: &str, color: Color32) {
+    egui::Frame::NONE
+        .fill(Color32::from_rgb(22, 27, 35))
+        .stroke(egui::Stroke::new(1.0, BORDER))
+        .corner_radius(5.0)
+        .inner_margin(egui::Margin::symmetric(6, 2))
+        .show(ui, |ui| {
+            ui.label(RichText::new(text).size(10.5).strong().color(color));
+        });
+}
+
 fn status_row(ui: &mut egui::Ui, active: bool, label: &str, value: &str) {
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         let dot_color = if active { ACCENT } else { WARN };
         ui.label(RichText::new(if active { "●" } else { "○" }).color(dot_color));
         ui.label(RichText::new(label).size(11.5).color(TEXT_MUTED));
@@ -2375,7 +2659,7 @@ fn status_row(ui: &mut egui::Ui, active: bool, label: &str, value: &str) {
 
 #[cfg(test)]
 mod tests {
-    use super::compute_popover_outer_position;
+    use super::{compute_popover_outer_position, uses_two_column_layout, LinkTab, TWO_COLUMN_MIN_WIDTH};
 
     #[test]
     fn popover_anchors_cleanly_to_bottom_right_work_area() {
@@ -2385,5 +2669,18 @@ mod tests {
         // Small screen clamps safely to work_area_min
         let small = compute_popover_outer_position([0.0, 0.0], [400.0, 500.0], [480.0, 660.0], 12.0);
         assert_eq!(small, [0.0, 0.0]);
+    }
+
+    #[test]
+    fn link_tabs_and_responsive_breakpoint_match_spec() {
+        let labels: Vec<&str> = LinkTab::ALL.iter().map(|t| t.label()).collect();
+        assert_eq!(
+            labels,
+            vec!["Devices & Transfers", "Stage Bridges", "Diagnostics"]
+        );
+        assert!(!uses_two_column_layout(400.0));
+        assert!(!uses_two_column_layout(TWO_COLUMN_MIN_WIDTH - 1.0));
+        assert!(uses_two_column_layout(TWO_COLUMN_MIN_WIDTH));
+        assert!(uses_two_column_layout(820.0));
     }
 }

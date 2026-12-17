@@ -455,6 +455,34 @@ impl App {
         let compact = self.rig_header_compact(r);
         // the rig header (curated board, 1000 px): the cluster hangs off the Layout box, so meter, Rig box, clock and Layout sit side by side
         let x0 = if compact { r.right() - 352.0 - 440.0 } else { (r.center().x - HDR_CLUSTER_W * 0.5 - 8.0).max(ver.right() + 16.0) };
+        let vinyl = self.layout == Layout::Vinyl && !self.mx.browser_max;
+        let fx_shown = !vinyl && self.prefs.show_global && !self.mx.browser_max;
+        if !vinyl && !fx_shown {
+            let cluster_left = if compact { x0 - 46.0 } else { x0 - 10.0 };
+            let px = ver.right() + 14.0;
+            if cluster_left - px >= 104.0 {
+                let eh_open = self.hybrid_bar_expanded();
+                let eh_act = self.hybrid_state_active();
+                let eh_lbl = if eh_open { "E-H \u{25be}" } else if eh_act { "E-H \u{25b8} \u{2022}" } else { "E-H \u{25b8}" };
+                let eh_r = Rect::from_min_size(pos2(px, cy - 9.5), vec2(48.0, 19.0));
+                if crate::ui_main::hybrid_pill(ui, eh_r, "hdr_hybrid_eh", eh_lbl, eh_open, eh_act, DECK_BLUE)
+                    .on_hover_text("Expand / collapse E-H hybrid bank, Inserts, PerfCap & Macro bar")
+                    .clicked()
+                {
+                    self.toggle_hybrid_bar();
+                }
+                let fill_open = self.fill_tray_expanded();
+                let fill_act = self.fill_state_active();
+                let fill_lbl = if fill_open { "FILL \u{25be}" } else if fill_act { "FILL \u{25b8} \u{2022}" } else { "FILL \u{25b8}" };
+                let fill_r = Rect::from_min_size(pos2(eh_r.right() + 4.0, cy - 9.5), vec2(50.0, 19.0));
+                if crate::ui_main::hybrid_pill(ui, fill_r, "hdr_hybrid_fill", fill_lbl, fill_open, fill_act, FX_ORANGE)
+                    .on_hover_text("Expand / collapse Drum Fill & Buildup controls")
+                    .clicked()
+                {
+                    self.toggle_fill_tray();
+                }
+            }
+        }
         self.header_status(ui, eng, x0, r, compact);
         self.header_controls(ui, eng, r);
     }

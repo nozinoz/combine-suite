@@ -40,6 +40,32 @@ impl DraftPipelineKind {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DraftOpDecision {
+    #[default]
+    Pending,
+    Accepted,
+    Rejected,
+}
+
+impl DraftOpDecision {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Pending => "Pending",
+            Self::Accepted => "Accepted",
+            Self::Rejected => "Rejected",
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FieldDiffEntry {
+    pub field: String,
+    pub current: String,
+    pub proposed: String,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct DraftDiffOp {
     pub op_id: String,
@@ -51,6 +77,110 @@ pub struct DraftDiffOp {
     pub after: Value,
     pub confidence: f32,
     pub rationale: String,
+    #[serde(default)]
+    pub decision: DraftOpDecision,
+}
+
+impl DraftDiffOp {
+    /// Toggles `target` decision (`Accepted` or `Rejected`), returning to `Pending` if already selected.
+    pub fn toggle_decision(&mut self, target: DraftOpDecision) -> DraftOpDecision {
+        self.decision = if self.decision == target {
+            DraftOpDecision::Pending
+        } else {
+            target
+        };
+        self.decision
+    }
+
+    /// Extracts human-readable `Field | Current -> Proposed` rows from `before` and `after`.
+    pub fn field_diffs(&self) -> Vec<FieldDiffEntry> {
+        if let Value::Object(after_map) = &self.after {
+            let mut rows = Vec::new();
+            for (field, proposed_val) in after_map {
+                let current = match self.before.get(field) {
+                    Some(v) => format_diff_value(v),
+                    None => "—".to_string(),
+                };
+                let proposed = format_diff_value(proposed_val);
+                if current == proposed {
+                    continue;
+                }
+                rows.push(FieldDiffEntry {
+                    field: field.clone(),
+                    current,
+                    proposed,
+                });
+            }
+            if !rows.is_empty() {
+                return rows;
+            }
+        }
+        vec![FieldDiffEntry {
+            field: self.action.clone(),
+            current: format_diff_value(&self.before),
+            proposed: format_diff_value(&self.after),
+        }]
+    }
+}
+
+fn format_diff_value(val: &Value) -> String {
+    match val {
+        Value::Null => "—".to_string(),
+        Value::Bool(b) => b.to_string(),
+        Value::Number(n) => {
+            if let Some(f) = n.as_f64() {
+                if n.is_i64() || n.is_u64() {
+                    n.to_string()
+                } else {
+                    format!("{f:.1}")
+                }
+            } else {
+                n.to_string()
+            }
+        }
+        Value::String(s) => {
+            if s.is_empty() {
+                "—".to_string()
+            } else {
+                s.clone()
+            }
+        }
+        Value::Array(arr) => {
+            if arr.is_empty() {
+                "[]".to_string()
+            } else if arr.iter().all(|v| v.is_string()) {
+                arr.iter()
+                    .filter_map(|v| v.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            } else if arr.iter().all(|v| v.is_object()) {
+                let names: Vec<String> = arr
+                    .iter()
+                    .filter_map(|v| v.get("name").and_then(|n| n.as_str()).map(str::to_string))
+                    .collect();
+                if !names.is_empty() {
+                    format!("{} items ({})", arr.len(), names.join(", "))
+                } else {
+                    format!("{} items", arr.len())
+                }
+            } else {
+                format!(
+                    "[{}]",
+                    arr.iter()
+                        .map(format_diff_value)
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                )
+            }
+        }
+        Value::Object(map) => {
+            let parts: Vec<String> = map
+                .iter()
+                .map(|(k, v)| format!("{k}={}", format_diff_value(v)))
+                .collect();
+            parts.join(", ")
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -63,6 +193,35 @@ pub struct ReviewableDiffDraft {
     pub summary: String,
     pub operations: Vec<DraftDiffOp>,
     pub payload: Value,
+}
+
+impl ReviewableDiffDraft {
+    pub fn toggle_op_decision(&mut self, op_id: &str, target: DraftOpDecision) -> Option<DraftOpDecision> {
+        self.operations
+            .iter_mut()
+            .find(|op| op.op_id == op_id)
+            .map(|op| op.toggle_decision(target))
+    }
+
+    pub fn set_all_decisions(&mut self, decision: DraftOpDecision) {
+        for op in &mut self.operations {
+            op.decision = decision;
+        }
+    }
+
+    pub fn decision_counts(&self) -> (usize, usize, usize) {
+        let mut accepted = 0;
+        let mut rejected = 0;
+        let mut pending = 0;
+        for op in &self.operations {
+            match op.decision {
+                DraftOpDecision::Accepted => accepted += 1,
+                DraftOpDecision::Rejected => rejected += 1,
+                DraftOpDecision::Pending => pending += 1,
+            }
+        }
+        (accepted, rejected, pending)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -244,6 +403,7 @@ pub fn generate_set_arc_draft(
                 t.bpm.unwrap_or(0.0),
                 if t.key_text.is_empty() { "—" } else { &t.key_text }
             ),
+            decision: DraftOpDecision::Pending,
         });
         arc_slots.push(json!({
             "slot": idx + 1,
@@ -313,6 +473,7 @@ pub fn generate_forensics_triage_draft(db_path: &Path) -> Result<ReviewableDiffD
                 }),
                 confidence: 0.86,
                 rationale: format!("Track has 0 cues; proposing 5 phrase Ghost-Cues at {bpm:.1} BPM (never overwrites existing cues)"),
+                decision: DraftOpDecision::Pending,
             });
         }
 
@@ -364,6 +525,7 @@ pub fn generate_forensics_triage_draft(db_path: &Path) -> Result<ReviewableDiffD
                 }),
                 confidence: 0.91,
                 rationale: format!("Forensics flags: {}", issues.join(", ")),
+                decision: DraftOpDecision::Pending,
             });
         }
     }
@@ -450,6 +612,7 @@ pub fn generate_trellis_lane_draft(
                 base_beat,
                 base_beat + 8
             ),
+            decision: DraftOpDecision::Pending,
         });
         lanes.push(lane_json);
     }
@@ -525,6 +688,7 @@ pub fn generate_missing_track_diagnostics_draft(
                 } else {
                     format!("Record state is '{}'", row.state)
                 },
+                decision: DraftOpDecision::Pending,
             });
         } else if missing_meta {
             metadata_stubs += 1;
@@ -544,6 +708,7 @@ pub fn generate_missing_track_diagnostics_draft(
                 }),
                 confidence: 0.88,
                 rationale: "Track is missing title or artist metadata".into(),
+                decision: DraftOpDecision::Pending,
             });
         }
     }
@@ -614,6 +779,7 @@ pub fn demo_draft_bundle() -> AssistDraftBundle {
                 t.bpm.unwrap_or(0.0),
                 t.key_text
             ),
+            decision: DraftOpDecision::Pending,
         })
         .collect();
 
@@ -628,6 +794,7 @@ pub fn demo_draft_bundle() -> AssistDraftBundle {
             after: json!({ "rule": "fill_empty_slots_only", "slots": ["Intro", "Build", "Drop", "Breakdown", "Outro"] }),
             confidence: 0.87,
             rationale: "0 cues detected; Fill-Empty-Slots Ghost-Cue preview ready".into(),
+            decision: DraftOpDecision::Pending,
         },
         DraftDiffOp {
             op_id: "forensics-108".into(),
@@ -639,6 +806,7 @@ pub fn demo_draft_bundle() -> AssistDraftBundle {
             after: json!({ "triage_status": "needs_review", "flags": ["fake_lossless_transcode", "low_bitrate_under_192kbps"] }),
             confidence: 0.93,
             rationale: "Spectral cutoff at 16 kHz inside lossless container".into(),
+            decision: DraftOpDecision::Pending,
         },
     ];
 
@@ -652,6 +820,7 @@ pub fn demo_draft_bundle() -> AssistDraftBundle {
         after: json!({ "deck": 0, "element": "Filter", "mode": "overlay", "ticks": [0, 3840, 7680] }),
         confidence: 0.89,
         rationale: "8-beat BeatTick FilterSweep transition curve (124.0 BPM)".into(),
+        decision: DraftOpDecision::Pending,
     }];
 
     let missing_ops = vec![DraftDiffOp {
@@ -664,6 +833,7 @@ pub fn demo_draft_bundle() -> AssistDraftBundle {
         after: json!({ "diagnostic": "file_not_found_on_disk", "suggested_action": "relink_audio_file_or_mark_hidden" }),
         confidence: 0.96,
         rationale: "Audio path missing on disk; read-only diagnostic emitted".into(),
+        decision: DraftOpDecision::Pending,
     }];
 
     AssistDraftBundle {
@@ -829,5 +999,47 @@ mod tests {
             "library.db must remain byte-for-byte unchanged"
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn field_diffs_and_accept_reject_decisions_work_across_demo_drafts() {
+        let mut bundle = demo_draft_bundle();
+        for draft in &bundle.drafts {
+            assert!(!draft.operations.is_empty());
+            for op in &draft.operations {
+                let diffs = op.field_diffs();
+                assert!(!diffs.is_empty(), "op {} should yield field diffs", op.op_id);
+                assert_eq!(op.decision, DraftOpDecision::Pending);
+            }
+        }
+
+        let arc = &mut bundle.drafts[0];
+        let total = arc.operations.len();
+        assert_eq!(arc.decision_counts(), (0, 0, total));
+
+        let first_id = arc.operations[0].op_id.clone();
+        assert_eq!(
+            arc.toggle_op_decision(&first_id, DraftOpDecision::Accepted),
+            Some(DraftOpDecision::Accepted)
+        );
+        assert_eq!(arc.decision_counts(), (1, 0, total - 1));
+
+        // Clicking Accept again toggles back to Pending
+        assert_eq!(
+            arc.toggle_op_decision(&first_id, DraftOpDecision::Accepted),
+            Some(DraftOpDecision::Pending)
+        );
+        assert_eq!(arc.decision_counts(), (0, 0, total));
+
+        // Rejecting updates counts and roundtrips via serde
+        assert_eq!(
+            arc.toggle_op_decision(&first_id, DraftOpDecision::Rejected),
+            Some(DraftOpDecision::Rejected)
+        );
+        assert_eq!(arc.decision_counts(), (0, 1, total - 1));
+
+        let json = bundle.to_json_pretty().unwrap();
+        let roundtrip: AssistDraftBundle = serde_json::from_str(&json).unwrap();
+        assert_eq!(roundtrip.drafts[0].operations[0].decision, DraftOpDecision::Rejected);
     }
 }

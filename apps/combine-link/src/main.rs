@@ -209,7 +209,7 @@ fn main() -> eframe::Result<()> {
         viewport: egui::ViewportBuilder::default()
             .with_title("Combine Link")
             .with_inner_size([POPOVER_WIDTH, POPOVER_HEIGHT])
-            .with_min_inner_size([420.0, 480.0])
+            .with_min_inner_size([400.0, 460.0])
             .with_visible(!minimized),
         ..Default::default()
     };

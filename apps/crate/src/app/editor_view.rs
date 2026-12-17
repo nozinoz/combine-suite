@@ -483,7 +483,7 @@ impl CrateApp {
             }
             return;
         }
-        let (space, key_i, key_o, key_l, num, held_key_released) = ctx.input(|i| {
+        let (space, key_i, key_o, key_l, key_k, key_g, key_t, num, held_key_released) = ctx.input(|i| {
             let nums = [
                 (egui::Key::Num1, 0i64), (egui::Key::Num2, 1), (egui::Key::Num3, 2), (egui::Key::Num4, 3),
                 (egui::Key::Num5, 4), (egui::Key::Num6, 5), (egui::Key::Num7, 6), (egui::Key::Num8, 7),
@@ -492,8 +492,28 @@ impl CrateApp {
             let rel = self.ed.cue_hold_key.is_some_and(|s| {
                 nums.iter().find(|(_, n)| *n == s).is_some_and(|(k, _)| !i.key_down(*k))
             });
-            (i.key_pressed(egui::Key::Space), i.key_pressed(egui::Key::I), i.key_pressed(egui::Key::O), i.key_pressed(egui::Key::L), num, rel)
+            let plain = i.modifiers.is_none();
+            (
+                i.key_pressed(egui::Key::Space),
+                i.key_pressed(egui::Key::I),
+                i.key_pressed(egui::Key::O),
+                i.key_pressed(egui::Key::L),
+                plain && i.key_pressed(egui::Key::K),
+                plain && i.key_pressed(egui::Key::G),
+                plain && i.key_pressed(egui::Key::T),
+                num,
+                rel,
+            )
         });
+        if key_k {
+            self.ed.adv_panel = AdvPanel::Cue;
+        }
+        if key_g {
+            self.ed.adv_panel = AdvPanel::Grid;
+        }
+        if key_t {
+            self.ed.adv_panel = AdvPanel::Trim;
+        }
         if held_key_released {
             self.ed_cue_hold_stop(uid);
         }
@@ -1035,7 +1055,7 @@ if self.shot.is_some() && std::env::var_os("CRATE_SHOT_EDITOR_AUDIO").is_some() 
                         bpm: Some(*mbpm),
                     })
                     .collect();
-                let active_tempo_zone = if self.ed.adv_panel == AdvPanel::Grid {
+                let active_tempo_zone = if self.ed.adv_panel == AdvPanel::Grid || self.editor_tab == super::editor_page::Tab::Grid {
                     let (segs, sc) = b.segments();
                     let s_idx = b.segment_at(shown_ms);
                     let zs = segs[s_idx].0 / 1000.0;
@@ -1518,37 +1538,17 @@ if self.shot.is_some() && std::env::var_os("CRATE_SHOT_EDITOR_AUDIO").is_some() 
         }
     }
 
-    /// DECKS-style Advanced Deck panel (`CUE | GRID | TRIM` — no `MOVE` tab).
+    /// DECKS-style Advanced Deck panel (`Cue | Grid | Trim` via bottom tabs or `K`/`G`/`T` shortcuts; redundant right-side mini-tabs removed).
     fn ed_adv_panel(&mut self, ui: &mut egui::Ui, uid: [u8; 16], beats: Option<Beats>) {
-        let total_w = ui.available_width();
-        let sw_w = 54.0;
-        let body_w = (total_w - sw_w - 24.0).max(200.0);
-        ui.horizontal_top(|ui| {
-            ui.allocate_ui_with_layout(egui::vec2(body_w, 0.0), egui::Layout::top_down(egui::Align::Min), |ui| {
-                ui.set_width(body_w);
-                ui.set_max_width(body_w);
-                match self.ed.adv_panel {
-                    AdvPanel::Cue => self.ed_adv_cue(ui, uid, body_w),
-                    AdvPanel::Grid => self.ed_adv_grid(ui, uid, beats, body_w),
-                    AdvPanel::Trim => self.ed_adv_trim(ui, uid),
-                }
-            });
-            ui.add_space(4.0);
-            ui.vertical(|ui| {
-                ui.set_width(sw_w);
-                ui.spacing_mut().item_spacing.y = 2.0;
-                for (tab, label) in [(AdvPanel::Cue, "CUE"), (AdvPanel::Grid, "GRID"), (AdvPanel::Trim, "TRIM")] {
-                    let on = self.ed.adv_panel == tab;
-                    let b = egui::Button::new(RichText::new(label).size(10.5).color(if on { theme::TEXT } else { theme::GREY }))
-                        .fill(if on { SEL_FILL } else { theme::BOARD_RAISE })
-                        .stroke(egui::Stroke::new(1.0, if on { theme::ACCENT_LINE } else { theme::LINE2 }))
-                        .corner_radius(3.0)
-                        .min_size(egui::vec2(sw_w, 16.0));
-                    if ui.add(b).clicked() {
-                        self.ed.adv_panel = tab;
-                    }
-                }
-            });
+        let body_w = ui.available_width().max(200.0);
+        ui.allocate_ui_with_layout(egui::vec2(body_w, 0.0), egui::Layout::top_down(egui::Align::Min), |ui| {
+            ui.set_width(body_w);
+            ui.set_max_width(body_w);
+            match self.ed.adv_panel {
+                AdvPanel::Cue => self.ed_adv_cue(ui, uid, body_w),
+                AdvPanel::Grid => self.ed_adv_grid(ui, uid, beats, body_w),
+                AdvPanel::Trim => self.ed_adv_trim(ui, uid),
+            }
         });
     }
 

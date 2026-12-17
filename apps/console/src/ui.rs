@@ -45,8 +45,33 @@ impl WorkspaceTab {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum ShowInspectorTab {
+    #[default]
+    CuesAndChase,
+    DmxAndPilotTone,
+    StageLink,
+}
+
+impl ShowInspectorTab {
+    pub const ALL: &'static [Self] = &[
+        Self::CuesAndChase,
+        Self::DmxAndPilotTone,
+        Self::StageLink,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::CuesAndChase => "Cues & Chase",
+            Self::DmxAndPilotTone => "DMX & Pilot-Tone",
+            Self::StageLink => "Stage Link",
+        }
+    }
+}
+
 pub struct ConsoleUiState {
     pub active_tab: WorkspaceTab,
+    pub show_inspector_tab: ShowInspectorTab,
     pub bottom_tab: u8,
     pub show_8_decks: bool,
     pub perfcapture_status: Option<String>,
@@ -77,6 +102,7 @@ impl Default for ConsoleUiState {
         let base_rec = foh_io::default_recordings_dir();
         Self {
             active_tab: WorkspaceTab::FohMonitor,
+            show_inspector_tab: ShowInspectorTab::CuesAndChase,
             bottom_tab: 4, // Show WebSocket Guest monitor cleanly in default view
             show_8_decks: true,
             perfcapture_status: None,
@@ -420,16 +446,15 @@ fn draw_top_bar(
                     } else {
                         pill(ui, "GIG OFF", PANEL_RAISE, DIVIDER, MUTED);
                     }
-                    if ui.button("Export PerfCapture").clicked() {
-                        let out = std::env::temp_dir().join("console-perfcapture.json");
-                        ui_state.perfcapture_status =
-                            match perf_capture::export_perfcapture_json(&out, snap, show_ctrl) {
-                                Ok(n) => Some(format!(
-                                    "Exported PerfCapture ({n} events) -> {}",
-                                    out.display()
-                                )),
-                                Err(e) => Some(e),
-                            };
+                    ui.separator();
+                    let export_btn = egui::Button::new(
+                        RichText::new("Export PerfCapture").size(11.0).strong().color(TEXT),
+                    )
+                    .fill(PANEL_RAISE)
+                    .stroke(Stroke::new(1.0, DIVIDER))
+                    .corner_radius(3.0);
+                    if ui.add(export_btn).clicked() {
+                        export_perfcapture_action(ui_state, snap, show_ctrl);
                     }
                     if ui_state.foh_control_enabled && !snap.gig_mode {
                         pill(ui, "FOH CONTROL", WARN_FILL, WARN_LINE, GOLD);
@@ -1145,15 +1170,7 @@ fn draw_right_bottom_panel(
                         kv_badge(ui, "QUEUE", &snap.guest_requests.len().to_string(), TEXT);
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             if ui.button("Export Trellis / PerfCapture JSON").clicked() {
-                                let out = std::env::temp_dir().join("console-perfcapture.json");
-                                ui_state.perfcapture_status =
-                                    match perf_capture::export_perfcapture_json(&out, snap, show_ctrl) {
-                                        Ok(n) => Some(format!(
-                                            "Exported PerfCapture ({n} events) -> {}",
-                                            out.display()
-                                        )),
-                                        Err(e) => Some(e),
-                                    };
+                                export_perfcapture_action(ui_state, snap, show_ctrl);
                             }
                         });
                     });
@@ -1438,6 +1455,22 @@ pub(crate) fn draw_peak_meter_horiz(ui: &mut egui::Ui, label: &str, level: f32) 
     });
 }
 
+pub(crate) fn export_perfcapture_action(
+    ui_state: &mut ConsoleUiState,
+    snap: &TelemetrySnapshot,
+    show_ctrl: &ShowControlEngine,
+) {
+    let out = std::env::temp_dir().join("console-perfcapture.json");
+    ui_state.perfcapture_status =
+        match perf_capture::export_perfcapture_json(&out, snap, show_ctrl) {
+            Ok(n) => Some(format!(
+                "Exported PerfCapture ({n} events) -> {}",
+                out.display()
+            )),
+            Err(e) => Some(e),
+        };
+}
+
 pub(crate) fn pill(ui: &mut egui::Ui, text: &str, fill: Color32, line: Color32, ink: Color32) {
     egui::Frame::new()
         .fill(fill)
@@ -1516,23 +1549,32 @@ mod tests {
             install_theme(&ctx);
             for &tab in WorkspaceTab::ALL {
                 ui_state.active_tab = tab;
-                let mut raw = egui::RawInput::default();
-                raw.screen_rect = Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1440.0, 860.0)));
-                let _ = ctx.run_ui(raw, |ui| {
-                    egui::CentralPanel::default().show(ui, |ui| {
-                        render(
-                            ui,
-                            &mut store,
-                            &mut lighting,
-                            &mut foh,
-                            &mut recorder,
-                            &mut show_ctrl,
-                            &mut broadcast,
-                            &mut audio,
-                            &mut ui_state,
-                        );
+                let inspector_tabs: &[ShowInspectorTab] = if tab == WorkspaceTab::ShowControl {
+                    ShowInspectorTab::ALL
+                } else {
+                    &[ShowInspectorTab::CuesAndChase]
+                };
+                for &insp in inspector_tabs {
+                    ui_state.show_inspector_tab = insp;
+                    let mut raw = egui::RawInput::default();
+                    raw.screen_rect = Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1440.0, 860.0)));
+                    let mut out = ctx.run_ui(raw, |ui| {
+                        egui::CentralPanel::default().show(ui, |ui| {
+                            render(
+                                ui,
+                                &mut store,
+                                &mut lighting,
+                                &mut foh,
+                                &mut recorder,
+                                &mut show_ctrl,
+                                &mut broadcast,
+                                &mut audio,
+                                &mut ui_state,
+                            );
+                        });
                     });
-                });
+                    out.textures_delta.clear();
+                }
             }
         }
 

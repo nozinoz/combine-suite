@@ -6,7 +6,7 @@
 
 use super::CrateApp;
 use crate::soulseek::{
-    self, ConnectionState, Credentials, SearchResult, TransferItem, TransferStatus, WantItem,
+    self, ConnectionState, SearchResult, TransferItem, TransferStatus, WantItem,
 };
 use crate::streaming::{self, CatalogTrack, Provider, SearchSource, StreamingConfig};
 use crate::theme;
@@ -334,25 +334,32 @@ fn header_btn(ui: &mut egui::Ui, rect: egui::Rect, text: &str, primary: bool) ->
         .inner
 }
 
-fn status_pill_colors(status: &ConnectionState) -> (&'static str, Color32, Color32, Color32) {
+fn status_pill_colors(status: &ConnectionState, configured: bool) -> (String, Color32, Color32, Color32) {
     match status {
-        ConnectionState::Connected { .. } => {
-            ("Soulseek: connected", theme::OK_FILL, theme::OK_LINE, theme::OK_TEXT)
-        }
+        ConnectionState::Connected { username, .. } => (
+            format!("Soulseek: Connected as {username}"),
+            theme::OK_FILL,
+            theme::OK_LINE,
+            theme::OK_TEXT,
+        ),
         ConnectionState::Connecting => (
-            "Soulseek: connecting\u{2026}",
+            "Soulseek: Connecting\u{2026}".to_string(),
             theme::WARN_FILL,
             theme::WARN_LINE,
             theme::WARN_TEXT,
         ),
         ConnectionState::Error(_) => (
-            "Soulseek: error",
+            "Soulseek: Error".to_string(),
             theme::DANGER_FILL,
             theme::DANGER_LINE,
             theme::DANGER,
         ),
         ConnectionState::Disconnected => (
-            "Soulseek: not connected",
+            if configured {
+                "Soulseek: Disconnected".to_string()
+            } else {
+                "Soulseek: Not configured".to_string()
+            },
             theme::BOARD_RAISE,
             theme::LINE2,
             theme::GREY,
@@ -987,6 +994,11 @@ impl CrateApp {
 
         let mut want_to_search: Option<(Option<u64>, String)> = None;
         let mut download_targets: Vec<SearchResult> = Vec::new();
+        let mut open_slsk_prefs = false;
+        let slsk_configured = {
+            let st = gm_state().lock().unwrap();
+            !st.username.trim().is_empty() && !st.password.is_empty()
+        } || soulseek::load_credentials().is_some();
 
         // Deduplicate Inbox arrivals against finished Soulseek transfers shown in this session
         let done_names: HashSet<String> = snap
@@ -1276,7 +1288,7 @@ impl CrateApp {
 
                         if !shot_empty {
                             let pill = at(vt.right() + 12.0, 160.0, 24.0);
-                            let (pill_label, fill, line, ink) = status_pill_colors(&snap.status);
+                            let (pill_label, fill, line, ink) = status_pill_colors(&snap.status, slsk_configured);
                             let pill_resp = ui.interact(
                                 pill,
                                 egui::Id::unique("slsk-conn-pill"),
@@ -1289,25 +1301,26 @@ impl CrateApp {
                                 egui::Stroke::new(1.0, line),
                                 egui::StrokeKind::Inside,
                             );
+                            let font = egui::FontId::proportional(11.0);
+                            let (shown, _) = super::setup_page::ellipsize(ui.painter(), &pill_label, &font, pill.width() - 16.0);
                             ui.painter().text(
                                 pill.center(),
                                 egui::Align2::CENTER_CENTER,
-                                pill_label,
-                                egui::FontId::proportional(11.0),
+                                shown,
+                                font,
                                 ink,
                             );
                             let pill_resp = match &snap.status {
                                 ConnectionState::Error(msg) => pill_resp.on_hover_text(msg),
                                 ConnectionState::Connected { username, listen_port } => {
                                     pill_resp.on_hover_text(format!(
-                                        "Signed in as {username} (port {listen_port}) \u{2014} click to manage"
+                                        "Signed in as {username} (port {listen_port}) \u{2014} click to manage in Preferences"
                                     ))
                                 }
-                                _ => pill_resp.on_hover_text("Click to sign in to Soulseek"),
+                                _ => pill_resp.on_hover_text("Open Soulseek account in Preferences"),
                             };
                             if pill_resp.clicked() {
-                                let mut st = gm_state().lock().unwrap();
-                                st.login_open = !st.login_open;
+                                open_slsk_prefs = true;
                             }
                         }
                     });
@@ -1316,14 +1329,16 @@ impl CrateApp {
                         want_to_search = Some((None, self.gm_query.clone()));
                     }
 
-                    // Collapsible Login / Account bar
-                    let show_login = {
+                    // Compact Soulseek status pill + [Open Soulseek in Prefs] strip (replaces inline User/Pass/Connect form)
+                    let show_status_bar = {
                         let st = gm_state().lock().unwrap();
-                        !shot_empty && (st.login_open || matches!(snap.status, ConnectionState::Disconnected))
+                        !shot_empty && (st.login_open || !matches!(snap.status, ConnectionState::Connected { .. }))
                     };
-                    if show_login {
+                    if show_status_bar {
                         ui.add_space(10.0);
-                        self.draw_login_bar(ui, main.width(), &snap.status);
+                        if self.draw_soulseek_status_strip(ui, main.width(), &snap.status, slsk_configured) {
+                            open_slsk_prefs = true;
+                        }
                     }
 
                     // Collapsible Filter bar
@@ -1639,143 +1654,78 @@ impl CrateApp {
             }
         }
 
+        if open_slsk_prefs {
+            ui.ctx().data_mut(|d| {
+                d.insert_temp(egui::Id::unique("prf-goto"), "Soulseek account".to_string());
+            });
+            self.page = super::Page::Prefs;
+        }
+
         ui.allocate_rect(full, egui::Sense::hover());
     }
 
-    fn draw_login_bar(&self, ui: &mut egui::Ui, main_w: f32, status: &ConnectionState) {
-        let mut connect_now: Option<(String, String, bool)> = None;
-        let mut disconnect_now = false;
-        let mut clear_saved = false;
-
+    fn draw_soulseek_status_strip(
+        &self,
+        ui: &mut egui::Ui,
+        main_w: f32,
+        status: &ConnectionState,
+        configured: bool,
+    ) -> bool {
+        let mut open_prefs = false;
         ui.horizontal(|ui| {
             ui.add_space(24.0);
             egui::Frame::new()
                 .fill(theme::BOARD_BAR)
                 .stroke(egui::Stroke::new(1.0, theme::BOARD_LINE))
                 .corner_radius(8.0)
-                .inner_margin(egui::Margin::symmetric(12, 10))
+                .inner_margin(egui::Margin::symmetric(12, 8))
                 .show(ui, |ui| {
                     let box_w = (main_w - 72.0).max(200.0);
                     ui.set_width(box_w);
                     ui.set_max_width(box_w);
-                    let mut st = gm_state().lock().unwrap();
-                    let is_connected = matches!(status, ConnectionState::Connected { .. });
-                    let is_connecting = matches!(status, ConnectionState::Connecting);
-
-                    ui.horizontal_wrapped(|ui| {
-                        ui.label(RichText::new("Soulseek account").size(12.0).color(theme::TEXT));
+                    ui.horizontal(|ui| {
+                        let (label, fill, line, ink) = status_pill_colors(status, configured);
+                        egui::Frame::new()
+                            .fill(fill)
+                            .stroke(egui::Stroke::new(1.0, line))
+                            .corner_radius(12.0)
+                            .inner_margin(egui::Margin::symmetric(10, 3))
+                            .show(ui, |ui| {
+                                ui.label(RichText::new(label).size(11.5).color(ink));
+                            });
                         ui.add_space(8.0);
-                        ui.label(RichText::new("User").size(11.5).color(theme::GREY));
-                        ui.add_enabled(
-                            !is_connected && !is_connecting,
-                            egui::TextEdit::singleline(&mut st.username)
-                                .hint_text("username")
-                                .desired_width(130.0),
-                        );
-                        ui.add_space(6.0);
-                        ui.label(RichText::new("Pass").size(11.5).color(theme::GREY));
-                        let pw = ui.add_enabled(
-                            !is_connected && !is_connecting,
-                            egui::TextEdit::singleline(&mut st.password)
-                                .password(true)
-                                .hint_text("password")
-                                .desired_width(130.0),
-                        );
-                        let enter_pw =
-                            pw.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-
-                        ui.add_space(6.0);
-                        ui.checkbox(&mut st.remember, RichText::new("Remember").size(11.5).color(theme::TEXT_2));
-                        ui.add_space(8.0);
-
-                        if is_connected {
-                            if small_btn(ui, "Disconnect", false, true) {
-                                disconnect_now = true;
+                        let hint = match status {
+                            ConnectionState::Connected { listen_port, .. } => {
+                                format!("Listening on port {listen_port}")
                             }
-                            if small_btn(ui, "Forget saved", false, true) {
-                                clear_saved = true;
+                            ConnectionState::Error(msg) => msg.clone(),
+                            ConnectionState::Connecting => {
+                                "Connecting to Soulseek network\u{2026}".to_string()
                             }
-                        } else if is_connecting {
-                            small_btn(ui, "Connecting\u{2026}", false, false);
-                            if small_btn(ui, "Cancel", false, true) {
-                                disconnect_now = true;
+                            ConnectionState::Disconnected if configured => {
+                                "Saved account ready — reconnect or edit in Preferences.".to_string()
                             }
-                        } else if small_btn(ui, "Connect", true, true) || enter_pw {
-                            connect_now = Some((
-                                st.username.trim().to_string(),
-                                st.password.clone(),
-                                st.remember,
-                            ));
-                        }
+                            ConnectionState::Disconnected => {
+                                "Sign in once in Preferences to search and download.".to_string()
+                            }
+                        };
+                        ui.add(egui::Label::new(RichText::new(hint).size(11.5).color(theme::GREY)).truncate());
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if small_btn(ui, "Open Soulseek in Prefs", true, true) {
+                                open_prefs = true;
+                            }
+                            if matches!(status, ConnectionState::Disconnected | ConnectionState::Error(_)) {
+                                if let Some(creds) = soulseek::load_credentials() {
+                                    if small_btn(ui, "Connect", false, true) {
+                                        soulseek::client().connect(&creds.username, &creds.password);
+                                    }
+                                }
+                            }
+                        });
                     });
-
-                    ui.add_space(4.0);
-                    match status {
-                        ConnectionState::Connected { username, listen_port } => {
-                            ui.add(
-                                egui::Label::new(
-                                    RichText::new(format!(
-                                        "Connected to {}:{} as {username} (listening on port {listen_port})",
-                                        soulseek::DEFAULT_HOST,
-                                        soulseek::DEFAULT_PORT
-                                    ))
-                                    .size(11.0)
-                                    .color(theme::OK_TEXT),
-                                )
-                                .wrap(),
-                            );
-                        }
-                        ConnectionState::Error(msg) => {
-                            ui.add(egui::Label::new(RichText::new(msg).size(11.0).color(theme::DANGER)).wrap());
-                        }
-                        ConnectionState::Connecting => {
-                            ui.add(
-                                egui::Label::new(
-                                    RichText::new("Connecting to server.slsknet.org:2242\u{2026}")
-                                        .size(11.0)
-                                        .color(theme::WARN_TEXT),
-                                )
-                                .wrap(),
-                            );
-                        }
-                        ConnectionState::Disconnected => {
-                            ui.add(
-                                egui::Label::new(
-                                    RichText::new("Sign in with your Soulseek username & password (new usernames register automatically on Soulseek). Saved to %LOCALAPPDATA%\\Combine\\soulseek.json.")
-                                        .size(11.0)
-                                        .color(theme::GREY),
-                                )
-                                .wrap(),
-                            );
-                        }
-                    }
                 });
         });
-
-        if let Some((u, p, remember)) = connect_now {
-            if remember && !u.is_empty() && !p.is_empty() {
-                let _ = soulseek::save_credentials(&Credentials {
-                    username: u.clone(),
-                    password: p.clone(),
-                    auto_connect: true,
-                });
-            }
-            let mut st = gm_state().lock().unwrap();
-            st.status_note = None;
-            drop(st);
-            soulseek::client().connect(&u, &p);
-        }
-        if disconnect_now {
-            soulseek::client().disconnect();
-        }
-        if clear_saved {
-            let _ = soulseek::clear_credentials();
-            soulseek::client().disconnect();
-            let mut st = gm_state().lock().unwrap();
-            st.username.clear();
-            st.password.clear();
-            st.status_note = Some(("Cleared saved Soulseek credentials".into(), false));
-        }
+        open_prefs
     }
 
     fn draw_filter_bar(&self, ui: &mut egui::Ui, main_w: f32) {

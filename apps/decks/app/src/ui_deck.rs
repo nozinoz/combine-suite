@@ -668,13 +668,14 @@ impl App {
         let h0 = deck_height(self.prefs.deck_size(l, 0), wave(0));
         // four decks: two rows, sized by Size A & B and Size C & D
         let two_rows = h0 + deck_height(self.prefs.deck_size(l, 1), wave(1)) + 3.0 * g;
-        match l {
+        let base = match l {
             _ if self.four_decks && l.has_mixer() => two_rows.max(MIXER4_MIN),
             _ if self.four_decks => two_rows,
             Layout::Parallel => (h0 + 2.0 * g).max(PARALLEL_MIXER_MIN),
             Layout::Mixer | Layout::Extended => (h0 + 2.0 * g).max(FULL_MIXER_MIN),
             _ => h0 + 2.0 * g,
-        }
+        };
+        base + self.hybrid_strip_h()
     }
     pub fn wave_opts(&self, d: usize, size: DeckSize, deck: &Deck, time: f64, master_beat: Option<f64>) -> WaveOpts {
         let p = &self.prefs;

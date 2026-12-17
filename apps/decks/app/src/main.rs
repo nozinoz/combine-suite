@@ -590,7 +590,7 @@ fn main() -> eframe::Result<()> {
             }
             // layout, decks, deck sizes, mixer and mixing mode: app::ShotOpts (shared with the visual tests)
             app::ShotOpts { layout: layout_arg.clone(), decks: decks_arg, deck_size: deck_size_arg.clone(), external, no_mixer, wave_mode: wave_mode_arg }.apply(&mut a);
-            if is_shot && decks_arg == Some(4) {
+            if is_shot && decks_arg.is_some_and(|n| n >= 4) {
                 let e = a.engine.clone();
                 let mut eng = e.lock().unwrap();
                 for d in 2..4 {

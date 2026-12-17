@@ -463,43 +463,87 @@ impl CrateApp {
                         });
                         card(ui, card_w, compact, "Soulseek account", "Sign in once and Crate stays connected for Get music. Your password is kept by Windows, not in Crate's files.", |ui| {
                             let saved_creds = crate::soulseek::load_credentials();
+                            let slsk_snap = crate::soulseek::client().snapshot();
+                            let mut cur_name = p.get("slsk_user", "").to_string();
+                            if cur_name.is_empty() {
+                                if let Some(c) = &saved_creds {
+                                    cur_name = c.username.clone();
+                                } else if std::env::var_os("CRATE_SHOT_FIXTURE").is_some() {
+                                    cur_name = "sample_user".to_string(); // PRF-023: the board's sample name, only in the test render
+                                }
+                            }
+                            let mut cur_pass = p.get("slsk_pass", "").to_string();
+                            if cur_pass.is_empty() {
+                                if let Some(c) = &saved_creds {
+                                    cur_pass = c.password.clone();
+                                }
+                            }
+                            let mut creds_dirty = false;
                             ui.horizontal(|ui| {
                                 label(ui, lw, row_h, "User name");
-                                let mut name = p.get("slsk_user", "").to_string();
-                                if name.is_empty() {
-                                    if let Some(c) = &saved_creds {
-                                        name = c.username.clone();
-                                    } else if std::env::var_os("CRATE_SHOT_FIXTURE").is_some() {
-                                        name = "sample_user".to_string(); // PRF-023: the board's sample name, only in the test render
-                                    }
-                                }
                                 let w = (card_inner_w - lw - 16.0).clamp(120.0, 220.0);
-                                let r = ui.add(egui::TextEdit::singleline(&mut name).desired_width(w).min_size(egui::vec2(w, row_h.min(32.0))).align(egui::Align2::LEFT_CENTER));
+                                let r = ui.add(egui::TextEdit::singleline(&mut cur_name).desired_width(w).min_size(egui::vec2(w, row_h.min(32.0))).align(egui::Align2::LEFT_CENTER));
                                 if r.changed() {
-                                    p.set("slsk_user", &name);
+                                    p.set("slsk_user", &cur_name);
+                                    creds_dirty = true;
                                 }
                             });
                             ui.horizontal(|ui| {
                                 label(ui, lw, row_h, "Password");
-                                let mut pass = p.get("slsk_pass", "").to_string();
-                                if pass.is_empty() {
-                                    if let Some(c) = &saved_creds {
-                                        pass = c.password.clone();
-                                    }
-                                }
                                 let w = (card_inner_w - lw - 16.0).clamp(120.0, 220.0);
-                                let r = ui.add(egui::TextEdit::singleline(&mut pass).password(true).desired_width(w).min_size(egui::vec2(w, row_h.min(32.0))).align(egui::Align2::LEFT_CENTER));
+                                let r = ui.add(egui::TextEdit::singleline(&mut cur_pass).password(true).desired_width(w).min_size(egui::vec2(w, row_h.min(32.0))).align(egui::Align2::LEFT_CENTER));
                                 if r.changed() {
-                                    p.set("slsk_pass", &pass);
+                                    p.set("slsk_pass", &cur_pass);
+                                    creds_dirty = true;
                                 }
                             });
+                            let auto_on = p.on("slsk_connect", true);
                             ui.horizontal(|ui| {
                                 label(ui, lw, row_h, "Connect when Crate starts");
-                                let on = p.on("slsk_connect", true);
-                                if switch(ui, on, "slsk-connect") {
-                                    p.set("slsk_connect", if on { "0" } else { "1" });
+                                if switch(ui, auto_on, "slsk-connect") {
+                                    p.set("slsk_connect", if auto_on { "0" } else { "1" });
+                                    creds_dirty = true;
                                 }
+                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                    let can_connect = !cur_name.trim().is_empty() && !cur_pass.is_empty();
+                                    match &slsk_snap.status {
+                                        crate::soulseek::ConnectionState::Connected { username, .. } => {
+                                            if ui.add(egui::Button::new(RichText::new("Disconnect").size(11.5)).fill(theme::BOARD_RAISE).stroke(egui::Stroke::new(1.0, theme::LINE2)).corner_radius(6.0)).clicked() {
+                                                crate::soulseek::client().disconnect();
+                                            }
+                                            pill(ui, &format!("Connected as {username}"), true);
+                                        }
+                                        crate::soulseek::ConnectionState::Connecting => {
+                                            pill(ui, "Connecting\u{2026}", false);
+                                        }
+                                        _ => {
+                                            if saved_creds.is_some()
+                                                && ui.add(egui::Button::new(RichText::new("Forget").size(11.5)).fill(theme::BOARD_RAISE).stroke(egui::Stroke::new(1.0, theme::LINE2)).corner_radius(6.0)).clicked()
+                                            {
+                                                let _ = crate::soulseek::clear_credentials();
+                                                p.set("slsk_user", "");
+                                                p.set("slsk_pass", "");
+                                            }
+                                            if ui.add_enabled(can_connect, egui::Button::new(RichText::new("Connect").size(11.5).color(if can_connect { theme::ACCENT_TEXT } else { theme::GREY })).fill(theme::ACCENT_FILL).stroke(egui::Stroke::new(1.0, theme::ACCENT_LINE)).corner_radius(6.0)).clicked() {
+                                                let u = cur_name.trim().to_string();
+                                                let _ = crate::soulseek::save_credentials(&crate::soulseek::Credentials {
+                                                    username: u.clone(),
+                                                    password: cur_pass.clone(),
+                                                    auto_connect: p.on("slsk_connect", true),
+                                                });
+                                                crate::soulseek::client().connect(&u, &cur_pass);
+                                            }
+                                        }
+                                    }
+                                });
                             });
+                            if creds_dirty && !cur_name.trim().is_empty() && !cur_pass.is_empty() {
+                                let _ = crate::soulseek::save_credentials(&crate::soulseek::Credentials {
+                                    username: cur_name.trim().to_string(),
+                                    password: cur_pass.clone(),
+                                    auto_connect: p.on("slsk_connect", true),
+                                });
+                            }
                             pick(ui, lw, row_h, &mut p, "Sharing", "slsk_share", 210.0, &opts(&["Share only what you choose", "Share nothing"]));
                         });
                         card(ui, card_w, compact, "Import, export and mashups", "Defaults for Import, Export and Render. You can still change them each time.", |ui| {

@@ -2315,6 +2315,8 @@ impl App {
         );
         let (actions, reloaded) = self.v2_runtime.step_polls();
         if reloaded > 0 {
+            self.hybrid_bar_open = true;
+            self.hybrid_collapsed = false;
             self.message = format!("Reloaded {reloaded} macro script(s).");
         }
         for act in actions {
@@ -2345,6 +2347,10 @@ impl App {
                 }
                 DoorAction::SetActiveDecks { count } => {
                     self.deck_bank_eh = count > 4;
+                    if count > 4 {
+                        self.hybrid_bar_open = true;
+                        self.hybrid_collapsed = false;
+                    }
                 }
                 DoorAction::SetDeckKind { deck, kind } => {
                     if deck < NDECKS {
@@ -2398,6 +2404,10 @@ impl App {
                     if toggle_buildup && !cancel_buildup {
                         self.v2_runtime.shared.trigger_drum_fill_buildup();
                     }
+                    if self.drum_fill_on || (toggle_buildup && !cancel_buildup) {
+                        self.fill_tray_open = true;
+                        self.fill_collapsed = false;
+                    }
                     if cancel_buildup {
                         self.v2_runtime
                             .shared
@@ -2420,6 +2430,8 @@ impl App {
                         slot.freq_hz = (440.0 * 2.0f32.powf((note as f32 - 69.0) / 12.0)).clamp(27.5, 1760.0);
                         if on {
                             slot.gain = (velocity.clamp(0.0, 1.0) * 0.85).clamp(0.05, 1.5);
+                            self.hybrid_bar_open = true;
+                            self.hybrid_collapsed = false;
                         }
                     }
                 }
@@ -2454,6 +2466,8 @@ impl App {
                     } else if stop {
                         self.v2_runtime.perf.stop_recording();
                     } else if start {
+                        self.hybrid_bar_open = true;
+                        self.hybrid_collapsed = false;
                         self.v2_runtime
                             .perf
                             .start_recording(eng.out_sr as u32, active_decks, playing, faders, eng.master_vol);
@@ -2501,19 +2515,41 @@ impl App {
                 }
             }
             ScriptCommand::SetCrossfader { value } => eng.xfader = value.clamp(-1.0, 1.0),
-            ScriptCommand::TriggerDrumFill { on } => self.drum_fill_on = on,
+            ScriptCommand::TriggerDrumFill { on } => {
+                self.drum_fill_on = on;
+                if on {
+                    self.fill_tray_open = true;
+                    self.fill_collapsed = false;
+                }
+            }
             ScriptCommand::SetDrumFillDensity { density } => self.drum_fill_density = density.clamp(0.0, 1.0),
-            ScriptCommand::TriggerBuildup => self.v2_runtime.shared.trigger_drum_fill_buildup(),
-            ScriptCommand::ToggleEhBank { on } => self.deck_bank_eh = on,
+            ScriptCommand::TriggerBuildup => {
+                self.v2_runtime.shared.trigger_drum_fill_buildup();
+                self.fill_tray_open = true;
+                self.fill_collapsed = false;
+            }
+            ScriptCommand::ToggleEhBank { on } => {
+                self.deck_bank_eh = on;
+                if on {
+                    self.hybrid_bar_open = true;
+                    self.hybrid_collapsed = false;
+                }
+            }
             ScriptCommand::SetEhSlotActive { slot, active } => {
                 if slot < crate::v2_engine_bridge::EH_DECKS {
                     self.v2_runtime.eh_slots[slot].active = active;
+                    if active {
+                        self.hybrid_bar_open = true;
+                        self.hybrid_collapsed = false;
+                    }
                 }
             }
             ScriptCommand::TogglePerfRecord => {
                 if self.v2_runtime.perf.recording {
                     self.v2_runtime.perf.stop_recording();
                 } else {
+                    self.hybrid_bar_open = true;
+                    self.hybrid_collapsed = false;
                     self.v2_runtime.perf.start_recording(eng.out_sr as u32, 8, [false; 8], [1.0; 8], eng.master_vol);
                 }
             }

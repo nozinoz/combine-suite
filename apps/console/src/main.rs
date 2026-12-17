@@ -331,7 +331,7 @@ mod tests {
     fn build_info_reports_observe_scope_and_version() {
         assert_eq!(
             BUILD_INFO,
-            "app=combine-console version=0.5.0 scope=observe+control transport=pipe+file"
+            "app=combine-console version=0.5.1 scope=observe+control transport=pipe+file"
         );
     }
 }

@@ -6,7 +6,7 @@ mod drafts;
 mod librarian;
 mod mcp;
 
-use drafts::{AssistDraftBundle, DraftPipelineKind};
+use drafts::{AssistDraftBundle, DraftOpDecision, DraftPipelineKind};
 use eframe::egui::{self, Color32, RichText};
 use librarian::{GigProposal, LibraryAudit};
 use std::path::PathBuf;
@@ -26,6 +26,7 @@ const TEXT: Color32 = Color32::from_rgb(0xEA, 0xEE, 0xF5);
 const MUTED: Color32 = Color32::from_rgb(0x8D, 0x97, 0xAA);
 const ACCENT: Color32 = Color32::from_rgb(0x4E, 0x9A, 0xF1);
 const OK_TEXT: Color32 = Color32::from_rgb(0x5B, 0xDF, 0x9A);
+const REJECT_TEXT: Color32 = Color32::from_rgb(0xF8, 0x71, 0x71);
 
 #[derive(Debug, PartialEq)]
 struct Cli {
@@ -171,6 +172,7 @@ struct AssistApp {
     proposal: GigProposal,
     draft_bundle: AssistDraftBundle,
     active_pipeline: DraftPipelineKind,
+    show_raw_json: bool,
     source_note: String,
     start_key: String,
     min_bpm: f64,
@@ -218,6 +220,7 @@ impl AssistApp {
             proposal,
             draft_bundle,
             active_pipeline: DraftPipelineKind::SetArcBuilder,
+            show_raw_json: false,
             source_note,
             start_key: "8A".into(),
             min_bpm: 120.0,
@@ -439,6 +442,25 @@ impl eframe::App for AssistApp {
                                                                 egui::Align::Center,
                                                             ),
                                                             |ui| {
+                                                                match op.decision {
+                                                                    DraftOpDecision::Accepted => {
+                                                                        ui.label(
+                                                                            RichText::new("ACCEPTED")
+                                                                                .size(10.0)
+                                                                                .strong()
+                                                                                .color(OK_TEXT),
+                                                                        );
+                                                                    }
+                                                                    DraftOpDecision::Rejected => {
+                                                                        ui.label(
+                                                                            RichText::new("REJECTED")
+                                                                                .size(10.0)
+                                                                                .strong()
+                                                                                .color(REJECT_TEXT),
+                                                                        );
+                                                                    }
+                                                                    DraftOpDecision::Pending => {}
+                                                                }
                                                                 ui.label(
                                                                     RichText::new(format!(
                                                                         "{:.0}% conf",
@@ -462,7 +484,7 @@ impl eframe::App for AssistApp {
                                 });
                         });
 
-                    // Right: Reviewable Diff JSON + Set Arc Proposal Preview
+                    // Right: Structured Field Diff Table + Raw JSON toggle pill
                     egui::Frame::new()
                         .fill(PANEL)
                         .stroke(egui::Stroke::new(1.0, LINE))
@@ -473,10 +495,14 @@ impl eframe::App for AssistApp {
                             ui.set_min_height(430.0);
                             ui.horizontal(|ui| {
                                 ui.label(
-                                    RichText::new("Reviewable Diff JSON Draft")
-                                        .size(14.5)
-                                        .color(TEXT)
-                                        .strong(),
+                                    RichText::new(if self.show_raw_json {
+                                        "Reviewable Diff JSON Draft"
+                                    } else {
+                                        "Reviewable Field Diff Draft"
+                                    })
+                                    .size(14.5)
+                                    .color(TEXT)
+                                    .strong(),
                                 );
                                 ui.with_layout(
                                     egui::Layout::right_to_left(egui::Align::Center),
@@ -498,41 +524,335 @@ impl eframe::App for AssistApp {
                                                     Err(e) => Some(e),
                                                 };
                                         }
+                                        let raw_fill = if self.show_raw_json {
+                                            Color32::from_rgb(0x1E, 0x35, 0x54)
+                                        } else {
+                                            BG
+                                        };
+                                        let raw_stroke = if self.show_raw_json {
+                                            egui::Stroke::new(1.0, ACCENT)
+                                        } else {
+                                            egui::Stroke::new(1.0, LINE)
+                                        };
+                                        let raw_btn = egui::Button::new(
+                                            RichText::new("Raw JSON")
+                                                .size(11.5)
+                                                .strong()
+                                                .color(if self.show_raw_json {
+                                                    ACCENT
+                                                } else {
+                                                    MUTED
+                                                }),
+                                        )
+                                        .fill(raw_fill)
+                                        .stroke(raw_stroke)
+                                        .corner_radius(12.0);
+                                        if ui.add(raw_btn).clicked() {
+                                            self.show_raw_json = !self.show_raw_json;
+                                        }
                                     },
                                 );
                             });
-                            ui.add_space(6.0);
-                            let json_preview = self
+                            ui.add_space(4.0);
+
+                            let mut toggle_req: Option<(String, String, DraftOpDecision)> = None;
+                            let mut batch_req: Option<DraftOpDecision> = None;
+
+                            if let Some(draft) = self
                                 .draft_bundle
                                 .drafts
                                 .iter()
                                 .find(|d| d.pipeline == self.active_pipeline)
-                                .and_then(|d| serde_json::to_string_pretty(d).ok())
-                                .unwrap_or_else(|| "{}".into());
-                            egui::Frame::new()
-                                .fill(BG)
-                                .stroke(egui::Stroke::new(1.0, LINE))
-                                .corner_radius(5.0)
-                                .inner_margin(8)
-                                .show(ui, |ui| {
-                                    egui::ScrollArea::vertical()
-                                        .id_salt("assist-json-preview")
-                                        .max_height(355.0)
-                                        .show(ui, |ui| {
-                                            ui.set_width(ui.available_width());
-                                            ui.label(
-                                                RichText::new(json_preview)
-                                                    .monospace()
-                                                    .size(10.5)
-                                                    .color(Color32::from_rgb(0xC8, 0xD2, 0xE3)),
-                                            );
-                                        });
+                            {
+                                let (accepted, rejected, pending) = draft.decision_counts();
+                                ui.horizontal(|ui| {
+                                    ui.label(
+                                        RichText::new(format!(
+                                            "{accepted} accepted · {rejected} rejected · {pending} pending"
+                                        ))
+                                        .size(11.0)
+                                        .color(MUTED),
+                                    );
+                                    ui.with_layout(
+                                        egui::Layout::right_to_left(egui::Align::Center),
+                                        |ui| {
+                                            if ui.small_button("Reset").clicked() {
+                                                batch_req = Some(DraftOpDecision::Pending);
+                                            }
+                                            if ui.small_button("Accept All").clicked() {
+                                                batch_req = Some(DraftOpDecision::Accepted);
+                                            }
+                                        },
+                                    );
                                 });
+                            }
+                            ui.add_space(4.0);
+
+                            if self.show_raw_json {
+                                let json_preview = self
+                                    .draft_bundle
+                                    .drafts
+                                    .iter()
+                                    .find(|d| d.pipeline == self.active_pipeline)
+                                    .and_then(|d| serde_json::to_string_pretty(d).ok())
+                                    .unwrap_or_else(|| "{}".into());
+                                egui::Frame::new()
+                                    .fill(BG)
+                                    .stroke(egui::Stroke::new(1.0, LINE))
+                                    .corner_radius(5.0)
+                                    .inner_margin(8)
+                                    .show(ui, |ui| {
+                                        egui::ScrollArea::vertical()
+                                            .id_salt("assist-json-preview")
+                                            .max_height(335.0)
+                                            .show(ui, |ui| {
+                                                ui.set_width(ui.available_width());
+                                                ui.label(
+                                                    RichText::new(json_preview)
+                                                        .monospace()
+                                                        .size(10.5)
+                                                        .color(Color32::from_rgb(0xC8, 0xD2, 0xE3)),
+                                                );
+                                            });
+                                    });
+                            } else {
+                                let avail = ui.available_width().max(360.0);
+                                let col_track = (avail * 0.27).clamp(112.0, 152.0);
+                                let col_field = (avail * 0.19).clamp(84.0, 108.0);
+                                let col_act = 112.0;
+                                let col_diff = (avail - col_track - col_field - col_act - 40.0).max(110.0);
+
+                                // Table column header
+                                egui::Frame::new()
+                                    .fill(Color32::from_rgb(0x18, 0x1D, 0x28))
+                                    .stroke(egui::Stroke::new(1.0, LINE))
+                                    .corner_radius(4.0)
+                                    .inner_margin(egui::Margin::symmetric(8, 5))
+                                    .show(ui, |ui| {
+                                        ui.set_width(ui.available_width());
+                                        ui.horizontal(|ui| {
+                                            ui.spacing_mut().item_spacing.x = 6.0;
+                                            table_cell(ui, col_track, |ui| {
+                                                ui.label(RichText::new("Track / ID").size(10.5).strong().color(MUTED));
+                                            });
+                                            table_cell(ui, col_field, |ui| {
+                                                ui.label(RichText::new("Field").size(10.5).strong().color(MUTED));
+                                            });
+                                            table_cell(ui, col_diff, |ui| {
+                                                ui.label(RichText::new("Current -> Proposed").size(10.5).strong().color(MUTED));
+                                            });
+                                            table_cell(ui, col_act, |ui| {
+                                                ui.label(RichText::new("Review").size(10.5).strong().color(MUTED));
+                                            });
+                                        });
+                                    });
+                                ui.add_space(4.0);
+
+                                egui::ScrollArea::vertical()
+                                    .id_salt(("assist-diff-table", self.active_pipeline as u8))
+                                    .max_height(340.0)
+                                    .show(ui, |ui| {
+                                        let ops = self
+                                            .draft_bundle
+                                            .drafts
+                                            .iter()
+                                            .find(|d| d.pipeline == self.active_pipeline)
+                                            .map(|d| d.operations.clone())
+                                            .unwrap_or_default();
+
+                                        if ops.is_empty() {
+                                            ui.label(
+                                                RichText::new("No draft diff operations for this pipeline.")
+                                                    .size(11.5)
+                                                    .color(MUTED),
+                                            );
+                                        }
+
+                                        for op in &ops {
+                                            let diffs = op.field_diffs();
+                                            let row_stroke = match op.decision {
+                                                DraftOpDecision::Accepted => egui::Stroke::new(1.0, OK_TEXT),
+                                                DraftOpDecision::Rejected => egui::Stroke::new(1.0, REJECT_TEXT),
+                                                DraftOpDecision::Pending => egui::Stroke::new(1.0, LINE),
+                                            };
+                                            egui::Frame::new()
+                                                .fill(BG)
+                                                .stroke(row_stroke)
+                                                .corner_radius(5.0)
+                                                .inner_margin(egui::Margin::symmetric(8, 5))
+                                                .show(ui, |ui| {
+                                                    ui.set_width(ui.available_width());
+                                                    ui.horizontal(|ui| {
+                                                        ui.spacing_mut().item_spacing.x = 6.0;
+                                                        table_cell(ui, col_track, |ui| {
+                                                            ui.spacing_mut().item_spacing.y = 1.0;
+                                                            ui.label(
+                                                                RichText::new(&op.track_label)
+                                                                    .size(11.0)
+                                                                    .strong()
+                                                                    .color(TEXT),
+                                                            );
+                                                            ui.label(
+                                                                RichText::new(format!(
+                                                                    "#{} · {}",
+                                                                    op.target_id, op.target_table
+                                                                ))
+                                                                .monospace()
+                                                                .size(10.0)
+                                                                .color(MUTED),
+                                                            );
+                                                        });
+
+                                                        table_cell(ui, col_field + col_diff + 6.0, |ui| {
+                                                            ui.spacing_mut().item_spacing.y = 2.0;
+                                                            for entry in &diffs {
+                                                                ui.horizontal(|ui| {
+                                                                    ui.spacing_mut().item_spacing.x = 6.0;
+                                                                    table_cell(ui, col_field, |ui| {
+                                                                        ui.label(
+                                                                            RichText::new(&entry.field)
+                                                                                .monospace()
+                                                                                .size(10.5)
+                                                                                .color(ACCENT),
+                                                                        );
+                                                                    });
+                                                                    table_cell(ui, col_diff, |ui| {
+                                                                        ui.horizontal_wrapped(|ui| {
+                                                                            ui.spacing_mut().item_spacing.x = 4.0;
+                                                                            ui.label(
+                                                                                RichText::new(&entry.current)
+                                                                                    .size(10.5)
+                                                                                    .color(MUTED),
+                                                                            );
+                                                                            ui.label(
+                                                                                RichText::new("->")
+                                                                                    .size(10.5)
+                                                                                    .color(ACCENT),
+                                                                            );
+                                                                            ui.label(
+                                                                                RichText::new(&entry.proposed)
+                                                                                    .size(10.5)
+                                                                                    .strong()
+                                                                                    .color(TEXT),
+                                                                            );
+                                                                        });
+                                                                    });
+                                                                });
+                                                            }
+                                                        });
+
+                                                        table_cell(ui, col_act, |ui| {
+                                                            ui.horizontal(|ui| {
+                                                                ui.spacing_mut().item_spacing.x = 4.0;
+                                                                let acc_sel = op.decision == DraftOpDecision::Accepted;
+                                                                let rej_sel = op.decision == DraftOpDecision::Rejected;
+
+                                                                let acc_btn = egui::Button::new(
+                                                                    RichText::new("Accept")
+                                                                        .size(10.5)
+                                                                        .strong()
+                                                                        .color(if acc_sel {
+                                                                            Color32::BLACK
+                                                                        } else {
+                                                                            OK_TEXT
+                                                                        }),
+                                                                )
+                                                                .fill(if acc_sel {
+                                                                    OK_TEXT
+                                                                } else {
+                                                                    Color32::from_rgb(0x16, 0x2A, 0x22)
+                                                                })
+                                                                .stroke(egui::Stroke::new(1.0, OK_TEXT))
+                                                                .corner_radius(10.0);
+                                                                if ui.add(acc_btn).clicked() {
+                                                                    toggle_req = Some((
+                                                                        op.op_id.clone(),
+                                                                        op.track_label.clone(),
+                                                                        DraftOpDecision::Accepted,
+                                                                    ));
+                                                                }
+
+                                                                let rej_btn = egui::Button::new(
+                                                                    RichText::new("Reject")
+                                                                        .size(10.5)
+                                                                        .strong()
+                                                                        .color(if rej_sel {
+                                                                            Color32::BLACK
+                                                                        } else {
+                                                                            REJECT_TEXT
+                                                                        }),
+                                                                )
+                                                                .fill(if rej_sel {
+                                                                    REJECT_TEXT
+                                                                } else {
+                                                                    Color32::from_rgb(0x2D, 0x18, 0x1C)
+                                                                })
+                                                                .stroke(egui::Stroke::new(1.0, REJECT_TEXT))
+                                                                .corner_radius(10.0);
+                                                                if ui.add(rej_btn).clicked() {
+                                                                    toggle_req = Some((
+                                                                        op.op_id.clone(),
+                                                                        op.track_label.clone(),
+                                                                        DraftOpDecision::Rejected,
+                                                                    ));
+                                                                }
+                                                            });
+                                                        });
+                                                    });
+                                                });
+                                            ui.add_space(4.0);
+                                        }
+                                    });
+                            }
+
+                            if let Some(decision) = batch_req {
+                                if let Some(draft) = self
+                                    .draft_bundle
+                                    .drafts
+                                    .iter_mut()
+                                    .find(|d| d.pipeline == self.active_pipeline)
+                                {
+                                    draft.set_all_decisions(decision);
+                                    self.status_note = Some(format!(
+                                        "Set all {} operations -> {} (read-only preview)",
+                                        draft.operations.len(),
+                                        decision.label()
+                                    ));
+                                }
+                            } else if let Some((op_id, track_label, target)) = toggle_req {
+                                if let Some(draft) = self
+                                    .draft_bundle
+                                    .drafts
+                                    .iter_mut()
+                                    .find(|d| d.pipeline == self.active_pipeline)
+                                {
+                                    if let Some(new_state) = draft.toggle_op_decision(&op_id, target) {
+                                        self.status_note = Some(format!(
+                                            "{}: {} -> {}",
+                                            op_id,
+                                            track_label,
+                                            new_state.label()
+                                        ));
+                                    }
+                                }
+                            }
                         });
                 });
             });
         self.step_screenshot(&ctx);
     }
+}
+
+fn table_cell(ui: &mut egui::Ui, width: f32, add_contents: impl FnOnce(&mut egui::Ui)) {
+    ui.allocate_ui_with_layout(
+        egui::vec2(width, 0.0),
+        egui::Layout::top_down(egui::Align::Min),
+        |ui| {
+            ui.set_min_width(width);
+            ui.set_max_width(width);
+            add_contents(ui);
+        },
+    );
 }
 
 fn main() -> eframe::Result<()> {
@@ -649,7 +969,7 @@ mod tests {
     fn set_json_export_and_build_info_work() {
         assert_eq!(
             BUILD_INFO,
-            "app=combine-assist version=0.3.0 scope=read-only transport=mcp+sqlite"
+            "app=combine-assist version=0.3.1 scope=read-only transport=mcp+sqlite"
         );
         let cli = Cli {
             set_json: true,

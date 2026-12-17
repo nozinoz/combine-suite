@@ -165,8 +165,10 @@ impl CrateApp {
         let mut open_gig: Option<i64> = None;
         let mut new_gig = false;
         let mut open_inbox = false;
+        let mut open_prefs_slsk = false;
         let mut open_playlist: Option<PlaylistNode> = None;
-        let arrivals = self.arrivals(ui);
+        let arrivals = self.pending_arrivals(ui);
+        let empty_library = !board && records.unwrap_or(0) == 0 && rows.is_empty();
 
         let facts_key = egui::Id::unique("home-lib-facts");
         let (unverified, missing) = match ui.data(|d| d.get_temp::<(std::time::Instant, (u64, u64))>(facts_key)).filter(|(at, _)| at.elapsed() < std::time::Duration::from_secs(5)) {
@@ -210,7 +212,12 @@ impl CrateApp {
                             });
                             ui.add_space(6.0);
                             ui.label(RichText::new("Welcome back to Combine Crate").font(theme::semibold(22.0)).color(theme::TEXT));
-                            ui.label(RichText::new("Your analog-grade library console is synced and ready for prep.").size(12.5).color(theme::GREY));
+                            let hero_sub = if empty_library {
+                                "Set up your library in three quick steps, or launch DECKS to mix."
+                            } else {
+                                "Your analog-grade library console is synced and ready for prep."
+                            };
+                            ui.label(RichText::new(hero_sub).size(12.5).color(theme::GREY));
                         });
 
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -239,8 +246,192 @@ impl CrateApp {
 
                     ui.add_space(16.0);
 
-                    // Row 1: 4 KPI Cards
                     let gap = 14.0;
+                    if empty_library {
+                        let sticks = crate::drives::sticks();
+                        let peers = crate::lan_peers::discovered_peers();
+                        let dev_pill = if sticks.is_empty() && peers.is_empty() {
+                            "Devices: This laptop only".to_string()
+                        } else {
+                            format!("Devices: {} USB, {} LAN", sticks.len(), peers.len())
+                        };
+                        let slsk_user = crate::soulseek::load_credentials()
+                            .map(|c| c.username)
+                            .filter(|u| !u.trim().is_empty())
+                            .or_else(|| {
+                                let p = crate::prefs_store::Prefs::load(&self.dir);
+                                let u = p.get("slsk_user", "").trim().to_string();
+                                (!u.is_empty()).then_some(u)
+                            });
+                        let slsk_pill = match &slsk_user {
+                            Some(u) => format!("Soulseek: {u}"),
+                            None => "Soulseek: Not configured".to_string(),
+                        };
+                        let gigs_n = self.gig_list.iter().filter(|g| g.shadow_of.is_none()).count();
+                        let arr_n = arrivals.len();
+
+                        let metric_pill = |ui: &mut egui::Ui, label: &str, active: bool, col: Color32| -> bool {
+                            let bg = if active { theme::PANEL_2 } else { theme::PANEL };
+                            let stroke = if active { theme::LINE2 } else { theme::BOARD_LINE };
+                            let resp = ui.add(
+                                egui::Button::new(RichText::new(label).size(11.5).color(col))
+                                    .fill(bg)
+                                    .stroke(egui::Stroke::new(1.0, stroke))
+                                    .corner_radius(14.0)
+                                    .min_size(egui::vec2(0.0, 26.0)),
+                            );
+                            resp.clicked()
+                        };
+
+                        ui.horizontal_wrapped(|ui| {
+                            ui.spacing_mut().item_spacing = egui::vec2(8.0, 6.0);
+                            if metric_pill(ui, "Tracks: 0", false, theme::TEXT_2) {
+                                go = Some(Page::Library);
+                            }
+                            if metric_pill(
+                                ui,
+                                &format!("Inbox: +{arr_n}"),
+                                arr_n > 0,
+                                if arr_n > 0 { CUE_BLUE } else { theme::GREY },
+                            ) {
+                                open_inbox = true;
+                            }
+                            if metric_pill(
+                                ui,
+                                &format!("Gigs: {gigs_n}"),
+                                gigs_n > 0,
+                                if gigs_n > 0 { theme::ACCENT_TEXT } else { theme::GREY },
+                            ) {
+                                go = Some(Page::Gigs);
+                            }
+                            if metric_pill(
+                                ui,
+                                &slsk_pill,
+                                slsk_user.is_some(),
+                                if slsk_user.is_some() { theme::OK_TEXT } else { theme::GREY },
+                            ) {
+                                open_prefs_slsk = true;
+                            }
+                            if metric_pill(ui, &dev_pill, !sticks.is_empty() || !peers.is_empty(), theme::GREY) {
+                                go = Some(Page::Prefs);
+                            }
+                        });
+
+                        ui.add_space(14.0);
+
+                        let step_w = ((content_w - gap * 2.0) / 3.0).floor().max(190.0);
+                        ui.horizontal_top(|ui| {
+                            // Step 1: Import folder / DJ collection
+                            console_card(ui, step_w, 162.0, |ui| {
+                                egui::Frame::new()
+                                    .fill(theme::ACCENT_FILL)
+                                    .stroke(egui::Stroke::new(1.0, theme::ACCENT_LINE))
+                                    .corner_radius(4.0)
+                                    .inner_margin(egui::Margin::symmetric(7, 2))
+                                    .show(ui, |ui| {
+                                        ui.label(RichText::new("STEP 1").size(10.0).color(theme::ACCENT_TEXT));
+                                    });
+                                ui.add_space(8.0);
+                                ui.label(RichText::new("Import folder").font(theme::semibold(15.0)).color(theme::TEXT));
+                                ui.add_space(4.0);
+                                ui.add(
+                                    egui::Label::new(
+                                        RichText::new("Scan a music folder or sync Traktor, Rekordbox, Serato, or Mixxx.")
+                                            .size(12.0)
+                                            .color(theme::GREY),
+                                    )
+                                    .wrap(),
+                                );
+                                ui.add_space(14.0);
+                                let btn = egui::Button::new(RichText::new("Import folder \u{2192}").font(theme::semibold(12.0)).color(Color32::from_rgb(0x12, 0x12, 0x14)))
+                                    .fill(theme::ACCENT)
+                                    .corner_radius(6.0)
+                                    .min_size(egui::vec2(118.0, 28.0));
+                                if ui.add(btn).clicked() {
+                                    go = Some(Page::Import);
+                                }
+                            });
+
+                            ui.add_space(gap);
+
+                            // Step 2: Configure Soulseek / Devices
+                            console_card(ui, step_w, 162.0, |ui| {
+                                egui::Frame::new()
+                                    .fill(Color32::from_rgb(0x16, 0x2A, 0x3A))
+                                    .stroke(egui::Stroke::new(1.0, Color32::from_rgb(0x28, 0x4E, 0x6B)))
+                                    .corner_radius(4.0)
+                                    .inner_margin(egui::Margin::symmetric(7, 2))
+                                    .show(ui, |ui| {
+                                        ui.label(RichText::new("STEP 2").size(10.0).color(CUE_BLUE));
+                                    });
+                                ui.add_space(8.0);
+                                ui.label(RichText::new("Configure Soulseek / Devices").font(theme::semibold(15.0)).color(theme::TEXT));
+                                ui.add_space(4.0);
+                                ui.add(
+                                    egui::Label::new(
+                                        RichText::new("Sign in to Soulseek for Get music, or check connected USB sticks and LAN peers.")
+                                            .size(12.0)
+                                            .color(theme::GREY),
+                                    )
+                                    .wrap(),
+                                );
+                                ui.add_space(14.0);
+                                ui.horizontal(|ui| {
+                                    let prefs_btn = egui::Button::new(RichText::new("Soulseek in Prefs").size(12.0).color(theme::TEXT))
+                                        .fill(theme::BOARD_RAISE)
+                                        .stroke(egui::Stroke::new(1.0, theme::LINE2))
+                                        .corner_radius(6.0)
+                                        .min_size(egui::vec2(0.0, 28.0));
+                                    if ui.add(prefs_btn).clicked() {
+                                        open_prefs_slsk = true;
+                                    }
+                                    if link_btn(ui, "home-step2-gm", "Get music \u{2192}", CUE_BLUE) {
+                                        go = Some(Page::GetMusic);
+                                    }
+                                });
+                            });
+
+                            ui.add_space(gap);
+
+                            // Step 3: Create first gig / Open DECKS
+                            console_card(ui, step_w, 162.0, |ui| {
+                                egui::Frame::new()
+                                    .fill(theme::OK_FILL)
+                                    .stroke(egui::Stroke::new(1.0, theme::OK_LINE))
+                                    .corner_radius(4.0)
+                                    .inner_margin(egui::Margin::symmetric(7, 2))
+                                    .show(ui, |ui| {
+                                        ui.label(RichText::new("STEP 3").size(10.0).color(theme::OK_TEXT));
+                                    });
+                                ui.add_space(8.0);
+                                ui.label(RichText::new("Create first gig").font(theme::semibold(15.0)).color(theme::TEXT));
+                                ui.add_space(4.0);
+                                ui.add(
+                                    egui::Label::new(
+                                        RichText::new("Organize setlist slots with Gig Check, or open DECKS on this shared library.")
+                                            .size(12.0)
+                                            .color(theme::GREY),
+                                    )
+                                    .wrap(),
+                                );
+                                ui.add_space(14.0);
+                                ui.horizontal(|ui| {
+                                    let gig_btn = egui::Button::new(RichText::new("+ Create first gig").size(12.0).color(theme::TEXT))
+                                        .fill(theme::BOARD_RAISE)
+                                        .stroke(egui::Stroke::new(1.0, theme::LINE2))
+                                        .corner_radius(6.0)
+                                        .min_size(egui::vec2(0.0, 28.0));
+                                    if ui.add(gig_btn).clicked() {
+                                        new_gig = true;
+                                    }
+                                    if link_btn(ui, "home-step3-decks", "Open DECKS \u{2192}", theme::OK_TEXT) {
+                                        super::launch_decks();
+                                    }
+                                });
+                            });
+                        });
+                    } else {
+                    // Row 1: 4 KPI Cards
                     let kpi_w = ((content_w - gap * 3.0) / 4.0).floor().max(160.0);
                     ui.horizontal_top(|ui| {
                         // 1. Total Tracks
@@ -640,6 +831,7 @@ impl CrateApp {
                             }
                         });
                     }
+                    }
                     ui.add_space(20.0);
                 });
             });
@@ -654,8 +846,15 @@ impl CrateApp {
             go = Some(Page::Gigs);
         }
         if open_inbox {
-            self.gm_tab = 1;
-            go = Some(Page::GetMusic);
+            self.quick = 3;
+            self.selected = None;
+            go = Some(Page::Library);
+        }
+        if open_prefs_slsk {
+            ui.ctx().data_mut(|d| {
+                d.insert_temp(egui::Id::unique("prf-goto"), "Soulseek account".to_string());
+            });
+            go = Some(Page::Prefs);
         }
         if new_gig {
             self.new_gig = Some(super::gigs_page::NewGig::new(None));

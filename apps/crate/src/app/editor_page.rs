@@ -468,37 +468,9 @@ impl CrateApp {
             *dock_toggle = true;
         }
         let r0 = pop_rect.left() - 6.0;
-        let (r1, clicked) = button(ui, r0, 64.0, "Done", true);
+        let (_r1, clicked) = button(ui, r0, 64.0, "Done", true);
         if clicked {
             *done = true;
-        }
-        // "Open in Audacity" has no external-editor setting behind it yet: drawn, inert
-        let (_r2, _) = button(ui, r1, 140.0, "Open in Audacity \u{25BE}", false);
-        // EDT-006: the tooltip; CRATE_SHOT_EDITOR_TIP=1 draws it open for a still
-        let tip = "Your chosen external editor, set in Preferences";
-        let brect = egui::Rect::from_min_size(egui::pos2(r1 - 140.0, cy - 14.0), egui::vec2(140.0, 28.0));
-        ui.interact(brect, ui.scope_id().with("audacity-tip"), egui::Sense::hover()).on_hover_text(tip);
-        let show_audacity_tip = std::env::var_os("CRATE_SHOT_EDITOR_TIP").is_some()
-            || matches!(std::env::var("CRATE_SHOT_HOVER").ok().as_deref(), Some("audacity" | "EDT-006"));
-        if show_audacity_tip {
-            let g = ui.painter().layout_no_wrap(tip.to_string(), egui::FontId::proportional(12.0), theme::TEXT);
-            let tw = g.size().x + 16.0;
-            let x = brect.left().clamp(8.0, (ui.ctx().content_rect().right() - tw - 8.0).max(8.0));
-            let pos = egui::pos2(x, brect.bottom() + 6.0);
-            egui::Area::new(egui::Id::unique("audacity-tip-layer"))
-                .order(egui::Order::Tooltip)
-                .fixed_pos(pos)
-                .interactable(false)
-                .show(ui.ctx(), |ui| {
-                    egui::Frame::new()
-                        .fill(theme::BOARD_RAISE)
-                        .stroke(egui::Stroke::new(1.0, theme::LINE2))
-                        .corner_radius(4.0)
-                        .inner_margin(egui::Margin::symmetric(8, 5))
-                        .show(ui, |ui| {
-                            ui.label(RichText::new(tip).size(12.0).color(theme::TEXT));
-                        });
-                });
         }
         ui.add_space(8.0);
         if self.editor_wave.is_none() {
@@ -542,14 +514,11 @@ impl CrateApp {
     ) {
         self.ed_stage_subpanels(ui, uid);
         ui.add_space(6.0);
-        // the bottom tabs
+        // the bottom tabs (6 non-stem tabs as single clean mode axis; Stems tab left untouched)
         ui.horizontal(|ui| {
-            let has_grid = self.editor_grid.as_ref().map_or(false, |(_, g)| g.is_some());
             let show_stems_tab = self.shot.is_none()
                 || matches!(super::editor_stems::mode(), super::editor_stems::Mode::On | super::editor_stems::Mode::Off)
                 || self.editor_tab == Tab::Stems;
-            let cur_tab = self.editor_tab;
-            let is_shot = self.shot.is_some();
             for (t, name) in [
                 (Tab::Info, "Track info"),
                 (Tab::Grid, "Beat grid"),
@@ -560,12 +529,17 @@ impl CrateApp {
                 (Tab::Format, "Format"),
             ]
                 .into_iter()
-                .filter(|(t, _)| (*t != Tab::Grid || (is_shot && has_grid) || cur_tab == Tab::Grid) && (*t != Tab::Cues || is_shot || cur_tab == Tab::Cues) && (*t != Tab::Stems || show_stems_tab))
+                .filter(|(t, _)| *t != Tab::Stems || show_stems_tab)
             {
                 let on = self.editor_tab == t;
                 let b = egui::Button::new(RichText::new(name).size(12.0).color(if on { theme::TEXT } else { theme::GREY })).fill(if on { theme::BOARD_RAISE } else { egui::Color32::TRANSPARENT }).corner_radius(6.0);
                 if ui.add(b).clicked() {
                     self.editor_tab = t;
+                    match t {
+                        Tab::Grid => self.ed.adv_panel = super::editor_view::AdvPanel::Grid,
+                        Tab::Cues => self.ed.adv_panel = super::editor_view::AdvPanel::Cue,
+                        _ => {}
+                    }
                     if t == Tab::Audio {
                         *aud_start = true;
                     } else {

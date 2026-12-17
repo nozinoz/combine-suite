@@ -101,11 +101,142 @@
       display: flex;
       justify-content: space-between;
       align-items: center;
-      padding: 10px 20px;
+      padding: 9px 20px;
       border-bottom: 1px solid var(--border-subtle);
       background: var(--bg-surface);
       gap: 12px;
       flex-shrink: 0;
+    }
+    .sub-toolbar {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 9px 20px;
+      border-bottom: 1px solid var(--border-subtle);
+      background: rgba(26, 26, 30, 0.72);
+      gap: 12px;
+      flex-shrink: 0;
+    }
+    .filter-pills {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 3px;
+      border-radius: 8px;
+      background: var(--bg-canvas);
+      border: 1px solid var(--border-subtle);
+    }
+    .filter-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 5px 11px;
+      border-radius: 6px;
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--text-secondary);
+      font-size: 11px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: background 0.12s, color 0.12s, border-color 0.12s;
+    }
+    .filter-pill:hover {
+      color: var(--text-primary);
+      background: var(--bg-elevated);
+    }
+    .filter-pill.active {
+      background: var(--bg-elevated);
+      color: var(--text-primary);
+      border-color: var(--border-strong);
+      box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
+    }
+    .pill-count {
+      font-family: "JetBrains Mono", Consolas, monospace;
+      font-size: 10px;
+      font-weight: 700;
+      padding: 1px 6px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.06);
+      color: var(--text-muted);
+      font-variant-numeric: tabular-nums;
+    }
+    .filter-pill.active .pill-count {
+      background: rgba(255, 255, 255, 0.12);
+      color: var(--text-primary);
+    }
+    .pill-count.has-updates {
+      background: var(--accent-soft);
+      color: var(--accent);
+    }
+    .search-box {
+      position: relative;
+      display: flex;
+      align-items: center;
+      flex: 1;
+      max-width: 340px;
+      min-width: 210px;
+    }
+    .search-icon {
+      position: absolute;
+      left: 10px;
+      color: var(--text-muted);
+      pointer-events: none;
+      display: inline-flex;
+      align-items: center;
+    }
+    .search-input {
+      width: 100%;
+      background: var(--bg-canvas);
+      border: 1px solid var(--border-subtle);
+      border-radius: 7px;
+      padding: 6px 68px 6px 30px;
+      color: var(--text-primary);
+      font-family: inherit;
+      font-size: 12px;
+      outline: none;
+      transition: border-color 0.14s, box-shadow 0.14s, background 0.14s;
+    }
+    .search-input::placeholder { color: var(--text-muted); }
+    .search-input:focus {
+      border-color: var(--accent);
+      box-shadow: 0 0 0 2px rgba(245, 158, 11, 0.16);
+      background: #0e0e11;
+    }
+    .search-meta {
+      position: absolute;
+      right: 7px;
+      display: flex;
+      align-items: center;
+      gap: 4px;
+    }
+    .search-clear {
+      width: 18px;
+      height: 18px;
+      border-radius: 4px;
+      border: 0;
+      background: var(--bg-elevated);
+      color: var(--text-secondary);
+      cursor: pointer;
+      font-size: 10px;
+      display: none;
+      align-items: center;
+      justify-content: center;
+    }
+    .search-clear:hover { color: var(--text-primary); background: var(--bg-hover); }
+    .kbd-pill {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      padding: 1px 6px;
+      border-radius: 4px;
+      border: 1px solid var(--border-strong);
+      background: var(--bg-elevated);
+      color: var(--text-muted);
+      font-family: "JetBrains Mono", Consolas, monospace;
+      font-size: 10px;
+      font-weight: 600;
+      line-height: 1.4;
+      box-shadow: inset 0 -1px 0 rgba(0, 0, 0, 0.35);
     }
     .tabs { display: flex; align-items: center; gap: 6px; }
     .tab {
@@ -132,7 +263,7 @@
     }
     .table-wrap {
       flex: 1;
-      padding: 0 20px;
+      padding: 0 20px 14px;
       overflow-y: auto;
     }
     table { width: 100%; border-collapse: collapse; }
@@ -146,23 +277,41 @@
       font-weight: 600;
       letter-spacing: 0.1em;
       color: var(--text-muted);
-      padding: 11px 10px;
+      padding: 10px 10px;
       border-bottom: 1px solid var(--border-subtle);
     }
     td {
-      padding: 11px 10px;
+      padding: 10px 10px;
       border-bottom: 1px solid var(--border-subtle);
       vertical-align: middle;
     }
-    tr:hover td { background: var(--bg-surface); }
-    tr.row-planned { opacity: 0.62; }
-    tr.row-planned:hover { opacity: 0.88; }
-    .app-cell { display: flex; align-items: center; gap: 12px; cursor: pointer; }
+    tr.app-row {
+      cursor: pointer;
+      transition: background 0.1s;
+    }
+    tr.app-row:hover td { background: var(--bg-surface); }
+    tr.app-row.expanded td {
+      background: var(--bg-surface);
+      border-bottom-color: transparent;
+    }
+    tr.row-planned { opacity: 0.66; }
+    tr.row-planned:hover, tr.row-planned.expanded { opacity: 0.94; }
+    .app-cell { display: flex; align-items: center; gap: 11px; min-width: 0; }
+    .row-chevron {
+      width: 14px;
+      color: var(--text-muted);
+      font-size: 10px;
+      flex-shrink: 0;
+      transition: transform 0.15s ease, color 0.15s;
+      text-align: center;
+    }
+    tr.app-row:hover .row-chevron, tr.app-row.expanded .row-chevron { color: var(--text-primary); }
+    tr.app-row.expanded .row-chevron { transform: rotate(90deg); color: var(--accent); }
     .app-icon {
       width: 36px;
       height: 36px;
-      border-radius: 7px;
-      background: var(--bg-elevated);
+      border-radius: 8px;
+      background: linear-gradient(180deg, #27272e 0%, #1d1d23 100%);
       border: 1px solid var(--border-strong);
       display: flex;
       align-items: center;
@@ -171,10 +320,170 @@
       font-size: 12px;
       color: var(--accent);
       flex-shrink: 0;
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
     }
-    tr.row-planned .app-icon { color: var(--text-muted); border-color: var(--border-subtle); }
+    tr.row-planned .app-icon { color: var(--text-muted); border-color: var(--border-subtle); background: var(--bg-elevated); }
+    .app-title-line {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      flex-wrap: wrap;
+    }
     .app-name { font-weight: 700; font-size: 13px; color: var(--text-primary); }
-    .app-desc { font-size: 11px; color: var(--text-muted); margin-top: 2px; }
+    .slug-pill {
+      font-family: "JetBrains Mono", Consolas, monospace;
+      font-size: 10px;
+      padding: 1px 6px;
+      border-radius: 4px;
+      background: var(--bg-elevated);
+      border: 1px solid var(--border-subtle);
+      color: var(--text-muted);
+    }
+    .app-desc {
+      font-size: 11px;
+      color: var(--text-muted);
+      margin-top: 2px;
+      max-width: 440px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .ver-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 3px 8px;
+      border-radius: 5px;
+      border: 1px solid var(--border-subtle);
+      background: var(--bg-elevated);
+      color: var(--text-secondary);
+      font-family: "JetBrains Mono", Consolas, monospace;
+      font-size: 11px;
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+    }
+    .ver-pill.upgrade {
+      border-color: rgba(245, 158, 11, 0.35);
+      background: var(--accent-soft);
+      color: #FCD34D;
+    }
+    .btn-update-all {
+      display: none;
+      align-items: center;
+      gap: 7px;
+      min-width: auto;
+      padding: 6px 12px;
+    }
+    .btn-badge {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-width: 18px;
+      height: 18px;
+      padding: 0 5px;
+      border-radius: 999px;
+      background: rgba(17, 17, 19, 0.85);
+      color: var(--accent);
+      font-family: "JetBrains Mono", Consolas, monospace;
+      font-size: 10px;
+      font-weight: 800;
+      font-variant-numeric: tabular-nums;
+    }
+    @keyframes drawerReveal {
+      from { opacity: 0; transform: translateY(-3px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+    tr.drawer-row td {
+      padding: 0 12px 12px 46px;
+      background: var(--bg-surface);
+      border-bottom: 1px solid var(--border-subtle);
+    }
+    .drawer-card {
+      animation: drawerReveal 0.14s ease-out;
+      background: var(--bg-canvas);
+      border: 1px solid var(--border-strong);
+      border-radius: 8px;
+      padding: 13px 15px;
+      display: grid;
+      grid-template-columns: 1.4fr 1fr auto;
+      gap: 16px;
+      align-items: start;
+    }
+    .drawer-label {
+      font-size: 10px;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      color: var(--text-muted);
+      margin-bottom: 5px;
+      text-transform: uppercase;
+    }
+    .drawer-desc {
+      font-size: 12px;
+      color: var(--text-primary);
+      line-height: 1.5;
+      margin-bottom: 7px;
+    }
+    .drawer-changelog {
+      font-size: 11px;
+      color: var(--text-secondary);
+      line-height: 1.45;
+      background: var(--bg-surface);
+      border: 1px solid var(--border-subtle);
+      border-radius: 6px;
+      padding: 7px 10px;
+      white-space: pre-wrap;
+      max-height: 88px;
+      overflow-y: auto;
+    }
+    .drawer-meta {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      font-size: 11px;
+      color: var(--text-secondary);
+    }
+    .drawer-meta-row {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+    .mono-pill {
+      display: inline-block;
+      font-family: "JetBrains Mono", Consolas, monospace;
+      font-size: 10.5px;
+      color: var(--text-primary);
+      background: var(--bg-surface);
+      border: 1px solid var(--border-subtle);
+      border-radius: 4px;
+      padding: 2px 6px;
+      word-break: break-all;
+      user-select: text;
+    }
+    .drawer-actions {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      min-width: 124px;
+    }
+    .drawer-btn {
+      padding: 6px 10px;
+      border-radius: 5px;
+      border: 1px solid var(--border-strong);
+      background: var(--bg-surface);
+      color: var(--text-primary);
+      font-size: 11px;
+      font-weight: 600;
+      cursor: pointer;
+      text-align: center;
+      transition: background 0.12s, border-color 0.12s;
+    }
+    .drawer-btn:hover { background: var(--bg-hover); border-color: var(--text-secondary); }
+    .empty-state {
+      text-align: center;
+      padding: 36px 20px;
+      color: var(--text-muted);
+      font-size: 12px;
+    }
     .status-pill {
       display: inline-flex;
       align-items: center;
@@ -335,7 +644,7 @@
       <div class="brand-sub" data-tauri-drag-region>APP SUITE &amp; UPDATER</div>
     </div>
     <div class="topbar-actions">
-      <button id="update-all-btn" class="btn-install" style="display:none;margin-right:6px;">UPDATE ALL</button>
+      <button id="update-all-btn" class="btn-install btn-update-all" style="display:none;margin-right:6px;"><span>UPDATE ALL</span><span id="update-all-badge" class="btn-badge">0</span></button>
       <button id="btn-notifications" class="icon-btn" title="Recent Activity">🔔</button>
       <button id="btn-settings" class="icon-btn" title="Settings">⚙</button>
       <button id="win-min" class="icon-btn" title="Minimize to system tray" style="margin-left:8px;">—</button>
@@ -352,6 +661,24 @@
       <button id="tab-hidden" class="tab" style="display:none;">HIDDEN APPS 0</button>
     </div>
     <div id="gig-lock-indicator" class="toolbar-hint">Updates run quietly in the background</div>
+  </div>
+
+  <div class="sub-toolbar" id="apps-filterbar">
+    <div class="filter-pills" role="tablist" aria-label="Filter suite apps">
+      <button id="filter-all" class="filter-pill active" data-filter="all">All <span id="count-all" class="pill-count">9</span></button>
+      <button id="filter-installed" class="filter-pill" data-filter="installed">Installed <span id="count-installed" class="pill-count">0</span></button>
+      <button id="filter-updates" class="filter-pill" data-filter="updates">Updates <span id="count-updates" class="pill-count">0</span></button>
+    </div>
+    <div class="search-box">
+      <span class="search-icon" aria-hidden="true">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+      </span>
+      <input id="app-search" class="search-input" type="text" placeholder="Fuzzy search apps, slugs, tools…" autocomplete="off" spellcheck="false" />
+      <div class="search-meta">
+        <button id="app-search-clear" class="search-clear" title="Clear search" type="button">✕</button>
+        <span class="kbd-pill" title="Press Ctrl+K or / to focus search">Ctrl+K</span>
+      </div>
+    </div>
   </div>
 
   <div class="table-wrap" id="main-content">
@@ -375,7 +702,7 @@
   </div>
 
   <script>
-    const APP_VERSION = "0.5.1";
+    const APP_VERSION = "0.5.2";
 
     const codeMap = {
       "decks": "DK",
@@ -389,20 +716,36 @@
       "synth": "SY"
     };
 
+    const exeMap = {
+      "decks": "decks.exe",
+      "crate": "crate.exe",
+      "console": "console.exe",
+      "trellis": "trellis.exe",
+      "kit": "combine-kit.exe",
+      "assist": "combine-assist.exe",
+      "link": "combine-link.exe",
+      "package-manager": "combine-package-manager.exe",
+      "synth": "synth.exe"
+    };
+
     const fallbackApps = [
-      { slug: "decks", name: "DECKS", description: "Live 8-deck DJ performance, stems, mixer, FX & ASIO engine.", status: "up_to_date", installed_version: "2.1.1", available_version: "2.1.1", download_url: "https://github.com/nozinoz/combine-suite-releases/releases/download/decks-v2.1.1/decks-v2.1.1-win64.zip", published_at: "2026-12-17T00:00:00Z", size_bytes: 23449074, disk_bytes: 67857258 },
-      { slug: "crate", name: "Crate", description: "100k-track library, forensics, stems remix, gigs & export tool.", status: "up_to_date", installed_version: "0.5.1", available_version: "0.5.1", download_url: "https://github.com/nozinoz/combine-suite-releases/releases/download/crate-v0.5.1/crate-v0.5.1-win64.zip", published_at: "2026-12-17T00:00:00Z", size_bytes: 21260004, disk_bytes: 62129795 },
-      { slug: "console", name: "Combine Console", description: "FOH workstation, Show Control, Art-Net/sACN DMX & Broadcast.", status: "not_installed", installed_version: null, available_version: "0.5.0", download_url: "https://github.com/nozinoz/combine-suite-releases/releases/download/console-v0.5.0/console-v0.5.0-win64.zip", published_at: "2026-12-17T00:00:00Z", size_bytes: 12014437, disk_bytes: 0 },
-      { slug: "link", name: "Combine Link", description: "LAN library/gig sync, Pro DJ Link, Stage Link clock/audio & Assist bridge.", status: "not_installed", installed_version: null, available_version: "0.3.1", download_url: "https://github.com/nozinoz/combine-suite-releases/releases/download/link-v0.3.1/link-v0.3.1-win64.zip", published_at: "2026-12-17T00:00:00Z", size_bytes: 8400000, disk_bytes: 0 },
-      { slug: "package-manager", name: "Package Manager", description: "Unified suite installer, Ed25519 verifier & atomic updater.", status: "up_to_date", installed_version: APP_VERSION, available_version: APP_VERSION, download_url: "https://github.com/nozinoz/combine-suite-releases/releases/download/package-manager-v0.5.1/combine-package-manager-v0.5.1-windows-x64.zip", published_at: "2026-12-17T00:00:00Z", size_bytes: 7389096, disk_bytes: 26200000 },
-      { slug: "trellis", name: "Trellis", description: "Controller cue, BeatTick automation & PerfCapture studio.", status: "not_installed", installed_version: null, available_version: "0.3.0", download_url: "https://github.com/nozinoz/combine-suite-releases/releases/download/trellis-v0.3.0/trellis-v0.3.0-win64.zip", published_at: "2026-12-17T00:00:00Z", size_bytes: 6200000, disk_bytes: 0 },
-      { slug: "kit", name: "Combine Kit", description: "Clean-room DSP, Stage Link & VST3 IPC verification bench.", status: "not_installed", installed_version: null, available_version: "0.3.0", download_url: "https://github.com/nozinoz/combine-suite-releases/releases/download/kit-v0.3.0/kit-v0.3.0-win64.zip", published_at: "2026-12-17T00:00:00Z", size_bytes: 5900000, disk_bytes: 0 },
-      { slug: "assist", name: "Combine Assist", description: "Read-only autonomous studio drafts, forensics & MCP co-pilot.", status: "not_installed", installed_version: null, available_version: "0.3.0", download_url: "https://github.com/nozinoz/combine-suite-releases/releases/download/assist-v0.3.0/assist-v0.3.0-win64.zip", published_at: "2026-12-17T00:00:00Z", size_bytes: 7100000, disk_bytes: 0 },
-      { slug: "synth", name: "Combine Synth", description: "16-pad Drum & Synth Groovebox, 2-op FM Poly Synth & 16-step sequencer.", status: "not_installed", installed_version: null, available_version: "0.3.0", download_url: "https://github.com/nozinoz/combine-suite-releases/releases/download/synth-v0.3.0/synth-v0.3.0-win64.zip", published_at: "2026-12-17T00:00:00Z", size_bytes: 6400000, disk_bytes: 0 }
+      { slug: "decks", name: "DECKS", description: "Live 8-deck DJ performance, stems, mixer, FX & ASIO engine.", status: "up_to_date", installed_version: "2.1.2", available_version: "2.1.2", download_url: "https://github.com/nozinoz/combine-suite-releases/releases/download/decks-v2.1.2/decks-v2.1.2-win64.zip", published_at: "2026-12-18T00:00:00Z", size_bytes: 23449074, disk_bytes: 67857258 },
+      { slug: "crate", name: "Crate", description: "100k-track library, forensics, stems remix, gigs & export tool.", status: "up_to_date", installed_version: "0.5.2", available_version: "0.5.2", download_url: "https://github.com/nozinoz/combine-suite-releases/releases/download/crate-v0.5.2/crate-v0.5.2-win64.zip", published_at: "2026-12-18T00:00:00Z", size_bytes: 21260004, disk_bytes: 62129795 },
+      { slug: "console", name: "Combine Console", description: "FOH workstation, Show Control, Art-Net/sACN DMX & Broadcast.", status: "not_installed", installed_version: null, available_version: "0.5.1", download_url: "https://github.com/nozinoz/combine-suite-releases/releases/download/console-v0.5.1/console-v0.5.1-win64.zip", published_at: "2026-12-18T00:00:00Z", size_bytes: 12014437, disk_bytes: 0 },
+      { slug: "link", name: "Combine Link", description: "LAN library/gig sync, Pro DJ Link, Stage Link clock/audio & Assist bridge.", status: "not_installed", installed_version: null, available_version: "0.3.2", download_url: "https://github.com/nozinoz/combine-suite-releases/releases/download/link-v0.3.2/link-v0.3.2-win64.zip", published_at: "2026-12-18T00:00:00Z", size_bytes: 8400000, disk_bytes: 0 },
+      { slug: "package-manager", name: "Package Manager", description: "Unified suite installer, Ed25519 verifier & atomic updater.", status: "up_to_date", installed_version: APP_VERSION, available_version: APP_VERSION, download_url: "https://github.com/nozinoz/combine-suite-releases/releases/download/package-manager-v0.5.2/combine-package-manager-v0.5.2-windows-x64.zip", published_at: "2026-12-18T00:00:00Z", size_bytes: 7389096, disk_bytes: 26200000 },
+      { slug: "trellis", name: "Trellis", description: "Controller cue, BeatTick automation & PerfCapture studio.", status: "not_installed", installed_version: null, available_version: "0.3.1", download_url: "https://github.com/nozinoz/combine-suite-releases/releases/download/trellis-v0.3.1/trellis-v0.3.1-win64.zip", published_at: "2026-12-18T00:00:00Z", size_bytes: 6200000, disk_bytes: 0 },
+      { slug: "kit", name: "Combine Kit", description: "Clean-room DSP, Stage Link & VST3 IPC verification bench.", status: "not_installed", installed_version: null, available_version: "0.3.1", download_url: "https://github.com/nozinoz/combine-suite-releases/releases/download/kit-v0.3.1/kit-v0.3.1-win64.zip", published_at: "2026-12-18T00:00:00Z", size_bytes: 5900000, disk_bytes: 0 },
+      { slug: "assist", name: "Combine Assist", description: "Read-only autonomous studio drafts, forensics & MCP co-pilot.", status: "not_installed", installed_version: null, available_version: "0.3.1", download_url: "https://github.com/nozinoz/combine-suite-releases/releases/download/assist-v0.3.1/assist-v0.3.1-win64.zip", published_at: "2026-12-18T00:00:00Z", size_bytes: 7100000, disk_bytes: 0 },
+      { slug: "synth", name: "Combine Synth", description: "16-pad Drum & Synth Groovebox, 2-op FM Poly Synth & 16-step sequencer.", status: "not_installed", installed_version: null, available_version: "0.3.1", download_url: "https://github.com/nozinoz/combine-suite-releases/releases/download/synth-v0.3.1/synth-v0.3.1-win64.zip", published_at: "2026-12-18T00:00:00Z", size_bytes: 6400000, disk_bytes: 0 }
     ];
 
     let currentApps = fallbackApps.slice();
     let showHidden = false;
+    let activeFilter = "all"; // "all" | "installed" | "updates"
+    let searchQuery = "";
+    const expandedSlugs = new Set();
+    const releaseNotesCache = new Map(); // slug:version -> string
     const busySlugs = new Map(); // slug -> label ("INSTALLING…", "UPDATING…", "REMOVING…")
 
     let currentConfig = {
@@ -629,6 +972,119 @@
       }
     }
 
+    function fuzzyMatch(query, target) {
+      const q = String(query || "").trim().toLowerCase();
+      if (!q) return true;
+      const hay = String(target || "").toLowerCase();
+      if (hay.includes(q)) return true;
+      let qi = 0;
+      for (let i = 0; i < hay.length && qi < q.length; i++) {
+        if (hay[i] === q[qi]) qi++;
+      }
+      return qi === q.length;
+    }
+
+    function appMatchesSearch(a, query) {
+      if (!query || !query.trim()) return true;
+      const hay = [
+        a.name,
+        a.slug,
+        a.description,
+        codeMap[a.slug] || "",
+        exeMap[a.slug] || ""
+      ].join(" ");
+      return fuzzyMatch(query, hay);
+    }
+
+    function isAppInstalled(a) {
+      return a.status === "up_to_date" || a.status === "update_available" || Boolean(a.installed_version);
+    }
+
+    function getInstallPath(slug) {
+      return currentConfig.install_dir
+        ? `${currentConfig.install_dir}\\bin\\${slug}`
+        : `AppData\\Local\\Combine\\bin\\${slug}`;
+    }
+
+    async function showReleaseNotesModal(a) {
+      const p = invokeTauri("list_component_releases", { slug: a.slug, repo: null });
+      const list = p ? await p.catch(() => []) : [];
+      const latest = list[0];
+      const rawBody = latest && latest.body ? latest.body : a.changelog || `Release ${a.name} v${a.available_version}`;
+      const cleanBody = rawBody.replace(/\n*SHA-256:\s*[0-9A-Fa-f]{64}\s*/g, "").trim() || rawBody;
+      const modal = document.createElement("div");
+      modal.className = "modal-backdrop";
+      modal.innerHTML = `
+        <div style="width:520px;max-width:92vw;max-height:72vh;overflow-y:auto;background:#141418;border:1px solid #2e2e36;border-radius:10px;padding:20px;color:#f4f4f5;">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
+            <strong>What's new in ${escapeHtml(a.name)} v${escapeHtml(a.available_version)}</strong>
+            <button id="notes-close" class="icon-btn">✕</button>
+          </div>
+          <pre style="white-space:pre-wrap;font-size:12px;line-height:1.55;color:#d4d4d8;font-family:inherit;">${escapeHtml(cleanBody)}</pre>
+        </div>
+      `;
+      modal.onclick = (e) => { if (e.target === modal) modal.remove(); };
+      document.body.appendChild(modal);
+      document.getElementById("notes-close").onclick = () => modal.remove();
+    }
+
+    async function showChooseVersionModal(a) {
+      const p = invokeTauri("list_component_releases", { slug: a.slug, repo: null });
+      const list = p ? await p.catch(() => []) : [];
+      const modal = document.createElement("div");
+      modal.className = "modal-backdrop";
+      const rows = list.length
+        ? list.map(r => `
+            <div style="display:flex;justify-content:space-between;align-items:center;padding:9px 0;border-bottom:1px solid #27272f;">
+              <div>
+                <span class="mono" style="color:#f4f4f5;">v${escapeHtml(r.version)}</span>
+                <span style="color:#71717a;font-size:11px;margin-left:8px;">${formatReleaseDate(r.published_at)}</span>
+              </div>
+              <button class="btn-open" data-url="${escapeHtml(r.download_url)}" data-sha="${escapeHtml(r.sha256)}" data-ver="${escapeHtml(r.version)}" style="min-width:84px;padding:5px 10px;">${r.version === a.installed_version ? "Reinstall" : "Install"}</button>
+            </div>`).join("")
+        : `<div style="font-size:12px;color:#a1a1aa;padding:8px 0;">Latest available: v${escapeHtml(a.available_version)}</div>`;
+      modal.innerHTML = `
+        <div style="width:460px;max-width:92vw;max-height:72vh;overflow-y:auto;background:#141418;border:1px solid #2e2e36;border-radius:10px;padding:20px;color:#f4f4f5;">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
+            <strong>Versions — ${escapeHtml(a.name)}</strong>
+            <button id="ver-close" class="icon-btn">✕</button>
+          </div>
+          ${rows}
+        </div>
+      `;
+      modal.onclick = (e) => { if (e.target === modal) modal.remove(); };
+      document.body.appendChild(modal);
+      modal.querySelectorAll("button[data-url]").forEach(btn => {
+        btn.onclick = () => {
+          modal.remove();
+          handleUpdate(a.slug, a.name, btn.dataset.url, btn.dataset.sha || null, btn.dataset.ver, false);
+        };
+      });
+      document.getElementById("ver-close").onclick = () => modal.remove();
+    }
+
+    async function hydrateDrawerReleaseSummary(a, targetEl) {
+      if (!targetEl) return;
+      const cacheKey = `${a.slug}:${a.available_version}`;
+      if (releaseNotesCache.has(cacheKey)) {
+        targetEl.textContent = releaseNotesCache.get(cacheKey);
+        return;
+      }
+      const p = invokeTauri("list_component_releases", { slug: a.slug, repo: null });
+      if (!p) return;
+      try {
+        const list = await p;
+        const latest = Array.isArray(list) ? list[0] : null;
+        if (latest && latest.body) {
+          const clean = latest.body.replace(/\n*SHA-256:\s*[0-9A-Fa-f]{64}\s*/g, "").trim();
+          if (clean) {
+            releaseNotesCache.set(cacheKey, clean);
+            if (targetEl.isConnected) targetEl.textContent = clean;
+          }
+        }
+      } catch {}
+    }
+
     function renderRows(apps) {
       currentApps = apps.slice();
       const tbody = document.getElementById("rows");
@@ -636,9 +1092,14 @@
 
       const updatable = apps.filter(a => a.status === "update_available" && a.download_url && !busySlugs.has(a.slug));
       const updateAllBtn = document.getElementById("update-all-btn");
+      const updateAllBadge = document.getElementById("update-all-badge");
       if (updateAllBtn) {
-        updateAllBtn.style.display = updatable.length ? "inline-block" : "none";
-        updateAllBtn.textContent = `UPDATE ALL (${updatable.length})`;
+        updateAllBtn.style.display = updatable.length ? "inline-flex" : "none";
+        if (updateAllBadge) {
+          updateAllBadge.textContent = String(updatable.length);
+        } else {
+          updateAllBtn.textContent = `UPDATE ALL (${updatable.length})`;
+        }
         updateAllBtn.onclick = async () => {
           updateAllBtn.disabled = true;
           // Update non-PM apps first so Package Manager doesn't restart mid-batch
@@ -663,12 +1124,50 @@
         }
       }
 
-      const sortedApps = sortAppsForDisplay(apps).filter(a => showHidden || !hidden.includes(a.slug));
+      const visiblePool = sortAppsForDisplay(apps).filter(a => showHidden || !hidden.includes(a.slug));
+      const installedCount = visiblePool.filter(isAppInstalled).length;
+      const updatesCount = visiblePool.filter(a => a.status === "update_available").length;
 
-      sortedApps.forEach(a => {
+      const countAllEl = document.getElementById("count-all");
+      const countInstalledEl = document.getElementById("count-installed");
+      const countUpdatesEl = document.getElementById("count-updates");
+      if (countAllEl) countAllEl.textContent = String(visiblePool.length);
+      if (countInstalledEl) countInstalledEl.textContent = String(installedCount);
+      if (countUpdatesEl) {
+        countUpdatesEl.textContent = String(updatesCount);
+        countUpdatesEl.classList.toggle("has-updates", updatesCount > 0);
+      }
+
+      document.querySelectorAll(".filter-pill[data-filter]").forEach(btn => {
+        btn.classList.toggle("active", btn.dataset.filter === activeFilter);
+      });
+
+      const filteredApps = visiblePool.filter(a => {
+        if (activeFilter === "installed" && !isAppInstalled(a)) return false;
+        if (activeFilter === "updates" && a.status !== "update_available") return false;
+        return appMatchesSearch(a, searchQuery);
+      });
+
+      if (filteredApps.length === 0) {
+        const emptyTr = document.createElement("tr");
+        emptyTr.innerHTML = `
+          <td colspan="5">
+            <div class="empty-state">
+              <div style="font-weight:600;color:var(--text-secondary);margin-bottom:6px;">No matching Combine apps</div>
+              <div>Try clearing the search query or switching back to the <strong>All</strong> tab.</div>
+            </div>
+          </td>
+        `;
+        tbody.appendChild(emptyTr);
+        return;
+      }
+
+      filteredApps.forEach((a, rowIdx) => {
         const tr = document.createElement("tr");
         const planned = isPlannedComponent(a);
-        if (planned) tr.className = "row-planned";
+        const isExpanded = expandedSlugs.has(a.slug);
+        tr.className = `app-row${planned ? " row-planned" : ""}${isExpanded ? " expanded" : ""}`;
+        tr.dataset.slug = a.slug;
 
         const isUpdate = a.status === "update_available";
         const isInstalled = a.status === "up_to_date" || (Boolean(a.installed_version) && !isUpdate);
@@ -710,21 +1209,28 @@
 
         const sizeHint = (!isInstalled && a.size_bytes > 0) ? ` · ${formatBytes(a.size_bytes)}` : "";
         const code = codeMap[a.slug] || a.slug.slice(0, 2).toUpperCase();
+        const exeName = exeMap[a.slug] || `${a.slug}.exe`;
         const isHidden = hidden.includes(a.slug);
+        const shortcutHint = rowIdx < 9 ? `<span class="kbd-pill" title="Press ${rowIdx + 1} to toggle details">${rowIdx + 1}</span>` : "";
 
         tr.innerHTML = `
           <td>
-            <div class="app-cell" title="Click for details">
+            <div class="app-cell" title="Click row to expand details &amp; changelog">
+              <span class="row-chevron" aria-hidden="true">▸</span>
               <div class="app-icon">${code}</div>
-              <div>
-                <div class="app-name">${escapeHtml(a.name)}</div>
+              <div style="min-width:0;">
+                <div class="app-title-line">
+                  <span class="app-name">${escapeHtml(a.name)}</span>
+                  <span class="slug-pill">${escapeHtml(a.slug)}</span>
+                  ${shortcutHint}
+                </div>
                 <div class="app-desc">${escapeHtml(a.description)}${sizeHint}</div>
               </div>
             </div>
           </td>
           <td><span class="status-pill ${pillClass}">${statusLabel}</span></td>
-          <td class="mono">${escapeHtml(verText)}</td>
-          <td style="color:var(--text-secondary);">${formatReleaseDate(a.published_at)}</td>
+          <td><span class="ver-pill${isUpdate ? " upgrade" : ""}">${escapeHtml(verText)}</span></td>
+          <td class="mono" style="color:var(--text-secondary);font-variant-numeric:tabular-nums;">${formatReleaseDate(a.published_at)}</td>
           <td>
             <div class="actions">
               <button class="primary-act ${btnClass}" ${btnDisabled ? "disabled" : ""}>${btnText}</button>
@@ -735,11 +1241,14 @@
 
         const primaryBtn = tr.querySelector(".primary-act");
         if (!btnDisabled) {
-          if (isUpdate || canInstall) {
-            primaryBtn.onclick = () => handleUpdate(a.slug, a.name, a.download_url, a.sha256 || null, a.available_version, isUpdate);
-          } else if (isInstalled && !isCurrentPm) {
-            primaryBtn.onclick = () => handleLaunch(a.slug, a.name);
-          }
+          primaryBtn.onclick = (ev) => {
+            ev.stopPropagation();
+            if (isUpdate || canInstall) {
+              handleUpdate(a.slug, a.name, a.download_url, a.sha256 || null, a.available_version, isUpdate);
+            } else if (isInstalled && !isCurrentPm) {
+              handleLaunch(a.slug, a.name);
+            }
+          };
         }
 
         tr.querySelector(".btn-more").onclick = (ev) => {
@@ -758,62 +1267,8 @@
           addItem("App details", () => openAppProfile(a));
 
           if (!planned) {
-            addItem("Release notes", async () => {
-              const p = invokeTauri("list_component_releases", { slug: a.slug, repo: null });
-              const list = p ? await p.catch(() => []) : [];
-              const latest = list[0];
-              const rawBody = latest && latest.body ? latest.body : a.changelog || `Release ${a.name} v${a.available_version}`;
-              const cleanBody = rawBody.replace(/\n*SHA-256:\s*[0-9A-Fa-f]{64}\s*/g, "").trim() || rawBody;
-              const modal = document.createElement("div");
-              modal.className = "modal-backdrop";
-              modal.innerHTML = `
-                <div style="width:520px;max-width:92vw;max-height:72vh;overflow-y:auto;background:#141418;border:1px solid #2e2e36;border-radius:10px;padding:20px;color:#f4f4f5;">
-                  <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
-                    <strong>What's new in ${escapeHtml(a.name)} v${escapeHtml(a.available_version)}</strong>
-                    <button id="notes-close" class="icon-btn">✕</button>
-                  </div>
-                  <pre style="white-space:pre-wrap;font-size:12px;line-height:1.55;color:#d4d4d8;font-family:inherit;">${escapeHtml(cleanBody)}</pre>
-                </div>
-              `;
-              modal.onclick = (e) => { if (e.target === modal) modal.remove(); };
-              document.body.appendChild(modal);
-              document.getElementById("notes-close").onclick = () => modal.remove();
-            });
-
-            addItem("Choose version…", async () => {
-              const p = invokeTauri("list_component_releases", { slug: a.slug, repo: null });
-              const list = p ? await p.catch(() => []) : [];
-              const modal = document.createElement("div");
-              modal.className = "modal-backdrop";
-              const rows = list.length
-                ? list.map(r => `
-                    <div style="display:flex;justify-content:space-between;align-items:center;padding:9px 0;border-bottom:1px solid #27272f;">
-                      <div>
-                        <span class="mono" style="color:#f4f4f5;">v${escapeHtml(r.version)}</span>
-                        <span style="color:#71717a;font-size:11px;margin-left:8px;">${formatReleaseDate(r.published_at)}</span>
-                      </div>
-                      <button class="btn-open" data-url="${escapeHtml(r.download_url)}" data-sha="${escapeHtml(r.sha256)}" data-ver="${escapeHtml(r.version)}" style="min-width:84px;padding:5px 10px;">${r.version === a.installed_version ? "Reinstall" : "Install"}</button>
-                    </div>`).join("")
-                : `<div style="font-size:12px;color:#a1a1aa;padding:8px 0;">Latest available: v${escapeHtml(a.available_version)}</div>`;
-              modal.innerHTML = `
-                <div style="width:460px;max-width:92vw;max-height:72vh;overflow-y:auto;background:#141418;border:1px solid #2e2e36;border-radius:10px;padding:20px;color:#f4f4f5;">
-                  <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
-                    <strong>Versions — ${escapeHtml(a.name)}</strong>
-                    <button id="ver-close" class="icon-btn">✕</button>
-                  </div>
-                  ${rows}
-                </div>
-              `;
-              modal.onclick = (e) => { if (e.target === modal) modal.remove(); };
-              document.body.appendChild(modal);
-              modal.querySelectorAll("button[data-url]").forEach(btn => {
-                btn.onclick = () => {
-                  modal.remove();
-                  handleUpdate(a.slug, a.name, btn.dataset.url, btn.dataset.sha || null, btn.dataset.ver, false);
-                };
-              });
-              document.getElementById("ver-close").onclick = () => modal.remove();
-            });
+            addItem("Release notes", () => showReleaseNotesModal(a));
+            addItem("Choose version…", () => showChooseVersionModal(a));
           }
 
           if (isInstalled) {
@@ -875,8 +1330,71 @@
           actionsEl.appendChild(menu);
         };
 
-        tr.querySelector(".app-cell").onclick = () => openAppProfile(a);
+        tr.onclick = (ev) => {
+          if (ev.target.closest(".actions")) return;
+          if (expandedSlugs.has(a.slug)) {
+            expandedSlugs.delete(a.slug);
+          } else {
+            expandedSlugs.add(a.slug);
+          }
+          renderRows(currentApps);
+        };
+
         tbody.appendChild(tr);
+
+        if (isExpanded) {
+          const drawerTr = document.createElement("tr");
+          drawerTr.className = "drawer-row";
+          drawerTr.dataset.drawerFor = a.slug;
+          const locPath = getInstallPath(a.slug);
+          const cacheKey = `${a.slug}:${a.available_version}`;
+          const cachedNotes = releaseNotesCache.get(cacheKey);
+          const fallbackSummary = cachedNotes || a.changelog || `Release v${a.available_version} (${formatReleaseDate(a.published_at)}) · Verified SHA-256 package.`;
+          const sizeParts = [];
+          if (a.size_bytes > 0) sizeParts.push(`Download ${formatBytes(a.size_bytes)}`);
+          if (a.disk_bytes > 0) sizeParts.push(`Disk ${formatBytes(a.disk_bytes)}`);
+          const sizeLabel = sizeParts.length ? sizeParts.join(" · ") : "Size unknown";
+
+          drawerTr.innerHTML = `
+            <td colspan="5">
+              <div class="drawer-card">
+                <div>
+                  <div class="drawer-label">Description &amp; Release Summary</div>
+                  <div class="drawer-desc">${escapeHtml(a.description)}</div>
+                  <div class="drawer-changelog" id="drawer-notes-${escapeHtml(a.slug)}">${escapeHtml(fallbackSummary)}</div>
+                </div>
+                <div class="drawer-meta">
+                  <div class="drawer-meta-row">
+                    <span class="drawer-label" style="margin-bottom:2px;">Binary &amp; Footprint</span>
+                    <div><span class="mono-pill">${escapeHtml(exeName)}</span> <span style="color:var(--text-muted);margin-left:4px;">${escapeHtml(sizeLabel)}</span></div>
+                  </div>
+                  <div class="drawer-meta-row">
+                    <span class="drawer-label" style="margin-bottom:2px;">Install Path</span>
+                    <span class="mono-pill">${escapeHtml(locPath)}</span>
+                  </div>
+                </div>
+                <div class="drawer-actions">
+                  <button class="drawer-btn drawer-profile">Full Profile</button>
+                  ${!planned ? `<button class="drawer-btn drawer-notes">Release Notes</button>` : ""}
+                  ${!planned ? `<button class="drawer-btn drawer-versions">Versions…</button>` : ""}
+                  ${isInstalled ? `<button class="drawer-btn drawer-folder">Open Folder</button>` : ""}
+                </div>
+              </div>
+            </td>
+          `;
+          drawerTr.querySelector(".drawer-profile").onclick = () => openAppProfile(a);
+          const notesBtn = drawerTr.querySelector(".drawer-notes");
+          if (notesBtn) notesBtn.onclick = () => showReleaseNotesModal(a);
+          const verBtn = drawerTr.querySelector(".drawer-versions");
+          if (verBtn) verBtn.onclick = () => showChooseVersionModal(a);
+          const folderBtn = drawerTr.querySelector(".drawer-folder");
+          if (folderBtn) folderBtn.onclick = () => invokeTauri("open_install_folder", { slug: a.slug });
+
+          tbody.appendChild(drawerTr);
+          if (!cachedNotes && !planned) {
+            hydrateDrawerReleaseSummary(a, drawerTr.querySelector(`#drawer-notes-${a.slug}`));
+          }
+        }
       });
     }
 
@@ -1042,13 +1560,68 @@
       }
     });
     document.addEventListener("keydown", (e) => {
-      if (e.key === "Escape") closeAllModalsAndMenus();
+      const searchEl = document.getElementById("app-search");
+      const inInput = ["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement?.tagName || "");
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        if (searchEl) { searchEl.focus(); searchEl.select(); }
+        return;
+      }
+      if (e.key === "/" && !inInput) {
+        e.preventDefault();
+        if (searchEl) { searchEl.focus(); searchEl.select(); }
+        return;
+      }
+      if (!inInput && /^[1-9]$/.test(e.key) && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        const idx = Number(e.key) - 1;
+        const rows = document.querySelectorAll("#rows tr.app-row");
+        if (rows[idx]) rows[idx].click();
+        return;
+      }
+      if (e.key === "Escape") {
+        if (document.activeElement === searchEl && searchQuery) {
+          searchQuery = "";
+          searchEl.value = "";
+          const clearBtn = document.getElementById("app-search-clear");
+          if (clearBtn) clearBtn.style.display = "none";
+          renderRows(currentApps);
+          return;
+        }
+        closeAllModalsAndMenus();
+      }
     });
+
+    // Filter pills & fuzzy search bar
+    document.querySelectorAll(".filter-pill[data-filter]").forEach(btn => {
+      btn.onclick = () => {
+        activeFilter = btn.dataset.filter || "all";
+        renderRows(currentApps);
+      };
+    });
+    const appSearchEl = document.getElementById("app-search");
+    const appSearchClearEl = document.getElementById("app-search-clear");
+    if (appSearchEl) {
+      appSearchEl.oninput = () => {
+        searchQuery = appSearchEl.value;
+        if (appSearchClearEl) appSearchClearEl.style.display = searchQuery ? "inline-flex" : "none";
+        renderRows(currentApps);
+      };
+    }
+    if (appSearchClearEl && appSearchEl) {
+      appSearchClearEl.onclick = () => {
+        searchQuery = "";
+        appSearchEl.value = "";
+        appSearchClearEl.style.display = "none";
+        renderRows(currentApps);
+        appSearchEl.focus();
+      };
+    }
 
     // Tabs
     const tabApps = document.getElementById("tab-apps");
     const tabPacks = document.getElementById("tab-packs");
     const tableEl = document.getElementById("apps-table");
+    const filterBarEl = document.getElementById("apps-filterbar");
     if (tabApps && tabPacks && tableEl) {
       let packsNotice = null;
       let stemsBusy = false;
@@ -1159,6 +1732,7 @@
         tabApps.classList.remove("active");
         tabPacks.classList.add("active");
         tableEl.style.display = "none";
+        if (filterBarEl) filterBarEl.style.display = "none";
         if (!packsNotice) {
           packsNotice = document.createElement("div");
           packsNotice.style.cssText = "padding:24px 0;color:var(--text-secondary);";
@@ -1171,6 +1745,7 @@
         tabPacks.classList.remove("active");
         tabApps.classList.add("active");
         tableEl.style.display = "table";
+        if (filterBarEl) filterBarEl.style.display = "flex";
         if (packsNotice) packsNotice.style.display = "none";
       };
     }

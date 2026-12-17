@@ -1640,6 +1640,23 @@ impl ShowControlEngine {
         cmds
     }
 
+    /// Returns `(cue_idx, cue)` for the next enabled cue strictly after `playhead_frame`.
+    pub fn next_cue(&self) -> Option<(usize, &CueEvent)> {
+        self.project
+            .cues
+            .iter()
+            .enumerate()
+            .filter(|(_, c)| c.enabled && c.frame > self.playhead_frame)
+            .min_by_key(|(_, c)| c.frame)
+    }
+
+    /// Advances playback to the next upcoming enabled cue, selects it, and dispatches Chase MIDI/automation.
+    pub fn trigger_next_cue(&mut self) -> Option<Vec<DliveMessage>> {
+        let (idx, frame) = self.next_cue().map(|(i, c)| (i, c.frame))?;
+        self.selected_cue_idx = Some(idx);
+        Some(self.step_to_frame(frame))
+    }
+
     /// Advances playback to `next_frame`, emitting minimal automation & action events when Chase is active.
     pub fn step_to_frame(&mut self, next_frame: u64) -> Vec<DliveMessage> {
         let prev = self.playhead_frame;
@@ -2535,5 +2552,28 @@ mod tests {
         assert_eq!(mon.performers[0].role, "DJ");
         assert!((mon.performers[0].bpm - 128.0).abs() < 1e-6);
         assert!((mon.performers[0].phase - 2.25).abs() < 1e-6);
+    }
+
+    #[test]
+    fn trigger_next_cue_advances_through_upcoming_cues() {
+        let mut ctrl = ShowControlEngine::new();
+        ctrl.populate_demo_show();
+        // Demo playhead starts at 1_808; next upcoming cue is index 3 ("FX 1 Throw +4 dB" @ 2_850).
+        let (idx, next) = ctrl.next_cue().expect("next cue after 1_808");
+        assert_eq!(idx, 3);
+        assert_eq!(next.frame, 2_850);
+
+        assert!(ctrl.trigger_next_cue().is_some());
+        assert_eq!(ctrl.playhead_frame, 2_850);
+        assert_eq!(ctrl.selected_cue_idx, Some(3));
+
+        // Next cue is index 4 ("Scene 022 Encore" @ 4_500).
+        assert!(ctrl.trigger_next_cue().is_some());
+        assert_eq!(ctrl.playhead_frame, 4_500);
+        assert_eq!(ctrl.selected_cue_idx, Some(4));
+
+        // End of show: no further cues after 4_500.
+        assert!(ctrl.next_cue().is_none());
+        assert!(ctrl.trigger_next_cue().is_none());
     }
 }

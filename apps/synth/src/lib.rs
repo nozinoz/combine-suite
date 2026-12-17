@@ -13,8 +13,8 @@ pub use dsp::{
 };
 pub use groovebox::{
     bounce_groovebox_wav, default_pad_kit, render_groovebox_to_samples, ChordVoicing,
-    GroovePadSpec, GrooveStep, GrooveboxEngine, GrooveboxPattern, PadVoiceKind, SynthLaneStep,
-    CORE_DRUM_LANES, GROOVEBOX_PATTERN_SCHEMA, NUM_PADS,
+    CscriptSummary, GroovePadSpec, GrooveStep, GrooveboxEngine, GrooveboxPattern, PadVoiceKind,
+    SynthLaneStep, CORE_DRUM_LANES, GROOVEBOX_PATTERN_SCHEMA, NUM_PADS,
 };
 pub use presets::{SynthHostEngine, SynthPresetBank, SynthPresetEntry, SYNTH_PRESET_BANK_SCHEMA};
 pub use sequencer::{
