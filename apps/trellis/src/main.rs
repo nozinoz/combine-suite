@@ -6,7 +6,7 @@ mod sequence;
 
 use combine_api::trellis::BeatTick;
 use combine_engine::trellis::TrellisPreset;
-use eframe::egui::{self, Color32, Pos2, Rect, RichText, Stroke};
+use eframe::egui::{self, Color32, Pos2, RichText, Stroke};
 use sequence::{ElementKind, SequencePoint, ShapeKind, TrellisProject};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};

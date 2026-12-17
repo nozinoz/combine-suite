@@ -1319,6 +1319,11 @@ impl CrateApp {
             if tree_row(ui, self.quick == 2, "\u{25F7}", "Recently added", Some(recent), 0, None) {
                 quick = Some(2);
             }
+            if !crate::board_sample::on()
+                && tree_row(ui, self.dup_dlg.is_some(), "\u{2263}", "Find duplicates\u{2026}", None, 0, None)
+            {
+                self.open_duplicates_dialog(ui.ctx());
+            }
             ui.add_space(6.0);
             ui.label(RichText::new("PLAYLISTS").size(11.0).extra_letter_spacing(0.4).color(theme::GREY));
             // LIB-012: the gig lists live under their own row (no count); it opens the Gigs page
@@ -1735,7 +1740,6 @@ impl CrateApp {
         }
         let mut reset = false;
         let mut hunt_unmatched = false;
-        let mut open_dups = false;
         ui.horizontal(|ui| {
             // the board's toolbar controls are 32 px high
             ui.spacing_mut().interact_size.y = 32.0;
@@ -1896,23 +1900,11 @@ impl CrateApp {
                 if ui.add(hunt_btn).on_hover_text("Look up missing tags and album art online (1 req/s background queue)").clicked() {
                     hunt_unmatched = true;
                 }
-                if !crate::board_sample::on() {
-                    let dup_btn = egui::Button::new(RichText::new("Duplicates\u{2026}").size(11.5).color(theme::TEXT_2))
-                        .fill(theme::BOARD_RAISE)
-                        .stroke(egui::Stroke::new(1.0, theme::LINE2))
-                        .corner_radius(6.0);
-                    if ui.add(dup_btn).on_hover_text("Inspect probable & exact duplicate audio files safely").clicked() {
-                        open_dups = true;
-                    }
-                }
                 let _ = gap;
             });
         });
         if hunt_unmatched {
             self.start_hunt_all_unmatched();
-        }
-        if open_dups {
-            self.open_duplicates_dialog(ui.ctx());
         }
         if self.quick == 1 {
             ui.add_space(4.0);
