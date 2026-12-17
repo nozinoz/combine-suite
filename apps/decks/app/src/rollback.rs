@@ -222,7 +222,7 @@ pub fn start_message(now: &str, from: &str) -> String {
         None => v.to_string(),
     };
     let (n, f) = (shown(now), shown(from));
-    if crate::update::newer(from, now) { format!("Went back to v{n} (from v{f}).") } else { format!("Updated to Harvesta v{n} (from v{f}).") }
+    if crate::update::newer(from, now) { format!("Went back to v{n} (from v{f}).") } else { format!("Updated to DECKS v{n} (from v{f}).") }
 }
 
 fn skipped_list(home: &Path) -> Vec<String> {
@@ -381,9 +381,9 @@ mod tests {
     /// After the restart: an update says "Updated to", a go back says "Went back to".
     #[test]
     fn the_message_after_the_restart() {
-        assert_eq!(start_message("1.0.1", "1.0"), "Updated to Harvesta v1.0.1 (from v1.0).");
+        assert_eq!(start_message("1.0.1", "1.0"), "Updated to DECKS v1.0.1 (from v1.0).");
         assert_eq!(start_message("1.0.0", "1.0.1"), "Went back to v1.0 (from v1.0.1).");
-        assert_eq!(start_message("1.1.0", "1.0.0"), "Updated to Harvesta v1.1 (from v1.0).");
+        assert_eq!(start_message("1.1.0", "1.0.0"), "Updated to DECKS v1.1 (from v1.0).");
     }
 
     /// "Skip this version" is remembered, only for that version, and can be undone.

@@ -3645,7 +3645,14 @@ pub fn load_bench(args: &[String]) -> i32 {
     drop(stems);
     let me = std::env::current_exe().unwrap_or_default();
     for mode in ["old", "new", "old", "new"] {
-        match std::process::Command::new(&me).args(["--stem-load-bench-run", &entry.to_string_lossy(), mode]).output() {
+        let mut c = std::process::Command::new(&me);
+        c.args(["--stem-load-bench-run", &entry.to_string_lossy(), mode]);
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            c.creation_flags(0x0800_0000);
+        }
+        match c.output() {
             Ok(o) => print!("{}", String::from_utf8_lossy(&o.stdout)),
             Err(e) => eprintln!("{e}"),
         }

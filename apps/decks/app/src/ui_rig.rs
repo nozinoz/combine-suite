@@ -218,7 +218,7 @@ impl App {
                 self.rig.progress.version = crate::version().to_string();
                 crate::firstrun::save(&self.rig.progress);
                 self.rig.open = false;
-                self.message = "Setup finished. Help > Set Up Harvesta opens it again.".into();
+                self.message = "Setup finished. Help > Set Up DECKS opens it again.".into();
                 "finish: setup finished, the guide closed".to_string()
             }
         };
@@ -429,7 +429,7 @@ impl App {
         crate::ui_guide::dim_behind(ctx);
         let size = crate::ui_guide::window_size(ctx.content_rect().size());
         let frame = egui::Frame::new().fill(crate::ui_guide::PANEL).stroke(egui::Stroke::new(1.0, crate::ui_guide::EDGE)).corner_radius(egui::CornerRadius::same(10));
-        egui::Window::new("Set Up Harvesta").title_bar(false).collapsible(false).resizable(false).fixed_size(size).anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0]).frame(frame).show(ctx, |ui| {
+        egui::Window::new("Set Up DECKS").title_bar(false).collapsible(false).resizable(false).fixed_size(size).anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0]).frame(frame).show(ctx, |ui| {
             use crate::firstrun::{Marker, State, Step};
             use crate::ui_guide as g;
             ui.set_width(size.x);
@@ -448,7 +448,7 @@ impl App {
                         ui.add_space(14.0);
                         ui.add(egui::Image::new(&crate::ui_master::logo_texture(ui.ctx())).fit_to_exact_size(egui::vec2(26.0, 26.0)));
                         ui.add_space(8.0);
-                        ui.label(RichText::new("Harvesta").size(16.0).strong().color(Color32::WHITE));
+                        ui.label(RichText::new("DECKS").size(16.0).strong().color(Color32::WHITE));
                     });
                     ui.add_space(10.0);
                     let progress = &self.rig.progress;
@@ -527,7 +527,7 @@ impl App {
                 self.rig.progress.version = crate::version().to_string();
                 crate::firstrun::save(&self.rig.progress);
                 self.rig.open = false;
-                self.message = "Setup finished. Help > Set Up Harvesta opens it again.".into();
+                self.message = "Setup finished. Help > Set Up DECKS opens it again.".into();
             }
         });
         if !self.rig.open && self.rig.progress_loaded {

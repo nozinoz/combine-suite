@@ -379,10 +379,15 @@ impl CrateApp {
                             ui.horizontal(|ui| {
                                 label(ui, lw, row_h, "Output");
                                 let mut chosen = if options.contains(&now) { now.clone() } else { String::new() };
-                                let out_w = (card_inner_w - lw - 16.0).clamp(120.0, 340.0);
+                                let out_w = (card_inner_w - lw - 28.0).clamp(120.0, 300.0);
                                 egui::ComboBox::from_id_salt("pre-output").selected_text(shown(&chosen)).truncate().width(out_w).show_ui(ui, |ui| {
+                                    ui.set_max_width(out_w);
                                     for o in &options {
-                                        ui.selectable_value(&mut chosen, o.clone(), shown(o));
+                                        let label = shown(o);
+                                        let sel = chosen == *o;
+                                        if ui.add(egui::Button::selectable(sel, RichText::new(label).size(12.0)).truncate()).clicked() {
+                                            chosen = o.clone();
+                                        }
                                     }
                                 });
                                 if chosen != now {

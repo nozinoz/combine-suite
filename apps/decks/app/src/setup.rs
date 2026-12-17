@@ -62,8 +62,8 @@ pub fn options_for_test() -> eframe::NativeOptions {
 
 pub fn run_setup() -> eframe::Result<()> {
     eframe::run_native(
-        "Harvesta Setup",
-        options(&format!("Harvesta v{} Setup", crate::version()), WINDOW),
+        "DECKS Setup",
+        options(&format!("DECKS v{} Setup", crate::version()), WINDOW),
         Box::new(|cc| {
             style(&cc.egui_ctx);
             let graphics = cc.wgpu_render_state.as_ref().map(|r| {

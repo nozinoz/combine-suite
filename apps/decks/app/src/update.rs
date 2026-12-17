@@ -1085,6 +1085,11 @@ mod timed_check_tests {
     fn ps(script: &str) -> std::process::Command {
         let mut c = std::process::Command::new("powershell");
         c.args(["-NoProfile", "-NonInteractive", "-Command", script]);
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            c.creation_flags(0x0800_0000);
+        }
         c
     }
 

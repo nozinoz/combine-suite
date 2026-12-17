@@ -6,10 +6,13 @@
 [workspace]
 resolver = "2"
 members = [
+    "apps/assist",
     "apps/combine-link",
     "apps/console",
     "apps/crate",
+    "apps/kit",
     "apps/package-manager",
+    "apps/trellis",
     "crates/combine-api",
     "crates/combine-deck-ui",
     "crates/combine-engine",

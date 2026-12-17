@@ -526,6 +526,182 @@ mod win_pipe {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CompanionBusCmd {
+    PlayPauseDeck(usize),
+}
+
+struct CompanionLinkState {
+    pending_cmds: Mutex<Vec<CompanionBusCmd>>,
+    out_queue: Mutex<Option<std::sync::mpsc::Sender<(bool, bool)>>>,
+    last_sent: Mutex<Option<(bool, bool)>>,
+}
+
+static COMPANION_HUB: OnceLock<CompanionLinkState> = OnceLock::new();
+static COMPANION_WORKER_STARTED: AtomicBool = AtomicBool::new(false);
+
+fn companion_hub() -> &'static CompanionLinkState {
+    COMPANION_HUB.get_or_init(|| CompanionLinkState {
+        pending_cmds: Mutex::new(Vec::new()),
+        out_queue: Mutex::new(None),
+        last_sent: Mutex::new(None),
+    })
+}
+
+pub fn parse_companion_pipe_line(line: &str) -> Option<CompanionBusCmd> {
+    let trimmed = line.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let op = extract_json_field(trimmed, "op")?.trim_matches('"');
+    if op != "companion_action" {
+        return None;
+    }
+    let action = extract_json_field(trimmed, "action")?.trim_matches('"');
+    match action {
+        "decks_play_pause_a" => Some(CompanionBusCmd::PlayPauseDeck(0)),
+        "decks_play_pause_b" => Some(CompanionBusCmd::PlayPauseDeck(1)),
+        _ => None,
+    }
+}
+
+pub fn format_decks_state_json(deck_a_playing: bool, deck_b_playing: bool) -> String {
+    format!(
+        "{{\"op\":\"decks_state\",\"deck_a_playing\":{deck_a_playing},\"deck_b_playing\":{deck_b_playing}}}\n"
+    )
+}
+
+#[cfg(windows)]
+fn ensure_companion_worker_started() {
+    if COMPANION_WORKER_STARTED.swap(true, Ordering::AcqRel) {
+        return;
+    }
+    let pipe_name = std::env::var("COMBINE_LINK_MIDI_PIPE")
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .or_else(|| {
+            std::env::var("COMBINE_LINK_BRIDGE_PIPE")
+                .ok()
+                .filter(|s| !s.trim().is_empty())
+        })
+        .unwrap_or_else(|| r"\\.\pipe\combine-link-midi".to_string());
+    std::thread::Builder::new()
+        .name("decks-companion-link".into())
+        .spawn(move || run_companion_pipe_worker(&pipe_name))
+        .ok();
+}
+
+#[cfg(windows)]
+fn run_companion_pipe_worker(pipe_name: &str) {
+    use std::fs::OpenOptions;
+    use std::io::{Read, Write};
+    use std::os::windows::io::AsRawHandle;
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn PeekNamedPipe(
+            hNamedPipe: *mut std::ffi::c_void,
+            lpBuffer: *mut u8,
+            nBufferSize: u32,
+            lpBytesRead: *mut u32,
+            lpTotalBytesAvail: *mut u32,
+            lpBytesLeftThisMessage: *mut u32,
+        ) -> i32;
+    }
+
+    loop {
+        let Ok(mut pipe) = OpenOptions::new().read(true).write(true).open(pipe_name) else {
+            std::thread::sleep(std::time::Duration::from_millis(750));
+            continue;
+        };
+        let (tx, rx) = std::sync::mpsc::channel::<(bool, bool)>();
+        if let Ok(mut g) = companion_hub().out_queue.lock() {
+            *g = Some(tx);
+        }
+        if let Ok(Some((a, b))) = companion_hub().last_sent.lock().map(|g| *g) {
+            let _ = pipe.write_all(format_decks_state_json(a, b).as_bytes());
+            let _ = pipe.flush();
+        }
+        let mut accum = String::new();
+        let mut buf = [0u8; 2048];
+        loop {
+            while let Ok((a, b)) = rx.try_recv() {
+                if pipe
+                    .write_all(format_decks_state_json(a, b).as_bytes())
+                    .and_then(|_| pipe.flush())
+                    .is_err()
+                {
+                    break;
+                }
+            }
+            let mut avail = 0u32;
+            let peek_ok = unsafe {
+                PeekNamedPipe(
+                    pipe.as_raw_handle(),
+                    std::ptr::null_mut(),
+                    0,
+                    std::ptr::null_mut(),
+                    &mut avail,
+                    std::ptr::null_mut(),
+                )
+            };
+            if peek_ok == 0 {
+                break;
+            }
+            if avail > 0 {
+                let to_read = (avail as usize).min(buf.len());
+                match pipe.read(&mut buf[..to_read]) {
+                    Ok(0) | Err(_) => break,
+                    Ok(n) => {
+                        accum.push_str(&String::from_utf8_lossy(&buf[..n]));
+                        while let Some(nl) = accum.find('\n') {
+                            let line: String = accum.drain(..=nl).collect();
+                            if let Some(cmd) = parse_companion_pipe_line(&line) {
+                                if let Ok(mut q) = companion_hub().pending_cmds.lock() {
+                                    q.push(cmd);
+                                }
+                            }
+                        }
+                    }
+                }
+            } else {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+        }
+        if let Ok(mut g) = companion_hub().out_queue.lock() {
+            *g = None;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(500));
+    }
+}
+
+/// Syncs Deck A/B playback state to `Combine Link` and returns any pending Companion actions.
+pub fn sync_companion_link(deck_a_playing: bool, deck_b_playing: bool) -> Vec<CompanionBusCmd> {
+    #[cfg(windows)]
+    ensure_companion_worker_started();
+    let hub = companion_hub();
+    let changed = {
+        let mut last = hub.last_sent.lock().unwrap();
+        if *last != Some((deck_a_playing, deck_b_playing)) {
+            *last = Some((deck_a_playing, deck_b_playing));
+            true
+        } else {
+            false
+        }
+    };
+    if changed {
+        if let Ok(g) = hub.out_queue.lock() {
+            if let Some(ref tx) = *g {
+                let _ = tx.send((deck_a_playing, deck_b_playing));
+            }
+        }
+    }
+    hub.pending_cmds
+        .lock()
+        .map(|mut q| std::mem::take(&mut *q))
+        .unwrap_or_default()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -662,5 +838,31 @@ mod tests {
         .unwrap();
         assert!(ok_reply.contains("\"applied\":true"), "{ok_reply}");
         assert!(h.take_pending_master_control().is_some());
+    }
+
+    #[test]
+    fn companion_pipe_parser_handles_decks_play_pause_and_formats_state() {
+        assert_eq!(
+            parse_companion_pipe_line(
+                r#"{"op":"companion_action","target":"decks","action":"decks_play_pause_a"}"#
+            ),
+            Some(CompanionBusCmd::PlayPauseDeck(0))
+        );
+        assert_eq!(
+            parse_companion_pipe_line(
+                r#"{"op":"companion_action","target":"decks","action":"decks_play_pause_b"}"#
+            ),
+            Some(CompanionBusCmd::PlayPauseDeck(1))
+        );
+        assert_eq!(
+            parse_companion_pipe_line(
+                r#"{"op":"companion_action","target":"console","action":"console_chase"}"#
+            ),
+            None
+        );
+        assert_eq!(
+            format_decks_state_json(true, false),
+            "{\"op\":\"decks_state\",\"deck_a_playing\":true,\"deck_b_playing\":false}\n"
+        );
     }
 }

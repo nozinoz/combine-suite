@@ -46,8 +46,6 @@ mod controllers_roland;
 #[allow(dead_code)]
 #[cfg(test)]
 mod capture;
-#[cfg(test)]
-mod dsp_bench;
 mod layouts;
 mod library;
 mod old_names;
@@ -93,7 +91,7 @@ mod keyhybrid;
 mod loadcost;
 #[cfg(test)]
 mod gridprobe;
-pub use combine_engine::{autogrid, clean_dsp, dsp_pick, isolator, orig_dsp, truepeak};
+pub use combine_engine::{autogrid, clean_dsp, dsp_pick, isolator, truepeak};
 mod pattern;
 mod remix;
 mod outputs;

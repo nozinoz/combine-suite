@@ -9,7 +9,7 @@
 #>
 param(
     [string]$OutDir = "C:\Users\nosta\.gemini\antigravity\brain\e6a1c41d-d5bc-4b7e-894e-31742ac285bc\scratch\ui-ux-run",
-    [ValidateSet("all", "package-manager", "crate", "decks", "console", "link")]
+    [ValidateSet("all", "package-manager", "crate", "decks", "console", "link", "kit", "trellis", "assist")]
     [string]$Component = "all"
 )
 
@@ -191,6 +191,95 @@ try {
 
             & $linkExe --headless-check --config $linkCfg 2>&1 | Out-Null
             Add-Result "link-headless-check" ($LASTEXITCODE -eq 0) $null "exit=$LASTEXITCODE"
+        }
+    }
+
+    # ---------------- 6. Combine Kit ----------------
+    if ($Component -eq "all" -or $Component -eq "kit") {
+        $kitZip = Get-ChildItem (Join-Path $RepoRoot "target\release\kit-v*-win64.zip") -ErrorAction SilentlyContinue |
+            Sort-Object LastWriteTime -Descending | Select-Object -First 1
+        if (-not $kitZip) {
+            Add-Result "kit-zip-locate" $false $null "No kit-v*-win64.zip found in target/release"
+        } else {
+            $kitDir = Join-Path $TempRoot "kit"
+            Expand-Archive -Path $kitZip.FullName -DestinationPath $kitDir -Force
+            $kitExe = Join-Path $kitDir "combine-kit.exe"
+            & $kitExe --build-info 2>&1 | Out-Null
+            Add-Result "kit-build-info" ($LASTEXITCODE -eq 0) $null "exit=$LASTEXITCODE"
+            & $kitExe --bench --json 2>&1 | Out-Null
+            Add-Result "kit-bench-json" ($LASTEXITCODE -eq 0) $null "exit=$LASTEXITCODE"
+            $kPng = Join-Path $OutDir "kit-main.png"
+            $psi = New-Object System.Diagnostics.ProcessStartInfo
+            $psi.FileName = $kitExe
+            $psi.WorkingDirectory = $kitDir
+            $psi.Arguments = "--screenshot `"$kPng`""
+            $psi.UseShellExecute = $false
+            $psi.CreateNoWindow = $true
+            $proc = [System.Diagnostics.Process]::Start($psi)
+            $exited = $proc.WaitForExit(30000)
+            if (-not $exited) { $proc.Kill(); Add-Result "kit-main" $false $kPng "Timed out after 30s" }
+            else {
+                $ok = ($proc.ExitCode -eq 0) -and (Test-Path $kPng) -and ((Get-Item $kPng).Length -gt 5000)
+                Add-Result "kit-main" $ok $kPng "exit=$($proc.ExitCode)"
+            }
+        }
+    }
+
+    # ---------------- 7. Trellis ----------------
+    if ($Component -eq "all" -or $Component -eq "trellis") {
+        $trellisZip = Get-ChildItem (Join-Path $RepoRoot "target\release\trellis-v*-win64.zip") -ErrorAction SilentlyContinue |
+            Sort-Object LastWriteTime -Descending | Select-Object -First 1
+        if (-not $trellisZip) {
+            Add-Result "trellis-zip-locate" $false $null "No trellis-v*-win64.zip found in target/release"
+        } else {
+            $trellisDir = Join-Path $TempRoot "trellis"
+            Expand-Archive -Path $trellisZip.FullName -DestinationPath $trellisDir -Force
+            $trellisExe = Join-Path $trellisDir "trellis.exe"
+            & $trellisExe --build-info 2>&1 | Out-Null
+            Add-Result "trellis-build-info" ($LASTEXITCODE -eq 0) $null "exit=$LASTEXITCODE"
+            $tPng = Join-Path $OutDir "trellis-main.png"
+            $psi = New-Object System.Diagnostics.ProcessStartInfo
+            $psi.FileName = $trellisExe
+            $psi.WorkingDirectory = $trellisDir
+            $psi.Arguments = "--screenshot `"$tPng`""
+            $psi.UseShellExecute = $false
+            $psi.CreateNoWindow = $true
+            $proc = [System.Diagnostics.Process]::Start($psi)
+            $exited = $proc.WaitForExit(30000)
+            if (-not $exited) { $proc.Kill(); Add-Result "trellis-main" $false $tPng "Timed out after 30s" }
+            else {
+                $ok = ($proc.ExitCode -eq 0) -and (Test-Path $tPng) -and ((Get-Item $tPng).Length -gt 5000)
+                Add-Result "trellis-main" $ok $tPng "exit=$($proc.ExitCode)"
+            }
+        }
+    }
+
+    # ---------------- 8. Combine Assist ----------------
+    if ($Component -eq "all" -or $Component -eq "assist") {
+        $assistZip = Get-ChildItem (Join-Path $RepoRoot "target\release\assist-v*-win64.zip") -ErrorAction SilentlyContinue |
+            Sort-Object LastWriteTime -Descending | Select-Object -First 1
+        if (-not $assistZip) {
+            Add-Result "assist-zip-locate" $false $null "No assist-v*-win64.zip found in target/release"
+        } else {
+            $assistDir = Join-Path $TempRoot "assist"
+            Expand-Archive -Path $assistZip.FullName -DestinationPath $assistDir -Force
+            $assistExe = Join-Path $assistDir "combine-assist.exe"
+            & $assistExe --build-info 2>&1 | Out-Null
+            Add-Result "assist-build-info" ($LASTEXITCODE -eq 0) $null "exit=$LASTEXITCODE"
+            $aPng = Join-Path $OutDir "assist-main.png"
+            $psi = New-Object System.Diagnostics.ProcessStartInfo
+            $psi.FileName = $assistExe
+            $psi.WorkingDirectory = $assistDir
+            $psi.Arguments = "--demo --screenshot `"$aPng`""
+            $psi.UseShellExecute = $false
+            $psi.CreateNoWindow = $true
+            $proc = [System.Diagnostics.Process]::Start($psi)
+            $exited = $proc.WaitForExit(30000)
+            if (-not $exited) { $proc.Kill(); Add-Result "assist-main" $false $aPng "Timed out after 30s" }
+            else {
+                $ok = ($proc.ExitCode -eq 0) -and (Test-Path $aPng) -and ((Get-Item $aPng).Length -gt 5000)
+                Add-Result "assist-main" $ok $aPng "exit=$($proc.ExitCode)"
+            }
         }
     }
 } finally {

@@ -1028,8 +1028,20 @@ name = "combine-api"
 version = "0.1.0"
 
 [[package]]
+name = "combine-assist"
+version = "0.1.0"
+dependencies = [
+ "combine-api",
+ "eframe",
+ "image",
+ "rusqlite",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "combine-console"
-version = "0.3.2"
+version = "0.3.3"
 dependencies = [
  "combine-api",
  "combine-engine",
@@ -1078,6 +1090,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "combine-kit"
+version = "0.1.0"
+dependencies = [
+ "combine-api",
+ "combine-engine",
+ "combine-io",
+ "eframe",
+ "image",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "combine-link"
 version = "0.1.2"
 dependencies = [
@@ -1092,7 +1117,7 @@ dependencies = [
 
 [[package]]
 name = "combine-package-manager"
-version = "0.3.8"
+version = "0.3.9"
 dependencies = [
  "combine-api",
  "ring",
@@ -6772,6 +6797,18 @@ dependencies = [
  "memchr",
  "nom 8.0.0",
  "petgraph",
+]
+
+[[package]]
+name = "trellis"
+version = "0.1.0"
+dependencies = [
+ "combine-api",
+ "combine-engine",
+ "eframe",
+ "image",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

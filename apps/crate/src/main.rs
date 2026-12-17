@@ -31,6 +31,7 @@ mod columns;
 mod extras;
 mod covers;
 mod cue_edit;
+mod duplicates;
 mod grouped;
 mod import;
 mod gigcopy;

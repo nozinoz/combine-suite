@@ -181,15 +181,15 @@ pub const STRIPE_GRID_CHOICES: [&str; 3] = ["Always", "Minimized in CUE and MOVE
 /// 7570-7584, capture prefs-22).
 pub const KEY_TAG_CHOICES: [&str; 4] = ["Musical", "Musical (all sharps)", "Open Key", "Key Text"];
 /// Why the key is not written to tags (HV-050).
-pub const NO_TAG_WRITES: &str = "Harvesta never writes tags to your music files, so the key is not written: the choices are shown as in Traktor, greyed";
-/// rc.33 (review 13.2, 13.6): what a page of features Harvesta does not have says.
+pub const NO_TAG_WRITES: &str = "DECKS never writes tags to your music files, so the key is not written: the choices are shown as in Traktor, greyed";
+/// rc.33 (review 13.2, 13.6): what a page of features DECKS does not have says.
 pub fn not_in_harvesta(what: &str, why: &str) -> String {
-    format!("{what} is not part of Harvesta v{}: {why}. Shown greyed so the page matches Traktor's.", crate::version())
+    format!("{what} is not part of DECKS v{}: {why}. Shown greyed so the page matches Traktor's.", crate::version())
 }
-/// Hover text of the eye icon of a section Harvesta saves in each layout (as Traktor does).
+/// Hover text of the eye icon of a section DECKS saves in each layout (as Traktor does).
 pub const EYE_LAYOUT: &str = "Saved in the active layout (see Layout Manager).";
-/// Hover text of the eye icon of a section Traktor saves in each layout but Harvesta keeps for all.
-pub const EYE_SHARED: &str = "Traktor saves this section in each layout; Harvesta keeps it for all layouts.";
+/// Hover text of the eye icon of a section Traktor saves in each layout but DECKS keeps for all.
+pub const EYE_SHARED: &str = "Traktor saves this section in each layout; DECKS keeps it for all layouts.";
 
 /// One of Traktor's radio choices: a dark field with a dot (blue when chosen) and the label.
 pub fn tk_radio(ui: &mut Ui, on: bool, text: &str, w: f32, live: bool) -> egui::Response {
@@ -340,7 +340,7 @@ pub fn row(ui: &mut Ui, text: &str, add: impl FnOnce(&mut Ui)) {
 /// Small grey help text under a row, wrapped to the page width.
 /// Tooltip of a choice that comes in a later version (greyed, HV-020).
 pub fn later_version(what: &str) -> String {
-    format!("{what}: not scheduled for a release yet; not part of Harvesta v{}", crate::version())
+    format!("{what}: not scheduled for a release yet; not part of DECKS v{}", crate::version())
 }
 
 /// Audio Setup's latency row (ms): Processing is the buffer, Output the driver's reported output
@@ -910,11 +910,16 @@ impl App {
                 .with_minimize_button(false)
                 .with_taskbar(false)
                 .with_position(at);
-            ctx.show_viewport_immediate(egui::ViewportId::from_hash_of("harvesta_preferences"), builder, |ui, _class| {
+            let mut vp_close = false;
+            ctx.show_viewport_immediate(egui::ViewportId::from_hash_of("decks_preferences"), builder, |ui, _class| {
+                if ui.ctx().input(|i| i.viewport().close_requested()) {
+                    vp_close = true;
+                }
                 ui.painter().rect_filled(ui.max_rect(), CornerRadius::ZERO, DIALOG_BG);
                 prefs_window_level(ui.ctx(), root_focused);
                 egui::Frame::new().fill(DIALOG_BG).inner_margin(egui::Margin::same(8)).show(ui, |ui| body(ui, true));
             });
+            close |= vp_close;
         }
         if full {
             // Full-window setup screen: the button bar at the window's bottom edge, at the original
@@ -1406,7 +1411,7 @@ impl App {
         }
         if crate::prefs_tidy::panel(ui, "This Rig", false) {
             row(ui, "", |ui| {
-                if ui.button("Set Up Harvesta\u{2026}").on_hover_text("The guided set-up: music folders, sound card, mixer, controllers and the rest, step by step").clicked() {
+                if ui.button("Set Up DECKS\u{2026}").on_hover_text("The guided set-up: music folders, sound card, mixer, controllers and the rest, step by step").clicked() {
                     self.open_rig_guide(0);
                     self.show_settings = false;
                 }

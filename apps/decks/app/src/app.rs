@@ -740,7 +740,7 @@ impl App {
                     }
                 }
                 crate::firstrun::Start::Remind(n) => {
-                    app.message = format!("Finish setting up: {n} steps left. Help > Set Up Harvesta opens the guide.");
+                    app.message = format!("Finish setting up: {n} steps left. Help > Set Up DECKS opens the guide.");
                 }
                 crate::firstrun::Start::Nothing => {}
             }
@@ -1101,7 +1101,9 @@ impl App {
             self.dj_ui.closing = true;
             crate::health::event("dj_mode", &format!("idle close: no deck played, nothing was recorded and there was no input for {} min: Harvesta closes", d.idle_minutes));
             note_close("DJ power mode's idle close (no deck played and no input for the set time)");
+            crate::crash::clean_exit();
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            ctx.request_repaint();
         }
     }
 
@@ -1141,7 +1143,7 @@ impl App {
         let mut done = false;
         egui::Window::new("Close other apps").collapsible(false).resizable(false).open(&mut open).show(ctx, |ui| {
             if list.is_empty() {
-                ui.label("No other app would be closed (Windows, security software, Harvesta and the keep list are never touched).");
+                ui.label("No other app would be closed (Windows, security software, DECKS and the keep list are never touched).");
                 done = ui.button("OK").clicked();
                 return;
             }
@@ -1202,7 +1204,7 @@ impl App {
                 .show(ctx, |ui| {
                     egui::Frame::new().fill(egui::Color32::from_rgb(28, 84, 150)).corner_radius(3.0).inner_margin(egui::Margin::symmetric(14, 7)).show(ui, |ui| {
                         ui.horizontal(|ui| {
-                            ui.label(egui::RichText::new(format!("Harvesta v{} is available. Download now?", crate::update::short(&version))).color(egui::Color32::WHITE).size(15.0).strong());
+                            ui.label(egui::RichText::new(format!("DECKS v{} is available. Download now?", crate::update::short(&version))).color(egui::Color32::WHITE).size(15.0).strong());
                             ui.add_space(10.0);
                             if ui.button("Download now").clicked() {
                                 self.updater.download_now();
@@ -1222,7 +1224,7 @@ impl App {
             .show(ctx, |ui| {
                 egui::Frame::new().fill(egui::Color32::from_rgb(28, 84, 150)).corner_radius(3.0).inner_margin(egui::Margin::symmetric(14, 7)).show(ui, |ui| {
                     ui.horizontal(|ui| {
-                        let text = format!("Harvesta v{} is ready to install.", crate::update::short(&version));
+                        let text = format!("DECKS v{} is ready to install.", crate::update::short(&version));
                         let l = ui.label(egui::RichText::new(text).color(egui::Color32::WHITE).size(15.0).strong());
                         if !notes.is_empty() {
                             l.on_hover_text(format!("What's new:
@@ -3215,6 +3217,13 @@ impl App {
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             }
         }
+        if self.closed_once {
+            ctx.send_viewport_cmd_to(egui::ViewportId::from_hash_of("decks_preferences"), egui::ViewportCommand::Close);
+            ctx.send_viewport_cmd_to(egui::ViewportId::from_hash_of("harvesta_preferences"), egui::ViewportCommand::Close);
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            ctx.request_repaint();
+            return;
+        }
         if ctx.input(|i| i.viewport().close_requested()) && !self.closed_once {
             self.closed_once = true;
             self.show_settings = false;
@@ -3255,7 +3264,9 @@ impl App {
                     crate::health::event("session_end", "saved and closed for Windows");
                 }
             }
+            crate::crash::clean_exit();
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            ctx.request_repaint();
         }
     }
 }
@@ -3382,6 +3393,23 @@ impl eframe::App for App {
         }
         let gig_mode = self.dj_status().on();
         crate::pipe_door_server::set_gig_mode(gig_mode);
+        if self.shot_path.is_none() && self.soak.is_none() {
+            for ccmd in crate::pipe_door_server::sync_companion_link(eng.decks[0].playing, eng.decks[1].playing) {
+                let d_id = match ccmd {
+                    crate::pipe_door_server::CompanionBusCmd::PlayPauseDeck(0) => combine_api::DeckId::A,
+                    crate::pipe_door_server::CompanionBusCmd::PlayPauseDeck(1) => combine_api::DeckId::B,
+                    _ => continue,
+                };
+                let cmd = combine_api::ControllerCommand::PlayToggle(d_id);
+                let _ = self.link.cmd_tx.try_send(combine_api::CommandEnvelope::new(
+                    0,
+                    combine_api::TimestampNs(0),
+                    combine_api::CommandSource::Controller,
+                    cmd,
+                ));
+                eng.apply_controller_command(cmd);
+            }
+        }
         if !gig_mode {
             if let Some(cmd) = crate::pipe_door_server::take_pending_master_control() {
                 eng.apply_master_control(cmd);

@@ -253,7 +253,7 @@ pub fn preview_box(ui: &mut egui::Ui, p: &Preview) {
             let kind_g = ui.painter().layout_no_wrap(p.kind.to_string(), egui::FontId::proportional(11.0), theme::GREY);
             let kind_w = kind_g.size().x;
             let gap = ui.spacing().item_spacing.x;
-            let root_max = (ui.available_width() - kind_w - gap * 2.0 - 4.0).max(40.0);
+            let root_max = (ui.available_width() - kind_w - gap * 2.0 - 8.0).max(40.0);
             let _ = glyph_resp;
             let mut root_job = egui::text::LayoutJob::simple_singleline(p.root.clone(), egui::FontId::proportional(12.0), theme::TEXT);
             root_job.wrap.max_width = root_max;

@@ -8,7 +8,6 @@
 use std::collections::HashMap;
 use std::f32::consts::PI;
 
-use crate::orig_dsp;
 use crate::pattern::{PpCtl, PpRt};
 
 /// Decks feeding the FX units (A-D).
@@ -3384,14 +3383,10 @@ impl FxUnit {
                 let g = &mut self.gw[d];
                 *g += (self.dw - *g).clamp(-1.0 / 64.0, 1.0 / 64.0);
                 let w = *g;
-                match self.dw_pick {
-                    crate::dsp_pick::Pick::Orig => [x[0] + (y[0] - x[0]) * w, x[1] + (y[1] - x[1]) * w],
-                    // HV-092 clean: a raised-cosine law on the same ramped knob
-                    crate::dsp_pick::Pick::Clean => {
-                        let (dg, wg) = crate::dsp_pick::clean_dry_wet(w);
-                        [x[0] * dg + y[0] * wg, x[1] * dg + y[1] * wg]
-                    }
-                }
+                let (dg, wg) = match self.dw_pick {
+                    crate::dsp_pick::Pick::Clean => crate::dsp_pick::clean_dry_wet(w),
+                };
+                [x[0] * dg + y[0] * wg, x[1] * dg + y[1] * wg]
             }
             FxMode::PatternPlayer => x,
         }
@@ -3511,7 +3506,7 @@ impl MixerFxKind {
 /// (estimated method for all but the Filter, which is the decompiled channel filter).
 pub struct MixerFxProc {
     sr: f32,
-    zf: orig_dsp::ZFilter,
+    cf: crate::clean_dsp::ChannelFilter,
     ring: Ring,
     verb: Verb,
     svf: [Svf; 16],
@@ -3525,7 +3520,7 @@ impl MixerFxProc {
     pub fn new(sr: f32) -> Self {
         MixerFxProc {
             sr,
-            zf: orig_dsp::ZFilter::default(),
+            cf: crate::clean_dsp::ChannelFilter::new(sr as f64, crate::clean_dsp::FILTER_FIT),
             ring: Ring::new((sr * 2.5) as usize),
             verb: Verb::new(sr),
             svf: [Svf::default(); 16],
@@ -3539,7 +3534,7 @@ impl MixerFxProc {
     /// Process one frame; `knob` is the channel's Mixer FX amount (0..1, centre neutral) and `zc`
     /// the channel filter coefficients for the Filter.
     #[inline]
-    pub fn tick(&mut self, x: [f32; 2], kind: MixerFxKind, knob: f32, c: &Clock, zc: Option<&orig_dsp::ZFilterCoef>) -> [f32; 2] {
+    pub fn tick(&mut self, x: [f32; 2], kind: MixerFxKind, knob: f32, c: &Clock) -> [f32; 2] {
         if kind != self.last {
             // a new Mixer FX starts clean
             self.last = kind;
@@ -3561,10 +3556,11 @@ impl MixerFxProc {
         };
         let bf = c.beat_frames() as f32;
         match kind {
-            MixerFxKind::Filter => match zc {
-                Some(fc) => [self.zf.tick(0, x[0], fc), self.zf.tick(1, x[1], fc)],
-                None => x,
-            },
+            MixerFxKind::Filter => {
+                self.cf.set_knob(knob as f64);
+                let (l, r) = self.cf.process(x[0] as f64, x[1] as f64);
+                [l as f32, r as f32]
+            }
             MixerFxKind::Reverb => {
                 let w = self.verb.tick(x, 1.1, 0.86, 0.3);
                 let mut out = x;
@@ -4271,7 +4267,8 @@ mod tests {
             r.prepare([[true; NUNITS]; NCH]);
             for n in 0..2000 {
                 let x = [(n as f32 * 0.01).sin(), (n as f32 * 0.013).cos()];
-                assert_eq!(r.units[0].process(0, x, &clock(n)), x);
+                let y = r.units[0].process(0, x, &clock(n));
+                assert!((y[0] - x[0]).abs() < 1e-6 && (y[1] - x[1]).abs() < 1e-6, "got {y:?} expected {x:?}");
             }
         }
     }
@@ -4751,12 +4748,11 @@ mod tests {
     fn mixer_fx_finite() {
         let mut m = MixerFxProc::new(44100.0);
         let mut rng = 3u32;
-        let zc = orig_dsp::zfilter_coef(0.2, 44100.0);
         for k in std::iter::once(MixerFxKind::Filter).chain(MIXER_FX_CHOICES) {
             for knob in [0.0, 0.25, 0.75, 1.0] {
                 for n in 0..8000 {
                     let x = [rand(&mut rng) * 0.5, rand(&mut rng) * 0.5];
-                    let y = m.tick(x, k, knob, &clock(n), zc.as_ref());
+                    let y = m.tick(x, k, knob, &clock(n));
                     assert!(y[0].is_finite() && y[1].is_finite() && y[0].abs() < 20.0, "{k:?} {knob}: {y:?}");
                 }
             }

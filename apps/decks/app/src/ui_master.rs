@@ -920,7 +920,7 @@ impl App {
         ui.add_enabled_ui(false, |ui| {
             flat(ui, bc, "ar_cast", "((•))", false, SELECT_BLUE);
         });
-        ui.interact(bc, ui.scope_id().with("ar_cast_tip"), Sense::hover()).on_hover_text(format!("Broadcasting is not part of Harvesta v{}", crate::version()));
+        ui.interact(bc, ui.scope_id().with("ar_cast_tip"), Sense::hover()).on_hover_text(format!("Broadcasting is not part of DECKS v{}", crate::version()));
         let rb = Rect::from_min_size(pos2(fr.left() + 10.0, fr.top() + 44.0), vec2(30.0, 22.0));
         if flat(ui, rb, "ar_rec", "●", recording, Color32::from_rgb(190, 30, 30)).on_hover_text("Record: starts and stops recording into the recordings folder").clicked() {
             self.toggle_recording(eng);

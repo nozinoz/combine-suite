@@ -890,9 +890,9 @@ impl CrateApp {
                         ui.data_mut(|d| d.remove::<bool>(egui::Id::new(("ed-mb-accept-empty", r.uid))));
                     }
                     let mut apply_sugg: Vec<(String, String)> = Vec::new();
-                    let label_w = 62.0_f32;
-                    let cell_w = ((left_total_w - 42.0) / 4.0 - label_w).max(110.0);
-                    egui::Grid::new("ed-fields").num_columns(8).spacing([6.0, 6.0]).min_col_width(0.0).show(ui, |ui| {
+                    let label_w = 58.0_f32;
+                    let cell_w = ((left_total_w - 28.0) / 4.0 - label_w).max(118.0);
+                    egui::Grid::new("ed-fields").num_columns(8).spacing([4.0, 5.0]).min_col_width(0.0).show(ui, |ui| {
                         for (i, (name, col, xf, value)) in fields.iter().enumerate() {
                             ui.allocate_ui_with_layout(egui::vec2(label_w, 24.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
                                 ui.label(RichText::new(*name).size(11.5).color(theme::GREY));
@@ -913,21 +913,22 @@ impl CrateApp {
                                 None
                             };
                             let has_field_sugg = shot_val.is_some() || live_val.is_some();
+                            let min_in_keep = if value.is_empty() { 44.0 } else { (cell_w * 0.56).max(82.0) };
+                            let max_sugg_w = (cell_w - min_in_keep - 4.0).clamp(48.0, 128.0);
                             let field_slot_w = if let Some((_, sv)) = shot_val {
                                 let tw = ui.painter().layout_no_wrap(format!("\u{2713} {sv}"), egui::FontId::proportional(11.0), theme::OK_TEXT).size().x + 20.0;
-                                tw.clamp(60.0, (cell_w - 38.0).clamp(60.0, 140.0))
+                                tw.clamp(48.0, max_sugg_w)
                             } else if let Some(ref lv) = live_val {
                                 let tw = ui.painter().layout_no_wrap(format!("\u{2713} {lv}"), egui::FontId::proportional(11.0), theme::OK_TEXT).size().x + 20.0;
-                                tw.clamp(60.0, (cell_w - 38.0).clamp(60.0, 140.0))
+                                tw.clamp(48.0, max_sugg_w)
                             } else {
                                 0.0
                             };
                             let calc_in_w = |has_dot: bool| -> f32 {
                                 if has_field_sugg && !has_dot {
-                                    let min_in = if value.is_empty() { 34.0 } else { 72.0 };
-                                    (cell_w - field_slot_w - 4.0).max(min_in)
+                                    (cell_w - field_slot_w - 4.0).max(min_in_keep)
                                 } else if has_dot {
-                                    (cell_w - 14.0).max(100.0)
+                                    (cell_w - 14.0).max(108.0)
                                 } else {
                                     cell_w
                                 }
@@ -939,7 +940,8 @@ impl CrateApp {
                                     let in_w = calc_in_w(is_edited);
                                     ui.allocate_ui_with_layout(egui::vec2(cell_w, 24.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
                                         ui.spacing_mut().item_spacing.x = 4.0;
-                                        let mut te = egui::TextEdit::singleline(&mut buf).font(egui::FontId::proportional(12.0)).desired_width(in_w);
+                                        let font_sz = if buf.len() > 16 && in_w < 140.0 { 10.5 } else { 12.0 };
+                                        let mut te = egui::TextEdit::singleline(&mut buf).font(egui::FontId::proportional(font_sz)).margin(egui::Margin::symmetric(4, 3)).desired_width(in_w);
                                         if is_edited {
                                             te = te.text_color(theme::WARN_TEXT);
                                         }
@@ -989,7 +991,8 @@ impl CrateApp {
                                     let in_w = calc_in_w(kept);
                                     ui.allocate_ui_with_layout(egui::vec2(cell_w, 24.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
                                         ui.spacing_mut().item_spacing.x = 4.0;
-                                        let mut te = egui::TextEdit::singleline(&mut buf).font(egui::FontId::proportional(12.0)).desired_width(in_w);
+                                        let font_sz = if buf.len() > 16 && in_w < 140.0 { 10.5 } else { 12.0 };
+                                        let mut te = egui::TextEdit::singleline(&mut buf).font(egui::FontId::proportional(font_sz)).margin(egui::Margin::symmetric(4, 3)).desired_width(in_w);
                                         if kept {
                                             te = te.text_color(theme::WARN_TEXT);
                                         }

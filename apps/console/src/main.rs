@@ -128,6 +128,7 @@ impl eframe::App for ConsoleApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
 
+        self.show_ctrl.poll_link_companion_actions();
         let audio_running = self.audio.status().running;
         if audio_running {
             self.audio.sync_from_recorder(&self.recorder);
@@ -296,7 +297,7 @@ mod tests {
     fn build_info_reports_observe_scope_and_version() {
         assert_eq!(
             BUILD_INFO,
-            "app=combine-console version=0.3.2 scope=observe+control transport=pipe+file"
+            "app=combine-console version=0.3.3 scope=observe+control transport=pipe+file"
         );
     }
 }

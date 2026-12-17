@@ -52,7 +52,7 @@ pub const LINK_SERVICES: [&str; 1] = ["Beatport (Preview)"];
 /// "Using ... My Playlists", "Syncing your Offline Library"); Traktor's own order is not checked.
 pub const LINK_FOLDERS: [&str; 6] = ["Search", "Genres", "Curated Playlists", "Top 100", "My Playlists", "Offline Library"];
 /// Why a LINK folder is empty in Harvesta.
-pub const LINK_WHY: &str = "needs a streaming subscription and an internet connection; Harvesta has no streaming (the gig laptop is offline)";
+pub const LINK_WHY: &str = "needs a streaming subscription and an internet connection; DECKS has no streaming (the gig laptop is offline)";
 
 impl View {
     /// Text form used for the Favorites slots.
@@ -917,7 +917,7 @@ pub fn smartlist_rows(entries: &[Entry], s: &Smartlist) -> Vec<usize> {
 
 pub fn collection_text(entries: &[Entry], tree: &Playlists) -> String {
     // version 2 ends in an `END <entries>` line: a file that stops anywhere before it is not whole
-    let mut o = String::from("#HARVESTA-COLLECTION 2\n");
+    let mut o = String::from("#DECKS-COLLECTION 2\n");
     let mut count = 0usize;
     for e in entries.iter().filter(|e| e.in_collection) {
         o.push_str(&library::entry_line(e));
@@ -959,10 +959,13 @@ pub fn collection_text(entries: &[Entry], tree: &Playlists) -> String {
     o
 }
 
-/// The format version in the first line (`#HARVESTA-COLLECTION <n>`); None if it is not a
-/// collection file. Version 1 files (before the trailer) have no `END` line.
+/// The format version in the first line (`#DECKS-COLLECTION <n>` or legacy `#HARVESTA-COLLECTION <n>`);
+/// None if it is not a collection file. Version 1 files (before the trailer) have no `END` line.
 fn collection_version(text: &str) -> Option<u32> {
-    let head = text.lines().next()?.strip_prefix("#HARVESTA-COLLECTION")?;
+    let first = text.lines().next()?;
+    let head = first
+        .strip_prefix("#DECKS-COLLECTION")
+        .or_else(|| first.strip_prefix("#HARVESTA-COLLECTION"))?;
     // a header cut short before its number is not a version 1 file
     head.trim().parse().ok()
 }
@@ -1152,7 +1155,7 @@ pub struct HistItem {
 pub fn history_text(items: &[HistItem], entries: &[Entry], index: &HashMap<String, usize>) -> String {
     let mut o = String::from("#EXTM3U\n");
     for h in items {
-        o.push_str(&format!("#HARVESTA-HISTORY\t{}\t{}\t{:.1}\t{}\n", h.date, h.start, h.duration, h.deck));
+        o.push_str(&format!("#DECKS-HISTORY\t{}\t{}\t{:.1}\t{}\n", h.date, h.start, h.duration, h.deck));
         let e = index.get(&h.key).map(|&i| &entries[i]);
         let secs = e.and_then(|e| e.seconds).unwrap_or(-1.0);
         let name = e.map(|e| if e.artist.is_empty() { e.title.clone() } else { format!("{} - {}", e.artist, e.title) }).unwrap_or_default();
@@ -1166,7 +1169,10 @@ pub fn parse_history(text: &str) -> Vec<HistItem> {
     let mut cur: Option<HistItem> = None;
     for line in text.lines() {
         let line = line.trim_end_matches('\r');
-        if let Some(rest) = line.strip_prefix("#HARVESTA-HISTORY\t") {
+        if let Some(rest) = line
+            .strip_prefix("#DECKS-HISTORY\t")
+            .or_else(|| line.strip_prefix("#HARVESTA-HISTORY\t"))
+        {
             let f: Vec<&str> = rest.split('\t').collect();
             cur = Some(HistItem {
                 key: String::new(),
@@ -2939,7 +2945,7 @@ mod tests {
     fn a_saved_collection_ends_in_a_trailer_and_round_trips() {
         let (entries, pl) = trailer_sample();
         let text = collection_text(&entries, &pl);
-        assert!(text.starts_with("#HARVESTA-COLLECTION 2\n") && text.ends_with("\nEND 3\n"), "{text}");
+        assert!(text.starts_with("#DECKS-COLLECTION 2\n") && text.ends_with("\nEND 3\n"), "{text}");
         assert!(has_valid_trailer(&text) && !is_legacy_text(&text));
         let (back, tree) = parse_collection(&text).unwrap();
         assert_eq!(back.len(), 3);
@@ -2963,12 +2969,12 @@ mod tests {
     fn a_legacy_collection_without_a_trailer_loads_once() {
         let (entries, pl) = trailer_sample();
         let new = collection_text(&entries, &pl);
-        // the same file as the version before the trailer wrote it
-        let old = new.replacen("#HARVESTA-COLLECTION 2", "#HARVESTA-COLLECTION 1", 1).replace("END 3\n", "");
+        // older Harvesta v1 collections still load cleanly via read-only fallback
+        let old = new.replacen("#DECKS-COLLECTION 2", "#HARVESTA-COLLECTION 1", 1).replace("END 3\n", "");
         assert!(is_legacy_text(&old) && !has_valid_trailer(&old));
         let (back, tree) = parse_collection(&old).expect("an older file still loads");
         assert_eq!(back.len(), 3);
-        // saved again, it has the trailer
+        // saved again, it upgrades cleanly to #DECKS-COLLECTION 2 with trailer
         assert!(has_valid_trailer(&collection_text(&back, &tree)));
     }
 
@@ -3004,7 +3010,7 @@ mod tests {
         std::fs::remove_file(&tmp).unwrap();
         assert_eq!(read_collection_from(&f).unwrap(), whole);
         // a legacy main file loads, and a legacy .tmp is never trusted
-        let old = whole.replacen("#HARVESTA-COLLECTION 2", "#HARVESTA-COLLECTION 1", 1).replace("END 3\n", "");
+        let old = whole.replacen("#DECKS-COLLECTION 2", "#HARVESTA-COLLECTION 1", 1).replace("END 3\n", "");
         std::fs::write(&f, &old).unwrap();
         assert_eq!(read_collection_from(&f).unwrap(), old);
         std::fs::remove_file(&f).unwrap();

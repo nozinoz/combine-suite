@@ -19,7 +19,6 @@ pub mod master_bus;
 pub mod mastering;
 pub mod mixer;
 pub mod multitrack_ring;
-pub mod orig_dsp;
 pub mod pattern_deck;
 pub mod show_automation;
 pub mod stems;

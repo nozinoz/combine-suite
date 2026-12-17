@@ -661,7 +661,14 @@ mod tests {
         assert!(refusal(&up, &folders).is_some());
         // a junction that points into the music folder
         let link = root.join("link");
-        let made = std::process::Command::new("cmd").args(["/C", "mklink", "/J"]).arg(&link).arg(&music).output().map(|o| o.status.success()).unwrap_or(false);
+        let mut cmd = std::process::Command::new("cmd");
+        cmd.args(["/C", "mklink", "/J"]).arg(&link).arg(&music);
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            cmd.creation_flags(0x0800_0000);
+        }
+        let made = cmd.output().map(|o| o.status.success()).unwrap_or(false);
         if made {
             assert!(refusal(&link.join("mixes"), &folders).is_some(), "a junction into a music folder got through");
         } else {

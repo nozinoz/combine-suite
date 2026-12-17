@@ -14,7 +14,7 @@ use crate::ui_settings::{
 use crate::widgets::*;
 
 /// The line at the top of Preferences > Input Routing (HV-268): why the per-deck inputs are greyed and what to use instead.
-pub const INPUT_ROUTING_HINT: &str = "Decks and the FX send have no input in Harvesta; Input Aux is the line input, and a deck set to Live Input plays it.";
+pub const INPUT_ROUTING_HINT: &str = "Decks and the FX send have no input in DECKS; Input Aux is the line input, and a deck set to Live Input plays it.";
 
 /// The limiter's on/off tick and type of the mixing mode in use: the same two fields the Mixer page's Limiter/Boost Type row edits.
 pub(crate) fn limiter_fields(eng: &mut Engine) -> (&mut bool, &mut LimiterType) {
@@ -32,7 +32,7 @@ pub const MAXIMIZER_ABOUT: [&str; 2] = [
 ];
 /// What the Boost knob does.
 const BOOST_TIP: &str = "Gain added before the limiter (the drive): each dB more Boost is about one dB more gain reduction on loud passages (watch the meter). 0 dB only catches the peaks.";
-const CEILING_TIP: &str = "The level the peaks are held at, in dB below full scale. Lower leaves more room for what plays the sound after Harvesta (a new install starts at -1.0 dB).";
+const CEILING_TIP: &str = "The level the peaks are held at, in dB below full scale. Lower leaves more room for what plays the sound after DECKS (a new install starts at -1.0 dB).";
 const RELEASE_TIP: &str = "How fast the limiter lets go after a peak. Auto: quick after a short burst, slower after a long loud passage. Fast: 60 ms. Slow: 250 ms, with a little saturation for a punchier sound.";
 
 /// One Mixer FX slot's drop-down.

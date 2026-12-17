@@ -8,7 +8,6 @@ use crate::fx;
 use crate::grid::{CuePoint, CueType, Grid};
 use crate::looprec::{self, LoopRec};
 use crate::mixer::{self, FilterType, Limiter, LimiterType};
-use crate::orig_dsp;
 use crate::outputs::{self, ExtOptions, MixingMode, OutputMap};
 use crate::stemdeck::{StemCtl, StemPack, Stems};
 use crate::stretch::{Block, Keylock, LoopSpan};
@@ -128,10 +127,10 @@ pub fn knob_gain(x: f32) -> f32 {
     4.0 * x * x
 }
 /// Level of an EQ band in dB for a knob position, for the chosen EQ.
-/// Classic: the table gain applied by two stages (40 log10), floor CLASSIC_EQ_MIN_DB.
+/// Classic: ISO_FIT clean gain curve floored at `CLASSIC_EQ_MIN_DB`.
 pub fn eq_db(t: EqType, x: f32) -> f32 {
     match t.split() {
-        None => (40.0 * orig_dsp::classic_eq_gain(x).max(1e-6).log10()).max(CLASSIC_EQ_MIN_DB),
+        None => (crate::clean_dsp::ISO_FIT.knob_db(0, x as f64) as f32).max(CLASSIC_EQ_MIN_DB),
         Some(s) => s.db(x),
     }
 }
@@ -359,7 +358,6 @@ pub struct Deck {
     // dsp state
     split: mixer::SplitEq,
     cfilt: mixer::ChannelFilter,
-    classic: orig_dsp::ClassicEq,
     pub(crate) mfx: fx::MixerFxProc,
     /// Key lock (stretch.rs); made off the audio thread (Engine::stretch_prepare), None until then.
     pub(crate) kl: Option<Box<Keylock>>,
@@ -378,9 +376,7 @@ pub struct Deck {
     pub(crate) stem_pack: Option<Box<StemPack>>,
     /// The EQ of a stem deck's dry path (its stems that go round the FX).
     split_dry: mixer::SplitEq,
-    classic_dry: orig_dsp::ClassicEq,
-    /// HV-092: the clean (textbook) EQ, its stem dry-path twin and the clean Z filter, used when
-    /// `Engine::dsp_picks` picks clean for that part.
+    /// HV-092 / clean-room cutover: the clean textbook EQ, its stem dry-path twin, and Z filter.
     clean_eq: Box<crate::clean_dsp::Isolator>,
     clean_eq_dry: Box<crate::clean_dsp::Isolator>,
     clean_filt: Box<crate::clean_dsp::ChannelFilter>,
@@ -566,7 +562,6 @@ impl Deck {
             meter: 0.0,
             split: mixer::SplitEq::default(),
             cfilt: mixer::ChannelFilter::default(),
-            classic: orig_dsp::ClassicEq::default(),
             mfx: fx::MixerFxProc::new(sr),
             kl: None,
             stems: None,
@@ -575,7 +570,6 @@ impl Deck {
             stems_debleed: combine_engine::stems::DeBleedPreset::Off,
             stem_pack: None,
             split_dry: mixer::SplitEq::default(),
-            classic_dry: orig_dsp::ClassicEq::default(),
             clean_eq: Box::new(crate::clean_dsp::Isolator::new(sr as f64, crate::clean_dsp::ISO_FIT)),
             clean_eq_dry: Box::new(crate::clean_dsp::Isolator::new(sr as f64, crate::clean_dsp::ISO_FIT)),
             clean_filt: Box::new(crate::clean_dsp::ChannelFilter::new(sr as f64, crate::clean_dsp::FILTER_FIT)),
@@ -2518,13 +2512,8 @@ impl Engine {
         // per-block coefficients
         let split = self.eq_type.split();
         let split_c = split.map(|s| mixer::SplitCoef::new(&s, sr));
-        // Classic EQ stage coefficients (sub_140dbcb70)
-        let (c1, c2) = (orig_dsp::EQ_STAGE1_K / sr, orig_dsp::EQ_STAGE2_K / sr);
         let ftype = self.filter_type;
-        // HV-092: hand the picks to the parts that live outside the decks
         let pk = self.dsp_picks;
-        let clean = crate::dsp_pick::Pick::Clean;
-        let (clean_eq, clean_filt) = (pk.eq == clean, pk.filter == clean);
         for u in self.fx.units.iter_mut() {
             u.dw_pick = pk.dry_wet;
         }
@@ -2532,7 +2521,6 @@ impl Engine {
             l.pick = pk.limiter;
         }
         let mut filt_cl = [false; NDECKS];
-        let mut filt_c: [Option<orig_dsp::ZFilterCoef>; NDECKS] = [None; NDECKS];
         let mut filt_o: [Option<mixer::FilterCoef>; NDECKS] = [None; NDECKS];
         let mut eq_g = [[1.0f32; 4]; NDECKS];
         let mut pre = [0.0f32; NDECKS];
@@ -2571,12 +2559,11 @@ impl Engine {
             // the Filter Mixer FX: the decompiled Z filter, or the Ladder / Xone filter
             if d.mfx_on && d.mfx_sel == 0 {
                 match ftype {
-                    FilterType::Z if clean_filt => {
+                    FilterType::Z => {
                         d.clean_filt.set_rate(sr as f64);
                         d.clean_filt.set_knob(d.filter as f64);
                         filt_cl[i] = true;
                     }
-                    FilterType::Z => filt_c[i] = orig_dsp::zfilter_coef(d.filter, sr),
                     _ => filt_o[i] = mixer::filter_coef(d.filter, sr),
                 }
             }
@@ -2590,21 +2577,13 @@ impl Engine {
                 };
             } else {
                 let (eq, kill) = (d.eq, d.kill);
-                if clean_eq {
-                    // the clean EQ takes low, mid, high
-                    let (k, kl) = ([eq[2] as f64, eq[1] as f64, eq[0] as f64], [kill[2], kill[1], kill[0]]);
-                    d.clean_eq.set_rate(sr as f64);
-                    d.clean_eq.set(k, kl);
-                    if d.stem_pack.is_some() && !d.stems_off {
-                        d.clean_eq_dry.set_rate(sr as f64);
-                        d.clean_eq_dry.set(k, kl);
-                    }
-                } else {
-                    d.classic.set(eq, kill);
-                    // HV-081: a stem deck's dry path has the same EQ
-                    if d.stem_pack.is_some() && !d.stems_off {
-                        d.classic_dry.set(eq, kill);
-                    }
+                // Clean-room Classic EQ takes low, mid, high
+                let (k, kl) = ([eq[2] as f64, eq[1] as f64, eq[0] as f64], [kill[2], kill[1], kill[0]]);
+                d.clean_eq.set_rate(sr as f64);
+                d.clean_eq.set(k, kl);
+                if d.stem_pack.is_some() && !d.stems_off {
+                    d.clean_eq_dry.set_rate(sr as f64);
+                    d.clean_eq_dry.set(k, kl);
                 }
             }
             pre[i] = if eq_on {
@@ -2860,20 +2839,14 @@ impl Engine {
                     }
                 }
                 let mut y = [0.0f32; 2];
-                if classic && eq_on && clean_eq {
+                if !eq_on {
+                    y = [s[0] * pre[i], s[1] * pre[i]];
+                } else if classic {
                     let (l, r) = d.clean_eq.process((s[0] * pre[i]) as f64, (s[1] * pre[i]) as f64);
                     y = [l as f32, r as f32];
-                } else {
-                    if classic && eq_on {
-                        d.classic.frame();
-                    }
+                } else if let Some(k) = &split_c {
                     for c in 0..2 {
-                        let x = s[c] * pre[i];
-                        y[c] = match &split_c {
-                            _ if !eq_on => x,
-                            None => d.classic.tick(c, x, c1, c2),
-                            Some(k) => d.split.tick(c, x, k, &eq_g[i]),
-                        };
+                        y[c] = d.split.tick(c, s[c] * pre[i], k, &eq_g[i]);
                     }
                 }
                 // Insert FX units sit right before the channel filter (manual 7247), chained 1 > 2 > 3 > 4
@@ -2885,21 +2858,16 @@ impl Engine {
                 // HV-081: a stem deck's stems that go round the FX join here, EQ'd alike
                 if self.deck_dry_live[i] {
                     let sd = self.deck_dry[i][n];
-                    if classic && eq_on && clean_eq {
+                    if !eq_on {
+                        y[0] += sd[0] * pre[i];
+                        y[1] += sd[1] * pre[i];
+                    } else if classic {
                         let (l, r) = d.clean_eq_dry.process((sd[0] * pre[i]) as f64, (sd[1] * pre[i]) as f64);
                         y[0] += l as f32;
                         y[1] += r as f32;
-                    } else {
-                        if classic && eq_on {
-                            d.classic_dry.frame();
-                        }
+                    } else if let Some(k) = &split_c {
                         for c in 0..2 {
-                            let x = sd[c] * pre[i];
-                            y[c] += match &split_c {
-                                _ if !eq_on => x,
-                                None => d.classic_dry.tick(c, x, c1, c2),
-                                Some(k) => d.split_dry.tick(c, x, k, &eq_g[i]),
-                            };
+                            y[c] += d.split_dry.tick(c, sd[c] * pre[i], k, &eq_g[i]);
                         }
                     }
                 }
@@ -2913,7 +2881,7 @@ impl Engine {
                             let (l, r) = d.clean_filt.process(y[0] as f64, y[1] as f64);
                             y = [l as f32, r as f32];
                         }
-                        None => y = d.mfx.tick(y, mfx_kind[i], d.filter, &clk, filt_c[i].as_ref()),
+                        None => y = d.mfx.tick(y, mfx_kind[i], d.filter, &clk),
                     }
                 }
                 if ext {
@@ -3422,48 +3390,33 @@ mod tests {
         assert_eq!(run(false), run(true));
     }
 
-    /// HV-092: the per-part selector. With the default picks every part is the
-    /// orig paths sample for sample; picking clean for a part changes only what it should.
+    /// Phase 1 clean-room DSP: Classic EQ, Filter, Dry/Wet, and Limiter all run clean-room paths.
     #[test]
-    fn dsp_picks_keep_orig_bit_identical_and_switch_each_part() {
-        use crate::dsp_pick::{Pick, Picks, ALL_ORIG, DEFAULT_PICKS};
-        let run = |pk: Picks| {
-            let mut e = Engine::new(44100.0);
-            e.dsp_picks = pk;
-            e.limiter_type = LimiterType::Classic;
-            e.limiter_on = true;
-            e.master_vol = 1.0;
-            for d in 0..2 {
-                e.decks[d].load(demo(d), Some(d));
-                e.decks[d].playing = true;
-                e.decks[d].gain = 1.0;
-                e.decks[d].eq = [0.8, 0.3, 0.1];
-                e.decks[d].mfx_on = true;
-                e.decks[d].mfx_sel = 0;
-                e.decks[d].filter = if d == 0 { 0.25 } else { 0.8 };
-            }
-            let mut out = Vec::new();
-            let mut buf = vec![0.0f32; 2 * 512];
-            for _ in 0..200 {
-                e.render(&mut buf, 2);
-                out.extend_from_slice(&buf);
-            }
-            out
-        };
-        let base = run(ALL_ORIG);
-        assert!(base.iter().any(|x| x.abs() > 0.05) && base.iter().all(|x| x.is_finite()));
-        // the default picks are all orig: bit-identical to the paths from before the selector
-        let def = run(DEFAULT_PICKS);
-        assert!(def.iter().zip(&base).all(|(a, b)| a.to_bits() == b.to_bits()), "default picks changed the orig paths");
-        for (name, pk) in [
-            ("eq", Picks { eq: Pick::Clean, ..ALL_ORIG }),
-            ("filter", Picks { filter: Pick::Clean, ..ALL_ORIG }),
-            ("limiter", Picks { limiter: Pick::Clean, ..ALL_ORIG }),
-        ] {
-            let o = run(pk);
-            assert!(o.iter().all(|x| x.is_finite() && x.abs() <= 1.01), "{name}: out of range");
-            assert!(o.iter().zip(&base).any(|(a, b)| a != b), "{name}: picking clean changed nothing");
+    fn dsp_picks_keep_clean_paths_active_and_finite() {
+        use crate::dsp_pick::{Pick, ALL_CLEAN, DEFAULT_PICKS};
+        assert_eq!(DEFAULT_PICKS, ALL_CLEAN);
+        assert_eq!(ALL_CLEAN.eq, Pick::Clean);
+        let mut e = Engine::new(44100.0);
+        e.limiter_type = LimiterType::Classic;
+        e.limiter_on = true;
+        e.master_vol = 1.0;
+        for d in 0..2 {
+            e.decks[d].load(demo(d), Some(d));
+            e.decks[d].playing = true;
+            e.decks[d].gain = 1.0;
+            e.decks[d].eq = [0.8, 0.3, 0.1];
+            e.decks[d].mfx_on = true;
+            e.decks[d].mfx_sel = 0;
+            e.decks[d].filter = if d == 0 { 0.25 } else { 0.8 };
         }
+        let mut out = Vec::new();
+        let mut buf = vec![0.0f32; 2 * 512];
+        for _ in 0..200 {
+            e.render(&mut buf, 2);
+            out.extend_from_slice(&buf);
+        }
+        assert!(out.iter().any(|x| x.abs() > 0.05));
+        assert!(out.iter().all(|x| x.is_finite() && x.abs() <= 1.01));
     }
 
     #[test]
@@ -4215,8 +4168,8 @@ mod tests {
         assert!((l - r).abs() < 1e-6 && (l - 0.7071).abs() < 0.001);
         let (l, r) = Engine::xf_gains(-1.0, 0.0);
         assert!((l - 1.0).abs() < 1e-6 && r.abs() < 1e-6);
-        // Classic EQ fully left: two stages of the table gain = CLASSIC_EQ_MIN_DB
-        let db = 40.0 * crate::orig_dsp::classic_eq_gain(0.0).log10();
+        // Classic EQ fully left is floored at CLASSIC_EQ_MIN_DB
+        let db = eq_db(EqType::Classic, 0.0);
         assert!((db - CLASSIC_EQ_MIN_DB).abs() < 0.2, "{db}");
     }
 
@@ -5490,7 +5443,8 @@ mod lane_golden_tests {
         eprintln!("GOLDEN {a:#018x}");
         assert_eq!(a, GOLDEN, "the output of the loop-deck path changed");
     }
-    const GOLDEN: u64 = 12384335791610848784;
+    // Updated after Phase 1 Clean-Room DSP cutover (`ALL_CLEAN`, `DryWetLaw::Linear`, `clean_dsp::Limiter`).
+    const GOLDEN: u64 = 18004185035677567763;
 }
 
 #[cfg(test)]
@@ -5548,8 +5502,11 @@ impl Engine {
                     self.decks[idx].pos = (self.decks[idx].pos + delta as f64).max(0.0);
                 }
             }
-            ControllerCommand::StemMute(_d, _stem_idx, _muted) => {
-                // Wired in Phase 3 stem-deck ramp integration.
+            ControllerCommand::StemMute(d, stem_idx, muted) => {
+                let idx = d.index();
+                if idx < NDECKS && (stem_idx as usize) < self.decks[idx].stem.len() {
+                    self.decks[idx].stem[stem_idx as usize].mute = muted;
+                }
             }
         }
     }
@@ -5610,5 +5567,16 @@ mod cmd_ring_dispatch_tests {
         e.drain_cmd_ring(&mut rx);
         assert!((e.decks[0].volume - 0.75).abs() < 1e-6);
         assert!(e.decks[1].playing);
+
+        tx.try_send(CommandEnvelope::new(
+            3,
+            TimestampNs(300),
+            CommandSource::Controller,
+            ControllerCommand::StemMute(DeckId::A, 0, true),
+        ))
+        .unwrap();
+        e.drain_cmd_ring(&mut rx);
+        assert!(e.decks[0].stem[0].mute);
+        assert_eq!(e.decks[0].stem[0].gain(), 0.0);
     }
 }

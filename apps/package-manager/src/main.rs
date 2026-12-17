@@ -587,6 +587,33 @@ fn try_handle_cli() -> Option<i32> {
             }
         }
     }
+    if let Some(pos) = args.iter().position(|a| a == "--export-manifest") {
+        let Some(out_path) = args.get(pos + 1) else {
+            eprintln!("Usage: --export-manifest <out.json>");
+            return Some(1);
+        };
+        match fetch_github_releases_manifest(DEFAULT_GITHUB_REPO) {
+            Ok(mut m) => {
+                m.generated_at = Some(format!(
+                    "{}",
+                    std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map(|d| d.as_secs())
+                        .unwrap_or(0)
+                ));
+                if let Err(e) = save_manifest_file(Path::new(out_path), &m) {
+                    eprintln!("{e}");
+                    return Some(1);
+                }
+                println!("Exported manifest to {out_path}");
+                return Some(0);
+            }
+            Err(e) => {
+                eprintln!("Export manifest failed: {e}");
+                return Some(1);
+            }
+        }
+    }
     None
 }
 

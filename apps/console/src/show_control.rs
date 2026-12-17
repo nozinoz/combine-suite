@@ -153,6 +153,9 @@ enum BridgeTxItem {
         column: u8,
         key: String,
     },
+    ConsoleState {
+        chase: bool,
+    },
 }
 
 /// Decoded inbound message from `Combine Link` (`\\.\pipe\combine-link-midi`).
@@ -169,6 +172,7 @@ pub enum LinkPipeRxEvent {
         last_key: Option<String>,
     },
     CompanionEvent(String),
+    CompanionAction(String),
 }
 
 /// Shared client for `\\.\pipe\combine-link-midi` (`COMBINE_LINK_MIDI_PIPE` override).
@@ -222,6 +226,22 @@ impl LinkMidiPipeClient {
             .write_all(line.as_bytes())
             .and_then(|_| self.pipe.flush())
             .map_err(|e| format!("Combine Link Companion TX failed: {e}"))
+    }
+
+    pub fn send_console_state(
+        &mut self,
+        chase: bool,
+    ) -> Result<(), String> {
+        let line = serde_json::json!({
+            "op": "console_state",
+            "source": "combine-console",
+            "chase": chase,
+        });
+        let s = format!("{line}\n");
+        self.pipe
+            .write_all(s.as_bytes())
+            .and_then(|_| self.pipe.flush())
+            .map_err(|e| format!("Combine Link Console state TX failed: {e}"))
     }
 
     /// Non-blocking read of complete JSON lines currently buffered in the pipe.
@@ -323,7 +343,7 @@ pub fn parse_link_pipe_rx_line(line: &str) -> Option<LinkPipeRxEvent> {
             companion_connected: val.get("companion_connected").and_then(|v| v.as_bool()),
             last_key: val.get("last_key").and_then(|v| v.as_str()).map(|s| s.to_string()),
         }),
-        "companion_press" | "companion_state" | "companion_action" => {
+        "companion_press" | "companion_state" => {
             let key = val
                 .get("key")
                 .or_else(|| val.get("label"))
@@ -332,6 +352,14 @@ pub fn parse_link_pipe_rx_line(line: &str) -> Option<LinkPipeRxEvent> {
                 .unwrap_or("Key")
                 .to_string();
             Some(LinkPipeRxEvent::CompanionEvent(key))
+        }
+        "companion_action" => {
+            let action = val.get("action").and_then(|v| v.as_str())?.to_string();
+            if action.starts_with("console_") {
+                Some(LinkPipeRxEvent::CompanionAction(action))
+            } else {
+                Some(LinkPipeRxEvent::CompanionEvent(action))
+            }
         }
         _ => {
             if let Some(bytes) = extract_midi_bytes_from_json(&val) {
@@ -434,6 +462,7 @@ pub struct DliveTcpBridge {
     status: Arc<Mutex<DliveBridgeStatus>>,
     log: Arc<Mutex<VecDeque<MidiLogEntry>>>,
     live_console: Arc<Mutex<ConsoleState>>,
+    companion_actions: Arc<Mutex<VecDeque<String>>>,
     tx_bytes: Arc<AtomicU64>,
     rx_bytes: Arc<AtomicU64>,
     tx_queue: Mutex<Option<Sender<BridgeTxItem>>>,
@@ -456,6 +485,7 @@ impl DliveTcpBridge {
             })),
             log: Arc::new(Mutex::new(VecDeque::with_capacity(MAX_MIDI_LOG_ENTRIES))),
             live_console,
+            companion_actions: Arc::new(Mutex::new(VecDeque::new())),
             tx_bytes: Arc::new(AtomicU64::new(0)),
             rx_bytes: Arc::new(AtomicU64::new(0)),
             tx_queue: Mutex::new(None),
@@ -509,6 +539,7 @@ impl DliveTcpBridge {
         let status = Arc::clone(&self.status);
         let log = Arc::clone(&self.log);
         let live_console = Arc::clone(&self.live_console);
+        let companion_actions = Arc::clone(&self.companion_actions);
         let tx_count = Arc::clone(&self.tx_bytes);
         let rx_count = Arc::clone(&self.rx_bytes);
 
@@ -536,6 +567,7 @@ impl DliveTcpBridge {
                     status,
                     log,
                     live_console,
+                    companion_actions,
                     tx_count,
                     rx_count,
                 );
@@ -583,6 +615,21 @@ impl DliveTcpBridge {
             }
         }
         Ok(())
+    }
+
+    pub fn drain_companion_actions(&self) -> Vec<String> {
+        self.companion_actions
+            .lock()
+            .map(|mut g| g.drain(..).collect())
+            .unwrap_or_default()
+    }
+
+    pub fn send_console_state(&self, chase: bool) {
+        if let Ok(guard) = self.tx_queue.lock() {
+            if let Some(ref tx) = *guard {
+                let _ = tx.send(BridgeTxItem::ConsoleState { chase });
+            }
+        }
     }
 
     /// Dispatches a Stream Deck / Bitfocus Companion key press through `LinkMidiPipeClient`.
@@ -708,6 +755,7 @@ fn handle_link_pipe_event(
     parser: &mut DliveMidiParser,
     status: &Arc<Mutex<DliveBridgeStatus>>,
     live_console: &Arc<Mutex<ConsoleState>>,
+    companion_actions: &Arc<Mutex<VecDeque<String>>>,
     log: &Arc<Mutex<VecDeque<MidiLogEntry>>>,
     rx_count: &Arc<AtomicU64>,
 ) {
@@ -778,6 +826,17 @@ fn handle_link_pipe_event(
             }
             push_midi_log(log, MidiDirection::Rx, format!("Companion: {label}"), &[]);
         }
+        LinkPipeRxEvent::CompanionAction(action) => {
+            rx_count.fetch_add(1, Ordering::Relaxed);
+            if let Ok(mut g) = status.lock() {
+                g.companion_connected = true;
+                g.last_companion_key = Some(action.clone());
+            }
+            if let Ok(mut q) = companion_actions.lock() {
+                q.push_back(action.clone());
+            }
+            push_midi_log(log, MidiDirection::Rx, format!("Companion action: {action}"), &[]);
+        }
     }
 }
 
@@ -789,6 +848,7 @@ fn run_dlive_bridge_loop(
     status: Arc<Mutex<DliveBridgeStatus>>,
     log: Arc<Mutex<VecDeque<MidiLogEntry>>>,
     live_console: Arc<Mutex<ConsoleState>>,
+    companion_actions: Arc<Mutex<VecDeque<String>>>,
     _tx_count: Arc<AtomicU64>,
     rx_count: Arc<AtomicU64>,
 ) {
@@ -827,6 +887,7 @@ fn run_dlive_bridge_loop(
                             column,
                             key,
                         } => client.send_companion_press(page, row, column, &key),
+                        BridgeTxItem::ConsoleState { chase } => client.send_console_state(chase),
                     };
                     if let Err(e) = res {
                         if let Ok(mut g) = status.lock() {
@@ -850,6 +911,7 @@ fn run_dlive_bridge_loop(
                                 &mut parser,
                                 &status,
                                 &live_console,
+                                &companion_actions,
                                 &log,
                                 &rx_count,
                             );
@@ -1222,6 +1284,27 @@ impl ShowControlEngine {
             &[],
         );
         cmds
+    }
+
+    /// Executes any queued Suite Companion actions arriving from Combine Link (`console_chase`, `console_conform`, `console_panic`).
+    pub fn poll_link_companion_actions(&mut self) {
+        for action in self.bridge.drain_companion_actions() {
+            match action.as_str() {
+                "console_chase" => {
+                    self.chase_enabled = !self.chase_enabled;
+                    self.bridge.send_console_state(self.chase_enabled);
+                }
+                "console_conform" => {
+                    let _ = self.conform_console();
+                }
+                "console_panic" => {
+                    let _ = self.trigger_panic();
+                    self.chase_enabled = false;
+                    self.bridge.send_console_state(false);
+                }
+                _ => {}
+            }
+        }
     }
 
     /// Drains incoming LTC audio from `ConsoleAudioEngine` and steps Show Control timeline in Chase mode.
@@ -1773,15 +1856,23 @@ mod tests {
                 "last_key": "Scene 014"
             });
 
+            let chase_json = serde_json::json!({
+                "op": "companion_action",
+                "target": "console",
+                "action": "console_chase",
+            });
+
             writeln!(writer, "{rx_json}").unwrap();
             writeln!(writer, "{tlt_json}").unwrap();
             writeln!(writer, "{ptt_json}").unwrap();
             writeln!(writer, "{badges_json}").unwrap();
+            writeln!(writer, "{chase_json}").unwrap();
             writer.flush().unwrap();
 
-            // Keep server handle alive until client ingests all RX events.
+            let mut line3 = String::new();
+            let _ = reader.read_line(&mut line3);
             std::thread::sleep(Duration::from_millis(250));
-            (line1, line2)
+            (line1, line2, line3)
         });
 
         unsafe {
@@ -1817,26 +1908,33 @@ mod tests {
 
         for _ in 0..80 {
             let cur = ctrl.bridge.status();
-            if cur.rx_count >= 1 && cur.tlt_active && cur.ptt_active && cur.companion_connected {
+            if cur.rx_count >= 2 && cur.tlt_active && cur.ptt_active && cur.companion_connected {
                 break;
             }
             std::thread::sleep(Duration::from_millis(10));
         }
+
+        let initial_chase = ctrl.chase_enabled;
+        ctrl.poll_link_companion_actions();
+        assert_eq!(ctrl.chase_enabled, !initial_chase);
 
         let final_st = ctrl.bridge.status();
         assert!(final_st.tlt_active);
         assert!(final_st.ptt_active);
         assert!(!final_st.ptt_failover);
         assert!(final_st.companion_connected);
-        assert_eq!(final_st.last_companion_key.as_deref(), Some("Scene 014"));
+        assert_eq!(final_st.last_companion_key.as_deref(), Some("console_chase"));
         assert_eq!(ctrl.live_console.lock().unwrap().active_scene, Some(25));
 
-        let (tx1, tx2) = server_thread.join().unwrap();
+        let (tx1, tx2, tx3) = server_thread.join().unwrap();
         let v1: Value = serde_json::from_str(tx1.trim()).unwrap();
         let v2: Value = serde_json::from_str(tx2.trim()).unwrap();
+        let v3: Value = serde_json::from_str(tx3.trim()).unwrap();
         assert_eq!(v1["op"], "dlive_tx");
         assert_eq!(v2["op"], "companion_press");
         assert_eq!(v2["key"], "Scene 014");
+        assert_eq!(v3["op"], "console_state");
+        assert_eq!(v3["chase"], ctrl.chase_enabled);
 
         ctrl.bridge.stop();
     }

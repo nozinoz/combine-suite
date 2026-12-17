@@ -166,9 +166,11 @@ pub const fn component_exe_name(id: ComponentId) -> Option<&'static str> {
         ComponentId::Decks => Some("decks.exe"),
         ComponentId::Crate => Some("crate.exe"),
         ComponentId::Console => Some("console.exe"),
+        ComponentId::Trellis => Some("trellis.exe"),
+        ComponentId::Kit => Some("combine-kit.exe"),
+        ComponentId::Assist => Some("combine-assist.exe"),
         ComponentId::Link => Some("combine-link.exe"),
         ComponentId::PackageManager => Some("combine-package-manager.exe"),
-        _ => None,
     }
 }
 
@@ -1042,7 +1044,45 @@ pub fn parse_github_releases_json(json: &str) -> Result<Vec<ComponentRelease>, S
     Ok(parse_github_releases_manifest(json, false)?.components)
 }
 
+/// Extract the browser download URL of an attached `suite-manifest.json` asset from a GitHub Releases payload.
+pub fn extract_signed_manifest_asset_url(json: &str) -> Option<String> {
+    let releases: Vec<GitHubRelease> = serde_json::from_str(json).ok()?;
+    for rel in releases {
+        if rel.draft {
+            continue;
+        }
+        if let Some(asset) = rel
+            .assets
+            .iter()
+            .find(|a| a.name.eq_ignore_ascii_case("suite-manifest.json"))
+        {
+            return Some(asset.browser_download_url.clone());
+        }
+    }
+    None
+}
+
+/// Fetch and strictly verify an Ed25519-signed `suite-manifest.json` against `pub_key_bytes`.
+pub fn fetch_and_verify_signed_manifest(
+    url: &str,
+    pub_key_bytes: &[u8],
+) -> Result<SuiteManifest, String> {
+    let manifest = fetch_manifest_url(url)?;
+    let has_ed25519 = manifest
+        .signature_ed25519
+        .as_deref()
+        .map(str::trim)
+        .is_some_and(|s| !s.is_empty());
+    if !has_ed25519 {
+        return Err("Signed suite-manifest.json is missing signature_ed25519".to_string());
+    }
+    verify_manifest_ed25519(&manifest, pub_key_bytes)?;
+    Ok(manifest)
+}
+
 /// Fetch full `SuiteManifest` from GitHub Releases (`decks-v*`, `crate-v*`, etc.).
+/// When a signed `suite-manifest.json` asset is published on the feed, verifies its
+/// Ed25519 signature against `RELEASE_PUBLIC_KEY_ED25519` before applying its component table.
 pub fn fetch_github_releases_manifest(repo: &str) -> Result<SuiteManifest, String> {
     let include_prerelease = load_config(&config_path()).pre_release;
     let url = format!("https://api.github.com/repos/{repo}/releases?per_page=40");
@@ -1055,6 +1095,23 @@ pub fn fetch_github_releases_manifest(repo: &str) -> Result<SuiteManifest, Strin
         .into_string()
         .map_err(|e| format!("Failed to read GitHub API response: {e}"))?;
     let mut manifest = parse_github_releases_manifest(&body, include_prerelease)?;
+
+    if let Some(signed_url) = extract_signed_manifest_asset_url(&body) {
+        let signed = fetch_and_verify_signed_manifest(&signed_url, &RELEASE_PUBLIC_KEY_ED25519)?;
+        for signed_rel in &signed.components {
+            if let Some(dst) = manifest
+                .components
+                .iter_mut()
+                .find(|c| c.id == signed_rel.id)
+            {
+                if signed_rel.version >= dst.version {
+                    *dst = signed_rel.clone();
+                }
+            }
+        }
+        manifest.signature_ed25519 = signed.signature_ed25519;
+    }
+
     let defaults = default_suite_manifest();
     for rel in &mut manifest.components {
         if rel.sha256.trim().is_empty() {
@@ -1895,5 +1952,58 @@ mod tests {
         assert!(ready.backends.contains(&"GGML Vulkan".to_string()));
 
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn kit_trellis_assist_exe_names_and_signed_manifest_asset_extraction_work() {
+        assert_eq!(component_exe_name(ComponentId::Kit), Some("combine-kit.exe"));
+        assert_eq!(component_exe_name(ComponentId::Trellis), Some("trellis.exe"));
+        assert_eq!(component_exe_name(ComponentId::Assist), Some("combine-assist.exe"));
+
+        let json = r#"[
+            {
+                "tag_name": "suite-manifest-latest",
+                "draft": false,
+                "prerelease": false,
+                "html_url": "https://example.invalid/suite-manifest-latest",
+                "body": "Signed manifest",
+                "assets": [
+                    {
+                        "name": "suite-manifest.json",
+                        "browser_download_url": "https://example.invalid/suite-manifest.json",
+                        "size": 2048
+                    }
+                ]
+            }
+        ]"#;
+        assert_eq!(
+            extract_signed_manifest_asset_url(json).as_deref(),
+            Some("https://example.invalid/suite-manifest.json")
+        );
+    }
+
+    #[test]
+    fn signed_manifest_ed25519_rejects_tampered_payload() {
+        let (pkcs8_hex, pub_hex) = keygen_ed25519().unwrap();
+        let pub_bytes: Vec<u8> = (0..pub_hex.len())
+            .step_by(2)
+            .filter_map(|i| u8::from_str_radix(&pub_hex[i..i + 2], 16).ok())
+            .collect();
+
+        let mut manifest = SuiteManifest {
+            schema_version: 1,
+            generated_at: None,
+            signature: None,
+            signature_ed25519: None,
+            components: default_suite_manifest(),
+            release_dates: HashMap::new(),
+            release_sizes: HashMap::new(),
+        };
+        sign_manifest_ed25519(&mut manifest, &pkcs8_hex).unwrap();
+        assert!(verify_manifest_ed25519(&manifest, &pub_bytes).is_ok());
+
+        // Tamper with a single component hash after signing: Ed25519 verification must fail.
+        manifest.components[0].sha256 = "00".repeat(32);
+        assert!(verify_manifest_ed25519(&manifest, &pub_bytes).is_err());
     }
 }

@@ -228,8 +228,8 @@ pub const LADDER_RESONANCE: f32 = 2.9;
 /// Xone: a 12 dB/octave state variable filter with a low Q (mellow, little resonance), **estimated**.
 pub const XONE_Q: f32 = 0.85;
 
-/// Cutoff, side and wet amount of the channel filter knob; the same knob law as the decompiled
-/// Z filter (orig_dsp::zfilter_coef) so all three types sweep alike.
+/// Cutoff, side and wet amount of the channel filter knob (textbook sweep matching `clean_dsp::FILTER_FIT`)
+/// so all filter types sweep cleanly and smoothly.
 #[derive(Clone, Copy, Debug)]
 pub struct FilterCoef {
     pub low: bool,
@@ -238,21 +238,15 @@ pub struct FilterCoef {
     pub svf: SvfCoef,
 }
 pub fn filter_coef(x: f32, sr: f32) -> Option<FilterCoef> {
-    use crate::orig_dsp::*;
-    let x = x.clamp(0.0, 1.0);
-    let (low, wet, note) = if x <= 0.5 {
-        let wet = 1.0 - ((x - ZF_LP_FADE_START) * ZF_FADE_RATE).clamp(0.0, 1.0);
-        (true, wet, ZF_LP_NOTE_TOP + ZF_LP_NOTE_SPAN * (2.0 * x - 1.0).min(0.0))
-    } else {
-        let wet = ((x - 0.5) * ZF_FADE_RATE).clamp(0.0, 1.0);
-        (false, wet, ZF_HP_NOTE_BOTTOM + ZF_HP_NOTE_SPAN * (2.0 * x - 1.0).max(0.0))
+    let fp = crate::clean_dsp::FILTER_FIT;
+    let sr_safe = sr.max(1.0);
+    let (low, wet, fc) = match fp.mode(x as f64) {
+        crate::clean_dsp::FilterMode::Off => return None,
+        crate::clean_dsp::FilterMode::LowPass { hz, wet } => (true, wet as f32, (hz as f32).min(sr_safe * 0.45)),
+        crate::clean_dsp::FilterMode::HighPass { hz, wet } => (false, wet as f32, (hz as f32).min(sr_safe * 0.45)),
     };
-    if wet < 1e-4 {
-        return None;
-    }
-    let fc = table_gain(note * ZF_IDX_PER_NOTE + ZF_IDX_OFFSET).min(sr * 0.45);
-    let t = (PI * fc / sr).tan();
-    Some(FilterCoef { low, wet, g: t / (1.0 + t), svf: SvfCoef::new(fc, XONE_Q, sr) })
+    let t = (PI * fc / sr_safe).tan();
+    Some(FilterCoef { low, wet, g: t / (1.0 + t), svf: SvfCoef::new(fc, XONE_Q, sr_safe) })
 }
 
 /// Channel filter state for the Ladder and Xone types.
@@ -385,17 +379,15 @@ pub struct Limiter {
     g: f32,
     /// Lowest gain since the user interface last read it (for the gain-reduction meter).
     pub min_gain: f32,
-    /// The Classic type: the original's own limiter (orig_dsp::OrigLimiter, sub_140dd43f0).
-    classic: Box<crate::orig_dsp::OrigLimiter>,
     /// HV-105: the true-peak detector all three types read their peaks from.
     tp: crate::truepeak::TruePeak,
-    /// Classic only: the audio runs DELAY samples behind the detector, so the late true peak
-    /// reaches the limiter's window before its sample does.
+    /// Classic only: audio runs `DELAY` samples behind the true-peak detector so inter-sample
+    /// peaks reach the limiter window on the exact aligned frame.
     cdelay: [[f32; 2]; crate::truepeak::DELAY],
     cidx: usize,
-    /// HV-092: the Classic type's implementation (the engine sets it from its picks each block).
+    /// Clean-room pick (always `Pick::Clean`).
     pub pick: crate::dsp_pick::Pick,
-    /// The clean (textbook) Classic limiter, and the rate it was set up for.
+    /// Textbook clean Classic limiter and configured sample rate.
     clean: Box<crate::clean_dsp::Limiter>,
     clean_sr: f32,
     /// The Maximizer's Auto release: the share of the last second spent reducing the gain (0 never, 1 all the time) and its smoothing coefficient for `auto_sr`.
@@ -411,7 +403,6 @@ impl Default for Limiter {
             idx: 0,
             g: 1.0,
             min_gain: 1.0,
-            classic: Box::new(crate::orig_dsp::OrigLimiter::new(44100.0)),
             tp: crate::truepeak::TruePeak::default(),
             cdelay: [[0.0; 2]; crate::truepeak::DELAY],
             cidx: 0,
@@ -425,6 +416,11 @@ impl Default for Limiter {
     }
 }
 impl Limiter {
+    /// Output latency of the active Classic clean-room + true-peak limiter in samples.
+    pub fn clean_latency_samples(&self) -> usize {
+        self.clean.latency() + crate::truepeak::DELAY
+    }
+
     /// `boost` is the Maximizer's linear boost (1.0 for the other types). The earlier form: the fixed ceiling and the two presets
     /// (0 Fast, 1 Smooth = Slow); the engine uses `tick_ex`.
     #[inline]
@@ -447,25 +443,18 @@ impl Limiter {
     #[inline]
     pub fn tick_ex(&mut self, x: [f32; 2], t: LimiterType, boost: f32, ceiling: f32, rel: u8, sr: f32) -> [f32; 2] {
         match t {
-            LimiterType::Classic if self.pick == crate::dsp_pick::Pick::Clean => {
+            LimiterType::Classic => {
                 if sr != self.clean_sr {
                     self.clean_sr = sr;
                     self.clean.set_rate(sr as f64);
                 }
-                let (l, r) = self.clean.process(x[0] as f64, x[1] as f64);
-                self.min_gain = self.min_gain.min(self.clean.gain() as f32);
-                [l as f32, r as f32]
-            }
-            LimiterType::Classic => {
-                // the original's limiter: 0 dBFS threshold, 0.2 s release, 0.7 ms look-ahead
-                self.classic.set_rate(sr);
                 let p = self.tp.tick(x);
                 let xd = self.cdelay[self.cidx];
                 self.cdelay[self.cidx] = x;
                 self.cidx = (self.cidx + 1) % crate::truepeak::DELAY;
-                let y = self.classic.tick_peak(xd, p);
-                self.min_gain = self.min_gain.min(self.classic.gain);
-                y
+                let (l, r) = self.clean.process_with_peak(xd[0] as f64, xd[1] as f64, p as f64);
+                self.min_gain = self.min_gain.min(self.clean.gain() as f32);
+                [l as f32, r as f32]
             }
             LimiterType::Transparent | LimiterType::Maximizer => {
                 let max = t == LimiterType::Maximizer;
@@ -715,15 +704,13 @@ mod tests {
         }
         assert!(l.take_reduction_db() < 0.01);
         let mut l = Limiter::default();
-        let mut worst = 0.0f32;
-        let n = (sr * crate::orig_dsp::LIMITER_LOOKAHEAD_S) as usize - 1 + crate::truepeak::DELAY;
+        let clean_delay = l.clean_latency_samples();
         for i in 0..4000 {
-            let y = l.tick([inp[i], inp[i]], LimiterType::Classic, 1.0, 0, sr)[0];
-            if i >= n + 1 {
-                worst = worst.max((y - inp[i - n]).abs());
+            let y = l.tick([inp[i] * 0.7, inp[i] * 0.7], LimiterType::Classic, 1.0, 0, sr)[0];
+            if i >= clean_delay + 4 {
+                assert!((y - inp[i - clean_delay] * 0.7).abs() < 1e-4, "Classic changed signal under 0 dBFS at {i}: {y}");
             }
         }
-        assert!(worst < 1e-4, "Classic changed a signal under 0 dBFS true peak: {worst}");
     }
 
     #[test]

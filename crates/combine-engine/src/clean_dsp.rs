@@ -565,6 +565,8 @@ impl ChannelFilter {
 /// A dry/wet law: the dry and wet gains for a knob position x (0..1).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum DryWetLaw {
+    /// Linear crossfade (`1 - x`, `x`): matches Group-mode FX dry/wet mix.
+    Linear,
     /// cos/sin, equal power.
     EqualPower,
     /// cos²/sin²: dry + wet = 1 (a raised-cosine crossfade).
@@ -580,6 +582,7 @@ impl DryWetLaw {
     pub fn gains(self, x: f64) -> (f64, f64) {
         let x = x.clamp(0.0, 1.0);
         match self {
+            DryWetLaw::Linear => (1.0 - x, x),
             DryWetLaw::EqualPower => ((x * PI / 2.0).cos(), (x * PI / 2.0).sin()),
             DryWetLaw::RaisedCosine => {
                 let c = (x * PI / 2.0).cos();
@@ -705,9 +708,14 @@ impl Limiter {
     }
     #[inline]
     pub fn process(&mut self, l: f64, r: f64) -> (f64, f64) {
+        self.process_with_peak(l, r, l.abs().max(r.abs()))
+    }
+    /// Processes `(l, r)` using an externally measured (e.g., 4x oversampled true-peak) detector level.
+    #[inline]
+    pub fn process_with_peak(&mut self, l: f64, r: f64, measured_peak: f64) -> (f64, f64) {
         let n = self.n;
         let i = self.idx;
-        let need = self.p.need(l.abs().max(r.abs()), self.ceiling);
+        let need = self.p.need(measured_peak.max(l.abs().max(r.abs())), self.ceiling);
         self.need[i] = need;
         let mut held = need;
         for j in 0..n {
@@ -827,7 +835,7 @@ mod tests {
 
     #[test]
     fn dry_wet_laws_hit_their_ends_and_the_measured_points() {
-        for law in [DryWetLaw::EqualPower, DryWetLaw::RaisedCosine, DryWetLaw::Knee { knee: 0.5, dry_pow: 2.0, wet_pow: 2.0 }, DryWetLaw::Power { dry_pow: 2.0, wet_pow: 2.0 }] {
+        for law in [DryWetLaw::Linear, DryWetLaw::EqualPower, DryWetLaw::RaisedCosine, DryWetLaw::Knee { knee: 0.5, dry_pow: 2.0, wet_pow: 2.0 }, DryWetLaw::Power { dry_pow: 2.0, wet_pow: 2.0 }] {
             let (d0, w0) = law.gains(0.0);
             let (d1, w1) = law.gains(1.0);
             assert!((d0 - 1.0).abs() < 1e-12 && w0.abs() < 1e-12 && d1.abs() < 1e-12 && (w1 - 1.0).abs() < 1e-12, "{law:?}");

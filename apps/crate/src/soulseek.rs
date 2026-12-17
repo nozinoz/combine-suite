@@ -95,7 +95,207 @@ pub fn now_ms() -> i64 {
         .map_or(0, |d| d.as_millis() as i64)
 }
 
+const WINCRED_PREFIX: &str = "Combine:Soulseek:";
+
+#[cfg(windows)]
+mod wincred {
+    use super::Credentials;
+    use std::ffi::c_void;
+
+    const CRED_TYPE_GENERIC: u32 = 1;
+    const CRED_PERSIST_LOCAL_MACHINE: u32 = 2;
+
+    #[repr(C)]
+    struct FileTime {
+        dw_low_date_time: u32,
+        dw_high_date_time: u32,
+    }
+
+    #[repr(C)]
+    struct CredentialW {
+        flags: u32,
+        ty: u32,
+        target_name: *mut u16,
+        comment: *mut u16,
+        last_written: FileTime,
+        credential_blob_size: u32,
+        credential_blob: *mut u8,
+        persist: u32,
+        attribute_count: u32,
+        attributes: *mut c_void,
+        target_alias: *mut u16,
+        user_name: *mut u16,
+    }
+
+    #[link(name = "advapi32")]
+    unsafe extern "system" {
+        fn CredWriteW(credential: *const CredentialW, flags: u32) -> i32;
+        fn CredReadW(
+            target_name: *const u16,
+            ty: u32,
+            flags: u32,
+            credential: *mut *mut CredentialW,
+        ) -> i32;
+        fn CredEnumerateW(
+            filter: *const u16,
+            flags: u32,
+            count: *mut u32,
+            credentials: *mut *mut *mut CredentialW,
+        ) -> i32;
+        fn CredDeleteW(target_name: *const u16, ty: u32, flags: u32) -> i32;
+        fn CredFree(buffer: *mut c_void);
+    }
+
+    fn to_wide(s: &str) -> Vec<u16> {
+        s.encode_utf16().chain(std::iter::once(0)).collect()
+    }
+
+    unsafe fn from_wide(p: *const u16) -> String {
+        if p.is_null() {
+            return String::new();
+        }
+        let mut len = 0usize;
+        unsafe {
+            while *p.add(len) != 0 {
+                len += 1;
+            }
+            String::from_utf16_lossy(std::slice::from_raw_parts(p, len))
+        }
+    }
+
+    unsafe fn parse_cred(c: &CredentialW) -> Option<(String, Credentials)> {
+        let target = unsafe { from_wide(c.target_name) };
+        let user_from_field = unsafe { from_wide(c.user_name) };
+        let username = if !user_from_field.trim().is_empty() {
+            user_from_field.trim().to_string()
+        } else {
+            target.strip_prefix(super::WINCRED_PREFIX)?.trim().to_string()
+        };
+        if username.is_empty() {
+            return None;
+        }
+        let password = if c.credential_blob.is_null() || c.credential_blob_size == 0 {
+            String::new()
+        } else {
+            let bytes = unsafe {
+                std::slice::from_raw_parts(c.credential_blob, c.credential_blob_size as usize)
+            };
+            String::from_utf8_lossy(bytes).into_owned()
+        };
+        let comment = unsafe { from_wide(c.comment) };
+        let auto_connect = comment != "auto_connect=0";
+        Some((
+            target,
+            Credentials {
+                username,
+                password,
+                auto_connect,
+            },
+        ))
+    }
+
+    pub fn write_target(target: &str, creds: &Credentials) -> Result<(), String> {
+        let mut target_w = to_wide(target);
+        let mut user_w = to_wide(creds.username.trim());
+        let mut comment_w = to_wide(if creds.auto_connect {
+            "auto_connect=1"
+        } else {
+            "auto_connect=0"
+        });
+        let mut blob = creds.password.as_bytes().to_vec();
+        let cred = CredentialW {
+            flags: 0,
+            ty: CRED_TYPE_GENERIC,
+            target_name: target_w.as_mut_ptr(),
+            comment: comment_w.as_mut_ptr(),
+            last_written: FileTime {
+                dw_low_date_time: 0,
+                dw_high_date_time: 0,
+            },
+            credential_blob_size: blob.len() as u32,
+            credential_blob: if blob.is_empty() {
+                std::ptr::null_mut()
+            } else {
+                blob.as_mut_ptr()
+            },
+            persist: CRED_PERSIST_LOCAL_MACHINE,
+            attribute_count: 0,
+            attributes: std::ptr::null_mut(),
+            target_alias: std::ptr::null_mut(),
+            user_name: user_w.as_mut_ptr(),
+        };
+        let ok = unsafe { CredWriteW(&cred, 0) };
+        if ok == 0 {
+            return Err(format!(
+                "Windows Credential Manager write failed ({})",
+                std::io::Error::last_os_error()
+            ));
+        }
+        Ok(())
+    }
+
+    pub fn read_target(target: &str) -> Option<Credentials> {
+        let target_w = to_wide(target);
+        let mut out: *mut CredentialW = std::ptr::null_mut();
+        let ok = unsafe { CredReadW(target_w.as_ptr(), CRED_TYPE_GENERIC, 0, &mut out) };
+        if ok == 0 || out.is_null() {
+            return None;
+        }
+        let parsed = unsafe { parse_cred(&*out) }.map(|(_, c)| c);
+        unsafe { CredFree(out.cast()) };
+        parsed
+    }
+
+    pub fn enumerate_prefixed(prefix: &str) -> Vec<(String, Credentials)> {
+        let filter = to_wide(&format!("{prefix}*"));
+        let mut count: u32 = 0;
+        let mut ptrs: *mut *mut CredentialW = std::ptr::null_mut();
+        let ok = unsafe { CredEnumerateW(filter.as_ptr(), 0, &mut count, &mut ptrs) };
+        if ok == 0 || ptrs.is_null() {
+            return Vec::new();
+        }
+        let mut res = Vec::new();
+        unsafe {
+            for idx in 0..count as usize {
+                let cptr = *ptrs.add(idx);
+                if !cptr.is_null() {
+                    if let Some((t, creds)) = parse_cred(&*cptr) {
+                        if t.starts_with(prefix) {
+                            res.push((t, creds));
+                        }
+                    }
+                }
+            }
+            CredFree(ptrs.cast());
+        }
+        res
+    }
+
+    pub fn delete_target(target: &str) {
+        let target_w = to_wide(target);
+        unsafe {
+            CredDeleteW(target_w.as_ptr(), CRED_TYPE_GENERIC, 0);
+        }
+    }
+}
+
 pub fn load_credentials() -> Option<Credentials> {
+    #[cfg(windows)]
+    {
+        if let Some((_, creds)) = wincred::enumerate_prefixed(WINCRED_PREFIX).into_iter().next() {
+            return Some(creds);
+        }
+        // One-time migration from legacy plaintext JSON to Windows Credential Manager.
+        let legacy_path = credentials_path();
+        if let Some(creds) = load_credentials_from(&legacy_path) {
+            if save_credentials(&creds).is_ok() {
+                let _ = fs::remove_file(&legacy_path);
+            }
+            return Some(creds);
+        }
+        return None;
+    }
+    #[cfg(not(windows))]
     load_credentials_from(&credentials_path())
 }
 
@@ -120,6 +320,26 @@ pub fn load_credentials_from(path: &Path) -> Option<Credentials> {
 }
 
 pub fn save_credentials(creds: &Credentials) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        let user = creds.username.trim();
+        if user.is_empty() {
+            return Err("Username cannot be empty".into());
+        }
+        let target = format!("{WINCRED_PREFIX}{user}");
+        for (existing_target, _) in wincred::enumerate_prefixed(WINCRED_PREFIX) {
+            if existing_target != target {
+                wincred::delete_target(&existing_target);
+            }
+        }
+        wincred::write_target(&target, creds)?;
+        let legacy = credentials_path();
+        if legacy.exists() {
+            let _ = fs::remove_file(&legacy);
+        }
+        return Ok(());
+    }
+    #[cfg(not(windows))]
     save_credentials_to(&credentials_path(), creds)
 }
 
@@ -137,6 +357,12 @@ pub fn save_credentials_to(path: &Path, creds: &Credentials) -> Result<(), Strin
 }
 
 pub fn clear_credentials() -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        for (target, _) in wincred::enumerate_prefixed(WINCRED_PREFIX) {
+            wincred::delete_target(&target);
+        }
+    }
     let path = credentials_path();
     if path.exists() {
         fs::remove_file(&path).map_err(|e| format!("Could not remove credentials: {e}"))?;
@@ -443,6 +669,8 @@ struct Inner {
     pierce_waiters: HashMap<u32, (String, String)>,
     peer_addr_waiters: HashMap<String, Vec<mpsc::Sender<Option<(Ipv4Addr, u16)>>>>,
     repaint_ctx: Option<egui::Context>,
+    auto_paused_ids: HashSet<u64>,
+    last_decks_pause: bool,
 }
 
 impl Inner {
@@ -468,6 +696,8 @@ impl Inner {
             pierce_waiters: HashMap::new(),
             peer_addr_waiters: HashMap::new(),
             repaint_ctx: None,
+            auto_paused_ids: HashSet::new(),
+            last_decks_pause: false,
         }
     }
 
@@ -686,6 +916,7 @@ impl SoulseekClient {
                 t.status = TransferStatus::Paused;
                 t.speed_bps = 0.0;
             }
+            g.auto_paused_ids.remove(&id);
             g.wake_ui();
         }
     }
@@ -696,6 +927,7 @@ impl SoulseekClient {
             let Some(idx) = g.transfers.iter().position(|t| t.id == id) else {
                 return;
             };
+            g.auto_paused_ids.remove(&id);
             let user = g.transfers[idx].username.clone();
             let path = g.transfers[idx].remote_path.clone();
             g.transfers[idx].pause_requested = false;
@@ -738,8 +970,10 @@ impl SoulseekClient {
 
     pub fn pause_all(&self) {
         let mut g = self.inner.lock().unwrap();
+        let mut paused_ids = Vec::new();
         for t in &mut g.transfers {
             if t.status.is_active() {
+                paused_ids.push(t.id);
                 t.pause_requested = true;
                 if matches!(
                     t.status,
@@ -750,7 +984,62 @@ impl SoulseekClient {
                 }
             }
         }
+        for id in paused_ids {
+            g.auto_paused_ids.remove(&id);
+        }
         g.wake_ui();
+    }
+
+    /// NB-006: pauses active Soulseek transfers while DECKS is playing live and
+    /// resumes only transfers paused by this guard once DECKS stops playing.
+    pub fn sync_decks_playback_pause(&self, decks_playing: bool) {
+        let to_resume: Vec<u64> = {
+            let mut g = self.inner.lock().unwrap();
+            if g.last_decks_pause == decks_playing && (!decks_playing || g.transfers.iter().all(|t| !t.status.is_active())) {
+                return;
+            }
+            g.last_decks_pause = decks_playing;
+            if decks_playing {
+                let mut paused_any = false;
+                let mut ids = Vec::new();
+                for t in &mut g.transfers {
+                    if t.status.is_active() {
+                        ids.push(t.id);
+                        t.pause_requested = true;
+                        if matches!(
+                            t.status,
+                            TransferStatus::Requested | TransferStatus::Queued(_)
+                        ) {
+                            t.status = TransferStatus::Paused;
+                            t.speed_bps = 0.0;
+                        }
+                        paused_any = true;
+                    }
+                }
+                for id in ids {
+                    g.auto_paused_ids.insert(id);
+                }
+                if paused_any {
+                    g.wake_ui();
+                }
+                Vec::new()
+            } else {
+                g.auto_paused_ids.drain().collect()
+            }
+        };
+        for id in to_resume {
+            let still_paused = {
+                let g = self.inner.lock().unwrap();
+                g.transfers.iter().any(|t| {
+                    t.id == id
+                        && (t.pause_requested || matches!(t.status, TransferStatus::Paused))
+                        && !t.status.is_finished()
+                })
+            };
+            if still_paused {
+                self.resume_transfer(id);
+            }
+        }
     }
 
     pub fn clear_finished(&self) {
@@ -2827,5 +3116,72 @@ mod tests {
         save_wantlist_to(&wpath, &list).unwrap();
         assert_eq!(load_wantlist_from(&wpath), list);
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn wincred_roundtrip_writes_reads_and_deletes() {
+        let target = format!("Combine:SoulseekUnitTest:{}", std::process::id());
+        let creds = Credentials {
+            username: "unit_tester".into(),
+            password: "s3cr3t!pass#word".into(),
+            auto_connect: false,
+        };
+        wincred::write_target(&target, &creds).unwrap();
+        let read_back = wincred::read_target(&target).expect("WinCred entry must exist");
+        assert_eq!(read_back, creds);
+        wincred::delete_target(&target);
+        assert!(wincred::read_target(&target).is_none());
+    }
+
+    #[test]
+    fn sync_decks_playback_pause_only_resumes_auto_paused_transfers() {
+        let client = SoulseekClient {
+            inner: Arc::new(Mutex::new(Inner::new())),
+        };
+        {
+            let mut g = client.inner.lock().unwrap();
+            g.transfers.push(TransferItem {
+                id: 1,
+                username: "peerA".into(),
+                remote_path: "a.flac".into(),
+                display_name: "a.flac".into(),
+                total_bytes: 1000,
+                downloaded_bytes: 200,
+                speed_bps: 100.0,
+                status: TransferStatus::Queued(1),
+                inbox_dir: PathBuf::from("inbox"),
+                token: None,
+                pause_requested: false,
+                cancel_requested: false,
+            });
+            g.transfers.push(TransferItem {
+                id: 2,
+                username: "peerB".into(),
+                remote_path: "b.flac".into(),
+                display_name: "b.flac".into(),
+                total_bytes: 1000,
+                downloaded_bytes: 500,
+                speed_bps: 0.0,
+                status: TransferStatus::Paused,
+                inbox_dir: PathBuf::from("inbox"),
+                token: None,
+                pause_requested: true,
+                cancel_requested: false,
+            });
+        }
+        client.sync_decks_playback_pause(true);
+        {
+            let g = client.inner.lock().unwrap();
+            assert_eq!(g.transfers[0].status, TransferStatus::Paused);
+            assert!(g.auto_paused_ids.contains(&1));
+            assert!(!g.auto_paused_ids.contains(&2));
+        }
+        client.sync_decks_playback_pause(false);
+        {
+            let g = client.inner.lock().unwrap();
+            assert_eq!(g.transfers[0].status, TransferStatus::Requested);
+            assert_eq!(g.transfers[1].status, TransferStatus::Paused);
+        }
     }
 }

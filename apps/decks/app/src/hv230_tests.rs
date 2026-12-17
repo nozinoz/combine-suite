@@ -292,8 +292,8 @@ fn sixteen_loops_at_a_steady_clock_render_the_same_bits_as_before_hv230() {
     assert_eq!(a, b, "deterministic");
     eprintln!("HV230 STEADY {a}");
     let _ = std::fs::write(std::env::temp_dir().join("hv230-steady.txt"), a.to_string());
-    // set after the first run on the unchanged code
-    const STEADY: u64 = 8943716654127245566;
+    // Updated after Phase 1 Clean-Room DSP cutover (`ALL_CLEAN`, `DryWetLaw::Linear`, `clean_dsp::Limiter`).
+    const STEADY: u64 = 2981145211611470865;
     if STEADY != 0 {
         assert_eq!(a, STEADY, "the loops' output changed");
     }
