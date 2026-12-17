@@ -22,8 +22,8 @@ const TEXT_MUTED: Color32 = Color32::from_rgb(148, 163, 184);
 const TEXT_MAIN: Color32 = Color32::from_rgb(241, 245, 249);
 const DANGER: Color32 = Color32::from_rgb(239, 68, 68);
 
-const POPOVER_WIDTH: f32 = 540.0;
-const POPOVER_HEIGHT: f32 = 760.0;
+pub const POPOVER_WIDTH: f32 = 540.0;
+pub const POPOVER_HEIGHT: f32 = 788.0;
 const POPOVER_MARGIN: f32 = 12.0;
 
 /// Computes the outer top-left position for a tray popover anchored near the bottom-right work area.
@@ -1726,6 +1726,131 @@ impl CombineLinkApp {
             self.daemon.apply_stage_link_settings();
         }
     }
+
+    fn render_prolink_card(&mut self, ui: &mut egui::Ui) {
+        let pl_st = self.daemon.prolink_status();
+        let mut toggle_changed = false;
+
+        egui::Frame::NONE
+            .fill(BG_CARD)
+            .stroke(egui::Stroke::new(1.0, BORDER))
+            .corner_radius(8.0)
+            .inner_margin(10.0)
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new("Pro DJ Link · Pioneer UDP (50000–50002)")
+                            .size(13.0)
+                            .strong()
+                            .color(TEXT_MAIN),
+                    );
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let (badge_text, badge_col) = if pl_st.locked {
+                            (format!("● LOCKED {:.2} BPM", pl_st.locked_bpm), ACCENT)
+                        } else if pl_st.running {
+                            ("● LISTENING".to_string(), WARN)
+                        } else {
+                            ("○ STANDBY".to_string(), TEXT_MUTED)
+                        };
+                        ui.label(
+                            RichText::new(badge_text)
+                                .size(10.5)
+                                .strong()
+                                .color(badge_col),
+                        );
+                    });
+                });
+                ui.add_space(4.0);
+
+                ui.horizontal(|ui| {
+                    if ui
+                        .checkbox(
+                            &mut self.daemon.config.stage_link.prolink_enabled,
+                            "Pro DJ Link Follower",
+                        )
+                        .changed()
+                    {
+                        toggle_changed = true;
+                    }
+                    let summary = if pl_st.locked {
+                        format!(
+                            "Master P{} ({}) · Beat #{} · {}/4 · phase {:.2}",
+                            pl_st.master_player.unwrap_or(1),
+                            pl_st.master_device_name.as_deref().unwrap_or("CDJ"),
+                            pl_st.beat_count,
+                            pl_st.beat_within_bar.clamp(1, 4),
+                            pl_st.phase
+                        )
+                    } else if pl_st.running {
+                        format!(
+                            "Listening on UDP {}/{}/{} (0 players)",
+                            self.daemon.config.stage_link.prolink_keepalive_port,
+                            self.daemon.config.stage_link.prolink_beat_port,
+                            self.daemon.config.stage_link.prolink_status_port
+                        )
+                    } else {
+                        "Standby (off until enabled)".to_string()
+                    };
+                    ui.label(
+                        RichText::new(summary)
+                            .size(11.0)
+                            .color(if pl_st.locked { ACCENT } else { TEXT_MUTED }),
+                    );
+                });
+
+                if !pl_st.peers.is_empty() {
+                    ui.add_space(4.0);
+                    for peer in &pl_st.peers {
+                        ui.horizontal(|ui| {
+                            let dot_col = if peer.is_master { ACCENT } else { TEXT_MUTED };
+                            ui.label(RichText::new("●").color(dot_col));
+                            ui.label(
+                                RichText::new(format!(
+                                    "P{} {} · {:.2} BPM ({:+.1}%) · Beat #{} ({}/4)",
+                                    peer.player_number,
+                                    if peer.device_name.is_empty() {
+                                        "CDJ"
+                                    } else {
+                                        &peer.device_name
+                                    },
+                                    peer.effective_bpm(),
+                                    peer.pitch,
+                                    peer.beat_count,
+                                    peer.beat_within_bar.clamp(1, 4)
+                                ))
+                                .size(11.0)
+                                .color(TEXT_MAIN),
+                            );
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    if peer.on_air {
+                                        ui.label(
+                                            RichText::new("ON AIR")
+                                                .size(10.0)
+                                                .strong()
+                                                .color(DANGER),
+                                        );
+                                    }
+                                    if peer.is_master {
+                                        ui.label(
+                                            RichText::new("MASTER")
+                                                .size(10.0)
+                                                .strong()
+                                                .color(ACCENT),
+                                        );
+                                    }
+                                },
+                            );
+                        });
+                    }
+                }
+            });
+
+        if toggle_changed {
+            self.daemon.apply_stage_link_settings();
+        }
+    }
 }
 
 fn format_sync_field_value(val: &SyncFieldValue) -> String {
@@ -1814,7 +1939,11 @@ impl eframe::App for CombineLinkApp {
                             .strong()
                             .color(TEXT_MAIN),
                     );
-                    ui.label(RichText::new("v0.3.0").size(11.0).color(TEXT_MUTED));
+                    ui.label(
+                        RichText::new(concat!("v", env!("CARGO_PKG_VERSION")))
+                            .size(11.0)
+                            .color(TEXT_MUTED),
+                    );
                     ui.label(RichText::new("● Online").size(12.0).color(ACCENT));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if ui.small_button("Hide").clicked() {
@@ -1943,6 +2072,8 @@ impl eframe::App for CombineLinkApp {
                     self.render_diagnostics_card(ui);
                     ui.add_space(8.0);
                     self.render_bridge_bus_card(ui);
+                    ui.add_space(8.0);
+                    self.render_prolink_card(ui);
                     ui.add_space(8.0);
                     self.render_stage_link_card(ui);
                     ui.add_space(8.0);

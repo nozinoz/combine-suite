@@ -2,7 +2,7 @@
 
 use combine_link::daemon::{default_config_path, CombineLinkConfig, CombineLinkDaemon};
 use combine_link::tray::TrayController;
-use combine_link::ui::CombineLinkApp;
+use combine_link::ui::{CombineLinkApp, POPOVER_HEIGHT, POPOVER_WIDTH};
 use eframe::egui;
 use std::path::PathBuf;
 
@@ -53,6 +53,54 @@ fn seed_demo_state(daemon: &mut CombineLinkDaemon, temp_root: &std::path::Path) 
 
     daemon.run_stage_link_preflight_sync(false);
     daemon.set_stage_clock_transport(126.0, true, Some(2.0));
+
+    {
+        use combine_sync::{ProlinkBeatPacket, ProlinkStatusPacket};
+        let from_p1: std::net::SocketAddr = "192.168.10.51:50001".parse().unwrap();
+        let from_p2: std::net::SocketAddr = "192.168.10.52:50001".parse().unwrap();
+        let p1_status = ProlinkStatusPacket {
+            device_name: "CDJ-3000-A".to_string(),
+            player_number: 1,
+            is_playing: true,
+            is_master: true,
+            is_synced: false,
+            on_air: true,
+            pitch: 2.0,
+            bpm: 128.0,
+            beat_count: 16,
+            beat_within_bar: 4,
+            packet_counter: 1,
+        };
+        let p1_beat = ProlinkBeatPacket {
+            device_name: "CDJ-3000-A".to_string(),
+            player_number: 1,
+            next_beat_ms: 460,
+            second_beat_ms: 919,
+            next_bar_ms: 460,
+            fourth_beat_ms: 1838,
+            second_bar_ms: 2298,
+            eighth_bar_ms: 13327,
+            pitch: 2.0,
+            bpm: 128.0,
+            beat_within_bar: 4,
+        };
+        let p2_status = ProlinkStatusPacket {
+            device_name: "CDJ-3000-B".to_string(),
+            player_number: 2,
+            is_playing: true,
+            is_master: false,
+            is_synced: true,
+            on_air: false,
+            pitch: 2.0,
+            bpm: 128.0,
+            beat_count: 16,
+            beat_within_bar: 4,
+            packet_counter: 1,
+        };
+        daemon.prolink_handle().ingest_packet(&p1_status.encode_bytes(), from_p1);
+        daemon.prolink_handle().ingest_packet(&p1_beat.encode_bytes(), from_p1);
+        daemon.prolink_handle().ingest_packet(&p2_status.encode_bytes(), from_p2);
+    }
 
     daemon.last_sync_status = Some("Synced delta rev 42 · 1 clash waiting review".to_string());
     daemon.pending_conflicts.push(SyncConflict {
@@ -140,6 +188,7 @@ fn main() -> eframe::Result<()> {
             cfg.stage_link.clock_bpm = 126.0;
             cfg.stage_link.stage_audio_enabled = true;
             cfg.stage_link.guest_ws_enabled = true;
+            cfg.stage_link.prolink_enabled = true;
         }
     }
     if !cfg_path.exists() {
@@ -159,7 +208,7 @@ fn main() -> eframe::Result<()> {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("Combine Link")
-            .with_inner_size([540.0, 760.0])
+            .with_inner_size([POPOVER_WIDTH, POPOVER_HEIGHT])
             .with_min_inner_size([420.0, 480.0])
             .with_visible(!minimized),
         ..Default::default()

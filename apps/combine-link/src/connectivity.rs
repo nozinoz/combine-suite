@@ -425,6 +425,10 @@ pub struct CombineLinkIpcStatus {
     pub guest_ws_listening: bool,
     pub guest_ws_port: u16,
     pub guest_ws_clients: u16,
+    pub prolink_running: bool,
+    pub prolink_locked: bool,
+    pub prolink_bpm: f64,
+    pub prolink_peers: usize,
     pub pending_conflicts_count: usize,
     pub default_dest_dir: PathBuf,
 }
@@ -518,6 +522,10 @@ mod tests {
             guest_ws_listening: false,
             guest_ws_port: 0,
             guest_ws_clients: 0,
+            prolink_running: false,
+            prolink_locked: false,
+            prolink_bpm: 0.0,
+            prolink_peers: 0,
             pending_conflicts_count: 0,
             default_dest_dir: root.join("Incoming"),
         };

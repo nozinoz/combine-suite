@@ -876,3 +876,67 @@ fn daemon_remote_browse_preview_two_way_delta_sync_and_conflict_resolution() {
     d_gig.shutdown();
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[test]
+fn daemon_prolink_two_players_and_follower_loopback() {
+    use combine_sync::ProlinkEmulatorPlayer;
+
+    let root = scratch_dir("prolink-e2e");
+    let (mut cfg, cfg_path) =
+        make_daemon_config(&root, "follower", "dev-prolink-fol", "Combine-Booth", "556677");
+    cfg.stage_link.prolink_enabled = true;
+    cfg.save(&cfg_path).unwrap();
+
+    let mut daemon = CombineLinkDaemon::start(cfg, cfg_path, true).unwrap();
+    let (ka_addr, beat_addr, st_addr) = daemon
+        .prolink_addrs()
+        .expect("prolink UDP sockets must bind when enabled");
+
+    let mut p1 = ProlinkEmulatorPlayer::new(1, "CDJ-3000-A", 128.0, ka_addr, beat_addr, st_addr)
+        .unwrap();
+    p1.is_master = true;
+    p1.on_air = true;
+    p1.pitch = 2.0; // effective 130.56 BPM
+
+    let mut p2 = ProlinkEmulatorPlayer::new(2, "CDJ-3000-B", 128.0, ka_addr, beat_addr, st_addr)
+        .unwrap();
+    p2.is_master = false;
+    p2.on_air = false;
+    p2.pitch = 2.0;
+
+    p1.send_keepalive().unwrap();
+    p2.send_keepalive().unwrap();
+    for _ in 0..3 {
+        p1.step_and_send_beat().unwrap();
+        p2.step_and_send_beat().unwrap();
+        std::thread::sleep(Duration::from_millis(20));
+    }
+
+    assert!(
+        poll_until(&mut daemon, Duration::from_secs(3), |d| {
+            let st = d.prolink_status();
+            st.locked && st.peers.len() == 2 && st.beat_count >= 3
+        }),
+        "CombineLinkDaemon should lock tempo and beat phase to two Pro DJ Link players"
+    );
+
+    let st = daemon.prolink_status();
+    assert_eq!(st.master_player, Some(1));
+    assert!((st.locked_bpm - 130.56).abs() < 0.05);
+    assert_eq!(st.beat_within_bar, 3);
+
+    daemon.write_ipc_status(true);
+    let ipc = read_ipc_status_file(&daemon.ipc_status_path()).unwrap();
+    assert!(ipc.prolink_running);
+    assert!(ipc.prolink_locked);
+    assert_eq!(ipc.prolink_peers, 2);
+    assert!((ipc.prolink_bpm - 130.56).abs() < 0.05);
+
+    // Toggling off closes sockets cleanly
+    daemon.set_prolink_enabled(false);
+    assert!(daemon.prolink_addrs().is_none());
+    assert!(!daemon.prolink_status().running);
+
+    daemon.shutdown();
+    let _ = std::fs::remove_dir_all(&root);
+}

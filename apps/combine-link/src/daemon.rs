@@ -17,14 +17,16 @@ use combine_sync::{
     resolve_sync_conflict as sync_resolve_conflict, run_stage_link_preflight,
     send_pull_offer_notice, write_ipc_refresh_signal, AudioLinkRole, DeltaReport, DiscoveryConfig,
     DiscoveryHandle, IncomingTransferRequest, LibraryBrowseResponse, LibraryPullOfferRequest,
-    PairingPolicy, PeerDevice, PeerRegistry, PullOfferNotice, PullOfferOptions, RemoteTrackPreview,
-    ServerTransferEvent, SqliteImportSummary, StageAudioConfig, StageAudioJitterStats,
-    StageAudioStreamHandle, StageClockConfig, StageClockHandle, StageClockStatus,
-    StageLinkPreflightReport, SyncConflict, SyncConflictResolution, SyncDeltaExchangeResponse,
-    SyncDeltaMergeReport, SyncDeltaPolicy, SyncEditOrigin, SyncManifest, SyncScope,
-    SyncServerConfig, SyncServerHandle, TransferCompleteResponse, TransferPhase,
-    WsGuestServerConfig, WsGuestServerHandle, DEFAULT_DISCOVERY_PORT, DEFAULT_STAGE_AUDIO_PORT,
-    DEFAULT_STAGE_CLOCK_PORT, DEFAULT_WS_GUEST_PORT,
+    PairingPolicy, PeerDevice, PeerRegistry, ProlinkConfig, ProlinkHandle, ProlinkStatus,
+    PullOfferNotice, PullOfferOptions, RemoteTrackPreview, ServerTransferEvent, SqliteImportSummary,
+    StageAudioConfig, StageAudioJitterStats, StageAudioStreamHandle, StageClockConfig,
+    StageClockHandle, StageClockStatus, StageLinkPreflightReport, SyncConflict,
+    SyncConflictResolution, SyncDeltaExchangeResponse, SyncDeltaMergeReport, SyncDeltaPolicy,
+    SyncEditOrigin, SyncManifest, SyncScope, SyncServerConfig, SyncServerHandle,
+    TransferCompleteResponse, TransferPhase, WsGuestServerConfig, WsGuestServerHandle,
+    DEFAULT_DISCOVERY_PORT, DEFAULT_PROLINK_BEAT_PORT, DEFAULT_PROLINK_KEEPALIVE_PORT,
+    DEFAULT_PROLINK_STATUS_PORT, DEFAULT_STAGE_AUDIO_PORT, DEFAULT_STAGE_CLOCK_PORT,
+    DEFAULT_WS_GUEST_PORT,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -190,6 +192,10 @@ pub struct StageLinkSettings {
     pub guest_ws_port: u16,
     pub ws_request_token: String,
     pub ws_curate_token: String,
+    pub prolink_enabled: bool,
+    pub prolink_keepalive_port: u16,
+    pub prolink_beat_port: u16,
+    pub prolink_status_port: u16,
 }
 
 impl Default for StageLinkSettings {
@@ -206,6 +212,10 @@ impl Default for StageLinkSettings {
             guest_ws_port: DEFAULT_WS_GUEST_PORT,
             ws_request_token: String::new(),
             ws_curate_token: String::new(),
+            prolink_enabled: false,
+            prolink_keepalive_port: DEFAULT_PROLINK_KEEPALIVE_PORT,
+            prolink_beat_port: DEFAULT_PROLINK_BEAT_PORT,
+            prolink_status_port: DEFAULT_PROLINK_STATUS_PORT,
         }
     }
 }
@@ -664,6 +674,7 @@ pub struct CombineLinkDaemon {
     stage_clock: StageClockHandle,
     stage_audio: StageAudioStreamHandle,
     ws_guest: Option<WsGuestServerHandle>,
+    prolink: ProlinkHandle,
     loopback_only: bool,
     last_bus_sig: (bool, Option<u16>, TalkLightState, &'static str),
     prompt_rx: Receiver<IncomingTransferRequest>,
@@ -786,6 +797,7 @@ impl CombineLinkDaemon {
         let stage_clock = start_stage_clock(&config, loopback_only);
         let stage_audio = start_stage_audio(&config, loopback_only);
         let ws_guest = start_ws_guest(&config, loopback_only);
+        let prolink = start_prolink(&config, loopback_only);
         let initial_bus_st = bridge_bus.status();
         let last_bus_sig = (
             initial_bus_st.dlive_connected,
@@ -829,6 +841,7 @@ impl CombineLinkDaemon {
             stage_clock,
             stage_audio,
             ws_guest,
+            prolink,
             loopback_only,
             last_bus_sig,
             prompt_rx,
@@ -1845,6 +1858,30 @@ impl CombineLinkDaemon {
         self.ws_guest.as_ref()
     }
 
+    pub fn prolink_status(&self) -> ProlinkStatus {
+        self.prolink.status()
+    }
+
+    pub fn prolink_addrs(&self) -> Option<(SocketAddr, SocketAddr, SocketAddr)> {
+        Some((
+            self.prolink.keepalive_addr()?,
+            self.prolink.beat_addr()?,
+            self.prolink.status_addr()?,
+        ))
+    }
+
+    pub fn prolink_handle(&self) -> &ProlinkHandle {
+        &self.prolink
+    }
+
+    pub fn set_prolink_enabled(&mut self, enabled: bool) {
+        if self.config.stage_link.prolink_enabled == enabled {
+            return;
+        }
+        self.config.stage_link.prolink_enabled = enabled;
+        self.apply_stage_link_settings();
+    }
+
     pub fn apply_stage_link_settings(&mut self) {
         self.save_config();
         self.stage_clock.stop();
@@ -1852,9 +1889,11 @@ impl CombineLinkDaemon {
         if let Some(mut ws) = self.ws_guest.take() {
             ws.stop();
         }
+        self.prolink.stop();
         self.stage_clock = start_stage_clock(&self.config, self.loopback_only);
         self.stage_audio = start_stage_audio(&self.config, self.loopback_only);
         self.ws_guest = start_ws_guest(&self.config, self.loopback_only);
+        self.prolink = start_prolink(&self.config, self.loopback_only);
         self.write_ipc_status(true);
     }
 
@@ -2542,6 +2581,7 @@ impl CombineLinkDaemon {
             })
             .collect();
 
+        let prolink_st = self.prolink.status();
         CombineLinkIpcStatus {
             version: 1,
             online,
@@ -2595,6 +2635,10 @@ impl CombineLinkDaemon {
                 .as_ref()
                 .map(|w| w.state().connected_clients)
                 .unwrap_or(0),
+            prolink_running: prolink_st.running,
+            prolink_locked: prolink_st.locked,
+            prolink_bpm: prolink_st.locked_bpm,
+            prolink_peers: prolink_st.peers.len(),
             pending_conflicts_count: self.pending_conflicts.len(),
             default_dest_dir: self.config.default_dest_dir.clone(),
         }
@@ -2628,6 +2672,7 @@ impl CombineLinkDaemon {
         if let Some(mut ws) = self.ws_guest.take() {
             ws.stop();
         }
+        self.prolink.stop();
         self.bridge_bus.stop();
         self.connectivity.stop();
         if let Some(mut d) = self.discovery.take() {
@@ -2728,6 +2773,33 @@ fn start_ws_guest(config: &CombineLinkConfig, loopback_only: bool) -> Option<WsG
         ..WsGuestServerConfig::default()
     })
     .ok()
+}
+
+fn start_prolink(config: &CombineLinkConfig, loopback_only: bool) -> ProlinkHandle {
+    let bind_ip = if loopback_only {
+        IpAddr::V4(Ipv4Addr::LOCALHOST)
+    } else {
+        IpAddr::V4(Ipv4Addr::UNSPECIFIED)
+    };
+    let (ka_port, beat_port, status_port) = if loopback_only {
+        (0, 0, 0)
+    } else {
+        (
+            config.stage_link.prolink_keepalive_port,
+            config.stage_link.prolink_beat_port,
+            config.stage_link.prolink_status_port,
+        )
+    };
+    let pl_cfg = ProlinkConfig {
+        enabled: config.stage_link.prolink_enabled,
+        bind_ip,
+        keepalive_port: ka_port,
+        beat_port,
+        status_port,
+        device_name: config.device_name.clone(),
+        ..ProlinkConfig::default()
+    };
+    ProlinkHandle::start(pl_cfg.clone()).unwrap_or_else(|_| ProlinkHandle::disabled(&pl_cfg))
 }
 
 fn summarize_audio_preview(

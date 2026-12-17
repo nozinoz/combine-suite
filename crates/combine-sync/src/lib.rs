@@ -4,6 +4,7 @@
 pub mod delta;
 pub mod discovery;
 pub mod hash;
+pub mod prolink;
 pub mod protocol;
 pub mod security;
 pub mod sqlite_import;
@@ -18,6 +19,13 @@ pub use discovery::{
     BeaconPayload, DiscoveryConfig, DiscoveryHandle, PeerRegistry,
 };
 pub use hash::{atomic_write_verified, sanitize_rel_path, sha256_bytes, sha256_file};
+pub use prolink::{
+    decode_prolink_packet, pitch_percent_to_raw, raw_to_pitch_percent, ProlinkBeatPacket,
+    ProlinkConfig, ProlinkEmulatorPlayer, ProlinkHandle, ProlinkKeepalivePacket, ProlinkPacket,
+    ProlinkPeer, ProlinkPeerTable, ProlinkStatus, ProlinkStatusPacket,
+    DEFAULT_PROLINK_BEAT_PORT, DEFAULT_PROLINK_KEEPALIVE_PORT, DEFAULT_PROLINK_STATUS_PORT,
+    PROLINK_MAGIC,
+};
 pub use protocol::{
     format_bytes, DeltaReport, LibraryBrowsePlaylist, LibraryBrowseResponse, LibraryBrowseTrack,
     LibraryPullOfferRequest, LibraryPullOfferResponse, PeerDevice, SyncConflict, SyncCueEntry,
