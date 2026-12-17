@@ -4,13 +4,16 @@ use crate::audio_io::ConsoleAudioEngine;
 use crate::broadcast::BroadcastWorker;
 use crate::foh_io::{self, FohJobConfig, FohWorker};
 use crate::lighting::LightingEngine;
+use crate::perf_capture;
 use crate::show_control::ShowControlEngine;
 use crate::show_recorder::ShowRecorderEngine;
 use crate::telemetry::{
     DeckTelemetry, FlightDumpSummary, HealthStatus, TelemetrySnapshot, TelemetryStore, CONSOLE_SCOPE,
 };
 use crate::ui_workspaces;
+use combine_api::console::ExtendedConsoleSnapshot;
 use combine_api::pipe_door::MasterControlCmd;
+use combine_api::ws_door::GuestScope;
 use eframe::egui::{self, Color32, FontId, Pos2, Rect, RichText, Stroke, StrokeKind, Vec2};
 use std::net::SocketAddr;
 use std::path::PathBuf;
@@ -45,6 +48,9 @@ impl WorkspaceTab {
 pub struct ConsoleUiState {
     pub active_tab: WorkspaceTab,
     pub bottom_tab: u8,
+    pub show_8_decks: bool,
+    pub perfcapture_status: Option<String>,
+    pub ws_ack_ids: Vec<u64>,
     pub foh_broadcast_target: String,
     pub foh_use_pcm_pipe: bool,
     pub foh_note: Option<String>,
@@ -71,7 +77,10 @@ impl Default for ConsoleUiState {
         let base_rec = foh_io::default_recordings_dir();
         Self {
             active_tab: WorkspaceTab::FohMonitor,
-            bottom_tab: 0,
+            bottom_tab: 4, // Show WebSocket Guest monitor cleanly in default view
+            show_8_decks: true,
+            perfcapture_status: None,
+            ws_ack_ids: Vec::new(),
             foh_broadcast_target: "127.0.0.1:9100".to_string(),
             foh_use_pcm_pipe: true,
             foh_note: None,
@@ -154,7 +163,8 @@ pub fn render(
 ) {
     let snap = store.snapshot.clone().unwrap_or_default();
     let api_snap = snap.to_api_snapshot();
-    let strips = snap.all_strips();
+    let ext_snap = snap.to_extended_api_snapshot();
+    let strips = snap.visible_strips(ui_state.show_8_decks);
     let dim_offline = store.status == HealthStatus::Offline && store.snapshot.is_none();
 
     egui::Frame::new()
@@ -165,6 +175,18 @@ pub fn render(
 
             // 1. Top status & workspace tab bar
             draw_top_bar(ui, store, &snap, show_ctrl, recorder, ui_state);
+
+            if let Some(ref pc_note) = ui_state.perfcapture_status {
+                egui::Frame::new()
+                    .fill(OK_FILL)
+                    .stroke(Stroke::new(1.0, OK_LINE))
+                    .corner_radius(4.0)
+                    .inner_margin(egui::Margin::symmetric(10, 4))
+                    .show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.label(RichText::new(pc_note).size(11.5).color(OK_GREEN));
+                    });
+            }
 
             // 2. Corrupt JSON warning banner (if any)
             if let Some(ref warn) = store.parse_warning {
@@ -183,7 +205,11 @@ pub fn render(
                 WorkspaceTab::FohMonitor => {
                     let full = ui.available_rect_before_wrap();
                     let gap = 8.0;
-                    let top_h = ((full.height() - gap) * 0.56).clamp(290.0, 440.0);
+                    let top_h = if strips.len() > 4 {
+                        ((full.height() - gap) * 0.63).clamp(420.0, 480.0)
+                    } else {
+                        ((full.height() - gap) * 0.56).clamp(290.0, 440.0)
+                    };
                     let main_w = 240.0;
                     let decks_w = (full.width() - main_w - gap).max(400.0);
 
@@ -193,33 +219,33 @@ pub fn render(
                         Vec2::new(main_w, top_h),
                     );
 
-                    // 3. Dynamic Decks (4-8+ A..H & AudioLink) + Main Channel strip
+                    // 3. Dynamic Decks (4-deck A..D or 8-deck A..H & AudioLink) + Main Channel strip
                     ui.scope_builder(egui::UiBuilder::new().max_rect(decks_rect), |ui| {
                         if strips.len() <= 4 {
                             ui.columns(4, |cols| {
                                 for idx in 0..4 {
-                                    draw_deck_strip(&mut cols[idx], &strips[idx], top_h, dim_offline);
+                                    draw_deck_strip(&mut cols[idx], &strips[idx], top_h, false, dim_offline);
                                 }
                             });
                         } else {
+                            let row_h = ((top_h - 6.0) * 0.5).clamp(185.0, 224.0);
                             egui::ScrollArea::vertical()
                                 .id_salt("console-strips-scroll")
                                 .show(ui, |ui| {
-                                    let row_h = 265.0;
                                     for chunk in strips.chunks(4) {
                                         ui.columns(4, |cols| {
                                             for (i, deck) in chunk.iter().enumerate() {
-                                                draw_deck_strip(&mut cols[i], deck, row_h, dim_offline);
+                                                draw_deck_strip(&mut cols[i], deck, row_h, true, dim_offline);
                                             }
                                         });
-                                        ui.add_space(6.0);
+                                        ui.add_space(4.0);
                                     }
                                 });
                         }
                     });
 
                     ui.scope_builder(egui::UiBuilder::new().max_rect(main_rect), |ui| {
-                        draw_main_strip(ui, &snap, &api_snap, top_h, dim_offline);
+                        draw_main_strip(ui, &snap, &ext_snap, top_h, dim_offline);
                     });
 
                     // 4. Health & Overload + Flight Dumps / Show Sync / FOH I/O panel
@@ -242,7 +268,9 @@ pub fn render(
                     });
 
                     ui.scope_builder(egui::UiBuilder::new().max_rect(dumps_rect), |ui| {
-                        draw_right_bottom_panel(ui, store, lighting, foh, ui_state, &snap, bottom_h);
+                        draw_right_bottom_panel(
+                            ui, store, lighting, foh, show_ctrl, ui_state, &snap, bottom_h,
+                        );
                     });
 
                     ui.allocate_rect(full, egui::Sense::hover());
@@ -330,6 +358,50 @@ fn draw_top_bar(
                     AUDIOLINK_CYAN,
                 );
 
+                let deck_lbl = if ui_state.show_8_decks {
+                    "Decks A-H (8)"
+                } else {
+                    "Decks A-D (4)"
+                };
+                let deck_btn = egui::Button::new(
+                    RichText::new(deck_lbl)
+                        .size(10.5)
+                        .strong()
+                        .color(if ui_state.show_8_decks { AUDIOLINK_CYAN } else { MUTED }),
+                )
+                .fill(if ui_state.show_8_decks { INFO_FILL } else { PANEL_RAISE })
+                .stroke(Stroke::new(
+                    1.0,
+                    if ui_state.show_8_decks { AUDIOLINK_CYAN } else { DIVIDER },
+                ))
+                .corner_radius(3.0);
+                if ui.add(deck_btn).clicked() {
+                    ui_state.show_8_decks = !ui_state.show_8_decks;
+                }
+
+                let ws_state = snap.ws_door.to_api_state();
+                let ws_lbl = if ws_state.listening {
+                    format!("WS :{} · {} cli", ws_state.port, ws_state.connected_clients)
+                } else {
+                    "WS OFF".to_string()
+                };
+                let ws_btn = egui::Button::new(
+                    RichText::new(ws_lbl)
+                        .size(10.5)
+                        .strong()
+                        .color(if ws_state.listening { OK_GREEN } else { MUTED }),
+                )
+                .fill(if ws_state.listening { OK_FILL } else { PANEL_RAISE })
+                .stroke(Stroke::new(
+                    1.0,
+                    if ws_state.listening { OK_LINE } else { DIVIDER },
+                ))
+                .corner_radius(3.0);
+                if ui.add(ws_btn).clicked() {
+                    ui_state.active_tab = WorkspaceTab::FohMonitor;
+                    ui_state.bottom_tab = 4;
+                }
+
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let rec_st = recorder.status();
                     if rec_st.recording || snap.recording {
@@ -348,6 +420,17 @@ fn draw_top_bar(
                     } else {
                         pill(ui, "GIG OFF", PANEL_RAISE, DIVIDER, MUTED);
                     }
+                    if ui.button("Export PerfCapture").clicked() {
+                        let out = std::env::temp_dir().join("console-perfcapture.json");
+                        ui_state.perfcapture_status =
+                            match perf_capture::export_perfcapture_json(&out, snap, show_ctrl) {
+                                Ok(n) => Some(format!(
+                                    "Exported PerfCapture ({n} events) -> {}",
+                                    out.display()
+                                )),
+                                Err(e) => Some(e),
+                            };
+                    }
                     if ui_state.foh_control_enabled && !snap.gig_mode {
                         pill(ui, "FOH CONTROL", WARN_FILL, WARN_LINE, GOLD);
                     }
@@ -356,27 +439,39 @@ fn draw_top_bar(
         });
 }
 
-fn draw_deck_strip(ui: &mut egui::Ui, deck: &DeckTelemetry, height: f32, dim: bool) {
+fn draw_deck_strip(
+    ui: &mut egui::Ui,
+    deck: &DeckTelemetry,
+    height: f32,
+    compact: bool,
+    dim: bool,
+) {
     let header_col = match deck.deck_type.to_ascii_lowercase().as_str() {
         "stems" => STEM_PURPLE,
         "audiolink" => AUDIOLINK_CYAN,
+        "synth" => OK_GREEN,
         "remix" | "live" => GOLD,
         _ => ACCENT_BLUE,
     };
     let alpha = if dim { 0.45 } else { 1.0 };
+    let margin = if compact { 5 } else { 8 };
 
     egui::Frame::new()
         .fill(PANEL)
         .stroke(Stroke::new(1.0, DIVIDER))
         .corner_radius(4.0)
-        .inner_margin(egui::Margin::same(8))
+        .inner_margin(egui::Margin::same(margin))
         .show(ui, |ui| {
-            ui.set_min_height((height - 18.0).max(220.0));
+            if compact {
+                ui.spacing_mut().item_spacing.y = 1.0;
+            }
+            ui.set_min_height((height - if compact { 6.0 } else { 18.0 }).max(175.0));
             ui.set_width(ui.available_width());
 
             // Deck header bar
+            let hdr_h = if compact { 19.0 } else { 26.0 };
             let (hdr_rect, _) =
-                ui.allocate_exact_size(Vec2::new(ui.available_width(), 26.0), egui::Sense::hover());
+                ui.allocate_exact_size(Vec2::new(ui.available_width(), hdr_h), egui::Sense::hover());
             ui.painter().rect_filled(
                 hdr_rect,
                 3.0,
@@ -410,7 +505,7 @@ fn draw_deck_strip(ui: &mut egui::Ui, deck: &DeckTelemetry, height: f32, dim: bo
                 TEXT_2.gamma_multiply(alpha),
             );
 
-            ui.add_space(6.0);
+            ui.add_space(if compact { 2.0 } else { 6.0 });
 
             // Title (single-line ellipsized)
             let title_text = if deck.title.trim().is_empty() {
@@ -434,7 +529,7 @@ fn draw_deck_strip(ui: &mut egui::Ui, deck: &DeckTelemetry, height: f32, dim: bo
             job.wrap.overflow_character = Some('\u{2026}');
             ui.label(job);
 
-            ui.add_space(4.0);
+            ui.add_space(if compact { 1.0 } else { 4.0 });
 
             // Play status + BPM
             ui.horizontal(|ui| {
@@ -458,7 +553,7 @@ fn draw_deck_strip(ui: &mut egui::Ui, deck: &DeckTelemetry, height: f32, dim: bo
                 });
             });
 
-            ui.add_space(4.0);
+            ui.add_space(if compact { 1.0 } else { 4.0 });
 
             // Read-only status badges: CUE, KEY LOCK, SYNC, STEMS
             ui.horizontal(|ui| {
@@ -469,7 +564,9 @@ fn draw_deck_strip(ui: &mut egui::Ui, deck: &DeckTelemetry, height: f32, dim: bo
                 state_chip(ui, "STEMS", deck.stems_on, STEM_PURPLE);
             });
 
-            ui.add_space(8.0);
+            if !compact {
+                ui.add_space(4.0);
+            }
 
             // Read-only EQ, Filter, Fader, and Peak Meter
             draw_bipolar_bar(ui, "EQ HI", deck.eq_hi, ACCENT_BLUE);
@@ -477,7 +574,9 @@ fn draw_deck_strip(ui: &mut egui::Ui, deck: &DeckTelemetry, height: f32, dim: bo
             draw_bipolar_bar(ui, "EQ LO", deck.eq_lo, ACCENT_BLUE);
             draw_bipolar_bar(ui, "FILTER", deck.filter, WARN_AMBER);
             draw_level_bar(ui, "FADER", deck.fader, TEXT_2);
-            ui.add_space(4.0);
+            if !compact {
+                ui.add_space(4.0);
+            }
             draw_peak_meter_horiz(ui, "PEAK", deck.level_peak);
         });
 }
@@ -485,10 +584,11 @@ fn draw_deck_strip(ui: &mut egui::Ui, deck: &DeckTelemetry, height: f32, dim: bo
 fn draw_main_strip(
     ui: &mut egui::Ui,
     snap: &TelemetrySnapshot,
-    api_snap: &combine_api::console::ConsoleSnapshot,
+    ext_snap: &ExtendedConsoleSnapshot,
     height: f32,
     dim: bool,
 ) {
+    let api_snap = &ext_snap.base;
     let alpha = if dim { 0.45 } else { 1.0 };
     egui::Frame::new()
         .fill(PANEL)
@@ -570,6 +670,15 @@ fn draw_main_strip(
                         })
                         .size(11.0)
                         .color(MUTED),
+                    );
+                    ui.add_space(4.0);
+                    ui.label(
+                        RichText::new(format!(
+                            "Decks: {} active · Link {}p",
+                            ext_snap.active_decks, ext_snap.link_peers
+                        ))
+                        .size(10.5)
+                        .color(AUDIOLINK_CYAN),
                     );
                 });
             });
@@ -693,11 +802,13 @@ fn draw_health_panel(
         });
 }
 
+#[allow(clippy::too_many_arguments)]
 fn draw_right_bottom_panel(
     ui: &mut egui::Ui,
     store: &mut TelemetryStore,
     lighting: &mut LightingEngine,
     foh: &mut FohWorker,
+    show_ctrl: &ShowControlEngine,
     ui_state: &mut ConsoleUiState,
     snap: &TelemetrySnapshot,
     height: f32,
@@ -717,6 +828,7 @@ fn draw_right_bottom_panel(
                     (1u8, "SHOW SYNC".to_string()),
                     (2u8, "FOH I/O".to_string()),
                     (3u8, "FOH CONTROL".to_string()),
+                    (4u8, format!("WS GUEST · {}", snap.guest_requests.len())),
                 ];
                 for (id, label) in tabs {
                     let active = ui_state.bottom_tab == id;
@@ -917,7 +1029,7 @@ fn draw_right_bottom_panel(
                         ui.label(RichText::new(err).size(11.0).color(DANGER_RED));
                     }
                 }
-                _ => {
+                3 => {
                     // Tab 3: Interactive FOH Desk (`Scope::Control`, disabled in Gig Mode)
                     if snap.gig_mode && ui_state.foh_control_enabled {
                         ui_state.foh_control_enabled = false;
@@ -984,6 +1096,120 @@ fn draw_right_bottom_panel(
                     }
                     if let Some(reply) = store.pipe.last_control_reply() {
                         ui.label(RichText::new(reply).monospace().size(10.5).color(MUTED));
+                    }
+                }
+                _ => {
+                    // Tab 4: WebSocket Guest / Request Monitor + PerfCapture Export
+                    let ws = snap.ws_door.to_api_state();
+                    ui.horizontal(|ui| {
+                        if ws.listening {
+                            pill(
+                                ui,
+                                &format!("WS LISTENING :{}", ws.port),
+                                OK_FILL,
+                                OK_LINE,
+                                OK_GREEN,
+                            );
+                        } else {
+                            pill(ui, "WS DOOR IDLE", PANEL_RAISE, DIVIDER, MUTED);
+                        }
+                        kv_badge(ui, "CLIENTS", &ws.connected_clients.to_string(), AUDIOLINK_CYAN);
+                        kv_badge(ui, "QUEUE", &snap.guest_requests.len().to_string(), TEXT);
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if ui.button("Export Trellis / PerfCapture JSON").clicked() {
+                                let out = std::env::temp_dir().join("console-perfcapture.json");
+                                ui_state.perfcapture_status =
+                                    match perf_capture::export_perfcapture_json(&out, snap, show_ctrl) {
+                                        Ok(n) => Some(format!(
+                                            "Exported PerfCapture ({n} events) -> {}",
+                                            out.display()
+                                        )),
+                                        Err(e) => Some(e),
+                                    };
+                            }
+                        });
+                    });
+                    ui.add_space(6.0);
+
+                    if snap.guest_requests.is_empty() {
+                        ui.label(
+                            RichText::new("No active WebSocket guest requests (waiting on ws_door)")
+                                .size(11.5)
+                                .color(MUTED),
+                        );
+                    } else {
+                        egui::ScrollArea::vertical()
+                            .id_salt("ws-guest-requests-scroll")
+                            .show(ui, |ui| {
+                                for item in &snap.guest_requests {
+                                    let api_req = item.to_api_request();
+                                    let acked = ui_state.ws_ack_ids.contains(&api_req.request_id);
+                                    let (sc_col, sc_txt) = match api_req.scope {
+                                        GuestScope::Curate => (STEM_PURPLE, "CURATE"),
+                                        GuestScope::Request => (ACCENT_BLUE, "REQUEST"),
+                                        GuestScope::Guest => (MUTED, "GUEST"),
+                                    };
+                                    egui::Frame::new()
+                                        .fill(BG)
+                                        .stroke(Stroke::new(1.0, DIVIDER))
+                                        .corner_radius(3.0)
+                                        .inner_margin(egui::Margin::symmetric(8, 5))
+                                        .show(ui, |ui| {
+                                            ui.set_width(ui.available_width());
+                                            ui.horizontal(|ui| {
+                                                ui.label(
+                                                    RichText::new(format!("#{}", api_req.request_id))
+                                                        .monospace()
+                                                        .size(11.0)
+                                                        .color(MUTED),
+                                                );
+                                                pill(
+                                                    ui,
+                                                    sc_txt,
+                                                    sc_col.gamma_multiply(0.18),
+                                                    sc_col.gamma_multiply(0.6),
+                                                    sc_col,
+                                                );
+                                                ui.label(
+                                                    RichText::new(&item.track_label)
+                                                        .size(11.5)
+                                                        .strong()
+                                                        .color(TEXT),
+                                                );
+                                                ui.with_layout(
+                                                    egui::Layout::right_to_left(egui::Align::Center),
+                                                    |ui| {
+                                                        let st_lbl = if acked {
+                                                            "Acked"
+                                                        } else {
+                                                            item.status.as_str()
+                                                        };
+                                                        let st_col = if acked || st_lbl == "Approved" {
+                                                            OK_GREEN
+                                                        } else {
+                                                            WARN_AMBER
+                                                        };
+                                                        if !acked && ui.small_button("Ack").clicked() {
+                                                            ui_state.ws_ack_ids.push(api_req.request_id);
+                                                        }
+                                                        ui.label(
+                                                            RichText::new(format!(
+                                                                "{} · {:.0} BPM · {} · {}",
+                                                                item.requester,
+                                                                item.bpm,
+                                                                item.key_text,
+                                                                st_lbl
+                                                            ))
+                                                            .size(10.5)
+                                                            .color(st_col),
+                                                        );
+                                                    },
+                                                );
+                                            });
+                                        });
+                                    ui.add_space(4.0);
+                                }
+                            });
                     }
                 }
             }

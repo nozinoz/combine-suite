@@ -7,7 +7,9 @@ mod sequence;
 use combine_api::trellis::BeatTick;
 use combine_engine::trellis::TrellisPreset;
 use eframe::egui::{self, Color32, Pos2, RichText, Stroke};
-use sequence::{ElementKind, SequencePoint, ShapeKind, TrellisProject};
+use sequence::{
+    ElementKind, PerfCaptureCommand, PerfCaptureScript, SequencePoint, ShapeKind, TrellisProject,
+};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -31,6 +33,7 @@ struct Cli {
     build_info: bool,
     screenshot: Option<PathBuf>,
     file: Option<PathBuf>,
+    perfcapture: Option<PathBuf>,
 }
 
 fn parse_args<I: IntoIterator<Item = String>>(args: I) -> Cli {
@@ -41,6 +44,7 @@ fn parse_args<I: IntoIterator<Item = String>>(args: I) -> Cli {
             "--build-info" => cli.build_info = true,
             "--screenshot" => cli.screenshot = it.next().map(PathBuf::from),
             "--file" => cli.file = it.next().map(PathBuf::from),
+            "--perfcapture" => cli.perfcapture = it.next().map(PathBuf::from),
             _ => {}
         }
     }
@@ -56,9 +60,16 @@ struct ShotState {
 
 struct TrellisApp {
     project: TrellisProject,
+    perf_script: PerfCaptureScript,
     selected_lane: usize,
     cursor_beats: f32,
     hand_override_test: bool,
+    punch_deck: u8,
+    punch_start_beats: f32,
+    punch_end_beats: f32,
+    punch_cmd_kind: usize,
+    punch_value: f32,
+    punch_cue_active: bool,
     status: Option<String>,
     shot: Option<ShotState>,
 }
@@ -76,11 +87,24 @@ impl TrellisApp {
             .and_then(|p| TrellisProject::load_json(p).ok())
             .unwrap_or_else(TrellisProject::demo);
 
+        let perf_script = cli
+            .perfcapture
+            .as_deref()
+            .and_then(|p| PerfCaptureScript::load_json(p).ok())
+            .unwrap_or_else(PerfCaptureScript::demo);
+
         Self {
             project,
+            perf_script,
             selected_lane: 0,
             cursor_beats: 4.0,
             hand_override_test: false,
+            punch_deck: 0,
+            punch_start_beats: 2.0,
+            punch_end_beats: 4.0,
+            punch_cmd_kind: 3, // Filter
+            punch_value: 0.72,
+            punch_cue_active: true,
             status: None,
             shot: cli.screenshot.clone().map(|path| ShotState {
                 path,
@@ -143,6 +167,13 @@ impl eframe::App for TrellisApp {
                         );
                     });
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.button("Export PerfCapture JSON").clicked() {
+                            let out = std::env::temp_dir().join("trellis-perfcapture.json");
+                            self.status = match self.perf_script.save_json(&out) {
+                                Ok(()) => Some(format!("Saved PerfCapture script to {}", out.display())),
+                                Err(e) => Some(e),
+                            };
+                        }
                         if ui.button("Export JSON").clicked() {
                             let out = std::env::temp_dir().join("trellis-sequence.json");
                             self.status = match self.project.save_json(&out) {
@@ -175,109 +206,287 @@ impl eframe::App for TrellisApp {
                 });
                 ui.add_space(12.0);
 
-                egui::ScrollArea::vertical().show(ui, |ui| {
-                    let lane_count = self.project.lanes.len();
-                    for idx in 0..lane_count {
-                        let lane = &self.project.lanes[idx];
-                        let selected = idx == self.selected_lane;
-                        let probe_tick = BeatTick((self.cursor_beats * BeatTick::TICKS_PER_BEAT as f32) as i64);
-                        let val_now = if self.hand_override_test {
-                            sequence::simulate_hand_takeover(lane, BeatTick(960 * 2), 0.85, probe_tick)
-                        } else {
-                            lane.evaluate_at(probe_tick)
-                        };
-                        let _api_el = lane.element.to_api();
+                ui.columns(2, |cols| {
+                    // Left column: BeatTick Automation Lanes
+                    egui::ScrollArea::vertical()
+                        .id_salt("trellis-lanes-scroll")
+                        .show(&mut cols[0], |ui| {
+                            let lane_count = self.project.lanes.len();
+                            for idx in 0..lane_count {
+                                let lane = &self.project.lanes[idx];
+                                let selected = idx == self.selected_lane;
+                                let probe_tick =
+                                    BeatTick((self.cursor_beats * BeatTick::TICKS_PER_BEAT as f32) as i64);
+                                let val_now = if self.hand_override_test {
+                                    sequence::simulate_hand_takeover(
+                                        lane,
+                                        BeatTick(960 * 2),
+                                        0.85,
+                                        probe_tick,
+                                    )
+                                } else {
+                                    lane.evaluate_at(probe_tick)
+                                };
+                                let _api_el = lane.element.to_api();
 
-                        let resp = egui::Frame::new()
-                            .fill(PANEL)
-                            .stroke(egui::Stroke::new(if selected { 1.5 } else { 1.0 }, if selected { ACCENT } else { LINE }))
-                            .corner_radius(8.0)
-                            .inner_margin(12)
-                            .show(ui, |ui| {
-                                ui.set_width(ui.available_width());
-                                ui.horizontal(|ui| {
-                                    ui.label(
-                                        RichText::new(format!(
-                                            "Deck {} · {}",
-                                            (b'A' + lane.deck) as char,
-                                            lane.element.label()
-                                        ))
-                                        .size(13.5)
+                                let resp = egui::Frame::new()
+                                    .fill(PANEL)
+                                    .stroke(egui::Stroke::new(
+                                        if selected { 1.5 } else { 1.0 },
+                                        if selected { ACCENT } else { LINE },
+                                    ))
+                                    .corner_radius(8.0)
+                                    .inner_margin(10)
+                                    .show(ui, |ui| {
+                                        ui.set_width(ui.available_width());
+                                        ui.horizontal(|ui| {
+                                            ui.label(
+                                                RichText::new(format!(
+                                                    "Deck {} · {}",
+                                                    (b'A' + lane.deck) as char,
+                                                    lane.element.label()
+                                                ))
+                                                .size(13.0)
+                                                .color(TEXT)
+                                                .strong(),
+                                            );
+                                            ui.label(
+                                                RichText::new(format!(
+                                                    "Mode: {} · {} pts",
+                                                    lane.mode,
+                                                    lane.events.len()
+                                                ))
+                                                .size(11.5)
+                                                .color(MUTED),
+                                            );
+                                            ui.with_layout(
+                                                egui::Layout::right_to_left(egui::Align::Center),
+                                                |ui| {
+                                                    let txt = val_now
+                                                        .map(|v| {
+                                                            format!("Val @ {:.1}b = {:.2}", self.cursor_beats, v)
+                                                        })
+                                                        .unwrap_or_else(|| "Clean (bypassed)".into());
+                                                    ui.label(RichText::new(txt).size(11.5).color(OK_TEXT));
+                                                },
+                                            );
+                                        });
+                                        ui.add_space(6.0);
+                                        let (plot, _) = ui.allocate_exact_size(
+                                            egui::vec2(ui.available_width(), 64.0),
+                                            egui::Sense::hover(),
+                                        );
+                                        let p = ui.painter_at(plot);
+                                        p.rect_filled(plot, 4.0, Color32::from_rgb(0x0A, 0x0D, 0x12));
+                                        let max_ticks = (16 * BeatTick::TICKS_PER_BEAT) as f32;
+                                        for beat in 0..=16 {
+                                            let bx = plot.left() + (beat as f32 / 16.0) * plot.width();
+                                            p.line_segment(
+                                                [Pos2::new(bx, plot.top()), Pos2::new(bx, plot.bottom())],
+                                                Stroke::new(1.0, Color32::from_rgb(0x1B, 0x20, 0x2A)),
+                                            );
+                                        }
+                                        let mut pts = Vec::new();
+                                        for step in 0..=64 {
+                                            let t = ((step as f32 / 64.0) * max_ticks) as i64;
+                                            let y_val = lane.evaluate_at(BeatTick(t)).unwrap_or(0.5).clamp(0.0, 1.0);
+                                            let px = plot.left() + (t as f32 / max_ticks) * plot.width();
+                                            let py = plot.bottom() - 6.0 - y_val * (plot.height() - 12.0);
+                                            pts.push(Pos2::new(px, py));
+                                        }
+                                        if pts.len() >= 2 {
+                                            p.add(egui::Shape::line(pts, Stroke::new(2.0, ACCENT)));
+                                        }
+                                        for ev in &lane.events {
+                                            let px = plot.left()
+                                                + ((ev.tick as f32 / max_ticks).clamp(0.0, 1.0)) * plot.width();
+                                            let py = plot.bottom() - 6.0 - ev.value * (plot.height() - 12.0);
+                                            p.circle_filled(Pos2::new(px, py), 4.0, OK_TEXT);
+                                        }
+                                        let cx = plot.left()
+                                            + ((self.cursor_beats / 16.0).clamp(0.0, 1.0)) * plot.width();
+                                        p.line_segment(
+                                            [Pos2::new(cx, plot.top()), Pos2::new(cx, plot.bottom())],
+                                            Stroke::new(1.5, Color32::from_rgb(0xE3, 0xA2, 0x4A)),
+                                        );
+                                    })
+                                    .response;
+                                if resp.clicked() {
+                                    self.selected_lane = idx;
+                                }
+                                ui.add_space(8.0);
+                            }
+                            if ui.button("+ Add Filter Ramp Breakpoint at Cursor").clicked() {
+                                if let Some(l) = self.project.lanes.get_mut(self.selected_lane) {
+                                    l.events.push(SequencePoint {
+                                        tick: (self.cursor_beats * BeatTick::TICKS_PER_BEAT as f32) as i64,
+                                        audio_frame_anchor: 0,
+                                        value: if l.element == ElementKind::Filter { 0.35 } else { 0.5 },
+                                        shape: ShapeKind::Linear,
+                                    });
+                                    l.sort_points();
+                                }
+                            }
+                        });
+
+                    // Right column: Performance Capture (PerfCapture) Session Script & Punch-In Editor
+                    egui::Frame::new()
+                        .fill(PANEL)
+                        .stroke(egui::Stroke::new(1.0, LINE))
+                        .corner_radius(8.0)
+                        .inner_margin(12)
+                        .show(&mut cols[1], |ui| {
+                            ui.set_width(ui.available_width());
+                            ui.horizontal(|ui| {
+                                ui.label(
+                                    RichText::new("PerfCapture Session Script")
+                                        .size(14.5)
                                         .color(TEXT)
                                         .strong(),
-                                    );
+                                );
+                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                     ui.label(
                                         RichText::new(format!(
-                                            "Mode: {} · {} breakpoints",
-                                            lane.mode,
-                                            lane.events.len()
+                                            "{} · {} events",
+                                            self.perf_script.schema,
+                                            self.perf_script.events.len()
                                         ))
-                                        .size(12.0)
-                                        .color(MUTED),
+                                        .size(11.0)
+                                        .color(ACCENT),
                                     );
-                                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                        let txt = val_now
-                                            .map(|v| format!("Val @ {:.1}b = {:.2}", self.cursor_beats, v))
-                                            .unwrap_or_else(|| "Clean (bypassed)".into());
-                                        ui.label(RichText::new(txt).size(12.0).color(OK_TEXT));
-                                    });
                                 });
-                                ui.add_space(6.0);
-                                let (plot, _) = ui.allocate_exact_size(
-                                    egui::vec2(ui.available_width(), 72.0),
-                                    egui::Sense::hover(),
-                                );
-                                let p = ui.painter_at(plot);
-                                p.rect_filled(plot, 4.0, Color32::from_rgb(0x0A, 0x0D, 0x12));
-                                let max_ticks = (16 * BeatTick::TICKS_PER_BEAT) as f32;
-                                for beat in 0..=16 {
-                                    let bx = plot.left() + (beat as f32 / 16.0) * plot.width();
-                                    p.line_segment(
-                                        [Pos2::new(bx, plot.top()), Pos2::new(bx, plot.bottom())],
-                                        Stroke::new(1.0, Color32::from_rgb(0x1B, 0x20, 0x2A)),
-                                    );
-                                }
-                                let mut pts = Vec::new();
-                                for step in 0..=64 {
-                                    let t = ((step as f32 / 64.0) * max_ticks) as i64;
-                                    let y_val = lane.evaluate_at(BeatTick(t)).unwrap_or(0.5).clamp(0.0, 1.0);
-                                    let px = plot.left() + (t as f32 / max_ticks) * plot.width();
-                                    let py = plot.bottom() - 6.0 - y_val * (plot.height() - 12.0);
-                                    pts.push(Pos2::new(px, py));
-                                }
-                                if pts.len() >= 2 {
-                                    p.add(egui::Shape::line(pts, Stroke::new(2.0, ACCENT)));
-                                }
-                                for ev in &lane.events {
-                                    let px = plot.left()
-                                        + ((ev.tick as f32 / max_ticks).clamp(0.0, 1.0)) * plot.width();
-                                    let py = plot.bottom() - 6.0 - ev.value * (plot.height() - 12.0);
-                                    p.circle_filled(Pos2::new(px, py), 4.0, OK_TEXT);
-                                }
-                                let cx = plot.left()
-                                    + ((self.cursor_beats / 16.0).clamp(0.0, 1.0)) * plot.width();
-                                p.line_segment(
-                                    [Pos2::new(cx, plot.top()), Pos2::new(cx, plot.bottom())],
-                                    Stroke::new(1.5, Color32::from_rgb(0xE3, 0xA2, 0x4A)),
-                                );
-                            })
-                            .response;
-                        if resp.clicked() {
-                            self.selected_lane = idx;
-                        }
-                        ui.add_space(10.0);
-                    }
-                    if ui.button("+ Add Filter Ramp Breakpoint at Cursor").clicked() {
-                        if let Some(l) = self.project.lanes.get_mut(self.selected_lane) {
-                            l.events.push(SequencePoint {
-                                tick: (self.cursor_beats * BeatTick::TICKS_PER_BEAT as f32) as i64,
-                                audio_frame_anchor: 0,
-                                value: if l.element == ElementKind::Filter { 0.35 } else { 0.5 },
-                                shape: ShapeKind::Linear,
                             });
-                            l.sort_points();
-                        }
-                    }
+                            ui.add_space(6.0);
+                            ui.horizontal_wrapped(|ui| {
+                                ui.label(RichText::new("Deck").size(11.5).color(MUTED));
+                                for d in 0u8..8u8 {
+                                    let lbl = format!("{}", (b'A' + d) as char);
+                                    if ui.selectable_label(self.punch_deck == d, lbl).clicked() {
+                                        self.punch_deck = d;
+                                    }
+                                }
+                            });
+                            ui.horizontal_wrapped(|ui| {
+                                ui.label(RichText::new("Punch Range (beats):").size(11.5).color(MUTED));
+                                ui.add(
+                                    egui::DragValue::new(&mut self.punch_start_beats)
+                                        .range(0.0..=32.0)
+                                        .speed(0.25)
+                                        .prefix("Start "),
+                                );
+                                ui.add(
+                                    egui::DragValue::new(&mut self.punch_end_beats)
+                                        .range(0.0..=32.0)
+                                        .speed(0.25)
+                                        .prefix("End "),
+                                );
+                            });
+                            ui.horizontal_wrapped(|ui| {
+                                for (idx, lbl) in ["PlayToggle", "Cue", "Fader", "Filter"].iter().enumerate() {
+                                    if ui.selectable_label(self.punch_cmd_kind == idx, *lbl).clicked() {
+                                        self.punch_cmd_kind = idx;
+                                    }
+                                }
+                                match self.punch_cmd_kind {
+                                    1 => {
+                                        ui.checkbox(&mut self.punch_cue_active, "Active");
+                                    }
+                                    2 | 3 => {
+                                        ui.add(
+                                            egui::Slider::new(&mut self.punch_value, 0.0..=1.0)
+                                                .fixed_decimals(2),
+                                        );
+                                    }
+                                    _ => {}
+                                }
+                                if ui.button("+ Punch-In Edit").clicked() {
+                                    let start_t = (self.punch_start_beats * BeatTick::TICKS_PER_BEAT as f32) as i64;
+                                    let end_t = (self.punch_end_beats * BeatTick::TICKS_PER_BEAT as f32) as i64;
+                                    let mid_t = (start_t + end_t) / 2;
+                                    let cmd = match self.punch_cmd_kind {
+                                        0 => PerfCaptureCommand::PlayToggle,
+                                        1 => PerfCaptureCommand::Cue { active: self.punch_cue_active },
+                                        2 => PerfCaptureCommand::Fader { value: self.punch_value },
+                                        _ => PerfCaptureCommand::Filter { value: self.punch_value },
+                                    };
+                                    let removed = self.perf_script.punch_in_replace(
+                                        self.punch_deck,
+                                        start_t,
+                                        end_t,
+                                        vec![(mid_t, cmd, "Punch-in edit".into())],
+                                    );
+                                    self.status = Some(format!(
+                                        "Punch-in Deck {} [{:.1}..{:.1}b] replaced {} event(s)",
+                                        (b'A' + self.punch_deck) as char,
+                                        self.punch_start_beats,
+                                        self.punch_end_beats,
+                                        removed
+                                    ));
+                                }
+                            });
+                            ui.add_space(8.0);
+                            egui::ScrollArea::vertical()
+                                .id_salt("perfcapture-events-scroll")
+                                .show(ui, |ui| {
+                                    for ev in &self.perf_script.events {
+                                        let beats = ev.tick as f32 / BeatTick::TICKS_PER_BEAT as f32;
+                                        egui::Frame::new()
+                                            .fill(Color32::from_rgb(0x0A, 0x0D, 0x12))
+                                            .stroke(Stroke::new(1.0, LINE))
+                                            .corner_radius(5.0)
+                                            .inner_margin(8)
+                                            .show(ui, |ui| {
+                                                ui.set_width(ui.available_width());
+                                                ui.horizontal(|ui| {
+                                                    ui.label(
+                                                        RichText::new(format!("{beats:5.2}b"))
+                                                            .monospace()
+                                                            .size(11.5)
+                                                            .color(ACCENT),
+                                                    );
+                                                    ui.label(
+                                                        RichText::new(format!("Deck {}", (b'A' + ev.deck) as char))
+                                                            .size(12.0)
+                                                            .color(TEXT)
+                                                            .strong(),
+                                                    );
+                                                    ui.label(
+                                                        RichText::new(ev.command.label())
+                                                            .monospace()
+                                                            .size(11.5)
+                                                            .color(OK_TEXT),
+                                                    );
+                                                    if ev.command.to_controller_command(ev.deck).is_some() {
+                                                        ui.label(
+                                                            RichText::new("API")
+                                                                .size(10.0)
+                                                                .color(ACCENT),
+                                                        );
+                                                    }
+                                                    ui.with_layout(
+                                                        egui::Layout::right_to_left(egui::Align::Center),
+                                                        |ui| {
+                                                            if ev.punch_in {
+                                                                ui.label(
+                                                                    RichText::new("PUNCH-IN")
+                                                                        .size(10.5)
+                                                                        .color(Color32::from_rgb(0xE3, 0xA2, 0x4A))
+                                                                        .strong(),
+                                                                );
+                                                            }
+                                                            ui.label(
+                                                                RichText::new(&ev.note)
+                                                                    .size(11.0)
+                                                                    .color(MUTED),
+                                                            );
+                                                        },
+                                                    );
+                                                });
+                                            });
+                                        ui.add_space(4.0);
+                                    }
+                                });
+                        });
                 });
             });
         self.step_screenshot(&ctx);
@@ -321,5 +530,13 @@ mod tests {
         assert_eq!(a.file, Some(PathBuf::from("show.json")));
         assert_eq!(a.screenshot, Some(PathBuf::from("t.png")));
         assert!(parse_args(["trellis.exe".into(), "--build-info".into()]).build_info);
+    }
+
+    #[test]
+    fn build_info_reports_v020() {
+        assert_eq!(
+            BUILD_INFO,
+            "app=trellis version=0.2.0 scope=authoring transport=json"
+        );
     }
 }

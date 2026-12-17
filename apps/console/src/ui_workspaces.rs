@@ -80,6 +80,18 @@ pub fn render_show_control(
                     if ui.button("Conform Console").clicked() {
                         ctrl.conform_console();
                     }
+                    if ui.button("Export PerfCapture").clicked() {
+                        let out = std::env::temp_dir().join("console-perfcapture.json");
+                        let snap = TelemetrySnapshot::default();
+                        ui_state.perfcapture_status =
+                            match crate::perf_capture::export_perfcapture_json(&out, &snap, ctrl) {
+                                Ok(n) => Some(format!(
+                                    "Exported PerfCapture ({n} events) -> {}",
+                                    out.display()
+                                )),
+                                Err(e) => Some(e),
+                            };
+                    }
                     if ui
                         .selectable_label(ctrl.chase_enabled, RichText::new("CHASE").strong())
                         .clicked()

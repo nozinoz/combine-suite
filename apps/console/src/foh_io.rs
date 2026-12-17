@@ -781,6 +781,7 @@ impl PcmTapPipeServer {
 }
 
 #[cfg(windows)]
+#[allow(dead_code)]
 impl Drop for PcmTapPipeServer {
     fn drop(&mut self) {
         use std::ffi::c_void;

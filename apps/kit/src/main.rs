@@ -165,14 +165,14 @@ impl eframe::App for KitApp {
                         egui::Frame::new()
                             .fill(PANEL)
                             .stroke(egui::Stroke::new(1.0, LINE))
-                            .corner_radius(8.0)
-                            .inner_margin(12)
+                            .corner_radius(7.0)
+                            .inner_margin(egui::Margin::symmetric(12, 8))
                             .show(ui, |ui| {
                                 ui.set_width(ui.available_width());
                                 ui.horizontal(|ui| {
                                     ui.label(RichText::new(&p.id).size(12.0).color(ACCENT).strong());
                                     ui.label(RichText::new(&p.category).size(12.0).color(MUTED));
-                                    ui.label(RichText::new(&p.title).size(13.5).color(TEXT).strong());
+                                    ui.label(RichText::new(&p.title).size(13.0).color(TEXT).strong());
                                     ui.with_layout(
                                         egui::Layout::right_to_left(egui::Align::Center),
                                         |ui| {
@@ -190,10 +190,10 @@ impl eframe::App for KitApp {
                                         },
                                     );
                                 });
-                                ui.add_space(4.0);
-                                ui.label(RichText::new(&p.summary).size(12.0).color(MUTED));
+                                ui.add_space(2.0);
+                                ui.label(RichText::new(&p.summary).size(11.5).color(MUTED));
                             });
-                        ui.add_space(8.0);
+                        ui.add_space(5.0);
                     }
                 });
             });
@@ -231,7 +231,7 @@ fn main() -> eframe::Result<()> {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("Combine : Kit")
-            .with_inner_size([1120.0, 720.0])
+            .with_inner_size([1120.0, 790.0])
             .with_min_inner_size([920.0, 600.0]),
         ..Default::default()
     };
@@ -265,6 +265,9 @@ mod tests {
 
     #[test]
     fn build_info_reports_version_and_app() {
-        assert!(BUILD_INFO.starts_with("app=combine-kit version="));
+        assert_eq!(
+            BUILD_INFO,
+            "app=combine-kit version=0.2.0 scope=bench transport=offline"
+        );
     }
 }

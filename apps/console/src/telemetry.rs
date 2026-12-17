@@ -2,7 +2,10 @@
 //! Reads DECKS v1.5.0 telemetry JSON (`console-telemetry.json`) and overload flight dumps
 //! (`flight-*.json`), never mutating any audio or DECKS state.
 
-use combine_api::console::{ConsoleDeckState, ConsoleSnapshot, OverloadMeter, Scope};
+use combine_api::console::{
+    ConsoleDeckState, ConsoleSnapshot, ExtendedConsoleSnapshot, OverloadMeter, Scope,
+};
+use combine_api::ws_door::{GuestRequest, GuestScope, WebSocketDoorState};
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -96,6 +99,80 @@ impl Default for DeckTelemetry {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct WsDoorTelemetry {
+    pub listening: bool,
+    pub port: u16,
+    pub connected_clients: u16,
+}
+
+impl Default for WsDoorTelemetry {
+    fn default() -> Self {
+        Self {
+            listening: false,
+            port: 8787,
+            connected_clients: 0,
+        }
+    }
+}
+
+impl WsDoorTelemetry {
+    pub fn to_api_state(&self) -> WebSocketDoorState {
+        WebSocketDoorState {
+            listening: self.listening,
+            port: self.port,
+            connected_clients: self.connected_clients,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct GuestRequestMonitorItem {
+    pub request_id: u64,
+    pub scope: String,
+    pub requester: String,
+    pub track_label: String,
+    pub bpm: f32,
+    pub key_text: String,
+    pub fingerprint_hi: u64,
+    pub fingerprint_lo: u64,
+    pub status: String,
+}
+
+impl Default for GuestRequestMonitorItem {
+    fn default() -> Self {
+        Self {
+            request_id: 0,
+            scope: "Request".into(),
+            requester: "Guest".into(),
+            track_label: String::new(),
+            bpm: 0.0,
+            key_text: String::new(),
+            fingerprint_hi: 0,
+            fingerprint_lo: 0,
+            status: "Queued".into(),
+        }
+    }
+}
+
+impl GuestRequestMonitorItem {
+    pub fn to_api_request(&self) -> GuestRequest {
+        let scope = match self.scope.to_ascii_lowercase().as_str() {
+            "curate" => GuestScope::Curate,
+            "guest" => GuestScope::Guest,
+            _ => GuestScope::Request,
+        };
+        GuestRequest {
+            request_id: self.request_id,
+            scope,
+            fingerprint_hi: self.fingerprint_hi,
+            fingerprint_lo: self.fingerprint_lo,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct TelemetrySnapshot {
@@ -122,6 +199,8 @@ pub struct TelemetrySnapshot {
     pub lufs: Option<f32>,
     pub decks: Vec<DeckTelemetry>,
     pub audiolink_channels: Vec<DeckTelemetry>,
+    pub ws_door: WsDoorTelemetry,
+    pub guest_requests: Vec<GuestRequestMonitorItem>,
 }
 
 impl Default for TelemetrySnapshot {
@@ -156,12 +235,43 @@ impl Default for TelemetrySnapshot {
                 })
                 .collect(),
             audiolink_channels: Vec::new(),
+            ws_door: WsDoorTelemetry::default(),
+            guest_requests: Vec::new(),
         }
     }
 }
 
 impl TelemetrySnapshot {
+    /// Returns visible deck strips for 4-deck (`A`–`D`) or 8-deck (`A`–`H`) view, plus `AudioLink` channels.
+    pub fn visible_strips(&self, show_8_decks: bool) -> Vec<DeckTelemetry> {
+        let target_decks = if show_8_decks { 8 } else { 4 };
+        let labels = ["A", "B", "C", "D", "E", "F", "G", "H"];
+        let mut out = Vec::new();
+        for (idx, label) in labels.iter().take(target_decks).enumerate() {
+            if let Some(d) = self.decks.get(idx) {
+                out.push(d.clone());
+            } else {
+                out.push(DeckTelemetry {
+                    id: (*label).to_string(),
+                    ..Default::default()
+                });
+            }
+        }
+        for (idx, ch) in self.audiolink_channels.iter().take(8).enumerate() {
+            let mut item = ch.clone();
+            if item.deck_type.trim().is_empty() || item.deck_type == "Track" {
+                item.deck_type = "AudioLink".to_string();
+            }
+            if item.id.trim().is_empty() {
+                item.id = format!("AL{}", idx + 1);
+            }
+            out.push(item);
+        }
+        out
+    }
+
     /// Returns all active deck strips (`A`–`H`, padded to at least 4) followed by any `AudioLink` channels.
+    #[cfg(test)]
     pub fn all_strips(&self) -> Vec<DeckTelemetry> {
         let mut out = Vec::new();
         if self.decks.is_empty() {
@@ -193,6 +303,32 @@ impl TelemetrySnapshot {
             out.push(item);
         }
         out
+    }
+
+    /// Converts into the shared `combine_api::console::ExtendedConsoleSnapshot` contract (4–8 decks `A`–`H`).
+    pub fn to_extended_api_snapshot(&self) -> ExtendedConsoleSnapshot {
+        let mut extra_decks = [ConsoleDeckState::default(); 4];
+        for (i, slot) in extra_decks.iter_mut().enumerate() {
+            if let Some(d) = self.decks.get(4 + i) {
+                *slot = ConsoleDeckState {
+                    playing: d.playing,
+                    bpm: d.bpm,
+                    level_peak: d.level_peak,
+                    cue_active: d.cue_active,
+                };
+            }
+        }
+        let lufs_val = self.lufs.unwrap_or(-14.0);
+        ExtendedConsoleSnapshot {
+            base: self.to_api_snapshot(),
+            active_decks: (self.decks.len().clamp(4, 8)) as u8,
+            extra_decks,
+            link_enabled: self.link_enabled,
+            link_peers: self.link_peers,
+            lufs_momentary: lufs_val,
+            lufs_integrated: lufs_val,
+            audiolink_channels: self.audiolink_channels.len().min(255) as u8,
+        }
     }
 
     /// Converts into the shared `combine_api::console::ConsoleSnapshot` contract.
@@ -562,6 +698,46 @@ pub fn demo_snapshot(now_ms: u64) -> TelemetrySnapshot {
         link_peers: 2,
         lufs: Some(-9.8),
         audiolink_channels: Vec::new(),
+        ws_door: WsDoorTelemetry {
+            listening: true,
+            port: 8787,
+            connected_clients: 4,
+        },
+        guest_requests: vec![
+            GuestRequestMonitorItem {
+                request_id: 201,
+                scope: "Request".into(),
+                requester: "Booth VIP #2".into(),
+                track_label: "Disclosure - Latch (Club Dub)".into(),
+                bpm: 122.0,
+                key_text: "8A".into(),
+                fingerprint_hi: 0xA101_2233_4455_6677,
+                fingerprint_lo: 0x8899_AABB_CCDD_EEFF,
+                status: "Queued".into(),
+            },
+            GuestRequestMonitorItem {
+                request_id: 202,
+                scope: "Curate".into(),
+                requester: "Guest DJ (AudioLink)".into(),
+                track_label: "Bicep - Glue (Live Stem Mix)".into(),
+                bpm: 130.0,
+                key_text: "9A".into(),
+                fingerprint_hi: 0xB202_1122_3344_5566,
+                fingerprint_lo: 0x7788_99AA_BBCC_DDEE,
+                status: "Approved".into(),
+            },
+            GuestRequestMonitorItem {
+                request_id: 203,
+                scope: "Guest".into(),
+                requester: "Floor QR #14".into(),
+                track_label: "Peggy Gou - (It Goes Like) Nanana".into(),
+                bpm: 130.0,
+                key_text: "10A".into(),
+                fingerprint_hi: 0xC303_5566_7788_99AA,
+                fingerprint_lo: 0xBBCC_DDEE_FF00_1122,
+                status: "Queued".into(),
+            },
+        ],
         decks: vec![
             DeckTelemetry {
                 id: "A".to_string(),
@@ -632,6 +808,78 @@ pub fn demo_snapshot(now_ms: u64) -> TelemetrySnapshot {
                 eq_hi: 0.50,
                 eq_mid: 0.52,
                 eq_lo: 0.40,
+                stems_on: false,
+                route: "Main".to_string(),
+            },
+            DeckTelemetry {
+                id: "E".to_string(),
+                deck_type: "Synth".to_string(),
+                title: "Combine : Synth · Acid FM Bass".to_string(),
+                playing: true,
+                bpm: 126.00,
+                level_peak: 0.54,
+                cue_active: false,
+                key_lock: false,
+                sync: true,
+                fader: 0.72,
+                filter: 0.44,
+                eq_hi: 0.50,
+                eq_mid: 0.55,
+                eq_lo: 0.52,
+                stems_on: false,
+                route: "Main".to_string(),
+            },
+            DeckTelemetry {
+                id: "F".to_string(),
+                deck_type: "Stems".to_string(),
+                title: "Bicep - Glue (Vocal + Perc Stems)".to_string(),
+                playing: true,
+                bpm: 126.00,
+                level_peak: 0.48,
+                cue_active: true,
+                key_lock: true,
+                sync: true,
+                fader: 0.64,
+                filter: 0.58,
+                eq_hi: 0.52,
+                eq_mid: 0.48,
+                eq_lo: 0.35,
+                stems_on: true,
+                route: "Main".to_string(),
+            },
+            DeckTelemetry {
+                id: "G".to_string(),
+                deck_type: "Remix".to_string(),
+                title: "Loop Deck · 4-Bar Perc Riser".to_string(),
+                playing: false,
+                bpm: 126.00,
+                level_peak: 0.0,
+                cue_active: true,
+                key_lock: false,
+                sync: true,
+                fader: 0.0,
+                filter: 0.50,
+                eq_hi: 0.50,
+                eq_mid: 0.50,
+                eq_lo: 0.50,
+                stems_on: false,
+                route: "Cue".to_string(),
+            },
+            DeckTelemetry {
+                id: "H".to_string(),
+                deck_type: "AudioLink".to_string(),
+                title: "Remote DJ Booth 2 (AudioLink)".to_string(),
+                playing: true,
+                bpm: 126.00,
+                level_peak: 0.39,
+                cue_active: false,
+                key_lock: true,
+                sync: true,
+                fader: 0.58,
+                filter: 0.50,
+                eq_hi: 0.50,
+                eq_mid: 0.50,
+                eq_lo: 0.50,
                 stems_on: false,
                 route: "Main".to_string(),
             },
@@ -873,5 +1121,18 @@ mod tests {
         assert_eq!(strips[7].id, "H");
         assert_eq!(strips[8].id, "AL1");
         assert_eq!(strips[8].deck_type, "AudioLink");
+
+        let ext = snap.to_extended_api_snapshot();
+        assert_eq!(ext.active_decks, 8);
+        assert!(ext.extra_decks[0].playing);
+        assert_eq!(ext.audiolink_channels, 1);
+
+        let demo = demo_snapshot(1_765_000_000_000);
+        assert_eq!(demo.visible_strips(false).len(), 4);
+        assert_eq!(demo.visible_strips(true).len(), 8);
+        assert!(demo.ws_door.listening);
+        assert_eq!(demo.ws_door.to_api_state().port, 8787);
+        assert_eq!(demo.guest_requests.len(), 3);
+        assert_eq!(demo.guest_requests[1].to_api_request().scope, GuestScope::Curate);
     }
 }

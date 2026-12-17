@@ -6,6 +6,7 @@ mod audio_io;
 mod broadcast;
 mod foh_io;
 mod lighting;
+mod perf_capture;
 mod pipe_client;
 mod show_control;
 mod show_recorder;
@@ -297,7 +298,7 @@ mod tests {
     fn build_info_reports_observe_scope_and_version() {
         assert_eq!(
             BUILD_INFO,
-            "app=combine-console version=0.3.3 scope=observe+control transport=pipe+file"
+            "app=combine-console version=0.4.0 scope=observe+control transport=pipe+file"
         );
     }
 }

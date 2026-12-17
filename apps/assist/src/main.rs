@@ -25,13 +25,37 @@ const MUTED: Color32 = Color32::from_rgb(0x8D, 0x97, 0xAA);
 const ACCENT: Color32 = Color32::from_rgb(0x4E, 0x9A, 0xF1);
 const OK_TEXT: Color32 = Color32::from_rgb(0x5B, 0xDF, 0x9A);
 
-#[derive(Default)]
+#[derive(Debug, PartialEq)]
 struct Cli {
     build_info: bool,
     mcp: bool,
     demo: bool,
+    set_json: bool,
+    start_key: String,
+    min_bpm: f64,
+    max_bpm: f64,
+    limit: usize,
     db: Option<PathBuf>,
+    out: Option<PathBuf>,
     screenshot: Option<PathBuf>,
+}
+
+impl Default for Cli {
+    fn default() -> Self {
+        Self {
+            build_info: false,
+            mcp: false,
+            demo: false,
+            set_json: false,
+            start_key: "8A".into(),
+            min_bpm: 120.0,
+            max_bpm: 126.0,
+            limit: 12,
+            db: None,
+            out: None,
+            screenshot: None,
+        }
+    }
 }
 
 fn parse_args<I: IntoIterator<Item = String>>(args: I) -> Cli {
@@ -42,12 +66,63 @@ fn parse_args<I: IntoIterator<Item = String>>(args: I) -> Cli {
             "--build-info" => cli.build_info = true,
             "--mcp" => cli.mcp = true,
             "--demo" => cli.demo = true,
+            "--set-json" => cli.set_json = true,
+            "--start-key" => {
+                if let Some(v) = it.next() {
+                    cli.start_key = v;
+                }
+            }
+            "--min-bpm" => {
+                if let Some(v) = it.next().and_then(|s| s.parse().ok()) {
+                    cli.min_bpm = v;
+                }
+            }
+            "--max-bpm" => {
+                if let Some(v) = it.next().and_then(|s| s.parse().ok()) {
+                    cli.max_bpm = v;
+                }
+            }
+            "--limit" => {
+                if let Some(v) = it.next().and_then(|s| s.parse().ok()) {
+                    cli.limit = v;
+                }
+            }
             "--db" => cli.db = it.next().map(PathBuf::from),
+            "--out" => cli.out = it.next().map(PathBuf::from),
             "--screenshot" => cli.screenshot = it.next().map(PathBuf::from),
             _ => {}
         }
     }
     cli
+}
+
+fn export_camelot_set_json(cli: &Cli) -> Result<String, String> {
+    let proposal = if cli.demo {
+        librarian::demo_audit().1
+    } else if let Some(ref db_path) = cli.db {
+        librarian::build_camelot_set(
+            db_path,
+            cli.min_bpm,
+            cli.max_bpm,
+            &cli.start_key,
+            cli.limit.max(1),
+        )?
+    } else {
+        let default_db = PathBuf::from(r"C:\CrateLibrary\library.db");
+        if default_db.is_file() {
+            librarian::build_camelot_set(
+                &default_db,
+                cli.min_bpm,
+                cli.max_bpm,
+                &cli.start_key,
+                cli.limit.max(1),
+            )?
+        } else {
+            librarian::demo_audit().1
+        }
+    };
+    serde_json::to_string_pretty(&proposal)
+        .map_err(|e| format!("Failed serializing Camelot set JSON: {e}"))
 }
 
 struct ShotState {
@@ -65,6 +140,7 @@ struct AssistApp {
     start_key: String,
     min_bpm: f64,
     max_bpm: f64,
+    status_note: Option<String>,
     shot: Option<ShotState>,
 }
 
@@ -105,6 +181,7 @@ impl AssistApp {
             start_key: "8A".into(),
             min_bpm: 120.0,
             max_bpm: 126.0,
+            status_note: None,
             shot: cli.screenshot.clone().map(|path| ShotState {
                 path,
                 frames: 0,
@@ -216,6 +293,16 @@ impl eframe::App for AssistApp {
                                 .color(ACCENT),
                             );
                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                if ui.button("Export Set JSON").clicked() {
+                                    let out = std::env::temp_dir().join("combine-assist-set.json");
+                                    self.status_note = match serde_json::to_string_pretty(&self.proposal)
+                                        .map_err(|e| e.to_string())
+                                        .and_then(|s| std::fs::write(&out, s).map_err(|e| e.to_string()))
+                                    {
+                                        Ok(()) => Some(format!("Exported Camelot set JSON to {}", out.display())),
+                                        Err(e) => Some(e),
+                                    };
+                                }
                                 if ui.button("Rebuild Proposal").clicked() && self.db_path.is_file() {
                                     if let Ok(p) = librarian::build_camelot_set(
                                         &self.db_path,
@@ -229,6 +316,9 @@ impl eframe::App for AssistApp {
                                 }
                             });
                         });
+                        if let Some(ref msg) = self.status_note {
+                            ui.label(RichText::new(msg).size(11.5).color(OK_TEXT));
+                        }
                         ui.add_space(8.0);
                         egui::ScrollArea::vertical().show(ui, |ui| {
                             for (i, t) in self.proposal.tracks.iter().enumerate() {
@@ -274,6 +364,26 @@ fn main() -> eframe::Result<()> {
         println!("{BUILD_INFO}");
         return Ok(());
     }
+    if cli.set_json {
+        match export_camelot_set_json(&cli) {
+            Ok(json) => {
+                if let Some(ref out_path) = cli.out {
+                    if let Err(e) = std::fs::write(out_path, &json) {
+                        eprintln!("Failed writing set JSON: {e}");
+                        std::process::exit(1);
+                    }
+                    println!("Wrote Camelot set JSON to {}", out_path.display());
+                } else {
+                    println!("{json}");
+                }
+                return Ok(());
+            }
+            Err(e) => {
+                eprintln!("Set export error: {e}");
+                std::process::exit(1);
+            }
+        }
+    }
     if cli.mcp {
         let db = cli
             .db
@@ -316,5 +426,42 @@ mod tests {
         assert_eq!(c.db, Some(PathBuf::from("lib.db")));
         assert_eq!(c.screenshot, Some(PathBuf::from("a.png")));
         assert!(parse_args(["combine-assist.exe".into(), "--build-info".into()]).build_info);
+
+        let s = parse_args([
+            "combine-assist.exe".into(),
+            "--set-json".into(),
+            "--demo".into(),
+            "--start-key".into(),
+            "9A".into(),
+            "--min-bpm".into(),
+            "122".into(),
+            "--max-bpm".into(),
+            "128".into(),
+            "--limit".into(),
+            "8".into(),
+        ]);
+        assert!(s.set_json);
+        assert!(s.demo);
+        assert_eq!(s.start_key, "9A");
+        assert_eq!(s.min_bpm, 122.0);
+        assert_eq!(s.max_bpm, 128.0);
+        assert_eq!(s.limit, 8);
+    }
+
+    #[test]
+    fn set_json_export_and_build_info_work() {
+        assert_eq!(
+            BUILD_INFO,
+            "app=combine-assist version=0.2.0 scope=read-only transport=mcp+sqlite"
+        );
+        let cli = Cli {
+            set_json: true,
+            demo: true,
+            ..Default::default()
+        };
+        let raw = export_camelot_set_json(&cli).unwrap();
+        let parsed: GigProposal = serde_json::from_str(&raw).unwrap();
+        assert_eq!(parsed.start_key, "8A");
+        assert!(!parsed.tracks.is_empty());
     }
 }
