@@ -9,7 +9,7 @@
 #>
 param(
     [string]$OutDir = "C:\Users\nosta\.gemini\antigravity\brain\e6a1c41d-d5bc-4b7e-894e-31742ac285bc\scratch\ui-ux-run",
-    [ValidateSet("all", "package-manager", "crate", "decks", "console", "link", "kit", "trellis", "assist")]
+    [ValidateSet("all", "package-manager", "crate", "decks", "console", "link", "kit", "trellis", "assist", "synth")]
     [string]$Component = "all"
 )
 
@@ -279,6 +279,35 @@ try {
             else {
                 $ok = ($proc.ExitCode -eq 0) -and (Test-Path $aPng) -and ((Get-Item $aPng).Length -gt 5000)
                 Add-Result "assist-main" $ok $aPng "exit=$($proc.ExitCode)"
+            }
+        }
+    }
+
+    # ---------------- 9. Combine Synth ----------------
+    if ($Component -eq "all" -or $Component -eq "synth") {
+        $synthZip = Get-ChildItem (Join-Path $RepoRoot "target\release\synth-v*-win64.zip") -ErrorAction SilentlyContinue |
+            Sort-Object LastWriteTime -Descending | Select-Object -First 1
+        if (-not $synthZip) {
+            Add-Result "synth-zip-locate" $false $null "No synth-v*-win64.zip found in target/release"
+        } else {
+            $synthDir = Join-Path $TempRoot "synth"
+            Expand-Archive -Path $synthZip.FullName -DestinationPath $synthDir -Force
+            $synthExe = Join-Path $synthDir "synth.exe"
+            & $synthExe --build-info 2>&1 | Out-Null
+            Add-Result "synth-build-info" ($LASTEXITCODE -eq 0) $null "exit=$LASTEXITCODE"
+            $sPng = Join-Path $OutDir "synth-main.png"
+            $psi = New-Object System.Diagnostics.ProcessStartInfo
+            $psi.FileName = $synthExe
+            $psi.WorkingDirectory = $synthDir
+            $psi.Arguments = "--demo --screenshot `"$sPng`""
+            $psi.UseShellExecute = $false
+            $psi.CreateNoWindow = $true
+            $proc = [System.Diagnostics.Process]::Start($psi)
+            $exited = $proc.WaitForExit(30000)
+            if (-not $exited) { $proc.Kill(); Add-Result "synth-main" $false $sPng "Timed out after 30s" }
+            else {
+                $ok = ($proc.ExitCode -eq 0) -and (Test-Path $sPng) -and ((Get-Item $sPng).Length -gt 5000)
+                Add-Result "synth-main" $ok $sPng "exit=$($proc.ExitCode)"
             }
         }
     }

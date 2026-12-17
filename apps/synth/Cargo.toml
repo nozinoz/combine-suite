@@ -4,10 +4,6 @@ version = "0.1.0"
 edition = "2024"
 description = "Combine Synthesizer: standalone polyphonic subtractive + 2-op FM synthesizer and 16-step BPM sequencer (V2-096)"
 
-# Standalone workspace table while not yet listed in root Cargo.toml;
-# coordinator removes this when adding "apps/synth" to root workspace.members.
-[workspace]
-
 [[bin]]
 name = "synth"
 path = "src/main.rs"

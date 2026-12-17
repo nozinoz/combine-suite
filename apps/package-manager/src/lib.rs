@@ -5,7 +5,7 @@ pub mod manifest;
 use serde::{Deserialize, Serialize};
 use std::fmt;
 
-/// The 8 suite components managed by the unified installer/updater.
+/// The 9 suite components managed by the unified installer/updater.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum ComponentId {
@@ -17,10 +17,11 @@ pub enum ComponentId {
     Assist,
     Link,
     PackageManager,
+    Synth,
 }
 
 impl ComponentId {
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 9] = [
         Self::Decks,
         Self::Crate,
         Self::Console,
@@ -29,6 +30,7 @@ impl ComponentId {
         Self::Assist,
         Self::Link,
         Self::PackageManager,
+        Self::Synth,
     ];
 
     pub const fn slug(self) -> &'static str {
@@ -41,6 +43,7 @@ impl ComponentId {
             Self::Assist => "assist",
             Self::Link => "link",
             Self::PackageManager => "package-manager",
+            Self::Synth => "synth",
         }
     }
 
@@ -54,6 +57,7 @@ impl ComponentId {
             Self::Assist => "Combine Assist",
             Self::Link => "Combine Link",
             Self::PackageManager => "Package Manager",
+            Self::Synth => "Combine Synth",
         }
     }
 
@@ -67,6 +71,7 @@ impl ComponentId {
             Self::Assist => "Local MCP assistant for set prep.",
             Self::Link => "LAN library/gig sync, audio, MIDI, telemetry & Combine Assist bridge.",
             Self::PackageManager => "Unified suite installer & updater.",
+            Self::Synth => "Polyphonic subtractive + 2-op FM synthesizer & 16-step sequencer.",
         }
     }
 

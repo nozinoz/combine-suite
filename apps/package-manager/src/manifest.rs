@@ -112,7 +112,7 @@ pub fn parse_component_tag(tag: &str) -> Option<(ComponentId, SemVer)> {
     Some((id, ver))
 }
 
-/// Build the default local suite manifest for all 8 components (offline-safe fallback).
+/// Build the default local suite manifest for all 9 components (offline-safe fallback).
 pub fn default_suite_manifest() -> Vec<ComponentRelease> {
     ComponentId::ALL
         .into_iter()
@@ -171,6 +171,7 @@ pub const fn component_exe_name(id: ComponentId) -> Option<&'static str> {
         ComponentId::Assist => Some("combine-assist.exe"),
         ComponentId::Link => Some("combine-link.exe"),
         ComponentId::PackageManager => Some("combine-package-manager.exe"),
+        ComponentId::Synth => Some("synth.exe"),
     }
 }
 
@@ -1608,10 +1609,11 @@ mod tests {
     #[test]
     fn default_manifest_covers_all_eight_components() {
         let m = default_suite_manifest();
-        assert_eq!(m.len(), 8);
+        assert_eq!(m.len(), 9);
         assert_eq!(m[0].id, ComponentId::Decks);
         assert_eq!(m[1].id, ComponentId::Crate);
         assert_eq!(m[7].id, ComponentId::PackageManager);
+        assert_eq!(m[8].id, ComponentId::Synth);
     }
 
     #[test]
@@ -1959,6 +1961,7 @@ mod tests {
         assert_eq!(component_exe_name(ComponentId::Kit), Some("combine-kit.exe"));
         assert_eq!(component_exe_name(ComponentId::Trellis), Some("trellis.exe"));
         assert_eq!(component_exe_name(ComponentId::Assist), Some("combine-assist.exe"));
+        assert_eq!(component_exe_name(ComponentId::Synth), Some("synth.exe"));
 
         let json = r#"[
             {

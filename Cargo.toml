@@ -12,6 +12,7 @@ members = [
     "apps/crate",
     "apps/kit",
     "apps/package-manager",
+    "apps/synth",
     "apps/trellis",
     "crates/combine-api",
     "crates/combine-deck-ui",
