@@ -330,6 +330,27 @@ fn main() -> eframe::Result<()> {
             return setup::run_setup();
         }
     }
+    let mut attach_door: Option<String> = None;
+    match v2_engine_bridge::service_door::parse_cli_door_args(&args) {
+        Ok(Some(v2_engine_bridge::service_door::CliDoorMode::HeadlessService {
+            bind_addr,
+            max_ticks,
+        })) => {
+            if let Err(e) = v2_engine_bridge::service_door::run_headless_service(&bind_addr, max_ticks) {
+                eprintln!("DECKS headless service failed: {e}");
+                std::process::exit(1);
+            }
+            return Ok(());
+        }
+        Ok(Some(v2_engine_bridge::service_door::CliDoorMode::AttachDoor { addr })) => {
+            attach_door = Some(addr);
+        }
+        Ok(None) => {}
+        Err(e) => {
+            eprintln!("DECKS: {e}");
+            std::process::exit(2);
+        }
+    }
     let mut shot: Option<PathBuf> = None;
     let mut four = false;
     let mut skip_setup = false;
@@ -432,7 +453,7 @@ fn main() -> eframe::Result<()> {
         } else if args[i] == "--dj-mode" && i + 1 < args.len() {
             dj_test = Some(args[i + 1].clone());
             i += 1;
-        } else if args[i] == "--updated-from" {
+        } else if args[i] == "--updated-from" || args[i] == "--attach-door" {
             i += 1;
         }
         i += 1;
@@ -468,7 +489,7 @@ fn main() -> eframe::Result<()> {
     if test_run {
         app::NO_SAVE.store(true, std::sync::atomic::Ordering::SeqCst);
     }
-    let _single = if test_run {
+    let _single = if test_run || attach_door.is_some() {
         None
     } else {
         match single::acquire(updated_from.is_some()) {
@@ -561,6 +582,9 @@ fn main() -> eframe::Result<()> {
             }
             let is_shot = shot.is_some();
             let mut a = app::App::new(cc, shot, four);
+            if let Some(addr) = attach_door.as_deref() {
+                a.attach_to_door(addr);
+            }
             if !test_run {
                 brand::watch_theme(&cc.egui_ctx);
             }

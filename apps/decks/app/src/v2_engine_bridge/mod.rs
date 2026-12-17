@@ -30,7 +30,7 @@ pub use hybrid_decks::{
 pub use macro_scripts::{LocalMacroScriptEngine, MacroScriptRuntime};
 pub use perf_export::PerfCaptureSession;
 pub use plugin_slots::PluginInsertRack;
-pub use service_door::EngineServiceBridge;
+pub use service_door::{DoorAttachClient, EngineServiceBridge};
 
 pub const DEFAULT_PCM_TAP_PIPE: &str = r"\\.\pipe\combine-pcm-tap";
 
@@ -145,11 +145,23 @@ impl Drop for V2EngineBridge {
     }
 }
 
+/// Snapshot mirror used by `--attach-door` to avoid echoing remote updates back to the daemon.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AttachMirrorState {
+    pub last_epoch: u32,
+    pub master_bpm: f32,
+    pub active_decks: u8,
+    pub playing: [bool; 8],
+    pub faders: [f32; 8],
+}
+
 /// UI-side runtime coordinator owned by `App` linking `EngineServiceBridge`, E-H configs,
 /// `PluginInsertRack`, `PerfCaptureSession`, and `LocalMacroScriptEngine`.
 pub struct V2AppRuntime {
     pub shared: Arc<V2RtShared>,
     pub service: EngineServiceBridge,
+    pub attach_client: Option<DoorAttachClient>,
+    pub attach_mirror: Option<AttachMirrorState>,
     pub eh_slots: [HybridSlotConfig; EH_DECKS],
     pub plugins: PluginInsertRack,
     pub perf: PerfCaptureSession,
@@ -169,6 +181,8 @@ impl V2AppRuntime {
         Self {
             shared,
             service: EngineServiceBridge::new(master_bpm),
+            attach_client: None,
+            attach_mirror: None,
             eh_slots,
             plugins: PluginInsertRack::new(sample_rate, crate::engine::MAX_BLOCK as u32),
             perf: PerfCaptureSession::new(sample_rate, env!("CARGO_PKG_VERSION")),
@@ -176,6 +190,11 @@ impl V2AppRuntime {
             selected_eh_slot: 0,
             script_poll_div: 0,
         }
+    }
+
+    pub fn attach_to_door(&mut self, addr: &str) {
+        self.attach_client = Some(DoorAttachClient::connect(addr));
+        self.attach_mirror = None;
     }
 
     /// Push UI/E-H/DrumFill/Plugin slot flags into lock-free atomics for the audio thread.
@@ -511,7 +530,7 @@ mod tests {
         assert_eq!(rack.scan_custom_dir(&dir), 1);
 
         // 2. PerfCapture live recording + JSON save + deterministic offline WAV export.
-        let mut perf = PerfCaptureSession::new(48_000, "2.1.0");
+        let mut perf = PerfCaptureSession::new(48_000, env!("CARGO_PKG_VERSION"));
         perf.start_recording(48_000, 8, [false; 8], [1.0; 8], 0.5);
         perf.capture_frame_diff(0.0, 0.0, [true, false, false, false, false, false, false, false], [0.85; 8], 0.6);
         perf.stop_recording();

@@ -2204,10 +2204,90 @@ impl App {
             .map(|_| rx)
     }
 
-    /// Per-frame DECKS v2.1.0 coordinator: pushes lock-free E-H/DrumFill/Plugin flags to audio,
+    /// Attach this GUI instance to a running `--headless-service` TCP door (`--attach-door <addr>`).
+    pub fn attach_to_door(&mut self, addr: &str) {
+        self.v2_runtime.attach_to_door(addr);
+        self.message = format!("Attached to headless EngineService at {addr}.");
+    }
+
+    fn sync_attached_door(&mut self, eng: &mut Engine) {
+        let Some(client) = self.v2_runtime.attach_client.as_ref() else {
+            return;
+        };
+        if let Some(snap) = client.take_latest_snapshot() {
+            let epoch_changed = self
+                .v2_runtime
+                .attach_mirror
+                .as_ref()
+                .is_none_or(|m| m.last_epoch != snap.epoch);
+            if epoch_changed {
+                eng.set_clock_bpm(snap.master_bpm as f64);
+                self.deck_bank_eh = snap.active_decks > 4;
+                for d in 0..NDECKS {
+                    eng.decks[d].playing = snap.decks[d].playing;
+                    eng.decks[d].cue_phones = snap.decks[d].cue_active;
+                }
+                for i in 0..crate::v2_engine_bridge::EH_DECKS {
+                    self.v2_runtime.eh_slots[i].active = snap.decks[4 + i].playing;
+                }
+                let mut faders = [1.0f32; 8];
+                for d in 0..NDECKS {
+                    faders[d] = eng.decks[d].volume;
+                }
+                for i in 0..crate::v2_engine_bridge::EH_DECKS {
+                    faders[4 + i] = self.v2_runtime.eh_slots[i].gain;
+                }
+                let playing: [bool; 8] = std::array::from_fn(|i| snap.decks[i].playing);
+                self.v2_runtime.attach_mirror = Some(crate::v2_engine_bridge::AttachMirrorState {
+                    last_epoch: snap.epoch,
+                    master_bpm: snap.master_bpm,
+                    active_decks: snap.active_decks,
+                    playing,
+                    faders,
+                });
+            }
+        }
+        let Some(mirror) = self.v2_runtime.attach_mirror.as_mut() else {
+            return;
+        };
+        let cur_bpm = eng.master_bpm() as f32;
+        if (cur_bpm - mirror.master_bpm).abs() > 0.01 {
+            client.send_action(combine_engine::service::DoorAction::SetMasterBpm { bpm: cur_bpm });
+            mirror.master_bpm = cur_bpm;
+        }
+        let cur_active = if self.deck_bank_eh { 8 } else if self.four_decks { 4 } else { 2 };
+        let norm_active = cur_active.clamp(4, 8);
+        if norm_active != mirror.active_decks {
+            client.send_action(combine_engine::service::DoorAction::SetActiveDecks { count: norm_active });
+            mirror.active_decks = norm_active;
+        }
+        for d in 0..8 {
+            let p = if d < NDECKS {
+                eng.decks[d].playing
+            } else {
+                self.v2_runtime.eh_slots[d - 4].active
+            };
+            if p != mirror.playing[d] {
+                client.send_action(combine_engine::service::DoorAction::PlayToggle { deck: d });
+                mirror.playing[d] = p;
+            }
+            let f = if d < NDECKS {
+                eng.decks[d].volume
+            } else {
+                self.v2_runtime.eh_slots[d - 4].gain
+            };
+            if (f - mirror.faders[d]).abs() > 0.005 {
+                client.send_action(combine_engine::service::DoorAction::DeckFader { deck: d, value: f });
+                mirror.faders[d] = f;
+            }
+        }
+    }
+
+    /// Per-frame DECKS v2.1.1 coordinator: pushes lock-free E-H/DrumFill/Plugin flags to audio,
     /// polls headless `EngineService` / `TcpDoorServer` actions & hot-reloadable macro scripts,
     /// and stamps `PerfCapture` events when live performance capture is active.
     pub(crate) fn step_v2_runtime(&mut self, eng: &mut Engine, run_dt: f64) {
+        self.sync_attached_door(eng);
         self.v2_runtime.push_rt_controls(
             self.deck_bank_eh,
             self.drum_fill_on,

@@ -29,7 +29,7 @@ pub fn build_default_insert_host(sample_rate: u32, max_block_frames: u32) -> Plu
         descriptor: gain.descriptor(),
         name: "CLAP Master Trim".to_string(),
         vendor: "Combine".to_string(),
-        version: "2.1.0".to_string(),
+        version: env!("CARGO_PKG_VERSION").to_string(),
         parameters: gain.parameter_specs().to_vec(),
     });
     host.insert_block(Box::new(gain));
@@ -40,7 +40,7 @@ pub fn build_default_insert_host(sample_rate: u32, max_block_frames: u32) -> Plu
         descriptor: filter.descriptor(),
         name: "DevKit Tilt Shaper".to_string(),
         vendor: "Combine".to_string(),
-        version: "2.1.0".to_string(),
+        version: env!("CARGO_PKG_VERSION").to_string(),
         parameters: filter.parameter_specs().to_vec(),
     });
     host.insert_block(Box::new(filter));

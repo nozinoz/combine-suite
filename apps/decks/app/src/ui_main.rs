@@ -1016,7 +1016,11 @@ impl App {
         }
         let svc_txt = match self.v2_runtime.service.tcp_addr() {
             Some(a) => format!("DOOR TCP {a}"),
-            None => format!("DOOR LOCAL | {} SLOTS", self.v2_runtime.plugins.summaries().len()),
+            None => match self.v2_runtime.attach_client.as_ref() {
+                Some(c) if c.is_connected() => format!("ATTACH {} (LIVE)", c.addr()),
+                Some(c) => format!("ATTACH {} (WAIT)", c.addr()),
+                None => format!("DOOR LOCAL | {} SLOTS", self.v2_runtime.plugins.summaries().len()),
+            },
         };
         label(ui, pos2(sr.left() + 6.0, sr.top() + 33.0), Align2::LEFT_CENTER, svc_txt, 8.5, grey(185));
         let peak = f32::from_bits(self.v2_runtime.shared.hybrid_peak_bits.load(std::sync::atomic::Ordering::Relaxed));
