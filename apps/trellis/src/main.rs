@@ -8,7 +8,8 @@ use combine_api::trellis::BeatTick;
 use combine_engine::trellis::TrellisPreset;
 use eframe::egui::{self, Color32, Pos2, RichText, Stroke};
 use sequence::{
-    ElementKind, PerfCaptureCommand, PerfCaptureScript, SequencePoint, ShapeKind, TrellisProject,
+    ElementKind, PerfCaptureCommand, PerfCaptureScript, SequencePoint, ShapeKind,
+    ShowControlCurveExport, TrellisBank, TrellisProject,
 };
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -34,6 +35,7 @@ struct Cli {
     screenshot: Option<PathBuf>,
     file: Option<PathBuf>,
     perfcapture: Option<PathBuf>,
+    bank: Option<PathBuf>,
 }
 
 fn parse_args<I: IntoIterator<Item = String>>(args: I) -> Cli {
@@ -45,6 +47,7 @@ fn parse_args<I: IntoIterator<Item = String>>(args: I) -> Cli {
             "--screenshot" => cli.screenshot = it.next().map(PathBuf::from),
             "--file" => cli.file = it.next().map(PathBuf::from),
             "--perfcapture" => cli.perfcapture = it.next().map(PathBuf::from),
+            "--bank" => cli.bank = it.next().map(PathBuf::from),
             _ => {}
         }
     }
@@ -85,6 +88,12 @@ impl TrellisApp {
             .file
             .as_deref()
             .and_then(|p| TrellisProject::load_json(p).ok())
+            .or_else(|| {
+                cli.bank
+                    .as_deref()
+                    .and_then(|p| TrellisBank::load_json(p).ok())
+                    .and_then(|b| b.projects.into_iter().next())
+            })
             .unwrap_or_else(TrellisProject::demo);
 
         let perf_script = cli
@@ -167,6 +176,50 @@ impl eframe::App for TrellisApp {
                         );
                     });
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.button("Export Console Curves").clicked() {
+                            let curves = self.project.to_console_curves(25.0);
+                            let out = std::env::temp_dir().join("trellis-console-curves.json");
+                            self.status = match curves.save_json(&out) {
+                                Ok(()) => Some(format!(
+                                    "Saved Console curves ({} lanes) -> {}",
+                                    curves.lanes.len(),
+                                    out.display()
+                                )),
+                                Err(e) => Some(e),
+                            };
+                        }
+                        if ui.button("Import Console Curves").clicked() {
+                            let path = std::env::temp_dir().join("trellis-console-curves.json");
+                            self.status = match ShowControlCurveExport::load_json(&path) {
+                                Ok(curves) => {
+                                    self.project = TrellisProject::from_console_curves(&curves);
+                                    Some(format!(
+                                        "Imported Console curves ({} lanes)",
+                                        self.project.lanes.len()
+                                    ))
+                                }
+                                Err(e) => Some(e),
+                            };
+                        }
+                        if ui.button("Sync -> PerfCapture").clicked() {
+                            self.perf_script = self.project.to_perfcapture();
+                            self.status = Some(format!(
+                                "Synced {} events into PerfCapture script",
+                                self.perf_script.events.len()
+                            ));
+                        }
+                        if ui.button("Export Bank").clicked() {
+                            let bank = TrellisBank {
+                                schema: sequence::TRELLIS_BANK_SCHEMA.into(),
+                                bank_name: self.project.name.clone(),
+                                projects: vec![self.project.clone()],
+                            };
+                            let out = std::env::temp_dir().join("trellis-bank.json");
+                            self.status = match bank.save_json(&out) {
+                                Ok(()) => Some(format!("Saved Trellis bank -> {}", out.display())),
+                                Err(e) => Some(e),
+                            };
+                        }
                         if ui.button("Export PerfCapture JSON").clicked() {
                             let out = std::env::temp_dir().join("trellis-perfcapture.json");
                             self.status = match self.perf_script.save_json(&out) {
@@ -533,10 +586,10 @@ mod tests {
     }
 
     #[test]
-    fn build_info_reports_v020() {
+    fn build_info_reports_v030() {
         assert_eq!(
             BUILD_INFO,
-            "app=trellis version=0.2.0 scope=authoring transport=json"
+            "app=trellis version=0.3.0 scope=authoring transport=json"
         );
     }
 }

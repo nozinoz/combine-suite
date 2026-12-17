@@ -1,8 +1,9 @@
-//! Non-RT Lighting & Show Sync fan-out (`OSC`, `MIDI Clock`, `Art-Net DMX`).
+//! Non-RT Lighting & Show Sync fan-out (`OSC`, `MIDI Clock`, `Art-Net DMX`, `sACN E1.31`).
 //! Switchable and OFF by default (zero sockets created when disabled).
-//! Strictly read-only consumer of `TelemetrySnapshot` (`Scope::Observe`).
+//! Strictly read-only consumer of `TelemetrySnapshot` + `ShowControlEngine` state (`Scope::Observe`).
 
 use crate::telemetry::TelemetrySnapshot;
+use combine_engine::timecode::Timecode;
 use std::net::UdpSocket;
 
 /// Standard MIDI Real-Time Clock bytes.
@@ -15,6 +16,12 @@ const ARTNET_HEADER: &[u8; 8] = b"Art-Net\0";
 const ARTNET_OP_DMX: u16 = 0x5000;
 const ARTNET_PROTO_VER: u16 = 14;
 
+/// ANSI E1.31 (sACN) ACN packet identifier (`ASC-E1.17\0\0\0`).
+const SACN_ACN_ID: &[u8; 12] = b"ASC-E1.17\0\0\0";
+const SACN_VECTOR_ROOT_DATA: u32 = 0x0000_0004;
+const SACN_VECTOR_E131_DATA: u32 = 0x0000_0002;
+const SACN_VECTOR_DMP_SET_PROP: u8 = 0x02;
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LightingConfig {
     pub enabled: bool,
@@ -24,6 +31,10 @@ pub struct LightingConfig {
     pub artnet_enabled: bool,
     pub artnet_target: String,
     pub artnet_universe: u16,
+    pub sacn_enabled: bool,
+    pub sacn_target: String,
+    pub sacn_universe: u16,
+    pub sacn_priority: u8,
 }
 
 impl Default for LightingConfig {
@@ -36,17 +47,57 @@ impl Default for LightingConfig {
             artnet_enabled: false,
             artnet_target: "127.0.0.1:6454".to_string(),
             artnet_universe: 0,
+            sacn_enabled: false,
+            sacn_target: "127.0.0.1:5568".to_string(),
+            sacn_universe: 1,
+            sacn_priority: 100,
         }
     }
 }
 
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct LightingStats {
     pub osc_packets_sent: u64,
     pub artnet_packets_sent: u64,
+    pub sacn_packets_sent: u64,
     pub midi_ticks_emitted: u64,
     pub last_midi_bytes: Vec<u8>,
+    pub last_dmx_preview: [u8; 16],
     pub last_error: Option<String>,
+}
+
+impl Default for LightingStats {
+    fn default() -> Self {
+        Self {
+            osc_packets_sent: 0,
+            artnet_packets_sent: 0,
+            sacn_packets_sent: 0,
+            midi_ticks_emitted: 0,
+            last_midi_bytes: Vec::new(),
+            last_dmx_preview: [0u8; 16],
+            last_error: None,
+        }
+    }
+}
+
+/// Live Show Control + beat/stem energy inputs driving DMX lighting channels.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ShowLightingDrive {
+    pub beat_phase: f32,
+    pub stem_energy: f32,
+    pub active_scene: Option<u16>,
+    pub timecode: Option<Timecode>,
+}
+
+impl Default for ShowLightingDrive {
+    fn default() -> Self {
+        Self {
+            beat_phase: 0.0,
+            stem_energy: 0.0,
+            active_scene: None,
+            timecode: None,
+        }
+    }
 }
 
 /// Encodes an OSC 1.0 string padded to a 4-byte boundary with at least one NUL byte.
@@ -90,18 +141,115 @@ pub fn encode_artnet_dmx(sequence: u8, universe: u16, channels: &[u8; 512]) -> V
     pkt
 }
 
-/// Derives a 512-channel DMX universe frame from the current telemetry snapshot:
+/// Encodes an ANSI E1.31 (sACN) DMX Data Packet (126-byte header + 512 DMX slots = 638 bytes).
+pub fn encode_sacn_dmx(
+    sequence: u8,
+    universe: u16,
+    priority: u8,
+    source_name: &str,
+    cid: [u8; 16],
+    channels: &[u8; 512],
+) -> Vec<u8> {
+    let mut pkt = Vec::with_capacity(126 + 512);
+    // Root Layer (38 bytes)
+    pkt.extend_from_slice(&0x0010u16.to_be_bytes()); // Preamble Size
+    pkt.extend_from_slice(&0x0000u16.to_be_bytes()); // Post-amble Size
+    pkt.extend_from_slice(SACN_ACN_ID); // ACN Packet Identifier (12)
+    let root_len: u16 = 0x7000 | ((638 - 16) as u16);
+    pkt.extend_from_slice(&root_len.to_be_bytes());
+    pkt.extend_from_slice(&SACN_VECTOR_ROOT_DATA.to_be_bytes());
+    pkt.extend_from_slice(&cid);
+
+    // Framing Layer (77 bytes)
+    let framing_len: u16 = 0x7000 | ((638 - 38) as u16);
+    pkt.extend_from_slice(&framing_len.to_be_bytes());
+    pkt.extend_from_slice(&SACN_VECTOR_E131_DATA.to_be_bytes());
+    let mut name_buf = [0u8; 64];
+    let src_bytes = source_name.as_bytes();
+    let copy_len = src_bytes.len().min(63);
+    name_buf[..copy_len].copy_from_slice(&src_bytes[..copy_len]);
+    pkt.extend_from_slice(&name_buf);
+    pkt.push(priority.min(200));
+    pkt.extend_from_slice(&0u16.to_be_bytes()); // Synchronization Address
+    pkt.push(sequence);
+    pkt.push(0); // Options
+    pkt.extend_from_slice(&universe.max(1).to_be_bytes());
+
+    // DMP Layer (11 bytes + 512 DMX channels)
+    let dmp_len: u16 = 0x7000 | ((638 - 115) as u16);
+    pkt.extend_from_slice(&dmp_len.to_be_bytes());
+    pkt.push(SACN_VECTOR_DMP_SET_PROP);
+    pkt.push(0xA1); // Address & Data Type
+    pkt.extend_from_slice(&0x0000u16.to_be_bytes()); // First Property Address
+    pkt.extend_from_slice(&0x0001u16.to_be_bytes()); // Address Increment
+    pkt.extend_from_slice(&513u16.to_be_bytes()); // Property Value Count (start code + 512 slots)
+    pkt.push(0x00); // DMX Start Code
+    pkt.extend_from_slice(channels);
+    pkt
+}
+
+/// Computes beat phase (`0.0..1.0`) and aggregated stem energy (`0.0..1.0`) from telemetry.
+pub fn derive_show_drive(
+    snap: &TelemetrySnapshot,
+    active_scene: Option<u16>,
+    timecode: Option<Timecode>,
+    now_ms: u64,
+) -> ShowLightingDrive {
+    let any_playing = snap.decks.iter().any(|d| d.playing);
+    let beat_phase = if any_playing && snap.master_bpm > 20.0 {
+        let beats = (now_ms as f64 / 60_000.0) * (snap.master_bpm as f64);
+        beats.fract() as f32
+    } else {
+        0.0
+    };
+    let mut stem_sum = 0.0f32;
+    let mut stem_cnt = 0u32;
+    for d in snap.decks.iter().take(8) {
+        if d.playing {
+            let energy = d.level_peak * d.fader * if d.stems_on { 1.15 } else { 0.75 };
+            stem_sum += energy;
+            stem_cnt += 1;
+        }
+    }
+    let stem_energy = if stem_cnt > 0 {
+        (stem_sum / stem_cnt as f32).clamp(0.0, 1.0)
+    } else {
+        snap.master_level.clamp(0.0, 1.0) * 0.5
+    };
+    ShowLightingDrive {
+        beat_phase,
+        stem_energy,
+        active_scene,
+        timecode,
+    }
+}
+
+/// Derives a 512-channel DMX universe frame from telemetry + Show Control drive:
 /// - Ch 1: Master level (0..255)
 /// - Ch 2: Busy ratio (0..255)
 /// - Ch 3: Overload strobe flag (255 if overloaded, 0 otherwise)
 /// - Ch 4: Gig mode flag (255 if active, 0 otherwise)
+/// - Ch 5: Beat phase pulse (0..255)
+/// - Ch 6: Stem/Deck energy (0..255)
+/// - Ch 7: Active Show Control Scene low byte (0..255)
+/// - Ch 8: Timecode seconds (0..59)
+/// - Ch 9: Timecode frames (0..59)
 /// - Ch 10+: Per-deck `[playing (0/255), peak (0..255), fader (0..255), stems (0/255)]`
-pub fn snapshot_to_dmx(snap: &TelemetrySnapshot) -> [u8; 512] {
+pub fn snapshot_to_dmx_with_show(snap: &TelemetrySnapshot, drive: &ShowLightingDrive) -> [u8; 512] {
     let mut dmx = [0u8; 512];
     dmx[0] = (snap.master_level.clamp(0.0, 1.0) * 255.0).round() as u8;
     dmx[1] = (snap.overload.busy_ratio.clamp(0.0, 1.0) * 255.0).round() as u8;
     dmx[2] = if snap.overload.overloaded { 255 } else { 0 };
     dmx[3] = if snap.gig_mode { 255 } else { 0 };
+
+    let beat_pulse = (1.0 - drive.beat_phase.clamp(0.0, 1.0)).powi(2);
+    dmx[4] = (beat_pulse * 255.0).round() as u8;
+    dmx[5] = (drive.stem_energy.clamp(0.0, 1.0) * 255.0).round() as u8;
+    dmx[6] = (drive.active_scene.unwrap_or(0) & 0xFF) as u8;
+    if let Some(tc) = drive.timecode {
+        dmx[7] = tc.seconds;
+        dmx[8] = tc.frames;
+    }
 
     for (idx, deck) in snap.decks.iter().take(8).enumerate() {
         let base = 9 + idx * 4;
@@ -113,6 +261,11 @@ pub fn snapshot_to_dmx(snap: &TelemetrySnapshot) -> [u8; 512] {
         }
     }
     dmx
+}
+
+#[allow(dead_code)]
+pub fn snapshot_to_dmx(snap: &TelemetrySnapshot) -> [u8; 512] {
+    snapshot_to_dmx_with_show(snap, &ShowLightingDrive::default())
 }
 
 /// Computes MIDI clock real-time bytes for a time delta (`dt_ms`) at `bpm`.
@@ -151,6 +304,8 @@ pub struct LightingEngine {
     pub stats: LightingStats,
     socket: Option<UdpSocket>,
     artnet_seq: u8,
+    sacn_seq: u8,
+    sacn_cid: [u8; 16],
     was_playing: bool,
     midi_phase_acc: f64,
     last_emit_ms: u64,
@@ -169,15 +324,25 @@ impl LightingEngine {
             stats: LightingStats::default(),
             socket: None,
             artnet_seq: 1,
+            sacn_seq: 1,
+            sacn_cid: *b"COMBINECONSOLE05",
             was_playing: false,
             midi_phase_acc: 0.0,
             last_emit_ms: 0,
         }
     }
 
-    /// Emits non-RT OSC, MIDI Clock, and Art-Net DMX packets if enabled.
+    /// Emits non-RT OSC, MIDI Clock, Art-Net, and sACN E1.31 packets driven by telemetry + Show Control.
     /// Zero sockets are opened when `config.enabled` is false.
-    pub fn process_snapshot(&mut self, snap: &TelemetrySnapshot, now_ms: u64) {
+    pub fn process_show_frame(
+        &mut self,
+        snap: &TelemetrySnapshot,
+        drive: &ShowLightingDrive,
+        now_ms: u64,
+    ) {
+        let channels = snapshot_to_dmx_with_show(snap, drive);
+        self.stats.last_dmx_preview.copy_from_slice(&channels[..16]);
+
         if !self.config.enabled {
             self.socket = None;
             self.was_playing = false;
@@ -209,7 +374,8 @@ impl LightingEngine {
             }
         }
 
-        let need_udp = self.config.osc_enabled || self.config.artnet_enabled;
+        let need_udp =
+            self.config.osc_enabled || self.config.artnet_enabled || self.config.sacn_enabled;
         if !need_udp {
             self.socket = None;
             return;
@@ -251,7 +417,6 @@ impl LightingEngine {
         }
 
         if self.config.artnet_enabled {
-            let channels = snapshot_to_dmx(snap);
             let pkt = encode_artnet_dmx(self.artnet_seq, self.config.artnet_universe, &channels);
             self.artnet_seq = self.artnet_seq.wrapping_add(1).max(1);
             match sock.send_to(&pkt, &self.config.artnet_target) {
@@ -263,6 +428,31 @@ impl LightingEngine {
                 }
             }
         }
+
+        if self.config.sacn_enabled {
+            let pkt = encode_sacn_dmx(
+                self.sacn_seq,
+                self.config.sacn_universe,
+                self.config.sacn_priority,
+                "Combine Console v0.5",
+                self.sacn_cid,
+                &channels,
+            );
+            self.sacn_seq = self.sacn_seq.wrapping_add(1);
+            match sock.send_to(&pkt, &self.config.sacn_target) {
+                Ok(_) => {
+                    self.stats.sacn_packets_sent += 1;
+                }
+                Err(e) => {
+                    self.stats.last_error = Some(format!("sACN send failed: {e}"));
+                }
+            }
+        }
+    }
+
+    #[allow(dead_code)]
+    pub fn process_snapshot(&mut self, snap: &TelemetrySnapshot, now_ms: u64) {
+        self.process_show_frame(snap, &ShowLightingDrive::default(), now_ms);
     }
 }
 
@@ -346,6 +536,10 @@ mod tests {
             artnet_enabled: true,
             artnet_target: art_rx.local_addr().unwrap().to_string(),
             artnet_universe: 1,
+            sacn_enabled: false,
+            sacn_target: "127.0.0.1:5568".to_string(),
+            sacn_universe: 1,
+            sacn_priority: 100,
         };
 
         let snap = demo_snapshot(10_000);
@@ -362,5 +556,53 @@ mod tests {
         assert_eq!(n_art, 530);
         assert_eq!(&buf[..8], b"Art-Net\0");
         assert_eq!(u16::from_le_bytes([buf[14], buf[15]]), 1);
+    }
+
+    #[test]
+    fn sacn_e131_and_show_driven_dmx_channels_roundtrip_over_udp() {
+        use combine_engine::timecode::TimecodeRate;
+        use std::time::Duration;
+
+        let sacn_rx = UdpSocket::bind("127.0.0.1:0").unwrap();
+        sacn_rx
+            .set_read_timeout(Some(Duration::from_secs(1)))
+            .unwrap();
+
+        let snap = demo_snapshot(10_000);
+        let tc = Timecode::new(1, 2, 34, 19, TimecodeRate::Fps25).unwrap();
+        let drive = ShowLightingDrive {
+            beat_phase: 0.0,
+            stem_energy: 0.80,
+            active_scene: Some(22),
+            timecode: Some(tc),
+        };
+
+        let mut engine = LightingEngine::new();
+        engine.config = LightingConfig {
+            enabled: true,
+            sacn_enabled: true,
+            sacn_target: sacn_rx.local_addr().unwrap().to_string(),
+            sacn_universe: 3,
+            sacn_priority: 120,
+            ..Default::default()
+        };
+
+        engine.process_show_frame(&snap, &drive, 10_000);
+        assert_eq!(engine.stats.sacn_packets_sent, 1);
+        assert_eq!(engine.stats.last_dmx_preview[4], 255); // beat pulse
+        assert_eq!(engine.stats.last_dmx_preview[5], 204); // stem energy
+        assert_eq!(engine.stats.last_dmx_preview[6], 22); // active scene
+        assert_eq!(engine.stats.last_dmx_preview[7], 34); // TC seconds
+        assert_eq!(engine.stats.last_dmx_preview[8], 19); // TC frames
+
+        let mut buf = [0u8; 1024];
+        let (n, _) = sacn_rx.recv_from(&mut buf).unwrap();
+        assert_eq!(n, 638);
+        assert_eq!(&buf[4..16], b"ASC-E1.17\0\0\0");
+        assert_eq!(buf[108], 120); // priority
+        assert_eq!(u16::from_be_bytes([buf[113], buf[114]]), 3); // universe 3
+        assert_eq!(buf[125], 0); // DMX start code
+        assert_eq!(buf[126 + 6], 22); // Scene channel
+        assert_eq!(buf[126 + 7], 34); // TC seconds channel
     }
 }

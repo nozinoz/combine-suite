@@ -16,9 +16,10 @@ mod ui_workspaces;
 
 use audio_io::{ConsoleAudioConfig, ConsoleAudioEngine};
 use broadcast::BroadcastWorker;
+use combine_engine::dlive_midi::DliveMessage;
 use eframe::egui;
 use foh_io::FohWorker;
-use lighting::LightingEngine;
+use lighting::{derive_show_drive, LightingEngine};
 use show_control::{ShowControlEngine, TimecodeToolMode};
 use show_recorder::ShowRecorderEngine;
 use std::path::PathBuf;
@@ -59,12 +60,22 @@ impl ConsoleApp {
     ) -> Self {
         ui::install_theme(ctx);
         let store = TelemetryStore::new(demo);
+        let mut lighting = LightingEngine::new();
         let mut recorder = ShowRecorderEngine::default();
         let mut show_ctrl = ShowControlEngine::new();
         let mut audio = ConsoleAudioEngine::new(ConsoleAudioConfig::default());
         if demo {
             recorder.populate_demo_state();
             show_ctrl.populate_demo_show();
+            if let Some(ref snap) = store.snapshot {
+                let drive = derive_show_drive(
+                    snap,
+                    show_ctrl.desired_state_at_playhead().active_scene,
+                    Some(show_ctrl.current_timecode()),
+                    now_epoch_ms(),
+                );
+                lighting.process_show_frame(snap, &drive, now_epoch_ms());
+            }
         } else {
             audio.rescan_devices();
         }
@@ -80,7 +91,7 @@ impl ConsoleApp {
         });
         Self {
             store,
-            lighting: LightingEngine::new(),
+            lighting,
             foh: FohWorker::new(),
             recorder,
             show_ctrl,
@@ -135,7 +146,15 @@ impl eframe::App for ConsoleApp {
             self.audio.sync_from_recorder(&self.recorder);
             let _ = self.show_ctrl.tick_live_ltc_chase(&mut self.audio);
             let pt_active = self.audio.poll_pilot_tone();
-            self.show_ctrl.bridge.set_local_ptt_active(pt_active);
+            let failover_cmds = self.show_ctrl.evaluate_pilot_tone(pt_active, now_epoch_ms());
+            if self.recorder.status().recording {
+                for cmd in failover_cmds {
+                    if let DliveMessage::SceneRecall { scene_number } = cmd {
+                        self.recorder
+                            .record_scene_recall(scene_number, &format!("Failover Sc {scene_number:03}"));
+                    }
+                }
+            }
             if self.show_ctrl.tc_mode == TimecodeToolMode::Generate
                 && self.audio.ltc_output_channel().is_some()
             {
@@ -146,9 +165,19 @@ impl eframe::App for ConsoleApp {
         }
 
         if self.last_poll.elapsed() >= Duration::from_millis(200) {
+            let now_ms = now_epoch_ms();
             self.store.poll();
             if let Some(ref snap) = self.store.snapshot {
-                self.lighting.process_snapshot(snap, now_epoch_ms());
+                let desired_scene = self.show_ctrl.desired_state_at_playhead().active_scene;
+                let drive = derive_show_drive(
+                    snap,
+                    desired_scene,
+                    Some(self.show_ctrl.current_timecode()),
+                    now_ms,
+                );
+                self.lighting.process_show_frame(snap, &drive, now_ms);
+                self.show_ctrl.stage_link.poll(snap);
+
                 if self.foh.status().recording {
                     if let Some(deck) = snap.decks.iter().find(|d| d.playing && !d.title.trim().is_empty()) {
                         self.foh.record_cue_marker(&format!("Deck {}", deck.id), &deck.title);
@@ -157,6 +186,10 @@ impl eframe::App for ConsoleApp {
                 if self.recorder.status().recording {
                     if let Some(deck) = snap.decks.iter().find(|d| d.playing && !d.title.trim().is_empty()) {
                         self.recorder.record_deck_track_change(&deck.id, &deck.title);
+                    }
+                    if let Some(sc) = desired_scene {
+                        self.recorder
+                            .record_scene_recall(sc, &format!("Show Sc {sc:03}"));
                     }
                 }
             }
@@ -298,7 +331,7 @@ mod tests {
     fn build_info_reports_observe_scope_and_version() {
         assert_eq!(
             BUILD_INFO,
-            "app=combine-console version=0.4.0 scope=observe+control transport=pipe+file"
+            "app=combine-console version=0.5.0 scope=observe+control transport=pipe+file"
         );
     }
 }

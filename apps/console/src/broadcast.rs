@@ -210,6 +210,43 @@ impl BroadcastWorker {
         self.status.lock().map(|g| g.clone()).unwrap_or_default()
     }
 
+    /// Exports current timestamped chapters (`chapters.txt` + `vod_metadata.json`) on demand.
+    pub fn export_chapters_manifest(&self, out_dir: &std::path::Path) -> Result<(PathBuf, PathBuf), String> {
+        fs::create_dir_all(out_dir)
+            .map_err(|e| format!("Failed creating VOD manifest dir {}: {e}", out_dir.display()))?;
+        let chap = self.chapters_src.lock().map(|g| g.clone()).unwrap_or_default();
+        let chapters_txt_path = out_dir.join("chapters.txt");
+        let metadata_path = out_dir.join("vod_metadata.json");
+        fs::write(&chapters_txt_path, chap.export_chapters_txt())
+            .map_err(|e| format!("Failed writing {}: {e}", chapters_txt_path.display()))?;
+        let ts = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs());
+        let meta = VodMetadataSidecar {
+            session_title: self.config.session_title.clone(),
+            platform: self.config.platform.label().to_string(),
+            target_redacted: self.config.redacted_target_url(),
+            created_epoch_secs: ts,
+            sample_rate: self.config.sample_rate.max(8_000),
+            channels: 2,
+            bits_per_sample: 24,
+            total_frames: 0,
+            duration_secs: 0.0,
+            wav_file: "vod_master_24bit.wav".to_string(),
+            chapters_txt_file: "chapters.txt".to_string(),
+            chapters: chap,
+        };
+        let json = serde_json::to_string_pretty(&meta)
+            .map_err(|e| format!("Failed serializing VOD metadata: {e}"))?;
+        fs::write(&metadata_path, json)
+            .map_err(|e| format!("Failed writing {}: {e}", metadata_path.display()))?;
+        if let Ok(mut g) = self.status.lock() {
+            g.chapters_path = Some(chapters_txt_path.clone());
+            g.metadata_path = Some(metadata_path.clone());
+        }
+        Ok((chapters_txt_path, metadata_path))
+    }
+
     pub fn start(&mut self, mastered_ring: Arc<TapRing>) -> Result<(), String> {
         self.stop();
 

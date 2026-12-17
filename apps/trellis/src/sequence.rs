@@ -378,6 +378,302 @@ impl PerfCaptureScript {
     }
 }
 
+pub const TRELLIS_BANK_SCHEMA: &str = "combine.trellis.bank.v1";
+pub const CONSOLE_CURVES_SCHEMA: &str = "combine.console.curves.v1";
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct TrellisBank {
+    pub schema: String,
+    pub bank_name: String,
+    pub projects: Vec<TrellisProject>,
+}
+
+impl TrellisBank {
+    pub fn demo() -> Self {
+        let mut alt = TrellisProject::demo();
+        alt.name = "Peak Hour Build Bank".into();
+        alt.bpm = 128.0;
+        Self {
+            schema: TRELLIS_BANK_SCHEMA.into(),
+            bank_name: "Combine Stage Bank".into(),
+            projects: vec![TrellisProject::demo(), alt],
+        }
+    }
+
+    pub fn to_json_pretty(&self) -> Result<String, String> {
+        serde_json::to_string_pretty(self).map_err(|e| format!("Serialize TrellisBank failed: {e}"))
+    }
+
+    pub fn from_json(raw: &str) -> Result<Self, String> {
+        let bank: Self =
+            serde_json::from_str(raw).map_err(|e| format!("Parse TrellisBank failed: {e}"))?;
+        if bank.schema != TRELLIS_BANK_SCHEMA {
+            return Err(format!("Unsupported Trellis bank schema: {}", bank.schema));
+        }
+        Ok(bank)
+    }
+
+    pub fn save_json(&self, path: &Path) -> Result<(), String> {
+        let s = self.to_json_pretty()?;
+        std::fs::write(path, s).map_err(|e| format!("Write TrellisBank failed: {e}"))
+    }
+
+    pub fn load_json(path: &Path) -> Result<Self, String> {
+        let raw =
+            std::fs::read_to_string(path).map_err(|e| format!("Read TrellisBank failed: {e}"))?;
+        Self::from_json(&raw)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ConsoleCurvePoint {
+    pub frame: u64,
+    pub value: f32,
+    pub curve: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ConsoleCurveLane {
+    pub id: u32,
+    pub name: String,
+    pub deck: u8,
+    pub target_kind: String,
+    pub breakpoints: Vec<ConsoleCurvePoint>,
+}
+
+/// Portable Console Show Control curve bundle (`combine.console.curves.v1`).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ShowControlCurveExport {
+    pub schema: String,
+    pub show_name: String,
+    pub fps: f64,
+    pub bpm: f64,
+    pub lanes: Vec<ConsoleCurveLane>,
+}
+
+impl ShowControlCurveExport {
+    pub fn to_json_pretty(&self) -> Result<String, String> {
+        serde_json::to_string_pretty(self)
+            .map_err(|e| format!("Serialize Console curves failed: {e}"))
+    }
+
+    pub fn from_json(raw: &str) -> Result<Self, String> {
+        let parsed: Self = serde_json::from_str(raw)
+            .map_err(|e| format!("Parse Console curves failed: {e}"))?;
+        if parsed.schema != CONSOLE_CURVES_SCHEMA {
+            return Err(format!("Unsupported Console curve schema: {}", parsed.schema));
+        }
+        Ok(parsed)
+    }
+
+    pub fn save_json(&self, path: &Path) -> Result<(), String> {
+        let s = self.to_json_pretty()?;
+        std::fs::write(path, s).map_err(|e| format!("Write Console curves failed: {e}"))
+    }
+
+    pub fn load_json(path: &Path) -> Result<Self, String> {
+        let raw = std::fs::read_to_string(path)
+            .map_err(|e| format!("Read Console curves failed: {e}"))?;
+        Self::from_json(&raw)
+    }
+}
+
+impl TrellisProject {
+    /// Exports Trellis automation lanes into a `combine.perfcapture.v1` script.
+    pub fn to_perfcapture(&self) -> PerfCaptureScript {
+        let mut events = Vec::new();
+        let mut next_id = 1u64;
+        for lane in &self.lanes {
+            if lane.mode.eq_ignore_ascii_case("clean") {
+                continue;
+            }
+            for pt in &lane.events {
+                let cmd = match lane.element {
+                    ElementKind::Filter => PerfCaptureCommand::Filter { value: pt.value },
+                    ElementKind::EffectAmount => PerfCaptureCommand::Fader { value: pt.value },
+                    ElementKind::EffectOnOff | ElementKind::StemMute(_) => PerfCaptureCommand::Cue {
+                        active: pt.value >= 0.5,
+                    },
+                };
+                events.push(PerfCaptureEvent {
+                    id: next_id,
+                    tick: pt.tick,
+                    deck: lane.deck,
+                    command: cmd,
+                    punch_in: false,
+                    note: format!("Trellis {} lane {}", lane.element.label(), lane.id),
+                });
+                next_id += 1;
+            }
+        }
+        let mut script = PerfCaptureScript {
+            schema: "combine.perfcapture.v1".into(),
+            session_name: self.name.clone(),
+            bpm: self.bpm,
+            bars: self.bars,
+            events,
+        };
+        script.sort_events();
+        script
+    }
+
+    /// Reconstructs a `TrellisProject` from a `PerfCaptureScript`.
+    pub fn from_perfcapture(script: &PerfCaptureScript) -> Self {
+        let mut lanes: Vec<TrellisLaneDoc> = Vec::new();
+        let mut next_lane_id = 1usize;
+        for ev in &script.events {
+            let (element, value) = match ev.command {
+                PerfCaptureCommand::Filter { value } => (ElementKind::Filter, value.clamp(0.0, 1.0)),
+                PerfCaptureCommand::Fader { value } => {
+                    (ElementKind::EffectAmount, value.clamp(0.0, 1.0))
+                }
+                PerfCaptureCommand::Cue { active } => {
+                    (ElementKind::EffectOnOff, if active { 1.0 } else { 0.0 })
+                }
+                PerfCaptureCommand::PlayToggle => (ElementKind::EffectOnOff, 1.0),
+            };
+            let pos = if let Some(idx) = lanes
+                .iter()
+                .position(|l| l.deck == ev.deck && l.element == element)
+            {
+                idx
+            } else {
+                lanes.push(TrellisLaneDoc {
+                    id: next_lane_id,
+                    deck: ev.deck,
+                    element,
+                    mode: "overlay".into(),
+                    events: Vec::new(),
+                });
+                next_lane_id += 1;
+                lanes.len() - 1
+            };
+            let frame_anchor = ((ev.tick.max(0) as f64 / BeatTick::TICKS_PER_BEAT as f64)
+                * (60.0 / script.bpm.max(1.0))
+                * 48_000.0)
+                .round() as u64;
+            lanes[pos].events.push(SequencePoint {
+                tick: ev.tick,
+                audio_frame_anchor: frame_anchor,
+                value,
+                shape: match element {
+                    ElementKind::Filter | ElementKind::EffectAmount => ShapeKind::Linear,
+                    _ => ShapeKind::Step,
+                },
+            });
+        }
+        for lane in &mut lanes {
+            lane.sort_points();
+        }
+        Self {
+            name: script.session_name.clone(),
+            bpm: script.bpm,
+            bars: script.bars,
+            lanes,
+        }
+    }
+
+    /// Exports Trellis BeatTick lanes as frame-accurate Console Show Control automation curves.
+    pub fn to_console_curves(&self, fps: f64) -> ShowControlCurveExport {
+        let safe_fps = fps.max(1.0);
+        let safe_bpm = self.bpm.max(20.0);
+        let lanes = self
+            .lanes
+            .iter()
+            .map(|lane| {
+                let target_kind = match lane.element {
+                    ElementKind::Filter => "hpf_freq",
+                    ElementKind::EffectAmount => "send_level",
+                    ElementKind::EffectOnOff => "fader",
+                    ElementKind::StemMute(_) => "fader",
+                }
+                .to_string();
+                let breakpoints = lane
+                    .events
+                    .iter()
+                    .map(|pt| {
+                        let beats = pt.tick.max(0) as f64 / BeatTick::TICKS_PER_BEAT as f64;
+                        let secs = beats * (60.0 / safe_bpm);
+                        let frame = (secs * safe_fps).round() as u64;
+                        ConsoleCurvePoint {
+                            frame,
+                            value: pt.value,
+                            curve: match pt.shape {
+                                ShapeKind::Linear => "linear".into(),
+                                ShapeKind::Step => "step".into(),
+                            },
+                        }
+                    })
+                    .collect();
+                ConsoleCurveLane {
+                    id: lane.id as u32,
+                    name: format!("Deck {} · {}", (b'A' + lane.deck) as char, lane.element.label()),
+                    deck: lane.deck,
+                    target_kind,
+                    breakpoints,
+                }
+            })
+            .collect();
+        ShowControlCurveExport {
+            schema: CONSOLE_CURVES_SCHEMA.into(),
+            show_name: self.name.clone(),
+            fps: safe_fps,
+            bpm: safe_bpm,
+            lanes,
+        }
+    }
+
+    /// Imports Console Show Control automation curves back into a `BeatTick` `TrellisProject`.
+    pub fn from_console_curves(curves: &ShowControlCurveExport) -> Self {
+        let safe_fps = curves.fps.max(1.0);
+        let safe_bpm = curves.bpm.max(20.0);
+        let lanes = curves
+            .lanes
+            .iter()
+            .map(|cl| {
+                let element = match cl.target_kind.as_str() {
+                    "hpf_freq" => ElementKind::Filter,
+                    "send_level" => ElementKind::EffectAmount,
+                    _ => ElementKind::EffectOnOff,
+                };
+                let mut events: Vec<SequencePoint> = cl
+                    .breakpoints
+                    .iter()
+                    .map(|bp| {
+                        let secs = bp.frame as f64 / safe_fps;
+                        let beats = secs * (safe_bpm / 60.0);
+                        let tick = (beats * BeatTick::TICKS_PER_BEAT as f64).round() as i64;
+                        SequencePoint {
+                            tick,
+                            audio_frame_anchor: (secs * 48_000.0).round() as u64,
+                            value: bp.value.clamp(0.0, 1.0),
+                            shape: if bp.curve.eq_ignore_ascii_case("step") {
+                                ShapeKind::Step
+                            } else {
+                                ShapeKind::Linear
+                            },
+                        }
+                    })
+                    .collect();
+                events.sort_by_key(|p| p.tick);
+                TrellisLaneDoc {
+                    id: cl.id as usize,
+                    deck: cl.deck,
+                    element,
+                    mode: "overlay".into(),
+                    events,
+                }
+            })
+            .collect();
+        Self {
+            name: curves.show_name.clone(),
+            bpm: safe_bpm,
+            bars: 8,
+            lanes,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -452,6 +748,37 @@ mod tests {
         assert_eq!(
             PerfCaptureCommand::PlayToggle.to_controller_command(0),
             Some(ControllerCommand::PlayToggle(DeckId::A))
+        );
+    }
+
+    #[test]
+    fn trellis_bank_perfcapture_and_console_curves_roundtrip_cleanly() {
+        let bank = TrellisBank::demo();
+        let json = bank.to_json_pretty().unwrap();
+        let parsed_bank = TrellisBank::from_json(&json).unwrap();
+        assert_eq!(parsed_bank, bank);
+        assert_eq!(parsed_bank.projects.len(), 2);
+
+        let proj = &bank.projects[0];
+        let pc = proj.to_perfcapture();
+        assert_eq!(pc.schema, "combine.perfcapture.v1");
+        assert!(!pc.events.is_empty());
+        let from_pc = TrellisProject::from_perfcapture(&pc);
+        assert_eq!(from_pc.bpm, proj.bpm);
+        assert!(!from_pc.lanes.is_empty());
+
+        let curves = proj.to_console_curves(25.0);
+        assert_eq!(curves.schema, CONSOLE_CURVES_SCHEMA);
+        assert_eq!(curves.lanes.len(), proj.lanes.len());
+        let curve_json = curves.to_json_pretty().unwrap();
+        let parsed_curves = ShowControlCurveExport::from_json(&curve_json).unwrap();
+        assert_eq!(parsed_curves, curves);
+
+        let roundtrip_proj = TrellisProject::from_console_curves(&parsed_curves);
+        assert_eq!(roundtrip_proj.lanes.len(), proj.lanes.len());
+        assert!(
+            (roundtrip_proj.lanes[0].events[1].tick - proj.lanes[0].events[1].tick).abs() <= 40,
+            "25 fps frame quantization should stay within <1 frame of BeatTick"
         );
     }
 }

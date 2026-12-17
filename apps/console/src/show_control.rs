@@ -1129,6 +1129,348 @@ pub enum TimecodeInputSource {
     MtcMidi,
 }
 
+/// Active playback / insert bus selected by the hardware-less Pilot-Tone Failover Switcher.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum FailoverSource {
+    #[default]
+    Main,
+    Backup,
+}
+
+impl FailoverSource {
+    #[allow(dead_code)]
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Main => "MAIN",
+            Self::Backup => "BACKUP",
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PilotToneFailoverConfig {
+    pub enabled: bool,
+    pub holdoff_ms: u64,
+    pub main_scene: u16,
+    pub backup_scene: u16,
+    pub primary_input_ch: u8,
+    pub backup_input_ch: u8,
+    pub auto_switch_inputs: bool,
+}
+
+impl Default for PilotToneFailoverConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            holdoff_ms: 250,
+            main_scene: 14,
+            backup_scene: 99,
+            primary_input_ch: 1,
+            backup_input_ch: 2,
+            auto_switch_inputs: true,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PilotToneFailoverState {
+    pub armed: bool,
+    pub had_tone_lock: bool,
+    pub tone_present: bool,
+    pub dropout_started_ms: Option<u64>,
+    pub failover_triggered: bool,
+    pub active_source: FailoverSource,
+    pub failover_count: u64,
+    pub last_event: String,
+}
+
+/// Software Pilot-Tone hardware-less failover switcher (`Main` -> `Backup` scene + input routing).
+#[derive(Clone, Debug)]
+pub struct PilotToneFailoverSwitcher {
+    pub config: PilotToneFailoverConfig,
+    pub state: PilotToneFailoverState,
+}
+
+impl Default for PilotToneFailoverSwitcher {
+    fn default() -> Self {
+        Self {
+            config: PilotToneFailoverConfig::default(),
+            state: PilotToneFailoverState {
+                armed: true,
+                last_event: "Standby — waiting for pilot tone".to_string(),
+                ..Default::default()
+            },
+        }
+    }
+}
+
+impl PilotToneFailoverSwitcher {
+    pub fn evaluate(&mut self, tone_present: bool, now_ms: u64) -> Option<Vec<DliveMessage>> {
+        self.state.tone_present = tone_present;
+        if tone_present {
+            self.state.had_tone_lock = true;
+            self.state.dropout_started_ms = None;
+            if self.state.active_source == FailoverSource::Main {
+                self.state.last_event = "Pilot tone locked (MAIN healthy)".to_string();
+            }
+            return None;
+        }
+
+        if !self.config.enabled || !self.state.armed || !self.state.had_tone_lock {
+            return None;
+        }
+        if self.state.failover_triggered {
+            return None;
+        }
+
+        let started = *self.state.dropout_started_ms.get_or_insert(now_ms);
+        if now_ms.saturating_sub(started) < self.config.holdoff_ms {
+            return None;
+        }
+
+        Some(self.trigger_backup_switch("Pilot tone dropout exceeded holdoff"))
+    }
+
+    pub fn trigger_backup_switch(&mut self, reason: &str) -> Vec<DliveMessage> {
+        self.state.failover_triggered = true;
+        self.state.active_source = FailoverSource::Backup;
+        self.state.failover_count = self.state.failover_count.saturating_add(1);
+        self.state.last_event = format!(
+            "FAILOVER -> BACKUP (Sc {:03}): {reason}",
+            self.config.backup_scene
+        );
+        let mut cmds = vec![DliveMessage::SceneRecall {
+            scene_number: self.config.backup_scene,
+        }];
+        if self.config.auto_switch_inputs {
+            cmds.push(DliveMessage::Mute {
+                target: DliveTarget::Input(self.config.primary_input_ch),
+                muted: true,
+            });
+            cmds.push(DliveMessage::Mute {
+                target: DliveTarget::Input(self.config.backup_input_ch),
+                muted: false,
+            });
+        }
+        cmds
+    }
+
+    pub fn reset_to_main(&mut self) -> Vec<DliveMessage> {
+        self.state.failover_triggered = false;
+        self.state.dropout_started_ms = None;
+        self.state.active_source = FailoverSource::Main;
+        self.state.last_event = format!("Restored to MAIN (Sc {:03})", self.config.main_scene);
+        let mut cmds = vec![DliveMessage::SceneRecall {
+            scene_number: self.config.main_scene,
+        }];
+        if self.config.auto_switch_inputs {
+            cmds.push(DliveMessage::Mute {
+                target: DliveTarget::Input(self.config.primary_input_ch),
+                muted: false,
+            });
+            cmds.push(DliveMessage::Mute {
+                target: DliveTarget::Input(self.config.backup_input_ch),
+                muted: true,
+            });
+        }
+        cmds
+    }
+}
+
+/// Performer strip entry shown in the Stage Link Performer Strip Monitor.
+#[derive(Clone, Debug, PartialEq)]
+pub struct StageLinkPerformerStrip {
+    pub id: String,
+    pub name: String,
+    pub role: String,
+    pub bpm: f64,
+    pub phase: f64,
+    pub drift_ppm: f64,
+    pub jitter_us: f64,
+    pub peak_level: f32,
+    pub playing: bool,
+    pub online: bool,
+}
+
+/// Non-blocking Stage Link performer strip monitor (`CLNK` UDP beacon listener + telemetry merge).
+/// Zero sockets are opened when `enabled` is false.
+pub struct StageLinkMonitor {
+    pub enabled: bool,
+    pub listen_addr: String,
+    pub performers: Vec<StageLinkPerformerStrip>,
+    pub packets_rx: u64,
+    pub last_error: Option<String>,
+    pub socket: Option<UdpSocket>,
+    beacon_performers: Vec<StageLinkPerformerStrip>,
+    pub demo_seeded: bool,
+}
+
+impl Default for StageLinkMonitor {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl StageLinkMonitor {
+    pub fn new() -> Self {
+        Self {
+            enabled: false,
+            listen_addr: "127.0.0.1:20808".to_string(),
+            performers: Vec::new(),
+            packets_rx: 0,
+            last_error: None,
+            socket: None,
+            beacon_performers: Vec::new(),
+            demo_seeded: false,
+        }
+    }
+
+    pub fn set_enabled(&mut self, enabled: bool) {
+        self.enabled = enabled;
+        if !enabled {
+            self.socket = None;
+            return;
+        }
+        if self.socket.is_none() {
+            match UdpSocket::bind(&self.listen_addr) {
+                Ok(s) => {
+                    let _ = s.set_nonblocking(true);
+                    self.socket = Some(s);
+                    self.last_error = None;
+                }
+                Err(e) => {
+                    self.last_error = Some(format!("Stage Link bind failed: {e}"));
+                }
+            }
+        }
+    }
+
+    #[allow(dead_code)]
+    pub fn local_addr(&self) -> Option<SocketAddr> {
+        self.socket.as_ref().and_then(|s| s.local_addr().ok())
+    }
+
+    /// Decodes a 72-byte `CLNK` Stage Link beat-clock beacon matching `combine-sync::stage_link`.
+    pub fn decode_clnk_beacon(buf: &[u8]) -> Option<StageLinkPerformerStrip> {
+        if buf.len() < 72 || &buf[0..4] != b"CLNK" || buf[4] != 1 {
+            return None;
+        }
+        let role = match buf[5] {
+            0 => "Master",
+            1 => "DJ",
+            _ => "Watch",
+        };
+        let playing = (buf[6] & 1) != 0;
+        let device_hash = u64::from_le_bytes(buf[16..24].try_into().ok()?);
+        let bpm = f64::from_le_bytes(buf[40..48].try_into().ok()?);
+        let phase = f64::from_le_bytes(buf[56..64].try_into().ok()?);
+        if !bpm.is_finite() || !phase.is_finite() {
+            return None;
+        }
+        let id = format!("SL-{:04X}", (device_hash & 0xFFFF) as u16);
+        Some(StageLinkPerformerStrip {
+            id: id.clone(),
+            name: format!("Node {id}"),
+            role: role.to_string(),
+            bpm,
+            phase,
+            drift_ppm: 0.0,
+            jitter_us: 0.0,
+            peak_level: if playing { 0.65 } else { 0.0 },
+            playing,
+            online: true,
+        })
+    }
+
+    pub fn poll(&mut self, snap: &crate::telemetry::TelemetrySnapshot) {
+        if self.enabled {
+            if self.socket.is_none() {
+                self.set_enabled(true);
+            }
+            if let Some(ref sock) = self.socket {
+                let mut buf = [0u8; 256];
+                for _ in 0..16 {
+                    match sock.recv_from(&mut buf) {
+                        Ok((n, _addr)) => {
+                            if let Some(strip) = Self::decode_clnk_beacon(&buf[..n]) {
+                                self.packets_rx = self.packets_rx.saturating_add(1);
+                                if let Some(existing) =
+                                    self.beacon_performers.iter_mut().find(|p| p.id == strip.id)
+                                {
+                                    *existing = strip;
+                                } else {
+                                    self.beacon_performers.push(strip);
+                                }
+                            }
+                        }
+                        Err(_) => break,
+                    }
+                }
+            }
+        } else {
+            self.socket = None;
+        }
+
+        if !self.beacon_performers.is_empty() {
+            self.performers = self.beacon_performers.clone();
+            return;
+        }
+        if self.demo_seeded && !self.performers.is_empty() {
+            return;
+        }
+
+        // Merge live AudioLink/Stage Link strips from TelemetrySnapshot when no UDP override is active.
+        if !snap.audiolink_channels.is_empty() || snap.link_enabled {
+            let mut merged = Vec::new();
+            for (idx, ch) in snap.audiolink_channels.iter().enumerate() {
+                merged.push(StageLinkPerformerStrip {
+                    id: ch.id.clone(),
+                    name: if ch.title.trim().is_empty() {
+                        format!("Performer {}", idx + 1)
+                    } else {
+                        ch.title.clone()
+                    },
+                    role: if idx == 0 { "Master" } else { "DJ" }.to_string(),
+                    bpm: if ch.bpm > 0.0 {
+                        ch.bpm as f64
+                    } else {
+                        snap.master_bpm as f64
+                    },
+                    phase: ((idx as f64) * 0.5) % 4.0,
+                    drift_ppm: 0.4 * (idx as f64),
+                    jitter_us: 120.0 + 35.0 * (idx as f64),
+                    peak_level: ch.level_peak,
+                    playing: ch.playing,
+                    online: true,
+                });
+            }
+            for d in snap
+                .decks
+                .iter()
+                .filter(|d| d.deck_type.eq_ignore_ascii_case("audiolink"))
+            {
+                if !merged.iter().any(|m| m.id == d.id) {
+                    merged.push(StageLinkPerformerStrip {
+                        id: d.id.clone(),
+                        name: d.title.clone(),
+                        role: "DJ".to_string(),
+                        bpm: d.bpm as f64,
+                        phase: 1.25,
+                        drift_ppm: 0.8,
+                        jitter_us: 145.0,
+                        peak_level: d.level_peak,
+                        playing: d.playing,
+                        online: true,
+                    });
+                }
+            }
+            if !merged.is_empty() {
+                self.performers = merged;
+            }
+        }
+    }
+}
+
 /// Complete Show Automation, Timecode Tool, and dLive Bridge coordinator.
 pub struct ShowControlEngine {
     pub project: ShowProject,
@@ -1155,6 +1497,9 @@ pub struct ShowControlEngine {
     pub ref_duration_secs: f64,
     pub ref_wave_peaks: Vec<(f32, f32)>,
     pub ref_wave_colors: Vec<[u8; 3]>,
+
+    pub pilot_failover: PilotToneFailoverSwitcher,
+    pub stage_link: StageLinkMonitor,
 }
 
 impl Default for ShowControlEngine {
@@ -1189,7 +1534,56 @@ impl ShowControlEngine {
             ref_duration_secs: 240.0,
             ref_wave_peaks: Vec::new(),
             ref_wave_colors: Vec::new(),
+            pilot_failover: PilotToneFailoverSwitcher::default(),
+            stage_link: StageLinkMonitor::new(),
         }
+    }
+
+    /// Evaluates Pilot Tone state and dispatches hardware-less failover scene/mutes over the bridge.
+    pub fn evaluate_pilot_tone(&mut self, tone_present: bool, now_ms: u64) -> Vec<DliveMessage> {
+        self.bridge.set_local_ptt_active(tone_present);
+        if let Some(cmds) = self.pilot_failover.evaluate(tone_present, now_ms) {
+            for cmd in &cmds {
+                let _ = self.bridge.send_message(cmd);
+            }
+            self.bridge.push_log(
+                MidiDirection::System,
+                self.pilot_failover.state.last_event.clone(),
+                &[],
+            );
+            return cmds;
+        }
+        Vec::new()
+    }
+
+    /// Triggers an immediate Pilot-Tone failover test to the backup scene/channel.
+    pub fn simulate_pilot_dropout(&mut self) -> Vec<DliveMessage> {
+        let cmds = self
+            .pilot_failover
+            .trigger_backup_switch("Manual test dropout");
+        for cmd in &cmds {
+            let _ = self.bridge.send_message(cmd);
+        }
+        self.bridge.push_log(
+            MidiDirection::System,
+            self.pilot_failover.state.last_event.clone(),
+            &[],
+        );
+        cmds
+    }
+
+    /// Restores Pilot-Tone failover state back to the Main playback scene/channel.
+    pub fn reset_pilot_to_main(&mut self) -> Vec<DliveMessage> {
+        let cmds = self.pilot_failover.reset_to_main();
+        for cmd in &cmds {
+            let _ = self.bridge.send_message(cmd);
+        }
+        self.bridge.push_log(
+            MidiDirection::System,
+            self.pilot_failover.state.last_event.clone(),
+            &[],
+        );
+        cmds
     }
 
     pub fn set_timecode_rate(&mut self, rate: TimecodeRate) {
@@ -1587,6 +1981,66 @@ impl ShowControlEngine {
                     .push_log(MidiDirection::Tx, format_console_event(msg), &raw);
             }
         }
+
+        // Seed Pilot-Tone hardware-less failover switcher & Stage Link performer monitor for demo mode.
+        self.pilot_failover.config.enabled = true;
+        self.pilot_failover.state.armed = true;
+        self.pilot_failover.state.had_tone_lock = true;
+        self.pilot_failover.state.tone_present = true;
+        self.pilot_failover.state.active_source = FailoverSource::Main;
+        self.pilot_failover.state.last_event = "Pilot tone locked @ 1 kHz (MAIN healthy)".into();
+
+        self.stage_link.demo_seeded = true;
+        self.stage_link.performers = vec![
+            StageLinkPerformerStrip {
+                id: "SL-A1".into(),
+                name: "Booth 1 (DECKS Core)".into(),
+                role: "Master".into(),
+                bpm: 126.0,
+                phase: 1.42,
+                drift_ppm: 0.0,
+                jitter_us: 48.0,
+                peak_level: 0.74,
+                playing: true,
+                online: true,
+            },
+            StageLinkPerformerStrip {
+                id: "SL-B2".into(),
+                name: "Performer B (Booth 2)".into(),
+                role: "DJ".into(),
+                bpm: 126.0,
+                phase: 1.43,
+                drift_ppm: 1.2,
+                jitter_us: 92.0,
+                peak_level: 0.58,
+                playing: true,
+                online: true,
+            },
+            StageLinkPerformerStrip {
+                id: "SL-S3".into(),
+                name: "Combine Synth Rig".into(),
+                role: "DJ".into(),
+                bpm: 126.0,
+                phase: 1.41,
+                drift_ppm: -0.6,
+                jitter_us: 64.0,
+                peak_level: 0.51,
+                playing: true,
+                online: true,
+            },
+            StageLinkPerformerStrip {
+                id: "SL-FOH".into(),
+                name: "Combine Console FOH".into(),
+                role: "Watch".into(),
+                bpm: 126.0,
+                phase: 1.42,
+                drift_ppm: 0.2,
+                jitter_us: 55.0,
+                peak_level: 0.78,
+                playing: true,
+                online: true,
+            },
+        ];
     }
 }
 
@@ -2028,5 +2482,58 @@ mod tests {
         }
         assert_eq!(ctrl.live_console.lock().unwrap().active_scene, Some(33));
         ctrl.bridge.stop();
+    }
+
+    #[test]
+    fn pilot_tone_hardwareless_failover_and_stage_link_clnk_beacon_work() {
+        // 1. Pilot-Tone dropout triggers backup scene + primary mute / backup unmute after holdoff.
+        let mut ctrl = ShowControlEngine::new();
+        ctrl.pilot_failover.config.enabled = true;
+        ctrl.pilot_failover.config.holdoff_ms = 200;
+        ctrl.pilot_failover.config.backup_scene = 99;
+
+        assert!(ctrl.evaluate_pilot_tone(true, 1_000).is_empty());
+        assert!(ctrl.evaluate_pilot_tone(false, 1_050).is_empty());
+        assert!(ctrl.evaluate_pilot_tone(false, 1_150).is_empty());
+        let cmds = ctrl.evaluate_pilot_tone(false, 1_300);
+        assert_eq!(cmds.len(), 3);
+        assert_eq!(cmds[0], DliveMessage::SceneRecall { scene_number: 99 });
+        assert_eq!(ctrl.pilot_failover.state.active_source, FailoverSource::Backup);
+        assert_eq!(ctrl.pilot_failover.state.failover_count, 1);
+
+        let reset_cmds = ctrl.reset_pilot_to_main();
+        assert_eq!(reset_cmds[0], DliveMessage::SceneRecall { scene_number: 14 });
+        assert_eq!(ctrl.pilot_failover.state.active_source, FailoverSource::Main);
+
+        // 2. Stage Link Monitor decodes real 72-byte CLNK UDP beacon on loopback.
+        let mut mon = StageLinkMonitor::new();
+        mon.listen_addr = "127.0.0.1:0".into();
+        mon.set_enabled(true);
+        let addr = mon.local_addr().unwrap();
+
+        let tx = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let mut pkt = [0u8; 72];
+        pkt[0..4].copy_from_slice(b"CLNK");
+        pkt[4] = 1; // version
+        pkt[5] = 1; // DJ
+        pkt[6] = 1; // playing
+        pkt[16..24].copy_from_slice(&0xABCDu64.to_le_bytes());
+        pkt[40..48].copy_from_slice(&128.0f64.to_le_bytes());
+        pkt[56..64].copy_from_slice(&2.25f64.to_le_bytes());
+        tx.send_to(&pkt, addr).unwrap();
+
+        let snap = crate::telemetry::TelemetrySnapshot::default();
+        for _ in 0..20 {
+            mon.poll(&snap);
+            if mon.packets_rx > 0 {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(mon.packets_rx, 1);
+        assert_eq!(mon.performers.len(), 1);
+        assert_eq!(mon.performers[0].role, "DJ");
+        assert!((mon.performers[0].bpm - 128.0).abs() < 1e-6);
+        assert!((mon.performers[0].phase - 2.25).abs() < 1e-6);
     }
 }

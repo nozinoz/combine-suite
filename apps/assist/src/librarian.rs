@@ -37,15 +37,40 @@ pub struct GigProposal {
     pub tracks: Vec<TrackSummary>,
 }
 
-fn open_ro(db_path: &Path) -> Result<Connection, String> {
+pub(crate) fn open_ro(db_path: &Path) -> Result<Connection, String> {
     if !db_path.is_file() {
         return Err(format!("Database not found: {}", db_path.display()));
     }
-    Connection::open_with_flags(
+    let conn = Connection::open_with_flags(
         db_path,
         OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
     )
-    .map_err(|e| format!("Failed opening read-only DB {}: {e}", db_path.display()))
+    .map_err(|e| format!("Failed opening read-only DB {}: {e}", db_path.display()))?;
+    conn.execute_batch("PRAGMA query_only = ON;")
+        .map_err(|e| format!("Failed setting PRAGMA query_only=ON: {e}"))?;
+    Ok(conn)
+}
+
+pub(crate) fn table_columns(conn: &Connection, table: &str) -> Vec<String> {
+    let sql = format!("PRAGMA table_info({table})");
+    let Ok(mut stmt) = conn.prepare(&sql) else {
+        return Vec::new();
+    };
+    let Ok(rows) = stmt.query_map([], |row| row.get::<_, String>(1)) else {
+        return Vec::new();
+    };
+    rows.filter_map(Result::ok)
+        .map(|s| s.to_ascii_lowercase())
+        .collect()
+}
+
+/// Proves that `open_ro` rejects mutating SQL statements (`SQLITE_OPEN_READ_ONLY` + `query_only=ON`).
+pub fn verify_read_only_enforcement(db_path: &Path) -> Result<bool, String> {
+    let conn = open_ro(db_path)?;
+    let write_blocked = conn
+        .execute("CREATE TABLE IF NOT EXISTS _assist_ro_probe (x INTEGER)", [])
+        .is_err();
+    Ok(write_blocked)
 }
 
 /// Inspects `record` + `cue` tables strictly read-only to report metadata & preparation gaps.

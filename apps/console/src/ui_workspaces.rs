@@ -2,8 +2,10 @@
 
 use crate::audio_io::ConsoleAudioEngine;
 use crate::broadcast::{BroadcastWorker, StreamPlatform};
+use crate::lighting::LightingEngine;
 use crate::show_control::{
-    BridgeTransportMode, MidiDirection, ShowControlEngine, TimecodeInputSource, TimecodeToolMode,
+    BridgeTransportMode, FailoverSource, MidiDirection, ShowControlEngine, TimecodeInputSource,
+    TimecodeToolMode,
 };
 use crate::show_recorder::{ChapterKind, RecorderConfig, ShowRecorderEngine};
 use crate::telemetry::TelemetrySnapshot;
@@ -24,6 +26,7 @@ use std::path::PathBuf;
 pub fn render_show_control(
     ui: &mut egui::Ui,
     ctrl: &mut ShowControlEngine,
+    lighting: &mut LightingEngine,
     ui_state: &mut ConsoleUiState,
 ) {
     let tc = ctrl.current_timecode();
@@ -372,7 +375,7 @@ pub fn render_show_control(
                 ui.label(RichText::new(then_txt).monospace().size(10.5).color(TEXT_2));
                 ui.separator();
 
-                let list_h = (ui.available_height() * 0.55).clamp(100.0, 260.0);
+                let list_h = (ui.available_height() * 0.28).clamp(80.0, 150.0);
                 let mut jump_to = None;
                 egui::ScrollArea::vertical()
                     .id_salt("show-cue-list-scroll")
@@ -427,6 +430,91 @@ pub fn render_show_control(
                     &format!("{} / {}", desired.faders.len(), desired.mutes.len()),
                     ACCENT_BLUE,
                 );
+
+                ui.separator();
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("DMX LIGHTING").size(10.5).strong().color(TEXT));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.checkbox(&mut lighting.config.sacn_enabled, "sACN");
+                        ui.checkbox(&mut lighting.config.artnet_enabled, "Art-Net");
+                        ui.checkbox(&mut lighting.config.enabled, "On");
+                    });
+                });
+                let dmx = lighting.stats.last_dmx_preview;
+                ui.label(
+                    RichText::new(format!(
+                        "Mst:{} Beat:{} Stems:{} Sc:{} TC:{:02}:{:02} | AN:{} sACN:{}",
+                        dmx[0],
+                        dmx[4],
+                        dmx[5],
+                        dmx[6],
+                        dmx[7],
+                        dmx[8],
+                        lighting.stats.artnet_packets_sent,
+                        lighting.stats.sacn_packets_sent
+                    ))
+                    .monospace()
+                    .size(9.5)
+                    .color(AUDIOLINK_CYAN),
+                );
+
+                ui.separator();
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("PILOT-TONE FAILOVER").size(10.5).strong().color(TEXT));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        match ctrl.pilot_failover.state.active_source {
+                            FailoverSource::Main => pill(ui, "MAIN", OK_FILL, OK_LINE, OK_GREEN),
+                            FailoverSource::Backup => {
+                                pill(ui, "BACKUP", DANGER_FILL, DANGER_LINE, DANGER_RED)
+                            }
+                        }
+                    });
+                });
+                ui.horizontal(|ui| {
+                    ui.checkbox(&mut ctrl.pilot_failover.config.enabled, "Armed");
+                    if ui.button("Test Dropout").clicked() {
+                        let _ = ctrl.simulate_pilot_dropout();
+                    }
+                    if ui.button("Reset Main").clicked() {
+                        let _ = ctrl.reset_pilot_to_main();
+                    }
+                });
+                ui.label(
+                    RichText::new(&ctrl.pilot_failover.state.last_event)
+                        .size(9.5)
+                        .color(TEXT_2),
+                );
+
+                ui.separator();
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("STAGE LINK PERFORMERS").size(10.5).strong().color(TEXT));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.label(
+                            RichText::new(format!("{} online", ctrl.stage_link.performers.len()))
+                                .size(9.5)
+                                .color(AUDIOLINK_CYAN),
+                        );
+                    });
+                });
+                for p in ctrl.stage_link.performers.iter().take(4) {
+                    ui.horizontal(|ui| {
+                        let role_col = match p.role.as_str() {
+                            "Master" => GOLD,
+                            "DJ" => OK_GREEN,
+                            _ => ACCENT_BLUE,
+                        };
+                        ui.label(RichText::new(&p.role).size(9.5).strong().color(role_col));
+                        ui.label(RichText::new(&p.name).size(10.0).color(TEXT_2));
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            ui.label(
+                                RichText::new(format!("{:.0}bpm φ{:.1}", p.bpm, p.phase))
+                                    .monospace()
+                                    .size(9.5)
+                                    .color(MUTED),
+                            );
+                        });
+                    });
+                }
             });
     });
 
@@ -1407,6 +1495,15 @@ pub fn render_timecode_and_bridges(
                         let vd = ui_state.broadcast_vod_dir.trim();
                         broadcast.config.vod_dir = (!vd.is_empty()).then(|| PathBuf::from(vd));
                         let _ = broadcast.start(rec.master_tap_ring.clone());
+                    }
+                    if ui.button("Export VOD Chapters").clicked() {
+                        let vd = ui_state.broadcast_vod_dir.trim();
+                        let dir = if vd.is_empty() {
+                            crate::foh_io::default_recordings_dir().join("vod-archives")
+                        } else {
+                            PathBuf::from(vd)
+                        };
+                        let _ = broadcast.export_chapters_manifest(&dir);
                     }
                 });
 

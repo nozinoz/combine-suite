@@ -119,34 +119,49 @@ pub fn default_suite_manifest() -> Vec<ComponentRelease> {
         .map(|id| {
             let (ver, sha256, download_url) = match id {
                 ComponentId::Decks => (
-                    SemVer { major: 1, minor: 5, patch: 0 },
+                    SemVer { major: 2, minor: 0, patch: 9 },
                     String::new(),
-                    "https://github.com/nozinoz/combine-suite-releases/releases/download/decks-v1.5.0/decks-v1.5.0-win64.zip".to_string(),
+                    "https://github.com/nozinoz/combine-suite-releases/releases/download/decks-v2.0.9/decks-v2.0.9-win64.zip".to_string(),
                 ),
                 ComponentId::Crate => (
-                    SemVer { major: 0, minor: 4, patch: 1 },
+                    SemVer { major: 0, minor: 5, patch: 0 },
                     String::new(),
-                    "https://github.com/nozinoz/combine-suite-releases/releases/download/crate-v0.4.1/crate-v0.4.1-win64.zip".to_string(),
+                    "https://github.com/nozinoz/combine-suite-releases/releases/download/crate-v0.5.0/crate-v0.5.0-win64.zip".to_string(),
                 ),
                 ComponentId::Console => (
-                    SemVer { major: 0, minor: 1, patch: 0 },
+                    SemVer { major: 0, minor: 5, patch: 0 },
                     String::new(),
-                    "https://github.com/nozinoz/combine-suite-releases/releases/download/console-v0.1.0/console-v0.1.0-win64.zip".to_string(),
+                    "https://github.com/nozinoz/combine-suite-releases/releases/download/console-v0.5.0/console-v0.5.0-win64.zip".to_string(),
+                ),
+                ComponentId::Trellis => (
+                    SemVer { major: 0, minor: 3, patch: 0 },
+                    String::new(),
+                    "https://github.com/nozinoz/combine-suite-releases/releases/download/trellis-v0.3.0/trellis-v0.3.0-win64.zip".to_string(),
+                ),
+                ComponentId::Kit => (
+                    SemVer { major: 0, minor: 3, patch: 0 },
+                    String::new(),
+                    "https://github.com/nozinoz/combine-suite-releases/releases/download/kit-v0.3.0/kit-v0.3.0-win64.zip".to_string(),
+                ),
+                ComponentId::Assist => (
+                    SemVer { major: 0, minor: 3, patch: 0 },
+                    String::new(),
+                    "https://github.com/nozinoz/combine-suite-releases/releases/download/assist-v0.3.0/assist-v0.3.0-win64.zip".to_string(),
                 ),
                 ComponentId::Link => (
-                    SemVer { major: 0, minor: 1, patch: 0 },
+                    SemVer { major: 0, minor: 3, patch: 0 },
                     String::new(),
-                    "https://github.com/nozinoz/combine-suite-releases/releases/download/link-v0.1.0/link-v0.1.0-win64.zip".to_string(),
+                    "https://github.com/nozinoz/combine-suite-releases/releases/download/link-v0.3.0/link-v0.3.0-win64.zip".to_string(),
                 ),
                 ComponentId::PackageManager => (
-                    SemVer { major: 0, minor: 3, patch: 6 },
+                    SemVer { major: 0, minor: 5, patch: 0 },
                     String::new(),
-                    "https://github.com/nozinoz/combine-suite-releases/releases/download/package-manager-v0.3.6/combine-package-manager-v0.3.6-windows-x64.zip".to_string(),
+                    "https://github.com/nozinoz/combine-suite-releases/releases/download/package-manager-v0.5.0/combine-package-manager-v0.5.0-windows-x64.zip".to_string(),
                 ),
-                _ => (
-                    SemVer { major: 0, minor: 0, patch: 0 },
+                ComponentId::Synth => (
+                    SemVer { major: 0, minor: 2, patch: 0 },
                     String::new(),
-                    String::new(),
+                    "https://github.com/nozinoz/combine-suite-releases/releases/download/synth-v0.2.0/synth-v0.2.0-win64.zip".to_string(),
                 ),
             };
             ComponentRelease {
@@ -247,7 +262,7 @@ pub fn save_manifest_file(path: &Path, manifest: &SuiteManifest) -> Result<(), S
 /// Fetch a `manifest.json` from a remote URL.
 pub fn fetch_manifest_url(url: &str) -> Result<SuiteManifest, String> {
     let resp = ureq::get(url)
-        .set("User-Agent", "combine-package-manager/0.1.0")
+        .set("User-Agent", "combine-package-manager/0.5.0")
         .set("Accept", "application/json")
         .call()
         .map_err(|e| format!("Manifest fetch failed: {e}"))?;
@@ -500,7 +515,7 @@ pub fn list_component_releases(repo: &str, slug: &str) -> Result<Vec<ReleaseEntr
     };
     let url = format!("https://api.github.com/repos/{repo}/releases?per_page=30");
     let resp = ureq::get(&url)
-        .set("User-Agent", "combine-package-manager/0.2.3")
+        .set("User-Agent", "combine-package-manager/0.5.0")
         .set("Accept", "application/vnd.github+json")
         .call()
         .map_err(|e| format!("GitHub API request failed: {e}"))?;
@@ -596,6 +611,7 @@ const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 /// Run a hidden, non-interactive PowerShell command with zero console popup or window flash.
 pub fn run_powershell_hidden(script: &str) -> Result<(), String> {
+    let wrapped = format!("$ErrorActionPreference = 'Stop'; {script}");
     let mut cmd = std::process::Command::new("powershell");
     cmd.args([
         "-NoProfile",
@@ -603,7 +619,7 @@ pub fn run_powershell_hidden(script: &str) -> Result<(), String> {
         "-WindowStyle",
         "Hidden",
         "-Command",
-        script,
+        &wrapped,
     ]);
     #[cfg(windows)]
     {
@@ -932,6 +948,114 @@ pub fn install_downloaded_asset(asset_path: &Path, target_dir: &Path) -> Result<
         }
         let _ = fs::remove_dir_all(&stage_dir);
         return Err(format!("Failed to place staged install (rolled back): {e}"));
+    }
+
+    if had_existing {
+        let _ = fs::remove_dir_all(&backup_dir);
+    }
+    Ok(())
+}
+
+/// Strictly verify an Ed25519 signature (never falling back to unsigned SHA-256).
+pub fn verify_manifest_ed25519_strict(
+    manifest: &SuiteManifest,
+    pub_key_bytes: &[u8],
+) -> Result<(), String> {
+    let has_sig = manifest
+        .signature_ed25519
+        .as_deref()
+        .map(str::trim)
+        .is_some_and(|s| !s.is_empty());
+    if !has_sig {
+        return Err("Manifest missing mandatory signature_ed25519".to_string());
+    }
+    verify_manifest_ed25519(manifest, pub_key_bytes)
+}
+
+/// Atomically stage, SHA-256 + Ed25519 verify, extract, validate, and swap an asset into `target_dir`.
+///
+/// If manifest Ed25519 verification, asset SHA-256 check, staged extraction, or `post_stage_check`
+/// fails at any point, `target_dir` is either untouched or restored atomically from `.backup`,
+/// and `.staging` is cleaned up.
+pub fn staged_verified_install<F>(
+    asset_path: &Path,
+    expected_sha256: &str,
+    signed_manifest: Option<(&SuiteManifest, &[u8])>,
+    target_dir: &Path,
+    post_stage_check: F,
+) -> Result<(), String>
+where
+    F: FnOnce(&Path) -> Result<(), String>,
+{
+    if let Some((manifest, pubkey)) = signed_manifest {
+        verify_manifest_ed25519_strict(manifest, pubkey)?;
+    }
+    let bytes = fs::read(asset_path)
+        .map_err(|e| format!("Failed reading staged asset {}: {e}", asset_path.display()))?;
+    verify_sha256(&bytes, expected_sha256)?;
+
+    let stage_dir = target_dir.with_extension("staging");
+    let backup_dir = target_dir.with_extension("backup");
+    let _ = fs::remove_dir_all(&stage_dir);
+    fs::create_dir_all(&stage_dir)
+        .map_err(|e| format!("Failed to create staging dir {}: {e}", stage_dir.display()))?;
+
+    let is_zip = asset_path
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case("zip"));
+    if is_zip {
+        let script = format!(
+            "Expand-Archive -LiteralPath '{}' -DestinationPath '{}' -Force -ErrorAction Stop",
+            asset_path.to_string_lossy().replace('\'', "''"),
+            stage_dir.to_string_lossy().replace('\'', "''")
+        );
+        if let Err(e) = run_powershell_hidden(&script) {
+            let _ = fs::remove_dir_all(&stage_dir);
+            return Err(format!("Staged archive extraction failed (aborted): {e}"));
+        }
+        let has_files = fs::read_dir(&stage_dir)
+            .map(|mut rd| rd.next().is_some())
+            .unwrap_or(false);
+        if !has_files {
+            let _ = fs::remove_dir_all(&stage_dir);
+            return Err("Staged archive extraction failed (empty archive aborted)".to_string());
+        }
+    } else {
+        let file_name = asset_path
+            .file_name()
+            .ok_or_else(|| "Staged asset has no filename".to_string())?;
+        fs::copy(asset_path, stage_dir.join(file_name)).map_err(|e| {
+            let _ = fs::remove_dir_all(&stage_dir);
+            format!("Failed to copy asset into staging: {e}")
+        })?;
+    }
+
+    // Validate staged tree BEFORE touching existing target_dir.
+    if let Err(e) = post_stage_check(&stage_dir) {
+        let _ = fs::remove_dir_all(&stage_dir);
+        return Err(format!("Staged payload validation failed (aborted cleanly): {e}"));
+    }
+
+    let had_existing = target_dir.exists();
+    if had_existing {
+        let _ = fs::remove_dir_all(&backup_dir);
+        fs::rename(target_dir, &backup_dir).map_err(|e| {
+            let _ = fs::remove_dir_all(&stage_dir);
+            format!("Failed backing up prior install: {e}")
+        })?;
+    }
+
+    if let Some(parent) = target_dir.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+
+    if let Err(e) = fs::rename(&stage_dir, target_dir) {
+        if had_existing {
+            let _ = fs::rename(&backup_dir, target_dir);
+        }
+        let _ = fs::remove_dir_all(&stage_dir);
+        return Err(format!("Failed swapping staged install (restored backup): {e}"));
     }
 
     if had_existing {
@@ -1657,9 +1781,9 @@ mod tests {
         assert_eq!(m[0].id, ComponentId::Decks);
         assert_eq!(m[0].version, SemVer { major: 1, minor: 3, patch: 0 });
         assert_eq!(m[0].download_url, "https://example.com/decks-win64.zip");
-        // Draft crate-v0.0.5 is ignored, so crate stays at default 0.4.1
+        // Draft crate-v0.0.5 is ignored, so crate stays at default 0.5.0
         assert_eq!(m[1].id, ComponentId::Crate);
-        assert_eq!(m[1].version, SemVer { major: 0, minor: 4, patch: 1 });
+        assert_eq!(m[1].version, SemVer { major: 0, minor: 5, patch: 0 });
     }
 
     #[test]
@@ -1807,10 +1931,10 @@ mod tests {
             .iter()
             .find(|r| r.id == ComponentId::Link)
             .expect("ComponentId::Link missing from default_suite_manifest");
-        assert_eq!(link_rel.version, SemVer { major: 0, minor: 1, patch: 0 });
+        assert_eq!(link_rel.version, SemVer { major: 0, minor: 3, patch: 0 });
         assert_eq!(
             link_rel.download_url,
-            "https://github.com/nozinoz/combine-suite-releases/releases/download/link-v0.1.0/link-v0.1.0-win64.zip"
+            "https://github.com/nozinoz/combine-suite-releases/releases/download/link-v0.3.0/link-v0.3.0-win64.zip"
         );
 
         let views = build_component_views(&manifest);
@@ -1823,7 +1947,7 @@ mod tests {
         assert_eq!(link_view.description, ComponentId::Link.description());
         assert!(link_view.description.contains("LAN library/gig sync"));
         assert!(link_view.description.contains("Combine Assist"));
-        assert_eq!(link_view.available_version, "0.1.0");
+        assert_eq!(link_view.available_version, "0.3.0");
         assert_eq!(link_view.download_url, link_rel.download_url);
 
         if component_is_on_disk(ComponentId::Link) {
@@ -2008,5 +2132,150 @@ mod tests {
         // Tamper with a single component hash after signing: Ed25519 verification must fail.
         manifest.components[0].sha256 = "00".repeat(32);
         assert!(verify_manifest_ed25519(&manifest, &pub_bytes).is_err());
+    }
+
+    #[test]
+    fn staged_extraction_aborts_on_corrupt_sha256_or_bad_ed25519_and_preserves_prior_binary() {
+        let dir = std::env::temp_dir().join(format!("combine_pkg_mgr_rollback_test_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+
+        let target = dir.join("bin").join("console");
+        fs::create_dir_all(&target).unwrap();
+        let prior_exe = target.join("console.exe");
+        let prior_bytes = b"PRIOR-WORKING-CONSOLE-V0.4.0";
+        fs::write(&prior_exe, prior_bytes).unwrap();
+
+        // Build a valid zip archive for v0.5.0
+        let src_dir = dir.join("new_src");
+        fs::create_dir_all(&src_dir).unwrap();
+        let new_exe = src_dir.join("console.exe");
+        fs::write(&new_exe, b"NEW-CONSOLE-V0.5.0").unwrap();
+        let zip_path = dir.join("console-v0.5.0-win64.zip");
+        let compress_script = format!(
+            "Compress-Archive -Path '{}' -DestinationPath '{}' -Force",
+            new_exe.to_string_lossy().replace('\'', "''"),
+            zip_path.to_string_lossy().replace('\'', "''")
+        );
+        run_powershell_hidden(&compress_script).unwrap();
+
+        let zip_bytes = fs::read(&zip_path).unwrap();
+        let valid_sha: String = Sha256::digest(&zip_bytes)
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        let corrupt_sha = "ff".repeat(32);
+
+        // Generate real Ed25519 release signing keys
+        let (pkcs8_hex, pub_hex) = keygen_ed25519().unwrap();
+        let pub_bytes: Vec<u8> = (0..pub_hex.len())
+            .step_by(2)
+            .filter_map(|i| u8::from_str_radix(&pub_hex[i..i + 2], 16).ok())
+            .collect();
+        let mut manifest = SuiteManifest {
+            schema_version: 1,
+            generated_at: None,
+            signature: None,
+            signature_ed25519: None,
+            components: default_suite_manifest(),
+            release_dates: HashMap::new(),
+            release_sizes: HashMap::new(),
+        };
+        sign_manifest_ed25519(&mut manifest, &pkcs8_hex).unwrap();
+
+        // 1. Corrupted SHA-256 must abort and preserve prior binary atomically
+        let err_sha = staged_verified_install(
+            &zip_path,
+            &corrupt_sha,
+            Some((&manifest, &pub_bytes)),
+            &target,
+            |_| Ok(()),
+        )
+        .unwrap_err();
+        assert!(err_sha.contains("SHA-256 mismatch"), "unexpected err: {err_sha}");
+        assert_eq!(fs::read(&prior_exe).unwrap(), prior_bytes);
+        assert!(!target.with_extension("staging").exists());
+
+        // 2. Invalid / tampered Ed25519 signature must abort and preserve prior binary atomically
+        let mut bad_manifest = manifest.clone();
+        bad_manifest.components[2].sha256 = "aa".repeat(32); // tamper after signing
+        let err_sig = staged_verified_install(
+            &zip_path,
+            &valid_sha,
+            Some((&bad_manifest, &pub_bytes)),
+            &target,
+            |_| Ok(()),
+        )
+        .unwrap_err();
+        assert!(err_sig.contains("Ed25519"), "unexpected err: {err_sig}");
+        assert_eq!(fs::read(&prior_exe).unwrap(), prior_bytes);
+        assert!(!target.with_extension("staging").exists());
+
+        // 3. Missing Ed25519 signature must be rejected strictly
+        let mut unsigned = manifest.clone();
+        unsigned.signature_ed25519 = None;
+        let err_missing_sig = staged_verified_install(
+            &zip_path,
+            &valid_sha,
+            Some((&unsigned, &pub_bytes)),
+            &target,
+            |_| Ok(()),
+        )
+        .unwrap_err();
+        assert!(err_missing_sig.contains("signature_ed25519"));
+        assert_eq!(fs::read(&prior_exe).unwrap(), prior_bytes);
+
+        // 4. Corrupt ZIP bytes (even with matching SHA-256) fail staged extraction & preserve prior binary
+        let bad_zip = dir.join("corrupt.zip");
+        let bad_bytes = b"NOT-A-VALID-ZIP-ARCHIVE";
+        fs::write(&bad_zip, bad_bytes).unwrap();
+        let bad_zip_sha: String = Sha256::digest(bad_bytes)
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        let err_zip = staged_verified_install(
+            &bad_zip,
+            &bad_zip_sha,
+            Some((&manifest, &pub_bytes)),
+            &target,
+            |_| Ok(()),
+        )
+        .unwrap_err();
+        assert!(err_zip.contains("extraction failed"), "unexpected err: {err_zip}");
+        assert_eq!(fs::read(&prior_exe).unwrap(), prior_bytes);
+        assert!(!target.with_extension("staging").exists());
+
+        // 5. Post-stage validation failure aborts cleanly & preserves prior binary
+        let err_val = staged_verified_install(
+            &zip_path,
+            &valid_sha,
+            Some((&manifest, &pub_bytes)),
+            &target,
+            |_| Err("missing required dll".into()),
+        )
+        .unwrap_err();
+        assert!(err_val.contains("validation failed"));
+        assert_eq!(fs::read(&prior_exe).unwrap(), prior_bytes);
+
+        // 6. Valid Ed25519 + valid SHA-256 + valid zip succeeds cleanly
+        staged_verified_install(
+            &zip_path,
+            &valid_sha,
+            Some((&manifest, &pub_bytes)),
+            &target,
+            |stage| {
+                if stage.join("console.exe").is_file() {
+                    Ok(())
+                } else {
+                    Err("console.exe missing".into())
+                }
+            },
+        )
+        .unwrap();
+        assert_eq!(fs::read(&prior_exe).unwrap(), b"NEW-CONSOLE-V0.5.0");
+        assert!(!target.with_extension("staging").exists());
+        assert!(!target.with_extension("backup").exists());
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

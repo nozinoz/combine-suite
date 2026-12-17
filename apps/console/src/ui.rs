@@ -276,7 +276,7 @@ pub fn render(
                     ui.allocate_rect(full, egui::Sense::hover());
                 }
                 WorkspaceTab::ShowControl => {
-                    ui_workspaces::render_show_control(ui, show_ctrl, ui_state);
+                    ui_workspaces::render_show_control(ui, show_ctrl, lighting, ui_state);
                 }
                 WorkspaceTab::ShowRecorder => {
                     ui_workspaces::render_show_recorder(ui, recorder, audio, ui_state, &snap);
@@ -904,11 +904,11 @@ fn draw_right_bottom_panel(
                 }
                 1 => {
                     ui.label(
-                        RichText::new("Non-RT event fan-out (off by default; zero sockets when disabled)")
+                        RichText::new("Non-RT Show Sync fan-out (OSC, MIDI Clock, Art-Net, sACN E1.31 — zero sockets when disabled)")
                             .size(11.5)
                             .color(MUTED),
                     );
-                    ui.add_space(6.0);
+                    ui.add_space(4.0);
                     ui.checkbox(
                         &mut lighting.config.enabled,
                         RichText::new("Enable Show Sync fan-out").size(12.0).color(TEXT),
@@ -918,7 +918,7 @@ fn draw_right_bottom_panel(
                             ui.checkbox(&mut lighting.config.osc_enabled, "OSC");
                             ui.add(
                                 egui::TextEdit::singleline(&mut lighting.config.osc_target)
-                                    .desired_width(150.0),
+                                    .desired_width(140.0),
                             );
                             ui.checkbox(&mut lighting.config.midi_clock_enabled, "MIDI Clock (24 PPQN)");
                         });
@@ -926,7 +926,7 @@ fn draw_right_bottom_panel(
                             ui.checkbox(&mut lighting.config.artnet_enabled, "Art-Net DMX");
                             ui.add(
                                 egui::TextEdit::singleline(&mut lighting.config.artnet_target)
-                                    .desired_width(150.0),
+                                    .desired_width(140.0),
                             );
                             ui.label(RichText::new("Univ").size(11.0).color(MUTED));
                             let mut univ = lighting.config.artnet_universe as i32;
@@ -937,18 +937,46 @@ fn draw_right_bottom_panel(
                                 lighting.config.artnet_universe = univ.max(0) as u16;
                             }
                         });
+                        ui.horizontal(|ui| {
+                            ui.checkbox(&mut lighting.config.sacn_enabled, "sACN E1.31");
+                            ui.add(
+                                egui::TextEdit::singleline(&mut lighting.config.sacn_target)
+                                    .desired_width(140.0),
+                            );
+                            ui.label(RichText::new("Univ").size(11.0).color(MUTED));
+                            let mut su = lighting.config.sacn_universe as i32;
+                            if ui.add(egui::DragValue::new(&mut su).range(1..=63999)).changed() {
+                                lighting.config.sacn_universe = su.clamp(1, 63999) as u16;
+                            }
+                            ui.label(RichText::new("Pri").size(11.0).color(MUTED));
+                            let mut pri = lighting.config.sacn_priority as i32;
+                            if ui.add(egui::DragValue::new(&mut pri).range(0..=200)).changed() {
+                                lighting.config.sacn_priority = pri.clamp(0, 200) as u8;
+                            }
+                        });
                     });
-                    ui.add_space(6.0);
+                    ui.add_space(4.0);
                     ui.label(
                         RichText::new(format!(
-                            "OSC pkts: {} · Art-Net pkts: {} · MIDI ticks: {}",
+                            "OSC: {} · Art-Net: {} · sACN: {} · MIDI ticks: {}",
                             lighting.stats.osc_packets_sent,
                             lighting.stats.artnet_packets_sent,
+                            lighting.stats.sacn_packets_sent,
                             lighting.stats.midi_ticks_emitted
                         ))
                         .monospace()
-                        .size(11.0)
+                        .size(10.5)
                         .color(TEXT_2),
+                    );
+                    let d = lighting.stats.last_dmx_preview;
+                    ui.label(
+                        RichText::new(format!(
+                            "DMX Ch1 Mst:{} · Ch5 Beat:{} · Ch6 Stems:{} · Ch7 Sc:{} · Ch8-9 TC:{:02}:{:02}",
+                            d[0], d[4], d[5], d[6], d[7], d[8]
+                        ))
+                        .monospace()
+                        .size(10.5)
+                        .color(AUDIOLINK_CYAN),
                     );
                     if let Some(ref err) = lighting.stats.last_error {
                         ui.label(RichText::new(err).size(11.0).color(DANGER_RED));

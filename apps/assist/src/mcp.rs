@@ -1,5 +1,6 @@
 //! Local stdio JSON-RPC 2.0 MCP server over Crate's read-only SQLite library.
 
+use crate::drafts;
 use crate::librarian;
 use serde_json::{json, Value};
 use std::io::{self, BufRead, Write};
@@ -73,6 +74,19 @@ pub fn handle_json_rpc_line(line: &str, db_path: &Path) -> Option<String> {
                             },
                             "required": ["query"]
                         }
+                    },
+                    {
+                        "name": "generate_draft_bundle",
+                        "description": "Run all 4 read-only autonomous studio draft pipelines (Camelot set arc, Ghost-Cue/forensics triage, Trellis automation lanes, missing-track diagnostics) emitting reviewable diff JSON.",
+                        "inputSchema": {
+                            "type": "object",
+                            "properties": {
+                                "min_bpm": { "type": "number" },
+                                "max_bpm": { "type": "number" },
+                                "start_key": { "type": "string" },
+                                "limit": { "type": "integer" }
+                            }
+                        }
                     }
                 ]
             }
@@ -105,6 +119,14 @@ fn dispatch_tool_call(id: &Value, params: &Value, db_path: &Path) -> Value {
             let q = args.get("query").and_then(Value::as_str).unwrap_or("");
             let limit = args.get("limit").and_then(Value::as_u64).unwrap_or(20) as usize;
             librarian::search_tracks(db_path, q, limit).map(|r| json!(r))
+        }
+        "generate_draft_bundle" => {
+            let min_bpm = args.get("min_bpm").and_then(Value::as_f64).unwrap_or(118.0);
+            let max_bpm = args.get("max_bpm").and_then(Value::as_f64).unwrap_or(130.0);
+            let start_key = args.get("start_key").and_then(Value::as_str).unwrap_or("8A");
+            let limit = args.get("limit").and_then(Value::as_u64).unwrap_or(12) as usize;
+            drafts::generate_all_drafts(db_path, min_bpm, max_bpm, start_key, limit)
+                .map(|b| json!(b))
         }
         _ => Err(format!("Unknown tool: {name}")),
     };
@@ -165,6 +187,7 @@ mod tests {
         .unwrap();
         assert!(list_reply.contains("audit_library"));
         assert!(list_reply.contains("build_set"));
+        assert!(list_reply.contains("generate_draft_bundle"));
 
         let call_reply = handle_json_rpc_line(
             r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"audit_library","arguments":{}}}"#,
@@ -173,6 +196,14 @@ mod tests {
         .unwrap();
         assert!(call_reply.contains("total_active"));
         assert!(call_reply.contains("missing_cues"));
+
+        let drafts_reply = handle_json_rpc_line(
+            r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"generate_draft_bundle","arguments":{"start_key":"8A","min_bpm":118,"max_bpm":130,"limit":8}}}"#,
+            &db,
+        )
+        .unwrap();
+        assert!(drafts_reply.contains("combine.assist.bundle.v1"));
+        assert!(drafts_reply.contains("read_only_enforced"));
 
         let _ = std::fs::remove_dir_all(&dir);
     }

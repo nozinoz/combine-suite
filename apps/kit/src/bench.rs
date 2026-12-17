@@ -9,10 +9,16 @@ use combine_api::plugin_host::{
     ParameterId, ParameterValue, PluginBoundaryError, PluginDescriptor, PluginFormat, PluginId,
 };
 use combine_api::ws_door::{GuestRequest, GuestScope, WebSocketDoorState};
+use combine_engine::audiolink::AudioLinkClock;
 use combine_engine::clean_dsp::{
     ChannelFilter, DryWetLaw, Isolator, Limiter, FILTER_FIT, ISO_FIT, LIMITER_FIT,
 };
 use combine_engine::dsp_pick::{Pick, ALL_CLEAN, DEFAULT_PICKS};
+use combine_engine::link_clock::{LinkClock, LinkDiscovery};
+use combine_engine::plugin_runtime::{
+    MockVst3IpcAdapter, OutOfProcessVst3Plugin, ParameterSpec, PluginBlock, Vst3IpcCodec,
+    Vst3IpcOp, VST3_IPC_MAGIC,
+};
 use combine_engine::truepeak::TruePeak;
 use combine_io::stems_runtime::{encode_flac_16bit_stereo, StemChunkCache};
 use combine_io::testtone;
@@ -56,6 +62,8 @@ pub fn run_all_probes() -> KitReport {
     probes.push(probe_ws_door_and_guest_scopes());
     probes.push(probe_extended_8deck_and_audiolink());
     probes.push(probe_plugin_host_contracts());
+    probes.push(probe_stage_link_loopback());
+    probes.push(probe_vst3_ipc_stream_and_crash_recovery());
 
     KitReport {
         engine_picks: format!(
@@ -364,6 +372,125 @@ fn probe_plugin_host_contracts() -> ProbeResult {
     }
 }
 
+fn probe_stage_link_loopback() -> ProbeResult {
+    let t0 = Instant::now();
+    let mut al_clock = AudioLinkClock::new(77, AudioLinkRole::Master, 124.0);
+    al_clock.set_target_bpm(128.0, 4.0);
+    let mid_bpm = al_clock.step(2.0);
+    let end_bpm = al_clock.step(2.0);
+
+    let mut tx_disc = LinkDiscovery::new();
+    let mut rx_disc = LinkDiscovery::new();
+    let mut udp_ok = false;
+    let mut observed_phase = 0.0f64;
+
+    if tx_disc.set_enabled(true, "127.0.0.1:0").is_ok()
+        && rx_disc.set_enabled(true, "127.0.0.1:0").is_ok()
+    {
+        if let Ok(rx_addr) = rx_disc.local_addr() {
+            if tx_disc.send_phase(rx_addr, 2.75).is_ok() {
+                for _ in 0..15 {
+                    if let Some(p) = rx_disc.poll_phase() {
+                        observed_phase = p;
+                        udp_ok = true;
+                        break;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(2));
+                }
+            }
+        }
+    }
+    let _ = tx_disc.set_enabled(false, "127.0.0.1:0");
+    let _ = rx_disc.set_enabled(false, "127.0.0.1:0");
+
+    let mut link_clk = LinkClock::new(128.0);
+    link_clk.set_enabled(true);
+    link_clk.step(0.0, Some(observed_phase));
+
+    let ok = (mid_bpm - 126.0).abs() < 1e-4
+        && (end_bpm - 128.0).abs() < 1e-4
+        && udp_ok
+        && (observed_phase - 2.75).abs() < 1e-6;
+
+    ProbeResult {
+        id: "STAGE-01".into(),
+        category: "Stage Link".into(),
+        title: "Stage Link Clock Glide & UDP Loopback".into(),
+        passed: ok,
+        duration_us: t0.elapsed().as_micros() as u64,
+        summary: format!(
+            "glide={mid_bpm:.1}->{end_bpm:.1} BPM, udp_phase={observed_phase:.2}, link_phase={:.2}",
+            link_clk.phase
+        ),
+    }
+}
+
+fn probe_vst3_ipc_stream_and_crash_recovery() -> ProbeResult {
+    let t0 = Instant::now();
+
+    // 1. Binary VST3 wire frame codec check
+    let mut wire = Vec::new();
+    let payload_in = Vst3IpcCodec::encode_audio_block(&[0.25, -0.5], &[-0.25, 0.5]);
+    let codec_ok = Vst3IpcCodec::write_frame(&mut wire, Vst3IpcOp::ProcessBlock, &payload_in)
+        .is_ok()
+        && wire.starts_with(&VST3_IPC_MAGIC)
+        && match Vst3IpcCodec::read_frame(&mut wire.as_slice()) {
+            Ok((Vst3IpcOp::ProcessBlock, decoded)) => {
+                let mut dl = [0.0f32; 2];
+                let mut dr = [0.0f32; 2];
+                Vst3IpcCodec::decode_audio_block(&decoded, &mut dl, &mut dr).is_ok()
+                    && (dl[0] - 0.25).abs() < 1e-6
+                    && (dr[1] - 0.5).abs() < 1e-6
+            }
+            _ => false,
+        };
+
+    // 2. Out-of-process VST3 subprocess adapter: process -> crash bypass -> restart recovery
+    let adapter = MockVst3IpcAdapter::new();
+    let crash_handle = adapter.crash_handle();
+    let mut oop = OutOfProcessVst3Plugin::new(
+        PluginId(99),
+        "VST3 Gain Probe",
+        64,
+        vec![ParameterSpec::new(0, "Gain", 0.5, 0.0, 2.0)],
+        Box::new(adapter),
+        48_000,
+        64,
+    )
+    .unwrap();
+    oop.set_parameter(ParameterId(0), ParameterValue(0.75)).unwrap(); // 1.5x gain
+    let mut l = [0.4f32; 16];
+    let mut r = [-0.4f32; 16];
+    oop.process_block(&mut l, &mut r);
+    let wet_ok = l.iter().all(|&s| s.is_finite() && (s - 0.6).abs() < 1e-4);
+
+    // Crash simulation must bypass cleanly to dry pass-through on audio thread
+    crash_handle.store(true, std::sync::atomic::Ordering::Relaxed);
+    let mut cl = [0.5f32; 8];
+    let mut cr = [-0.5f32; 8];
+    oop.process_block(&mut cl, &mut cr);
+    let crashed_bypass_ok = !oop.is_healthy()
+        && oop.last_error == Some(PluginBoundaryError::OutOfProcessCrashed)
+        && cl.iter().all(|&s| (s - 0.5).abs() < 1e-6)
+        && cr.iter().all(|&s| (s + 0.5).abs() < 1e-6);
+
+    // Restart recovery
+    crash_handle.store(false, std::sync::atomic::Ordering::Relaxed);
+    let restart_ok = oop.recover(48_000, 64).is_ok() && oop.is_healthy();
+
+    let ok = codec_ok && wet_ok && crashed_bypass_ok && restart_ok;
+    ProbeResult {
+        id: "VST3-01".into(),
+        category: "VST3 IPC".into(),
+        title: "VST3 Binary Frame Codec & Crash Recovery".into(),
+        passed: ok,
+        duration_us: t0.elapsed().as_micros() as u64,
+        summary: format!(
+            "codec={codec_ok}, wet_gain_1.5x={wet_ok}, crash_bypass={crashed_bypass_ok}, restart={restart_ok}"
+        ),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -372,6 +499,6 @@ mod tests {
     fn all_clean_room_kit_probes_pass() {
         let report = run_all_probes();
         assert_eq!(report.failed_count(), 0, "{:?}", report.probes);
-        assert_eq!(report.passed_count(), 9);
+        assert_eq!(report.passed_count(), 11);
     }
 }

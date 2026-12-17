@@ -375,7 +375,7 @@
   </div>
 
   <script>
-    const APP_VERSION = "0.3.6";
+    const APP_VERSION = "0.5.0";
 
     const codeMap = {
       "decks": "DK",
@@ -390,15 +390,15 @@
     };
 
     const fallbackApps = [
-      { slug: "decks", name: "DECKS", description: "Live 4-deck DJ performance, stems, mixer & ASIO engine.", status: "up_to_date", installed_version: "2.0.0", available_version: "2.0.0", download_url: "", published_at: "2026-12-05T05:41:40Z", size_bytes: 23449074, disk_bytes: 67857258 },
-      { slug: "crate", name: "Crate", description: "100k-track library, pre-listen, gigs & export tool.", status: "up_to_date", installed_version: "0.4.1", available_version: "0.4.1", download_url: "", published_at: "2026-12-04T18:49:06Z", size_bytes: 21260004, disk_bytes: 62129795 },
-      { slug: "console", name: "Combine Console", description: "Companion desk & live monitor.", status: "not_installed", installed_version: null, available_version: "0.3.0", download_url: "https://github.com/nozinoz/combine-suite-releases/releases/download/console-v0.3.0/console-v0.3.0-win64.zip", published_at: "2026-12-05T05:41:02Z", size_bytes: 12014437, disk_bytes: 0 },
-      { slug: "link", name: "Combine Link", description: "LAN library/gig sync, audio, MIDI, telemetry & Combine Assist bridge.", status: "not_installed", installed_version: null, available_version: "0.1.0", download_url: "https://github.com/nozinoz/combine-suite-releases/releases/download/link-v0.1.0/link-v0.1.0-win64.zip", published_at: null, size_bytes: 0, disk_bytes: 0 },
-      { slug: "package-manager", name: "Package Manager", description: "Unified suite installer & updater.", status: "up_to_date", installed_version: APP_VERSION, available_version: APP_VERSION, download_url: "", published_at: "2026-12-06T06:06:23Z", size_bytes: 7389096, disk_bytes: 26200000 },
-      { slug: "trellis", name: "Trellis", description: "Controller cue & automation sequences.", status: "not_installed", installed_version: null, available_version: "0.0.0", download_url: "", published_at: null, size_bytes: 0, disk_bytes: 0 },
-      { slug: "kit", name: "Combine Kit", description: "Block contract, dev host & test bench.", status: "not_installed", installed_version: null, available_version: "0.0.0", download_url: "", published_at: null, size_bytes: 0, disk_bytes: 0 },
-      { slug: "assist", name: "Combine Assist", description: "Local MCP assistant for set prep.", status: "not_installed", installed_version: null, available_version: "0.0.0", download_url: "", published_at: null, size_bytes: 0, disk_bytes: 0 },
-      { slug: "synth", name: "Combine Synth", description: "Polyphonic subtractive + 2-op FM synthesizer & 16-step sequencer.", status: "not_installed", installed_version: null, available_version: "0.1.0", download_url: "", published_at: null, size_bytes: 0, disk_bytes: 0 }
+      { slug: "decks", name: "DECKS", description: "Live 8-deck DJ performance, stems, mixer, FX & ASIO engine.", status: "up_to_date", installed_version: "2.0.9", available_version: "2.0.9", download_url: "https://github.com/nozinoz/combine-suite-releases/releases/download/decks-v2.0.9/decks-v2.0.9-win64.zip", published_at: "2026-12-17T00:00:00Z", size_bytes: 23449074, disk_bytes: 67857258 },
+      { slug: "crate", name: "Crate", description: "100k-track library, forensics, stems remix, gigs & export tool.", status: "up_to_date", installed_version: "0.5.0", available_version: "0.5.0", download_url: "https://github.com/nozinoz/combine-suite-releases/releases/download/crate-v0.5.0/crate-v0.5.0-win64.zip", published_at: "2026-12-17T00:00:00Z", size_bytes: 21260004, disk_bytes: 62129795 },
+      { slug: "console", name: "Combine Console", description: "FOH workstation, Show Control, Art-Net/sACN DMX & Broadcast.", status: "not_installed", installed_version: null, available_version: "0.5.0", download_url: "https://github.com/nozinoz/combine-suite-releases/releases/download/console-v0.5.0/console-v0.5.0-win64.zip", published_at: "2026-12-17T00:00:00Z", size_bytes: 12014437, disk_bytes: 0 },
+      { slug: "link", name: "Combine Link", description: "LAN library/gig sync, Stage Link clock/audio, MIDI & Assist bridge.", status: "not_installed", installed_version: null, available_version: "0.3.0", download_url: "https://github.com/nozinoz/combine-suite-releases/releases/download/link-v0.3.0/link-v0.3.0-win64.zip", published_at: "2026-12-17T00:00:00Z", size_bytes: 8400000, disk_bytes: 0 },
+      { slug: "package-manager", name: "Package Manager", description: "Unified suite installer, Ed25519 verifier & atomic updater.", status: "up_to_date", installed_version: APP_VERSION, available_version: APP_VERSION, download_url: "https://github.com/nozinoz/combine-suite-releases/releases/download/package-manager-v0.5.0/combine-package-manager-v0.5.0-windows-x64.zip", published_at: "2026-12-17T00:00:00Z", size_bytes: 7389096, disk_bytes: 26200000 },
+      { slug: "trellis", name: "Trellis", description: "Controller cue, BeatTick automation & PerfCapture studio.", status: "not_installed", installed_version: null, available_version: "0.3.0", download_url: "https://github.com/nozinoz/combine-suite-releases/releases/download/trellis-v0.3.0/trellis-v0.3.0-win64.zip", published_at: "2026-12-17T00:00:00Z", size_bytes: 6200000, disk_bytes: 0 },
+      { slug: "kit", name: "Combine Kit", description: "Clean-room DSP, Stage Link & VST3 IPC verification bench.", status: "not_installed", installed_version: null, available_version: "0.3.0", download_url: "https://github.com/nozinoz/combine-suite-releases/releases/download/kit-v0.3.0/kit-v0.3.0-win64.zip", published_at: "2026-12-17T00:00:00Z", size_bytes: 5900000, disk_bytes: 0 },
+      { slug: "assist", name: "Combine Assist", description: "Read-only autonomous studio drafts, forensics & MCP co-pilot.", status: "not_installed", installed_version: null, available_version: "0.3.0", download_url: "https://github.com/nozinoz/combine-suite-releases/releases/download/assist-v0.3.0/assist-v0.3.0-win64.zip", published_at: "2026-12-17T00:00:00Z", size_bytes: 7100000, disk_bytes: 0 },
+      { slug: "synth", name: "Combine Synth", description: "Polyphonic subtractive + 2-op FM synthesizer & preset bank.", status: "not_installed", installed_version: null, available_version: "0.2.0", download_url: "https://github.com/nozinoz/combine-suite-releases/releases/download/synth-v0.2.0/synth-v0.2.0-win64.zip", published_at: "2026-12-17T00:00:00Z", size_bytes: 6400000, disk_bytes: 0 }
     ];
 
     let currentApps = fallbackApps.slice();

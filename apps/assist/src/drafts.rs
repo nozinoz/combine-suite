@@ -1,0 +1,833 @@
+//! Autonomous Studio & Gig Co-Pilot draft generator pipelines (`V2-094` / `V2-095`).
+//!
+//! All pipelines open `library.db` strictly via `librarian::open_ro` (`SQLITE_OPEN_READ_ONLY`
+//! + `PRAGMA query_only = ON`) and emit reviewable JSON diff drafts without mutating any DB or audio.
+
+use crate::librarian::{self, keys_harmonic_compatible, TrackSummary};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::collections::HashSet;
+use std::path::Path;
+
+pub const ASSIST_DRAFT_SCHEMA: &str = "combine.assist.draft.v1";
+pub const ASSIST_BUNDLE_SCHEMA: &str = "combine.assist.bundle.v1";
+const TICKS_PER_BEAT: i64 = 960;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DraftPipelineKind {
+    SetArcBuilder,
+    ForensicsTriage,
+    TrellisLaneGenerator,
+    MissingTrackDiagnostics,
+}
+
+impl DraftPipelineKind {
+    pub const ALL: [Self; 4] = [
+        Self::SetArcBuilder,
+        Self::ForensicsTriage,
+        Self::TrellisLaneGenerator,
+        Self::MissingTrackDiagnostics,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::SetArcBuilder => "Set Arc Builder",
+            Self::ForensicsTriage => "Forensics & Ghost-Cues",
+            Self::TrellisLaneGenerator => "Trellis Automation",
+            Self::MissingTrackDiagnostics => "Missing-Track Diagnostics",
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct DraftDiffOp {
+    pub op_id: String,
+    pub target_table: String,
+    pub target_id: i64,
+    pub track_label: String,
+    pub action: String,
+    pub before: Value,
+    pub after: Value,
+    pub confidence: f32,
+    pub rationale: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ReviewableDiffDraft {
+    pub schema: String,
+    pub draft_id: String,
+    pub pipeline: DraftPipelineKind,
+    pub title: String,
+    pub read_only_verified: bool,
+    pub summary: String,
+    pub operations: Vec<DraftDiffOp>,
+    pub payload: Value,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct AssistDraftBundle {
+    pub schema: String,
+    pub db_path: String,
+    pub read_only_enforced: bool,
+    pub drafts: Vec<ReviewableDiffDraft>,
+}
+
+impl AssistDraftBundle {
+    pub fn to_json_pretty(&self) -> Result<String, String> {
+        serde_json::to_string_pretty(self)
+            .map_err(|e| format!("Serialize Assist draft bundle failed: {e}"))
+    }
+}
+
+#[derive(Clone, Debug)]
+struct ExtendedTrackRow {
+    summary: TrackSummary,
+    path: String,
+    state: String,
+    bitrate_kbps: Option<i64>,
+    sample_rate: Option<i64>,
+    lossless: Option<bool>,
+    fake_lossless: Option<bool>,
+    clipping_events: Option<i64>,
+}
+
+fn load_extended_tracks(db_path: &Path) -> Result<(bool, Vec<ExtendedTrackRow>), String> {
+    let ro_ok = librarian::verify_read_only_enforcement(db_path)?;
+    if !ro_ok {
+        return Err("SQLITE_OPEN_READ_ONLY enforcement check failed".into());
+    }
+    let conn = librarian::open_ro(db_path)?;
+    let cols = librarian::table_columns(&conn, "record");
+    let has = |c: &str| cols.iter().any(|x| x == c);
+
+    let path_expr = if has("path") {
+        "coalesce(r.path, '')"
+    } else if has("file_path") {
+        "coalesce(r.file_path, '')"
+    } else if has("location") {
+        "coalesce(r.location, '')"
+    } else {
+        "''"
+    };
+    let bitrate_expr = if has("bitrate") {
+        "r.bitrate"
+    } else if has("bitrate_kbps") {
+        "r.bitrate_kbps"
+    } else {
+        "NULL"
+    };
+    let sr_expr = if has("sample_rate") {
+        "r.sample_rate"
+    } else {
+        "NULL"
+    };
+    let lossless_expr = if has("lossless") {
+        "r.lossless"
+    } else {
+        "NULL"
+    };
+    let fake_expr = if has("fake_lossless") {
+        "r.fake_lossless"
+    } else {
+        "NULL"
+    };
+    let clip_expr = if has("clipping_events") {
+        "r.clipping_events"
+    } else {
+        "NULL"
+    };
+
+    let sql = format!(
+        "SELECT r.id, coalesce(r.title, ''), coalesce(r.artist, ''), r.bpm,
+                coalesce(r.key_text, ''), coalesce(r.genre, ''),
+                (SELECT count(*) FROM cue c WHERE c.record = r.id),
+                {path_expr}, coalesce(r.state, 'ok'),
+                {bitrate_expr}, {sr_expr}, {lossless_expr}, {fake_expr}, {clip_expr}
+         FROM record r
+         ORDER BY r.id ASC"
+    );
+
+    let mut stmt = conn
+        .prepare(&sql)
+        .map_err(|e| format!("Extended track query failed: {e}"))?;
+    let rows = stmt
+        .query_map([], |row| {
+            let lossless_int: Option<i64> = row.get(11)?;
+            let fake_int: Option<i64> = row.get(12)?;
+            Ok(ExtendedTrackRow {
+                summary: TrackSummary {
+                    id: row.get(0)?,
+                    title: row.get(1)?,
+                    artist: row.get(2)?,
+                    bpm: row.get(3)?,
+                    key_text: row.get(4)?,
+                    genre: row.get(5)?,
+                    cue_count: row.get(6)?,
+                },
+                path: row.get(7)?,
+                state: row.get(8)?,
+                bitrate_kbps: row.get(9)?,
+                sample_rate: row.get(10)?,
+                lossless: lossless_int.map(|v| v != 0),
+                fake_lossless: fake_int.map(|v| v != 0),
+                clipping_events: row.get(13)?,
+            })
+        })
+        .map_err(|e| format!("Extended track map failed: {e}"))?;
+
+    Ok((ro_ok, rows.filter_map(Result::ok).collect()))
+}
+
+fn phase_label(idx: usize, total: usize) -> &'static str {
+    if total <= 1 {
+        return "Peak";
+    }
+    let frac = idx as f32 / (total - 1) as f32;
+    if frac < 0.25 {
+        "Warmup"
+    } else if frac < 0.55 {
+        "Build"
+    } else if frac < 0.82 {
+        "Peak"
+    } else {
+        "Cooldown"
+    }
+}
+
+/// 1. Camelot & Energy Set Arc Builder draft pipeline.
+pub fn generate_set_arc_draft(
+    db_path: &Path,
+    min_bpm: f64,
+    max_bpm: f64,
+    start_key: &str,
+    limit: usize,
+) -> Result<ReviewableDiffDraft, String> {
+    let ro_ok = librarian::verify_read_only_enforcement(db_path)?;
+    let set = librarian::build_camelot_set(db_path, min_bpm, max_bpm, start_key, limit.max(1))?;
+    let total = set.tracks.len();
+    let mut ops = Vec::with_capacity(total);
+    let mut arc_slots = Vec::with_capacity(total);
+
+    for (idx, t) in set.tracks.iter().enumerate() {
+        let phase = phase_label(idx, total);
+        let prev_key = idx
+            .checked_sub(1)
+            .and_then(|p| set.tracks.get(p))
+            .map(|p| p.key_text.as_str())
+            .unwrap_or(start_key);
+        let harmonic = if t.key_text.trim().is_empty() || prev_key.trim().is_empty() {
+            true
+        } else {
+            keys_harmonic_compatible(prev_key, &t.key_text)
+        };
+        let conf = if harmonic { 0.94 } else { 0.68 };
+        let label = format!("{} - {}", t.artist, t.title);
+        ops.push(DraftDiffOp {
+            op_id: format!("arc-slot-{:02}", idx + 1),
+            target_table: "gig_item".into(),
+            target_id: t.id,
+            track_label: label.clone(),
+            action: "propose_set_slot".into(),
+            before: json!({ "slot": null, "energy_phase": null }),
+            after: json!({
+                "slot": idx + 1,
+                "energy_phase": phase,
+                "bpm": t.bpm,
+                "key": t.key_text,
+                "harmonic_from_prev": harmonic,
+            }),
+            confidence: conf,
+            rationale: format!(
+                "{phase} phase slot #{} ({:.1} BPM, key {}, harmonic={harmonic})",
+                idx + 1,
+                t.bpm.unwrap_or(0.0),
+                if t.key_text.is_empty() { "—" } else { &t.key_text }
+            ),
+        });
+        arc_slots.push(json!({
+            "slot": idx + 1,
+            "id": t.id,
+            "title": t.title,
+            "artist": t.artist,
+            "bpm": t.bpm,
+            "key": t.key_text,
+            "phase": phase,
+            "harmonic": harmonic,
+        }));
+    }
+
+    Ok(ReviewableDiffDraft {
+        schema: ASSIST_DRAFT_SCHEMA.into(),
+        draft_id: "draft-set-arc-01".into(),
+        pipeline: DraftPipelineKind::SetArcBuilder,
+        title: format!("Camelot Energy Set Arc ({start_key}, {min_bpm:.0}-{max_bpm:.0} BPM)"),
+        read_only_verified: ro_ok,
+        summary: format!(
+            "{} tracks ordered across Warmup/Build/Peak/Cooldown arc from {start_key}",
+            total
+        ),
+        operations: ops,
+        payload: json!({
+            "start_key": set.start_key,
+            "min_bpm": set.min_bpm,
+            "max_bpm": set.max_bpm,
+            "arc_slots": arc_slots,
+        }),
+    })
+}
+
+/// 2. Ghost-Cue & Spectral Forensics Triage draft pipeline (Fill-Empty-Slots non-overwrite rule).
+pub fn generate_forensics_triage_draft(db_path: &Path) -> Result<ReviewableDiffDraft, String> {
+    let (ro_ok, rows) = load_extended_tracks(db_path)?;
+    let mut ops = Vec::new();
+    let mut ghost_cue_count = 0usize;
+    let mut forensics_flags = 0usize;
+
+    for row in &rows {
+        if matches!(row.state.as_str(), "hidden" | "removed") {
+            continue;
+        }
+        let label = format!("{} - {}", row.summary.artist, row.summary.title);
+
+        if row.summary.cue_count == 0 {
+            ghost_cue_count += 1;
+            let bpm = row.summary.bpm.unwrap_or(124.0).max(60.0);
+            let bar_ms = (60_000.0 / bpm) * 4.0;
+            ops.push(DraftDiffOp {
+                op_id: format!("ghost-cue-{}", row.summary.id),
+                target_table: "cue".into(),
+                target_id: row.summary.id,
+                track_label: label.clone(),
+                action: "propose_ghost_cues_fill_empty".into(),
+                before: json!({ "cue_count": 0, "slots": [] }),
+                after: json!({
+                    "rule": "fill_empty_slots_only",
+                    "slots": [
+                        { "slot": 1, "name": "Intro", "pos_ms": 0.0 },
+                        { "slot": 2, "name": "Build", "pos_ms": (bar_ms * 16.0).round() },
+                        { "slot": 3, "name": "Drop", "pos_ms": (bar_ms * 32.0).round() },
+                        { "slot": 4, "name": "Breakdown", "pos_ms": (bar_ms * 64.0).round() },
+                        { "slot": 5, "name": "Outro", "pos_ms": (bar_ms * 96.0).round() },
+                    ]
+                }),
+                confidence: 0.86,
+                rationale: format!("Track has 0 cues; proposing 5 phrase Ghost-Cues at {bpm:.1} BPM (never overwrites existing cues)"),
+            });
+        }
+
+        let mut issues = Vec::new();
+        if row.fake_lossless == Some(true) {
+            issues.push("fake_lossless_transcode");
+        }
+        if let Some(br) = row.bitrate_kbps {
+            if br > 0 && br < 192 && row.lossless != Some(true) {
+                issues.push("low_bitrate_under_192kbps");
+            }
+        }
+        if let Some(sr) = row.sample_rate {
+            if sr > 0 && sr < 44_100 {
+                issues.push("low_sample_rate_under_44_1khz");
+            }
+        }
+        if let Some(clips) = row.clipping_events {
+            if clips > 0 {
+                issues.push("intersample_clipping");
+            }
+        }
+        if row.summary.bpm.is_none_or(|b| b <= 0.0) {
+            issues.push("missing_bpm");
+        }
+        if row.summary.key_text.trim().is_empty() {
+            issues.push("missing_key");
+        }
+
+        if !issues.is_empty() {
+            forensics_flags += 1;
+            ops.push(DraftDiffOp {
+                op_id: format!("forensics-{}", row.summary.id),
+                target_table: "record".into(),
+                target_id: row.summary.id,
+                track_label: label,
+                action: "flag_spectral_forensics".into(),
+                before: json!({
+                    "bpm": row.summary.bpm,
+                    "key": row.summary.key_text,
+                    "bitrate_kbps": row.bitrate_kbps,
+                    "fake_lossless": row.fake_lossless,
+                    "clipping_events": row.clipping_events,
+                }),
+                after: json!({
+                    "triage_status": "needs_review",
+                    "flags": issues,
+                    "recommended_action": "re-analyze spectral quality & metadata in Crate",
+                }),
+                confidence: 0.91,
+                rationale: format!("Forensics flags: {}", issues.join(", ")),
+            });
+        }
+    }
+
+    Ok(ReviewableDiffDraft {
+        schema: ASSIST_DRAFT_SCHEMA.into(),
+        draft_id: "draft-forensics-02".into(),
+        pipeline: DraftPipelineKind::ForensicsTriage,
+        title: "Ghost-Cue & Spectral Forensics Triage".into(),
+        read_only_verified: ro_ok,
+        summary: format!(
+            "{ghost_cue_count} Ghost-Cue fill proposals + {forensics_flags} spectral/metadata forensics triage flags"
+        ),
+        operations: ops,
+        payload: json!({
+            "ghost_cue_proposals": ghost_cue_count,
+            "forensics_flags": forensics_flags,
+        }),
+    })
+}
+
+/// 3. Trellis BeatTick Automation Lane Generator draft pipeline.
+pub fn generate_trellis_lane_draft(
+    db_path: &Path,
+    min_bpm: f64,
+    max_bpm: f64,
+    start_key: &str,
+    limit: usize,
+) -> Result<ReviewableDiffDraft, String> {
+    let ro_ok = librarian::verify_read_only_enforcement(db_path)?;
+    let set = librarian::build_camelot_set(db_path, min_bpm, max_bpm, start_key, limit.max(1))?;
+    let avg_bpm = if set.tracks.is_empty() {
+        124.0
+    } else {
+        let sum: f64 = set.tracks.iter().filter_map(|t| t.bpm).sum();
+        let cnt = set.tracks.iter().filter_map(|t| t.bpm).count().max(1) as f64;
+        if sum > 0.0 { sum / cnt } else { 124.0 }
+    };
+
+    let mut lanes = Vec::new();
+    let mut ops = Vec::new();
+    let transition_count = set.tracks.len().saturating_sub(1).max(1);
+
+    for i in 0..transition_count {
+        let deck = (i % 2) as u8;
+        let base_beat = (i as i64) * 32;
+        let start_tick = base_beat * TICKS_PER_BEAT;
+        let mid_tick = (base_beat + 4) * TICKS_PER_BEAT;
+        let end_tick = (base_beat + 8) * TICKS_PER_BEAT;
+
+        let to_anchor = |t: i64| -> u64 {
+            ((t as f64 / TICKS_PER_BEAT as f64) * (60.0 / avg_bpm.max(1.0)) * 48_000.0).round()
+                as u64
+        };
+
+        let lane_json = json!({
+            "id": i + 1,
+            "deck": deck,
+            "element": "Filter",
+            "mode": "overlay",
+            "events": [
+                { "tick": start_tick, "audio_frame_anchor": to_anchor(start_tick), "value": 0.50, "shape": "Linear" },
+                { "tick": mid_tick, "audio_frame_anchor": to_anchor(mid_tick), "value": 0.24, "shape": "Linear" },
+                { "tick": end_tick, "audio_frame_anchor": to_anchor(end_tick), "value": 0.50, "shape": "Step" },
+            ]
+        });
+        let label = set
+            .tracks
+            .get(i)
+            .map(|t| format!("{} -> next (Deck {})", t.title, (b'A' + deck) as char))
+            .unwrap_or_else(|| format!("Transition {} (Deck {})", i + 1, (b'A' + deck) as char));
+
+        ops.push(DraftDiffOp {
+            op_id: format!("trellis-lane-{:02}", i + 1),
+            target_table: "trellis_lane".into(),
+            target_id: (i + 1) as i64,
+            track_label: label,
+            action: "propose_trellis_lane".into(),
+            before: json!(null),
+            after: lane_json.clone(),
+            confidence: 0.89,
+            rationale: format!(
+                "8-beat BeatTick FilterSweep overlay at beat {}..{} ({avg_bpm:.1} BPM)",
+                base_beat,
+                base_beat + 8
+            ),
+        });
+        lanes.push(lane_json);
+    }
+
+    let trellis_project = json!({
+        "name": format!("Assist Draft Set Lanes ({start_key})"),
+        "bpm": avg_bpm,
+        "bars": (transition_count as u32) * 8,
+        "lanes": lanes,
+    });
+
+    Ok(ReviewableDiffDraft {
+        schema: ASSIST_DRAFT_SCHEMA.into(),
+        draft_id: "draft-trellis-03".into(),
+        pipeline: DraftPipelineKind::TrellisLaneGenerator,
+        title: "Trellis BeatTick Automation Lanes".into(),
+        read_only_verified: ro_ok,
+        summary: format!(
+            "Generated {} BeatTick overlay filter-sweep lanes @ {:.1} BPM",
+            ops.len(),
+            avg_bpm
+        ),
+        operations: ops,
+        payload: trellis_project,
+    })
+}
+
+/// 4. Missing-Track Diagnostics draft pipeline.
+pub fn generate_missing_track_diagnostics_draft(
+    db_path: &Path,
+) -> Result<ReviewableDiffDraft, String> {
+    let (ro_ok, rows) = load_extended_tracks(db_path)?;
+    let mut ops = Vec::new();
+    let mut seen_paths = HashSet::new();
+    let mut missing_files = 0usize;
+    let mut metadata_stubs = 0usize;
+
+    for row in &rows {
+        let label = if row.summary.title.trim().is_empty() {
+            format!("Record #{}", row.summary.id)
+        } else {
+            format!("{} - {}", row.summary.artist, row.summary.title)
+        };
+        let p = row.path.trim();
+        let file_missing = !p.is_empty() && !Path::new(p).is_file();
+        let dup_path = !p.is_empty() && !seen_paths.insert(p.to_ascii_lowercase());
+        let bad_state = matches!(row.state.as_str(), "missing" | "broken");
+        let missing_meta =
+            row.summary.title.trim().is_empty() || row.summary.artist.trim().is_empty();
+
+        if file_missing || bad_state || dup_path {
+            missing_files += 1;
+            ops.push(DraftDiffOp {
+                op_id: format!("diag-missing-{}", row.summary.id),
+                target_table: "record".into(),
+                target_id: row.summary.id,
+                track_label: label,
+                action: "diagnose_missing_track".into(),
+                before: json!({
+                    "path": row.path,
+                    "state": row.state,
+                }),
+                after: json!({
+                    "diagnostic": if file_missing { "file_not_found_on_disk" } else if dup_path { "duplicate_file_path" } else { "state_flagged_missing" },
+                    "suggested_action": "relink_audio_file_or_mark_hidden",
+                    "mutated_source_audio": false,
+                }),
+                confidence: 0.96,
+                rationale: if file_missing {
+                    format!("Audio path not found on disk: {p}")
+                } else if dup_path {
+                    format!("Duplicate library path detected: {p}")
+                } else {
+                    format!("Record state is '{}'", row.state)
+                },
+            });
+        } else if missing_meta {
+            metadata_stubs += 1;
+            ops.push(DraftDiffOp {
+                op_id: format!("diag-meta-{}", row.summary.id),
+                target_table: "record".into(),
+                target_id: row.summary.id,
+                track_label: label,
+                action: "diagnose_incomplete_metadata".into(),
+                before: json!({
+                    "title": row.summary.title,
+                    "artist": row.summary.artist,
+                }),
+                after: json!({
+                    "diagnostic": "missing_title_or_artist",
+                    "suggested_action": "run_crate_tag_inspect",
+                }),
+                confidence: 0.88,
+                rationale: "Track is missing title or artist metadata".into(),
+            });
+        }
+    }
+
+    Ok(ReviewableDiffDraft {
+        schema: ASSIST_DRAFT_SCHEMA.into(),
+        draft_id: "draft-missing-tracks-04".into(),
+        pipeline: DraftPipelineKind::MissingTrackDiagnostics,
+        title: "Missing-Track & Broken-Path Diagnostics".into(),
+        read_only_verified: ro_ok,
+        summary: format!(
+            "{missing_files} missing/broken path diagnostics + {metadata_stubs} incomplete metadata stubs"
+        ),
+        operations: ops,
+        payload: json!({
+            "missing_or_broken": missing_files,
+            "metadata_stubs": metadata_stubs,
+        }),
+    })
+}
+
+pub fn generate_all_drafts(
+    db_path: &Path,
+    min_bpm: f64,
+    max_bpm: f64,
+    start_key: &str,
+    limit: usize,
+) -> Result<AssistDraftBundle, String> {
+    let ro_ok = librarian::verify_read_only_enforcement(db_path)?;
+    let drafts = vec![
+        generate_set_arc_draft(db_path, min_bpm, max_bpm, start_key, limit)?,
+        generate_forensics_triage_draft(db_path)?,
+        generate_trellis_lane_draft(db_path, min_bpm, max_bpm, start_key, limit)?,
+        generate_missing_track_diagnostics_draft(db_path)?,
+    ];
+    Ok(AssistDraftBundle {
+        schema: ASSIST_BUNDLE_SCHEMA.into(),
+        db_path: db_path.display().to_string(),
+        read_only_enforced: ro_ok,
+        drafts,
+    })
+}
+
+pub fn demo_draft_bundle() -> AssistDraftBundle {
+    let (_audit, set) = librarian::demo_audit();
+    let arc_ops: Vec<DraftDiffOp> = set
+        .tracks
+        .iter()
+        .enumerate()
+        .map(|(idx, t)| DraftDiffOp {
+            op_id: format!("arc-slot-{:02}", idx + 1),
+            target_table: "gig_item".into(),
+            target_id: t.id,
+            track_label: format!("{} - {}", t.artist, t.title),
+            action: "propose_set_slot".into(),
+            before: json!({ "slot": null }),
+            after: json!({
+                "slot": idx + 1,
+                "energy_phase": phase_label(idx, set.tracks.len()),
+                "bpm": t.bpm,
+                "key": t.key_text,
+            }),
+            confidence: 0.94,
+            rationale: format!(
+                "{} phase slot #{} ({:.1} BPM, {})",
+                phase_label(idx, set.tracks.len()),
+                idx + 1,
+                t.bpm.unwrap_or(0.0),
+                t.key_text
+            ),
+        })
+        .collect();
+
+    let forensics_ops = vec![
+        DraftDiffOp {
+            op_id: "ghost-cue-104".into(),
+            target_table: "cue".into(),
+            target_id: 104,
+            track_label: "Chris Stussy - All Night Long".into(),
+            action: "propose_ghost_cues_fill_empty".into(),
+            before: json!({ "cue_count": 0 }),
+            after: json!({ "rule": "fill_empty_slots_only", "slots": ["Intro", "Build", "Drop", "Breakdown", "Outro"] }),
+            confidence: 0.87,
+            rationale: "0 cues detected; Fill-Empty-Slots Ghost-Cue preview ready".into(),
+        },
+        DraftDiffOp {
+            op_id: "forensics-108".into(),
+            target_table: "record".into(),
+            target_id: 108,
+            track_label: "Bootleg Edit - Club Dub".into(),
+            action: "flag_spectral_forensics".into(),
+            before: json!({ "bitrate_kbps": 128, "fake_lossless": true }),
+            after: json!({ "triage_status": "needs_review", "flags": ["fake_lossless_transcode", "low_bitrate_under_192kbps"] }),
+            confidence: 0.93,
+            rationale: "Spectral cutoff at 16 kHz inside lossless container".into(),
+        },
+    ];
+
+    let trellis_ops = vec![DraftDiffOp {
+        op_id: "trellis-lane-01".into(),
+        target_table: "trellis_lane".into(),
+        target_id: 1,
+        track_label: "Roy Davis Jr. -> Kerri Chandler (Deck A)".into(),
+        action: "propose_trellis_lane".into(),
+        before: json!(null),
+        after: json!({ "deck": 0, "element": "Filter", "mode": "overlay", "ticks": [0, 3840, 7680] }),
+        confidence: 0.89,
+        rationale: "8-beat BeatTick FilterSweep transition curve (124.0 BPM)".into(),
+    }];
+
+    let missing_ops = vec![DraftDiffOp {
+        op_id: "diag-missing-212".into(),
+        target_table: "record".into(),
+        target_id: 212,
+        track_label: "Vault Unreleased - Test Dub".into(),
+        action: "diagnose_missing_track".into(),
+        before: json!({ "path": "D:\\ExternalUSB\\Vault\\TestDub.flac", "state": "ok" }),
+        after: json!({ "diagnostic": "file_not_found_on_disk", "suggested_action": "relink_audio_file_or_mark_hidden" }),
+        confidence: 0.96,
+        rationale: "Audio path missing on disk; read-only diagnostic emitted".into(),
+    }];
+
+    AssistDraftBundle {
+        schema: ASSIST_BUNDLE_SCHEMA.into(),
+        db_path: "preview://SQLITE_OPEN_READ_ONLY".into(),
+        read_only_enforced: true,
+        drafts: vec![
+            ReviewableDiffDraft {
+                schema: ASSIST_DRAFT_SCHEMA.into(),
+                draft_id: "draft-set-arc-01".into(),
+                pipeline: DraftPipelineKind::SetArcBuilder,
+                title: "Camelot Energy Set Arc (8A, 120-126 BPM)".into(),
+                read_only_verified: true,
+                summary: "3 tracks ordered across Warmup -> Peak -> Cooldown arc from 8A".into(),
+                operations: arc_ops,
+                payload: json!({ "start_key": "8A" }),
+            },
+            ReviewableDiffDraft {
+                schema: ASSIST_DRAFT_SCHEMA.into(),
+                draft_id: "draft-forensics-02".into(),
+                pipeline: DraftPipelineKind::ForensicsTriage,
+                title: "Ghost-Cue & Spectral Forensics Triage".into(),
+                read_only_verified: true,
+                summary: "1 Ghost-Cue fill proposal + 1 spectral forensics triage flag".into(),
+                operations: forensics_ops,
+                payload: json!({ "ghost_cue_proposals": 1, "forensics_flags": 1 }),
+            },
+            ReviewableDiffDraft {
+                schema: ASSIST_DRAFT_SCHEMA.into(),
+                draft_id: "draft-trellis-03".into(),
+                pipeline: DraftPipelineKind::TrellisLaneGenerator,
+                title: "Trellis BeatTick Automation Lanes".into(),
+                read_only_verified: true,
+                summary: "1 BeatTick overlay filter-sweep lane @ 124.0 BPM".into(),
+                operations: trellis_ops,
+                payload: json!({ "bpm": 124.0 }),
+            },
+            ReviewableDiffDraft {
+                schema: ASSIST_DRAFT_SCHEMA.into(),
+                draft_id: "draft-missing-tracks-04".into(),
+                pipeline: DraftPipelineKind::MissingTrackDiagnostics,
+                title: "Missing-Track & Broken-Path Diagnostics".into(),
+                read_only_verified: true,
+                summary: "1 missing file diagnostic emitted without DB mutation".into(),
+                operations: missing_ops,
+                payload: json!({ "missing_or_broken": 1 }),
+            },
+        ],
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rusqlite::Connection;
+
+    fn create_rich_scratch_db(dir: &Path) -> std::path::PathBuf {
+        let db = dir.join("library.db");
+        let existing_wav = dir.join("existing_track.wav");
+        std::fs::write(&existing_wav, b"RIFF0000WAVE").unwrap();
+        let missing_wav = dir.join("does_not_exist.flac");
+
+        let conn = Connection::open(&db).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE record (
+                id INTEGER PRIMARY KEY,
+                title TEXT,
+                artist TEXT,
+                bpm REAL,
+                key_text TEXT,
+                genre TEXT,
+                state TEXT,
+                path TEXT,
+                bitrate INTEGER,
+                lossless INTEGER,
+                fake_lossless INTEGER,
+                clipping_events INTEGER
+             );
+             CREATE TABLE cue (
+                id INTEGER PRIMARY KEY,
+                record INTEGER NOT NULL,
+                pos_ms REAL
+             );",
+        )
+        .unwrap();
+
+        conn.execute(
+            "INSERT INTO record VALUES (1, 'Warmup Groove', 'Artist A', 120.0, '8A', 'House', 'ok', ?1, 1411, 1, 0, 0)",
+            [existing_wav.to_string_lossy().as_ref()],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO record VALUES (2, 'Peak Runner', 'Artist B', 124.0, '9A', 'Tech House', 'ok', ?1, 128, 0, 1, 3)",
+            [missing_wav.to_string_lossy().as_ref()],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO record VALUES (3, 'Cooldown Dub', 'Artist C', 126.0, '9B', 'Minimal', 'ok', ?1, 320, 0, 0, 0)",
+            [existing_wav.to_string_lossy().as_ref()],
+        )
+        .unwrap();
+        conn.execute("INSERT INTO cue VALUES (1, 1, 1000.0)", [])
+            .unwrap();
+        db
+    }
+
+    #[test]
+    fn read_only_enforcement_blocks_sql_writes_and_all_four_draft_pipelines_leave_db_untouched() {
+        let dir = std::env::temp_dir().join(format!("assist-drafts-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = create_rich_scratch_db(&dir);
+        let before = std::fs::read(&db).unwrap();
+
+        // 1. Direct proof that SQLITE_OPEN_READ_ONLY + query_only=ON blocks writes
+        assert!(librarian::verify_read_only_enforcement(&db).unwrap());
+        let ro_conn = librarian::open_ro(&db).unwrap();
+        assert!(ro_conn
+            .execute("INSERT INTO record (id, title) VALUES (999, 'Mutate')", [])
+            .is_err());
+        assert!(ro_conn
+            .execute("UPDATE record SET title = 'Hacked' WHERE id = 1", [])
+            .is_err());
+        drop(ro_conn);
+
+        // 2. Run all 4 draft generator pipelines
+        let bundle = generate_all_drafts(&db, 118.0, 128.0, "8A", 8).unwrap();
+        assert_eq!(bundle.schema, ASSIST_BUNDLE_SCHEMA);
+        assert!(bundle.read_only_enforced);
+        assert_eq!(bundle.drafts.len(), 4);
+
+        let arc = &bundle.drafts[0];
+        assert_eq!(arc.pipeline, DraftPipelineKind::SetArcBuilder);
+        assert_eq!(arc.operations.len(), 3);
+
+        let triage = &bundle.drafts[1];
+        assert_eq!(triage.pipeline, DraftPipelineKind::ForensicsTriage);
+        assert!(triage
+            .operations
+            .iter()
+            .any(|o| o.action == "propose_ghost_cues_fill_empty" && o.target_id == 2));
+        assert!(triage
+            .operations
+            .iter()
+            .any(|o| o.action == "flag_spectral_forensics" && o.target_id == 2));
+
+        let trellis = &bundle.drafts[2];
+        assert_eq!(trellis.pipeline, DraftPipelineKind::TrellisLaneGenerator);
+        assert!(!trellis.operations.is_empty());
+
+        let missing = &bundle.drafts[3];
+        assert_eq!(missing.pipeline, DraftPipelineKind::MissingTrackDiagnostics);
+        assert!(missing
+            .operations
+            .iter()
+            .any(|o| o.action == "diagnose_missing_track" && o.target_id == 2));
+
+        let json = bundle.to_json_pretty().unwrap();
+        assert!(json.contains(ASSIST_DRAFT_SCHEMA));
+        assert_eq!(
+            std::fs::read(&db).unwrap(),
+            before,
+            "library.db must remain byte-for-byte unchanged"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

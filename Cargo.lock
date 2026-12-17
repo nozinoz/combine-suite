@@ -1029,7 +1029,7 @@ version = "0.1.0"
 
 [[package]]
 name = "combine-assist"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "combine-api",
  "eframe",
@@ -1041,7 +1041,7 @@ dependencies = [
 
 [[package]]
 name = "combine-console"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "combine-api",
  "combine-engine",
@@ -1091,7 +1091,7 @@ dependencies = [
 
 [[package]]
 name = "combine-kit"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "combine-api",
  "combine-engine",
@@ -1117,7 +1117,7 @@ dependencies = [
 
 [[package]]
 name = "combine-package-manager"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "combine-api",
  "ring",
@@ -1152,7 +1152,7 @@ dependencies = [
 
 [[package]]
 name = "combine-synth"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "combine-api",
  "combine-engine",
@@ -6815,7 +6815,7 @@ dependencies = [
 
 [[package]]
 name = "trellis"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "combine-api",
  "combine-engine",

@@ -2,15 +2,14 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-mod audio;
-mod dsp;
-mod sequencer;
-
-use audio::SynthAudioEngine;
+use combine_synth::audio::SynthAudioEngine;
+use combine_synth::dsp::{self, midi_note_name, PolySynth, SynthPatch, Waveform, MAX_VOICES};
+use combine_synth::presets::{SynthPresetBank, SynthPresetEntry};
+use combine_synth::sequencer::{
+    bounce_stem_wav, render_pattern_to_samples, Sequencer, SynthProject, NUM_STEPS,
+};
 use combine_engine::clean_dsp::svf_lp_hp;
-use dsp::{midi_note_name, PolySynth, SynthPatch, Waveform, MAX_VOICES};
 use eframe::egui::{self, Color32, Pos2, Rect, RichText, Stroke, StrokeKind, Vec2};
-use sequencer::{bounce_stem_wav, render_pattern_to_samples, Sequencer, SynthProject, NUM_STEPS};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -65,6 +64,7 @@ struct ShotState {
 struct SynthApp {
     patch: SynthPatch,
     seq: Sequencer,
+    bank: SynthPresetBank,
     audio: SynthAudioEngine,
     preview_scope: Vec<f32>,
     active_voices_display: usize,
@@ -95,6 +95,7 @@ impl SynthApp {
         Self {
             patch,
             seq,
+            bank: SynthPresetBank::default_bank(),
             audio,
             preview_scope,
             active_voices_display: if cli.demo { 3 } else { 0 },
@@ -255,6 +256,30 @@ impl SynthApp {
                                 }
                                 Err(e) => self.status = Some(e),
                             }
+                        }
+                        if ui.button("Export Bank JSON").clicked() {
+                            let mut bank = self.bank.clone();
+                            let slug = self
+                                .patch
+                                .name
+                                .to_ascii_lowercase()
+                                .replace(' ', "-");
+                            bank.upsert(SynthPresetEntry {
+                                id: slug,
+                                category: "User".into(),
+                                patch: self.patch.clone(),
+                                sequencer: Some(self.seq.clone()),
+                            });
+                            let out = std::env::temp_dir().join("combine-synth-bank.json");
+                            self.status = match bank.save_json(&out) {
+                                Ok(()) => Some(format!(
+                                    "Saved preset bank ({} presets) -> {}",
+                                    bank.presets.len(),
+                                    out.display()
+                                )),
+                                Err(e) => Some(e),
+                            };
+                            self.bank = bank;
                         }
                         if ui.button("Export Patch JSON").clicked() {
                             let proj = SynthProject {
@@ -778,7 +803,7 @@ mod tests {
     fn build_info_reports_version_and_app() {
         assert_eq!(
             BUILD_INFO,
-            "app=combine-synth version=0.1.0 scope=standalone transport=cpal+wav"
+            "app=combine-synth version=0.2.0 scope=standalone transport=cpal+wav"
         );
     }
 

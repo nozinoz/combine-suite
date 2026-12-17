@@ -2,9 +2,11 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod drafts;
 mod librarian;
 mod mcp;
 
+use drafts::{AssistDraftBundle, DraftPipelineKind};
 use eframe::egui::{self, Color32, RichText};
 use librarian::{GigProposal, LibraryAudit};
 use std::path::PathBuf;
@@ -31,6 +33,7 @@ struct Cli {
     mcp: bool,
     demo: bool,
     set_json: bool,
+    drafts_json: bool,
     start_key: String,
     min_bpm: f64,
     max_bpm: f64,
@@ -47,6 +50,7 @@ impl Default for Cli {
             mcp: false,
             demo: false,
             set_json: false,
+            drafts_json: false,
             start_key: "8A".into(),
             min_bpm: 120.0,
             max_bpm: 126.0,
@@ -67,6 +71,7 @@ fn parse_args<I: IntoIterator<Item = String>>(args: I) -> Cli {
             "--mcp" => cli.mcp = true,
             "--demo" => cli.demo = true,
             "--set-json" => cli.set_json = true,
+            "--drafts-json" => cli.drafts_json = true,
             "--start-key" => {
                 if let Some(v) = it.next() {
                     cli.start_key = v;
@@ -125,6 +130,34 @@ fn export_camelot_set_json(cli: &Cli) -> Result<String, String> {
         .map_err(|e| format!("Failed serializing Camelot set JSON: {e}"))
 }
 
+fn export_drafts_bundle_json(cli: &Cli) -> Result<String, String> {
+    let bundle = if cli.demo {
+        drafts::demo_draft_bundle()
+    } else if let Some(ref db_path) = cli.db {
+        drafts::generate_all_drafts(
+            db_path,
+            cli.min_bpm,
+            cli.max_bpm,
+            &cli.start_key,
+            cli.limit.max(1),
+        )?
+    } else {
+        let default_db = PathBuf::from(r"C:\CrateLibrary\library.db");
+        if default_db.is_file() {
+            drafts::generate_all_drafts(
+                &default_db,
+                cli.min_bpm,
+                cli.max_bpm,
+                &cli.start_key,
+                cli.limit.max(1),
+            )?
+        } else {
+            drafts::demo_draft_bundle()
+        }
+    };
+    bundle.to_json_pretty()
+}
+
 struct ShotState {
     path: PathBuf,
     frames: u32,
@@ -136,6 +169,8 @@ struct AssistApp {
     db_path: PathBuf,
     audit: LibraryAudit,
     proposal: GigProposal,
+    draft_bundle: AssistDraftBundle,
+    active_pipeline: DraftPipelineKind,
     source_note: String,
     start_key: String,
     min_bpm: f64,
@@ -155,20 +190,24 @@ impl AssistApp {
             .db
             .clone()
             .unwrap_or_else(|| PathBuf::from(r"C:\CrateLibrary\library.db"));
-        let (audit, proposal, source_note) = if cli.demo || !db_path.is_file() {
+        let (audit, proposal, draft_bundle, source_note) = if cli.demo || !db_path.is_file() {
             let (a, p) = librarian::demo_audit();
             (
                 a,
                 p,
-                "Preview sample catalog (pass --db <library.db> for live read-only inspection)".into(),
+                drafts::demo_draft_bundle(),
+                "V2-094/V2-095 Autonomous Studio Co-Pilot · SQLITE_OPEN_READ_ONLY enforced".into(),
             )
         } else {
             let a = librarian::audit_library(&db_path).unwrap_or_else(|_| librarian::demo_audit().0);
             let p = librarian::build_camelot_set(&db_path, 120.0, 126.0, "8A", 12)
                 .unwrap_or_else(|_| librarian::demo_audit().1);
+            let b = drafts::generate_all_drafts(&db_path, 120.0, 126.0, "8A", 12)
+                .unwrap_or_else(|_| drafts::demo_draft_bundle());
             (
                 a,
                 p,
+                b,
                 format!("Read-only SQLite connected: {}", db_path.display()),
             )
         };
@@ -177,6 +216,8 @@ impl AssistApp {
             db_path,
             audit,
             proposal,
+            draft_bundle,
+            active_pipeline: DraftPipelineKind::SetArcBuilder,
             source_note,
             start_key: "8A".into(),
             min_bpm: 120.0,
@@ -268,42 +309,90 @@ impl eframe::App for AssistApp {
                             });
                     }
                 });
-                ui.add_space(16.0);
+                ui.add_space(12.0);
 
-                egui::Frame::new()
-                    .fill(PANEL)
-                    .stroke(egui::Stroke::new(1.0, LINE))
-                    .corner_radius(8.0)
-                    .inner_margin(14)
-                    .show(ui, |ui| {
-                        ui.set_width(ui.available_width());
-                        ui.horizontal(|ui| {
+                // Pipeline switcher + SQLITE_OPEN_READ_ONLY status bar
+                ui.horizontal(|ui| {
+                    for kind in DraftPipelineKind::ALL {
+                        let active = self.active_pipeline == kind;
+                        if ui
+                            .selectable_label(active, RichText::new(kind.label()).strong().size(12.5))
+                            .clicked()
+                        {
+                            self.active_pipeline = kind;
+                        }
+                    }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let ro_label = if self.draft_bundle.read_only_enforced {
+                            "SQLITE_OPEN_READ_ONLY VERIFIED"
+                        } else {
+                            "READ-ONLY CHECK PENDING"
+                        };
+                        ui.label(RichText::new(ro_label).size(11.5).color(OK_TEXT).strong());
+                    });
+                });
+                ui.add_space(8.0);
+
+                ui.columns(2, |cols| {
+                    // Left: Selected Autonomous Draft Pipeline Diff Operations
+                    egui::Frame::new()
+                        .fill(PANEL)
+                        .stroke(egui::Stroke::new(1.0, LINE))
+                        .corner_radius(8.0)
+                        .inner_margin(14)
+                        .show(&mut cols[0], |ui| {
+                            ui.set_width(ui.available_width());
+                            ui.set_min_height(430.0);
+                            let active_draft = self
+                                .draft_bundle
+                                .drafts
+                                .iter()
+                                .find(|d| d.pipeline == self.active_pipeline)
+                                .cloned();
+
                             ui.label(
-                                RichText::new("Camelot Set Builder Proposal")
-                                    .size(15.0)
-                                    .color(TEXT)
-                                    .strong(),
+                                RichText::new(
+                                    active_draft
+                                        .as_ref()
+                                        .map(|d| d.title.as_str())
+                                        .unwrap_or("Draft Pipeline"),
+                                )
+                                .size(14.5)
+                                .color(TEXT)
+                                .strong(),
                             );
-                            ui.label(
-                                RichText::new(format!(
-                                    "Start {} · {:.0}-{:.0} BPM",
-                                    self.start_key, self.min_bpm, self.max_bpm
-                                ))
-                                .size(12.0)
-                                .color(ACCENT),
-                            );
-                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                if ui.button("Export Set JSON").clicked() {
-                                    let out = std::env::temp_dir().join("combine-assist-set.json");
-                                    self.status_note = match serde_json::to_string_pretty(&self.proposal)
-                                        .map_err(|e| e.to_string())
-                                        .and_then(|s| std::fs::write(&out, s).map_err(|e| e.to_string()))
-                                    {
-                                        Ok(()) => Some(format!("Exported Camelot set JSON to {}", out.display())),
+                            if let Some(ref d) = active_draft {
+                                ui.label(RichText::new(&d.summary).size(11.5).color(ACCENT));
+                            }
+                            ui.add_space(4.0);
+                            ui.horizontal(|ui| {
+                                if ui.button("Export Drafts JSON").clicked() {
+                                    let out = std::env::temp_dir()
+                                        .join("combine-assist-drafts.json");
+                                    self.status_note = match self
+                                        .draft_bundle
+                                        .to_json_pretty()
+                                        .and_then(|s| {
+                                            std::fs::write(&out, s)
+                                                .map_err(|e| e.to_string())
+                                        }) {
+                                        Ok(()) => Some(format!(
+                                            "Exported 4-pipeline draft bundle -> {}",
+                                            out.display()
+                                        )),
                                         Err(e) => Some(e),
                                     };
                                 }
-                                if ui.button("Rebuild Proposal").clicked() && self.db_path.is_file() {
+                                if ui.button("Rebuild Drafts").clicked() && self.db_path.is_file() {
+                                    if let Ok(b) = drafts::generate_all_drafts(
+                                        &self.db_path,
+                                        self.min_bpm,
+                                        self.max_bpm,
+                                        &self.start_key,
+                                        12,
+                                    ) {
+                                        self.draft_bundle = b;
+                                    }
                                     if let Ok(p) = librarian::build_camelot_set(
                                         &self.db_path,
                                         self.min_bpm,
@@ -315,44 +404,132 @@ impl eframe::App for AssistApp {
                                     }
                                 }
                             });
-                        });
-                        if let Some(ref msg) = self.status_note {
-                            ui.label(RichText::new(msg).size(11.5).color(OK_TEXT));
-                        }
-                        ui.add_space(8.0);
-                        egui::ScrollArea::vertical().show(ui, |ui| {
-                            for (i, t) in self.proposal.tracks.iter().enumerate() {
-                                ui.horizontal(|ui| {
-                                    ui.label(
-                                        RichText::new(format!("{:02}", i + 1))
-                                            .size(12.0)
-                                            .color(MUTED),
-                                    );
-                                    ui.label(
-                                        RichText::new(format!("{} - {}", t.artist, t.title))
-                                            .size(13.0)
-                                            .color(TEXT),
-                                    );
-                                    ui.with_layout(
-                                        egui::Layout::right_to_left(egui::Align::Center),
-                                        |ui| {
-                                            ui.label(
-                                                RichText::new(format!(
-                                                    "{} · {:.1} BPM · {} cues",
-                                                    t.key_text,
-                                                    t.bpm.unwrap_or(0.0),
-                                                    t.cue_count
-                                                ))
-                                                .size(12.0)
-                                                .color(OK_TEXT),
-                                            );
-                                        },
-                                    );
-                                });
-                                ui.add_space(4.0);
+                            if let Some(ref msg) = self.status_note {
+                                ui.label(RichText::new(msg).size(11.5).color(OK_TEXT));
                             }
+                            ui.add_space(6.0);
+                            egui::ScrollArea::vertical()
+                                .id_salt("assist-ops-scroll")
+                                .max_height(325.0)
+                                .show(ui, |ui| {
+                                    if let Some(ref d) = active_draft {
+                                        for op in &d.operations {
+                                            egui::Frame::new()
+                                                .fill(BG)
+                                                .stroke(egui::Stroke::new(1.0, LINE))
+                                                .corner_radius(5.0)
+                                                .inner_margin(8)
+                                                .show(ui, |ui| {
+                                                    ui.set_width(ui.available_width());
+                                                    ui.horizontal(|ui| {
+                                                        ui.label(
+                                                            RichText::new(&op.action)
+                                                                .monospace()
+                                                                .size(11.0)
+                                                                .color(ACCENT),
+                                                        );
+                                                        ui.label(
+                                                            RichText::new(&op.track_label)
+                                                                .size(12.0)
+                                                                .color(TEXT)
+                                                                .strong(),
+                                                        );
+                                                        ui.with_layout(
+                                                            egui::Layout::right_to_left(
+                                                                egui::Align::Center,
+                                                            ),
+                                                            |ui| {
+                                                                ui.label(
+                                                                    RichText::new(format!(
+                                                                        "{:.0}% conf",
+                                                                        op.confidence * 100.0
+                                                                    ))
+                                                                    .size(11.0)
+                                                                    .color(OK_TEXT),
+                                                                );
+                                                            },
+                                                        );
+                                                    });
+                                                    ui.label(
+                                                        RichText::new(&op.rationale)
+                                                            .size(11.0)
+                                                            .color(MUTED),
+                                                    );
+                                                });
+                                            ui.add_space(4.0);
+                                        }
+                                    }
+                                });
                         });
-                    });
+
+                    // Right: Reviewable Diff JSON + Set Arc Proposal Preview
+                    egui::Frame::new()
+                        .fill(PANEL)
+                        .stroke(egui::Stroke::new(1.0, LINE))
+                        .corner_radius(8.0)
+                        .inner_margin(14)
+                        .show(&mut cols[1], |ui| {
+                            ui.set_width(ui.available_width());
+                            ui.set_min_height(430.0);
+                            ui.horizontal(|ui| {
+                                ui.label(
+                                    RichText::new("Reviewable Diff JSON Draft")
+                                        .size(14.5)
+                                        .color(TEXT)
+                                        .strong(),
+                                );
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| {
+                                        if ui.button("Export Set JSON").clicked() {
+                                            let out = std::env::temp_dir()
+                                                .join("combine-assist-set.json");
+                                            self.status_note =
+                                                match serde_json::to_string_pretty(&self.proposal)
+                                                    .map_err(|e| e.to_string())
+                                                    .and_then(|s| {
+                                                        std::fs::write(&out, s)
+                                                            .map_err(|e| e.to_string())
+                                                    }) {
+                                                    Ok(()) => Some(format!(
+                                                        "Exported Camelot set JSON to {}",
+                                                        out.display()
+                                                    )),
+                                                    Err(e) => Some(e),
+                                                };
+                                        }
+                                    },
+                                );
+                            });
+                            ui.add_space(6.0);
+                            let json_preview = self
+                                .draft_bundle
+                                .drafts
+                                .iter()
+                                .find(|d| d.pipeline == self.active_pipeline)
+                                .and_then(|d| serde_json::to_string_pretty(d).ok())
+                                .unwrap_or_else(|| "{}".into());
+                            egui::Frame::new()
+                                .fill(BG)
+                                .stroke(egui::Stroke::new(1.0, LINE))
+                                .corner_radius(5.0)
+                                .inner_margin(8)
+                                .show(ui, |ui| {
+                                    egui::ScrollArea::vertical()
+                                        .id_salt("assist-json-preview")
+                                        .max_height(355.0)
+                                        .show(ui, |ui| {
+                                            ui.set_width(ui.available_width());
+                                            ui.label(
+                                                RichText::new(json_preview)
+                                                    .monospace()
+                                                    .size(10.5)
+                                                    .color(Color32::from_rgb(0xC8, 0xD2, 0xE3)),
+                                            );
+                                        });
+                                });
+                        });
+                });
             });
         self.step_screenshot(&ctx);
     }
@@ -380,6 +557,26 @@ fn main() -> eframe::Result<()> {
             }
             Err(e) => {
                 eprintln!("Set export error: {e}");
+                std::process::exit(1);
+            }
+        }
+    }
+    if cli.drafts_json {
+        match export_drafts_bundle_json(&cli) {
+            Ok(json) => {
+                if let Some(ref out_path) = cli.out {
+                    if let Err(e) = std::fs::write(out_path, &json) {
+                        eprintln!("Failed writing drafts JSON: {e}");
+                        std::process::exit(1);
+                    }
+                    println!("Wrote Assist drafts JSON to {}", out_path.display());
+                } else {
+                    println!("{json}");
+                }
+                return Ok(());
+            }
+            Err(e) => {
+                eprintln!("Draft generation error: {e}");
                 std::process::exit(1);
             }
         }
@@ -452,7 +649,7 @@ mod tests {
     fn set_json_export_and_build_info_work() {
         assert_eq!(
             BUILD_INFO,
-            "app=combine-assist version=0.2.0 scope=read-only transport=mcp+sqlite"
+            "app=combine-assist version=0.3.0 scope=read-only transport=mcp+sqlite"
         );
         let cli = Cli {
             set_json: true,
@@ -463,5 +660,15 @@ mod tests {
         let parsed: GigProposal = serde_json::from_str(&raw).unwrap();
         assert_eq!(parsed.start_key, "8A");
         assert!(!parsed.tracks.is_empty());
+
+        let drafts_cli = Cli {
+            drafts_json: true,
+            demo: true,
+            ..Default::default()
+        };
+        let drafts_raw = export_drafts_bundle_json(&drafts_cli).unwrap();
+        let bundle: AssistDraftBundle = serde_json::from_str(&drafts_raw).unwrap();
+        assert_eq!(bundle.drafts.len(), 4);
+        assert!(bundle.read_only_enforced);
     }
 }

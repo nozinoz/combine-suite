@@ -1,8 +1,12 @@
 [package]
 name = "combine-synth"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 description = "Combine Synthesizer: standalone polyphonic subtractive + 2-op FM synthesizer and 16-step BPM sequencer (V2-096)"
+
+[lib]
+name = "combine_synth"
+path = "src/lib.rs"
 
 [[bin]]
 name = "synth"

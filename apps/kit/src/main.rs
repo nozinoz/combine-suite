@@ -267,7 +267,7 @@ mod tests {
     fn build_info_reports_version_and_app() {
         assert_eq!(
             BUILD_INFO,
-            "app=combine-kit version=0.2.0 scope=bench transport=offline"
+            "app=combine-kit version=0.3.0 scope=bench transport=offline"
         );
     }
 }
