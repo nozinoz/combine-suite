@@ -15,16 +15,16 @@ if (-not (Test-Path $PkgExe)) { throw "Missing $PkgExe" }
 if (-not (Test-Path $SigningKey)) { throw "Missing Ed25519 signing key: $SigningKey" }
 
 Write-Host "Exporting suite manifest from $ReleasesRepo..."
-& $PkgExe --export-manifest $ManifestOut
-if ($LASTEXITCODE -ne 0) { throw "--export-manifest failed with exit $LASTEXITCODE" }
+$p1 = Start-Process -FilePath $PkgExe -ArgumentList @("--export-manifest", $ManifestOut) -Wait -PassThru -NoNewWindow
+if ($p1.ExitCode -ne 0) { throw "--export-manifest failed with exit $($p1.ExitCode)" }
 
 Write-Host "Signing $ManifestOut with $SigningKey..."
-& $PkgExe --sign-manifest $ManifestOut --key $SigningKey
-if ($LASTEXITCODE -ne 0) { throw "--sign-manifest failed with exit $LASTEXITCODE" }
+$p2 = Start-Process -FilePath $PkgExe -ArgumentList @("--sign-manifest", $ManifestOut, "--key", $SigningKey) -Wait -PassThru -NoNewWindow
+if ($p2.ExitCode -ne 0) { throw "--sign-manifest failed with exit $($p2.ExitCode)" }
 
 Write-Host "Verifying signed manifest against embedded public key..."
-& $PkgExe --verify-manifest $ManifestOut
-if ($LASTEXITCODE -ne 0) { throw "--verify-manifest failed with exit $LASTEXITCODE" }
+$p3 = Start-Process -FilePath $PkgExe -ArgumentList @("--verify-manifest", $ManifestOut) -Wait -PassThru -NoNewWindow
+if ($p3.ExitCode -ne 0) { throw "--verify-manifest failed with exit $($p3.ExitCode)" }
 
 $tag = "suite-manifest-latest"
 $prevPref = $ErrorActionPreference
