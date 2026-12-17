@@ -29,7 +29,7 @@ impl DuplicatesDlg {
         Self {
             groups: Vec::new(),
             scanning: true,
-            status: Some("Scanning library for duplicate tracks…".into()),
+            status: Some("Scanning library for duplicate tracksâ€¦".into()),
             confirm_target: None,
             archived_uids: HashSet::new(),
             rx: Some(rx),
@@ -82,13 +82,30 @@ fn specs_line(e: &DuplicateEntry) -> String {
 }
 
 impl CrateApp {
-    pub(super) fn open_duplicates_dialog(&mut self, ctx: &egui::Context) {
+    pub(super) fn open_duplicates_dialog(&mut self, _ctx: &egui::Context) {
         if std::env::var_os("CRATE_SHOT_DUPLICATES").is_some() {
             self.dup_dlg = Some(DuplicatesDlg::from_sample(
                 duplicates::sample_groups_for_shot(),
             ));
             return;
         }
+        if let Ok(lib) = &self.library {
+            let entries = duplicates::collect_visible_tracks(&lib.handle).unwrap_or_default();
+            let track_count = entries.len();
+            let total_bytes: u64 = entries.iter().filter_map(|e| e.size_bytes).sum();
+            if track_count == 0 {
+                self.dup_dlg = Some(DuplicatesDlg::from_sample(Vec::new()));
+                return;
+            }
+            self.heavy_job_confirm = Some(crate::heavy_job::ConfirmHeavyJob::for_duplicate_scan(
+                track_count,
+                total_bytes,
+            ));
+        }
+    }
+
+    /// Starts the whole-library SHA-256 duplicate hash scan after NB-001 confirmation.
+    pub(super) fn execute_duplicate_scan(&mut self, ctx: &egui::Context) {
         if let Ok(lib) = &self.library {
             let rx = spawn_dup_scan(lib.handle.clone(), ctx.clone());
             self.dup_dlg = Some(DuplicatesDlg::empty_scanning(rx));
@@ -144,7 +161,7 @@ impl CrateApp {
         {
             let dlg = self.dup_dlg.as_mut().unwrap();
             egui::Window::new("Duplicate inspector")
-                .id(egui::Id::new("duplicate-inspector-modal"))
+                .id(egui::Id::unique("duplicate-inspector-modal"))
                 .collapsible(false)
                 .resizable(false)
                 .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
@@ -233,7 +250,7 @@ impl CrateApp {
                         .show(ui, |ui| {
                             if dlg.scanning {
                                 ui.label(
-                                    RichText::new("Checking sizes, hashes and tags…")
+                                    RichText::new("Checking sizes, hashes and tagsâ€¦")
                                         .size(12.0)
                                         .color(theme::GREY),
                                 );
@@ -401,10 +418,8 @@ impl CrateApp {
         }
 
         if rescan {
-            if let Some(h) = lib_handle.as_ref() {
-                let rx = spawn_dup_scan(h.clone(), ctx.clone());
-                self.dup_dlg = Some(DuplicatesDlg::empty_scanning(rx));
-            }
+            self.dup_dlg = None;
+            self.open_duplicates_dialog(ctx);
         }
 
         if close {

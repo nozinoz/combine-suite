@@ -625,18 +625,15 @@ impl CrateApp {
 }
 
 /// The whole export: the library's playlists read (read only), then the plan written into each destination.
+#[cfg_attr(not(test), allow(dead_code))]
 pub fn run_export(h: &LibraryHandle, gigs: Vec<GigOut>, nodes: Vec<(String, Option<String>, i64)>, all: bool, copy: bool, traktor: bool, cues: bool, flat: bool, virtualdj: bool, mixxx: bool, serato: bool, rekordbox: bool, convert: Option<crate::export_convert::To>, dests: Vec<std::path::PathBuf>, done: &AtomicU64) -> Result<Vec<Written>, String> {
     run_export_with_progress(h, gigs, nodes, all, copy, traktor, cues, flat, virtualdj, mixxx, serato, rekordbox, convert, false, false, false, dests, done, None)
 }
 
 /// The whole export with optional `lofty` metadata tag writing into copied files.
+#[cfg_attr(not(test), allow(dead_code))]
 pub fn run_export_with_tag(h: &LibraryHandle, gigs: Vec<GigOut>, nodes: Vec<(String, Option<String>, i64)>, all: bool, copy: bool, traktor: bool, cues: bool, flat: bool, virtualdj: bool, mixxx: bool, serato: bool, rekordbox: bool, convert: Option<crate::export_convert::To>, tag: bool, dests: Vec<std::path::PathBuf>, done: &AtomicU64) -> Result<Vec<Written>, String> {
     run_export_with_progress(h, gigs, nodes, all, copy, traktor, cues, flat, virtualdj, mixxx, serato, rekordbox, convert, tag, false, false, dests, done, None)
-}
-
-/// The whole export with optional tag writing, Pioneer/CDJ USB pack generation, and stems export.
-pub fn run_export_with_opts(h: &LibraryHandle, gigs: Vec<GigOut>, nodes: Vec<(String, Option<String>, i64)>, all: bool, copy: bool, traktor: bool, cues: bool, flat: bool, virtualdj: bool, mixxx: bool, serato: bool, rekordbox: bool, convert: Option<crate::export_convert::To>, tag: bool, pioneer: bool, stems: bool, dests: Vec<std::path::PathBuf>, done: &AtomicU64) -> Result<Vec<Written>, String> {
-    run_export_with_progress(h, gigs, nodes, all, copy, traktor, cues, flat, virtualdj, mixxx, serato, rekordbox, convert, tag, pioneer, stems, dests, done, None)
 }
 
 /// The whole export with optional track progress counter (`tracks_done`). When `all == true` (`WholeLibrary`),

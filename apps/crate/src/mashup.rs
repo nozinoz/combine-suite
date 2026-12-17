@@ -601,8 +601,6 @@ pub struct TrackAudio {
     pub stems: [std::sync::Arc<Vec<f32>>; 4],
     /// seconds from the start of a stem to the first beat, after the retiming
     pub first_beat: f64,
-    /// the song's length in seconds, after the retiming
-    pub seconds: f64,
     /// the loudness of each stem for drawing: the peak of every ENV_FRAMES frames
     pub env: [Vec<f32>; 4],
 }
@@ -622,11 +620,10 @@ pub fn retime_track(t: &MTrack, p: &Project, parts: [Vec<f32>; 4], sr: u32) -> T
         let hs: Vec<_> = parts.into_iter().map(|d| sc.spawn(move || retime(&to_rate(d, sr), speed, semis))).collect();
         hs.into_iter().map(|h| h.join().unwrap_or_default()).collect()
     });
-    let seconds = outs.iter().map(|o| o.len() / 2).max().unwrap_or(0) as f64 / SR as f64;
     let [a, b, c, d]: [Vec<f32>; 4] = outs.try_into().unwrap_or_default();
     // the file's stems come in the store's order; the caller passes them already in Stem::ALL order
     let env = [&a, &b, &c, &d].map(|x| envelope(x));
-    TrackAudio { stems: [a, b, c, d].map(std::sync::Arc::new), first_beat: t.first_beat / speed, seconds, env }
+    TrackAudio { stems: [a, b, c, d].map(std::sync::Arc::new), first_beat: t.first_beat / speed, env }
 }
 
 pub fn load_stems(entry: &Path) -> Result<([Vec<f32>; 4], u32), String> {
@@ -997,10 +994,9 @@ mod tests {
     }
 
     fn flat(d: Vec<f32>, first_beat: f64) -> TrackAudio {
-        let seconds = d.len() as f64 / 2.0 / SR as f64;
         let a = std::sync::Arc::new(d);
         let env = [envelope(&a), envelope(&a), envelope(&a), envelope(&a)];
-        TrackAudio { stems: [a.clone(), a.clone(), a.clone(), a], first_beat, seconds, env }
+        TrackAudio { stems: [a.clone(), a.clone(), a.clone(), a], first_beat, env }
     }
 
     #[test]

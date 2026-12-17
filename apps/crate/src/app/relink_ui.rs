@@ -107,7 +107,7 @@ impl CrateApp {
 
         let dlg = self.relink_dlg.as_mut().unwrap();
         egui::Window::new("Relink missing files")
-            .id(egui::Id::new("relink-missing-modal"))
+            .id(egui::Id::unique("relink-missing-modal"))
             .collapsible(false)
             .resizable(false)
             .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])

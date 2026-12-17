@@ -1,5 +1,4 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
-#![allow(deprecated, dead_code)]
 
 mod analysis;
 mod soulseek;
@@ -37,6 +36,7 @@ mod import;
 mod gigcopy;
 mod grid_edit;
 mod gigs;
+mod heavy_job;
 #[cfg(feature = "headless-test")]
 mod headless;
 mod import_run;
@@ -61,9 +61,7 @@ mod quality;
 mod rail;
 mod recordings;
 mod related;
-#[allow(dead_code)] // the window does not call it yet (a button comes with the screen)
 mod relink_plan;
-#[allow(dead_code)] // the editing window is not built yet (its design is with Strategy)
 mod smart;
 mod setup_apps;
 mod setup_copy;

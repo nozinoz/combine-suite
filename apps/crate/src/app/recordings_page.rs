@@ -19,11 +19,25 @@ static CAT: Mutex<Option<(Vec<Rec>, Option<usize>)>> = Mutex::new(None);
 enum PeakState {
     Loading,
     Ready(Vec<f32>),
-    Failed(String),
+    Failed,
 }
 
 static PEAKS: Mutex<Option<HashMap<PathBuf, Arc<Mutex<PeakState>>>>> = Mutex::new(None);
 static TRACKLISTS: Mutex<Option<HashMap<PathBuf, Vec<TracklistEntry>>>> = Mutex::new(None);
+
+/// Clears cached recordings list, tracklists, and waveform peaks so newly arrived
+/// DECKS recordings and `.cue` sheets appear automatically without manual reload.
+pub(super) fn invalidate_cache() {
+    if let Ok(mut g) = CAT.lock() {
+        *g = None;
+    }
+    if let Ok(mut g) = TRACKLISTS.lock() {
+        *g = None;
+    }
+    if let Ok(mut g) = PEAKS.lock() {
+        *g = None;
+    }
+}
 
 struct Mp3ExportJob {
     dest: PathBuf,
@@ -87,7 +101,7 @@ fn peaks_for(path: &Path, ctx: &egui::Context) -> Option<Vec<f32>> {
                 if let Ok(mut guard) = s2.lock() {
                     *guard = match res {
                         Ok(v) => PeakState::Ready(v),
-                        Err(e) => PeakState::Failed(e),
+                        Err(_) => PeakState::Failed,
                     };
                 }
                 c.request_repaint();
@@ -102,7 +116,7 @@ fn peaks_for(path: &Path, ctx: &egui::Context) -> Option<Vec<f32>> {
             ctx.request_repaint_after(std::time::Duration::from_millis(120));
             None
         }
-        PeakState::Failed(_) => Some(Vec::new()),
+        PeakState::Failed => Some(Vec::new()),
     }
 }
 
@@ -217,7 +231,7 @@ impl CrateApp {
         let has_pick = pick.is_some();
         let file_ready = fixture() || pick.as_ref().is_some_and(|r| r.path.is_file());
         let mp3_busy = MP3_JOB.lock().unwrap().as_ref().is_some_and(|j| j.result.lock().unwrap().is_none());
-        let status_key = egui::Id::new("recordings-status");
+        let status_key = egui::Id::unique("recordings-status");
 
         let mut clicked_btn: Option<usize> = None;
         ui.scope_builder(
@@ -291,7 +305,7 @@ impl CrateApp {
                                 self.table.reload_keep(&crate::table::LibrarySource(lib.handle.clone()));
                                 self.editor = Some(uid);
                                 ui.ctx().data_mut(|d| {
-                                    d.insert_temp(egui::Id::new("crate_open_recording"), Some(rec.path.clone()));
+                                    d.insert_temp(egui::Id::unique("crate_open_recording"), Some(rec.path.clone()));
                                 });
                             }
                             Err(e) => {

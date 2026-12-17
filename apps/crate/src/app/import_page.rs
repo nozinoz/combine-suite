@@ -219,7 +219,7 @@ pub(super) fn card(ui: &mut egui::Ui, width: f32, label: &str, sub: Option<&str>
             ui.set_min_width(width - 34.0);
             ui.set_max_width(width - 34.0);
             // the four cards of the board are stretched to one height (IMP board: grid, align stretch)
-            if let Some(h) = ui.ctx().data(|d| d.get_temp::<f32>(egui::Id::new("import-card-h"))) {
+            if let Some(h) = ui.ctx().data(|d| d.get_temp::<f32>(egui::Id::unique("import-card-h"))) {
                 ui.set_min_height(h - 34.0);
             }
             ui.label(RichText::new(label.to_uppercase()).size(10.5).color(theme::GREY));
@@ -441,7 +441,7 @@ impl CrateApp {
         });
     }
 
-    /// "Choose a file or folder…": the system picker for a Traktor collection; the file becomes the Traktor row's source and is read (only read) at once.
+    /// "Choose a file or folderâ€¦": the system picker for a Traktor collection; the file becomes the Traktor row's source and is read (only read) at once.
     fn choose_collection(&mut self) {
         if !matches!(self.stage, Stage::Idle | Stage::Done(_) | Stage::Failed(_) | Stage::Report { .. } | Stage::ReportMixxx(_)) {
             return;
@@ -469,7 +469,7 @@ impl CrateApp {
         }
     }
 
-    /// Serato: its `_Serato_` folder; "Something else…": an M3U / M3U8, text list or rekordbox XML file. The pick is only read.
+    /// Serato: its `_Serato_` folder; "Something elseâ€¦": an M3U / M3U8, text list or rekordbox XML file. The pick is only read.
     pub(super) fn pick_other(&mut self, src: Src, dialog: bool) {
         if !matches!(self.stage, Stage::Idle | Stage::Done(_) | Stage::Failed(_) | Stage::Report { .. } | Stage::ReportMixxx(_)) {
             return;
@@ -575,7 +575,7 @@ impl CrateApp {
             let y = main.bottom() - 24.0;
             let first = ui.painter().text(egui::pos2(main.left() + 24.0, y), egui::Align2::LEFT_CENTER, "First time with Crate? The setup guide finds your music folders. ", egui::FontId::proportional(12.0), theme::GREY);
             let link = ui.painter().text(egui::pos2(first.right(), y), egui::Align2::LEFT_CENTER, "Open the setup guide", egui::FontId::proportional(12.0), theme::ACCENT);
-            if ui.interact(link.expand(4.0), ui.id().with("open-setup-guide"), egui::Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+            if ui.interact(link.expand(4.0), ui.scope_id().with("open-setup-guide"), egui::Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                 self.page = Page::Setup;
             }
         }
@@ -601,7 +601,7 @@ impl CrateApp {
             _ => (None, Vec::new()),
         };
         let mixxx = self.import_from != Src::Traktor;
-        // the source's name as the cards write it (the file's name for "Something else…")
+        // the source's name as the cards write it (the file's name for "Something elseâ€¦")
         let app: String = match self.import_from {
             Src::Traktor => "Traktor".into(),
             Src::Mixxx => "Mixxx".into(),
@@ -628,7 +628,7 @@ impl CrateApp {
             area.show(ui, |ui| {
                 let gap = 20.0;
                 let w = ((ui.available_width() - gap * 3.0 - 16.0) / 4.0).max(150.0);
-                ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("import-card-h"), (grid.height() - 24.0 - 44.0).max(300.0)));
+                ui.ctx().data_mut(|d| d.insert_temp(egui::Id::unique("import-card-h"), (grid.height() - 24.0 - 44.0).max(300.0)));
                 ui.add_space(12.0);
                 ui.spacing_mut().item_spacing.x = gap;
                 ui.horizontal_top(|ui| {
@@ -897,7 +897,7 @@ impl CrateApp {
                         }
                     });
                 });
-                ui.ctx().data_mut(|d| d.remove::<f32>(egui::Id::new("import-card-h")));
+                ui.ctx().data_mut(|d| d.remove::<f32>(egui::Id::unique("import-card-h")));
             });
         });
         if toggle_list.is_some() || toggle_all {

@@ -166,6 +166,7 @@ pub struct Job {
 }
 
 /// Where a gig copy goes (GCP-011): the gig laptop over the home network first; the USB stick when the laptop is not reachable.
+#[cfg_attr(not(test), allow(dead_code))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Route {
     Network,
@@ -174,6 +175,7 @@ pub enum Route {
 
 /// The destination of a copy: `network` (the gig laptop's shared folder, when one is known) if `reachable` says it can be written, else `usb` (a stick's
 /// folder) if that can be; None when neither can. `reachable` is the only thing that touches the world, so a test can mock the network present or absent.
+#[cfg_attr(not(test), allow(dead_code))]
 pub fn pick_destination(network: Option<&Path>, usb: Option<&Path>, reachable: &dyn Fn(&Path) -> bool) -> Option<(Route, PathBuf)> {
     if let Some(n) = network.filter(|n| reachable(n)) {
         return Some((Route::Network, n.to_path_buf()));

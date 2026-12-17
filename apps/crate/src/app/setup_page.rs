@@ -308,9 +308,9 @@ impl CrateApp {
         let body_r = egui::Rect::from_min_max(egui::pos2(full.left(), head_r.bottom()), full.max);
         let nav_r = egui::Rect::from_min_size(body_r.min, egui::vec2(300.0, body_r.height()));
         // the Plan summary is drawn from the plan step on (steps 5 to 7)
-        let collapsed = ui.data(|d| d.get_temp::<bool>(egui::Id::new("setup-aside-collapsed"))).unwrap_or(false) || ui.ctx().input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::B)) && {
-            let c = ui.data(|d| d.get_temp::<bool>(egui::Id::new("setup-aside-collapsed"))).unwrap_or(false);
-            ui.data_mut(|d| d.insert_temp(egui::Id::new("setup-aside-collapsed"), !c));
+        let collapsed = ui.data(|d| d.get_temp::<bool>(egui::Id::unique("setup-aside-collapsed"))).unwrap_or(false) || ui.ctx().input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::B)) && {
+            let c = ui.data(|d| d.get_temp::<bool>(egui::Id::unique("setup-aside-collapsed"))).unwrap_or(false);
+            ui.data_mut(|d| d.insert_temp(egui::Id::unique("setup-aside-collapsed"), !c));
             !c
         };
         let with_aside = self.setup.step >= 4 && !collapsed;
@@ -323,10 +323,10 @@ impl CrateApp {
         } else if self.setup.step >= 4 {
             // collapsed: a thin edge with the way back
             let tab = egui::Rect::from_min_size(egui::pos2(body_r.right() - 28.0, body_r.top() + 8.0), egui::vec2(24.0, 28.0));
-            let r = ui.interact(tab, ui.id().with("plan-open"), egui::Sense::click()).on_hover_text("Open the Plan summary (Ctrl+B)");
+            let r = ui.interact(tab, ui.scope_id().with("plan-open"), egui::Sense::click()).on_hover_text("Open the Plan summary (Ctrl+B)");
             ui.painter().text(tab.center(), egui::Align2::CENTER_CENTER, "\u{2039}", egui::FontId::proportional(16.0), if r.hovered() { TEXT } else { GREY });
             if r.clicked() {
-                ui.data_mut(|d| d.insert_temp(egui::Id::new("setup-aside-collapsed"), false));
+                ui.data_mut(|d| d.insert_temp(egui::Id::unique("setup-aside-collapsed"), false));
             }
         }
         let area = main_r.shrink(24.0);
@@ -346,7 +346,7 @@ impl CrateApp {
         });
     }
 
-    /// The header bar: "Import" and "Setup guide · step N of 7: <the step>", with Back and the primary button ("Start copying" at the plan) at the right.
+    /// The header bar: "Import" and "Setup guide Â· step N of 7: <the step>", with Back and the primary button ("Start copying" at the plan) at the right.
     fn setup_head_ui(&mut self, ui: &mut egui::Ui, r: egui::Rect) {
         let p = ui.painter().clone();
         p.hline(r.x_range(), r.bottom() - 0.5, egui::Stroke::new(1.0, LINE));
@@ -401,7 +401,7 @@ impl CrateApp {
             y += 44.0;
             let built = i < BUILT;
             let cur = i == self.setup.step;
-            let resp = ui.interact(row, ui.id().with(("setup-step", i)), egui::Sense::click());
+            let resp = ui.interact(row, ui.scope_id().with(("setup-step", i)), egui::Sense::click());
             let fade = |c: Color32| if built { c } else { c.gamma_multiply(0.5) };
             if cur {
                 p.rect_filled(row, 8.0, SEL);
@@ -472,11 +472,11 @@ impl CrateApp {
         p.text(inner.min + egui::vec2(0.0, 10.0), egui::Align2::LEFT_CENTER, "PLAN SUMMARY", egui::FontId::proportional(11.0), GREY);
         // IS5-031: the small collapse button (Ctrl+B too)
         let cb = egui::Rect::from_center_size(egui::pos2(inner.right() - 10.0, inner.top() + 10.0), egui::vec2(24.0, 22.0));
-        let cr = ui.interact(cb, ui.id().with("plan-collapse"), egui::Sense::click()).on_hover_text("Collapse panel (Ctrl+B)");
+        let cr = ui.interact(cb, ui.scope_id().with("plan-collapse"), egui::Sense::click()).on_hover_text("Collapse panel (Ctrl+B)");
         super::shot_hover_tip(ui.ctx(), cb, "collapse", &["IS5-031", "IS6-024", "IS7-023"], "Collapse panel (Ctrl+B)");
         p.text(cb.center(), egui::Align2::CENTER_CENTER, "\u{203A}", egui::FontId::proportional(16.0), if cr.hovered() { TEXT } else { GREY });
         if cr.clicked() {
-            ui.data_mut(|d| d.insert_temp(egui::Id::new("setup-aside-collapsed"), true));
+            ui.data_mut(|d| d.insert_temp(egui::Id::unique("setup-aside-collapsed"), true));
         }
         let mut y = inner.top() + 36.0;
         for (k, v) in &lines {
@@ -692,7 +692,7 @@ impl CrateApp {
         h1(ui, "Check the plan", "This is exactly what will happen. Nothing runs until you press Start.");
         let rows = self.setup.plan.lock().unwrap().rows.clone();
         // IS5-023: a song met twice (same file name and size, as the summary counts it) is marked on its later rows; worked out once per plan size
-        let dup_id = egui::Id::new("plan-dups");
+        let dup_id = egui::Id::unique("plan-dups");
         let dups: std::sync::Arc<Vec<bool>> = match ui.data(|d| d.get_temp::<(usize, std::sync::Arc<Vec<bool>>)>(dup_id)) {
             Some((n, v)) if n == rows.len() => v,
             _ => {
@@ -855,19 +855,21 @@ impl CrateApp {
         let moved = crate::setup_apps::moved(&dir);
         let traktor = super::import_page::traktor_collection();
         let mut act: Option<u8> = None;
-        let card_outer_w = avail_w.min(900.0);
+        let card_outer_w = avail_w.min(885.0);
         let inner_w = (card_outer_w - 34.0).max(240.0);
         for (i, (name, action)) in [("Traktor", "Write updated collection\u{2026}"), ("rekordbox", "Write updated XML\u{2026}")].iter().enumerate() {
             egui::Frame::new().fill(PANEL).stroke(egui::Stroke::new(1.0, LINE)).corner_radius(10.0).inner_margin(egui::Margin::symmetric(16, 16)).show(ui, |ui| {
                 ui.set_width(inner_w);
                 ui.set_max_width(inner_w);
                 let btn_w = ui.painter().layout_no_wrap((*action).to_string(), egui::FontId::proportional(13.0), TEXT).size().x + 30.0;
-                let left_w = (inner_w - btn_w - 14.0).max(140.0);
-                let name_w = 130.0_f32.min(left_w * 0.36);
+                let left_w = (inner_w - btn_w - 18.0).max(120.0);
+                let name_w = 110.0_f32.min(left_w * 0.34);
                 ui.horizontal(|ui| {
                     ui.allocate_ui_with_layout(egui::vec2(left_w, 32.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                        ui.set_max_width(left_w);
                         ui.allocate_ui_with_layout(egui::vec2(name_w, 32.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
                             ui.set_min_width(name_w);
+                            ui.set_max_width(name_w);
                             ui.label(RichText::new(*name).size(13.0).color(TEXT));
                         });
                         let note = match (i, &traktor) {
@@ -1033,6 +1035,7 @@ mod late_scan_tests {
 }
 
 /// Read-only partial audio-stream fingerprint (first 64 KB + file size SHA-256) for Setup duplicate detection.
+#[cfg(test)]
 pub fn partial_audio_fingerprint(path: &std::path::Path) -> Option<String> {
     use sha2::{Digest, Sha256};
     use std::io::Read;
@@ -1048,6 +1051,7 @@ pub fn partial_audio_fingerprint(path: &std::path::Path) -> Option<String> {
 }
 
 /// Byte-rate copy-time ETA in seconds.
+#[cfg(test)]
 pub fn estimate_copy_eta_secs(bytes_remaining: u64, bytes_per_sec: f64) -> u64 {
     if bytes_per_sec <= 0.0 {
         return 0;

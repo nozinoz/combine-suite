@@ -77,6 +77,7 @@ impl Library {
     }
 
     /// Switch to the library in `dir`. The new one opens first; on any refusal the current library stays open.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn switch(&mut self, dir: &Path) -> Result<(), OpenError> {
         *self = Library::open(dir)?;
         Ok(())

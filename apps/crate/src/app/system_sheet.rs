@@ -48,7 +48,7 @@ pub(super) fn system_sheet_ui(ui: &mut egui::Ui) {
     // ORG-003), so the sheet draws them itself, over the rail beside it: tiles 66x58, 4 apart, the first 12 below the rail's top, 7 in from its left.
     {
         let rail_left = full.left() - 80.0;
-        let p = ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::new("sys-rail-handles")));
+        let p = ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("sys-rail-handles")));
         for n in 1..=6 {
             let tile_top = full.top() + 12.0 + n as f32 * 62.0;
             p.text(egui::pos2(rail_left + 7.0 + 8.0, tile_top + 6.0), egui::Align2::LEFT_TOP, "\u{22EE}\u{22EE}", egui::FontId::proportional(10.0), theme::GREY);

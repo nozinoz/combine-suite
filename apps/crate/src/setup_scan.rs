@@ -57,22 +57,6 @@ impl Place {
     pub fn online_only(&self) -> (usize, u64) {
         self.files.iter().filter(|f| f.online_only).fold((0, 0), |a, f| (a.0 + 1, a.1 + f.size))
     }
-
-    pub fn unreadable(&self) -> usize {
-        self.files.iter().filter(|f| f.unreadable).count()
-    }
-
-    /// The note column of the board, only where it is true: a USB drive, a network share, online-only files.
-    pub fn note(&self) -> &'static str {
-        if self.online_only().0 > 0 {
-            return "Online-only: needs download";
-        }
-        match self.kind {
-            Kind::Usb => "USB drive",
-            Kind::Network => "Network share",
-            _ => "",
-        }
-    }
 }
 
 /// Windows file attributes of a placeholder whose data is not on this computer (OFFLINE, RECALL_ON_OPEN, RECALL_ON_DATA_ACCESS).

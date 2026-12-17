@@ -35,14 +35,10 @@ pub mod look {
     pub const GRAIN: f32 = 0.40;
     pub const GRAIN_LEN: f32 = 34.0;
     pub const HIDE: f32 = 0.90;
-    pub const WALLS: f32 = 1.0;
     pub const TONE: f32 = 0.04;
     pub const QUIET_S: f32 = 0.02;
     pub const MID_S: f32 = 0.14;
     pub const LOUD_S: f32 = 0.56;
-    pub const QUIET_W: f32 = 0.06;
-    pub const MID_W: f32 = 0.14;
-    pub const LOUD_W: f32 = 0.36;
     pub const VINYL: f32 = 0.055;
     pub const GOLD: [u8; 3] = [0xC9, 0xA2, 0x27];
     pub const STAGE_DARK: [u8; 3] = [0x26, 0x24, 0x22];

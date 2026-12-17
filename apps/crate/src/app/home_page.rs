@@ -113,7 +113,7 @@ impl CrateApp {
     pub(super) fn home_ui(&mut self, ui: &mut egui::Ui) {
         let board = self.shot.is_some() && crate::board_sample::on();
         let today = gigs::today();
-        let stamp = egui::Id::new("home-gigs-read");
+        let stamp = egui::Id::unique("home-gigs-read");
         if ui.data(|d| d.get_temp::<std::time::Instant>(stamp)).map_or(true, |t| t.elapsed() > std::time::Duration::from_secs(3)) {
             self.load_gigs_pub();
             ui.data_mut(|d| d.insert_temp(stamp, std::time::Instant::now()));
@@ -130,7 +130,7 @@ impl CrateApp {
 
         let gig_detail = next.as_ref().and_then(|g| {
             let lists = self.gigs.as_ref().and_then(|st| st.lists(g.id).ok())?;
-            let key = egui::Id::new(("home-gig-fix-v2", g.id));
+            let key = egui::Id::unique(("home-gig-fix-v2", g.id));
             let cached = ui.data(|d| d.get_temp::<(std::time::Instant, usize, Vec<(String, usize, usize)>)>(key)).filter(|(at, _, _)| at.elapsed() < std::time::Duration::from_secs(5));
             let (fix, slots) = match cached {
                 Some((_, f, s)) => (f, s),
@@ -168,7 +168,7 @@ impl CrateApp {
         let mut open_playlist: Option<PlaylistNode> = None;
         let arrivals = self.arrivals(ui);
 
-        let facts_key = egui::Id::new("home-lib-facts");
+        let facts_key = egui::Id::unique("home-lib-facts");
         let (unverified, missing) = match ui.data(|d| d.get_temp::<(std::time::Instant, (u64, u64))>(facts_key)).filter(|(at, _)| at.elapsed() < std::time::Duration::from_secs(5)) {
             Some((_, f)) => f,
             None => {

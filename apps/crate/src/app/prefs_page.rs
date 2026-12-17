@@ -14,7 +14,7 @@ pub struct StemsManageDlg {
     report: Option<StemsScanReport>,
     scan_rx: Option<Receiver<StemsScanReport>>,
     move_rx: Option<Receiver<Result<(PathBuf, usize, u64), String>>>,
-    status: Option<String>,
+    pub(super) status: Option<String>,
 }
 
 /// The sections of the aside, in the board's order; each is the title of the card it leads to. PRF-042..
@@ -56,7 +56,7 @@ fn card(ui: &mut egui::Ui, w: f32, compact: bool, title: &str, sub: &str, body: 
         body(ui);
     });
     // a click on the aside's item scrolls to this card
-    let goto = egui::Id::new("prf-goto");
+    let goto = egui::Id::unique("prf-goto");
     if ui.ctx().data(|d| d.get_temp::<String>(goto)).as_deref() == Some(title) {
         ui.scroll_to_rect(shown.response.rect, Some(egui::Align::TOP));
         ui.ctx().data_mut(|d| d.remove::<String>(goto));
@@ -71,11 +71,11 @@ fn label(ui: &mut egui::Ui, lw: f32, row_h: f32, text: &str) {
     });
 }
 
-/// The installed Harvesta's version (`version=` in its `--build-info` line), read once; None when it is not installed.
-fn harvesta_version() -> Option<String> {
+/// The installed DECKS/Harvesta version (`version=` in its `--build-info` line), read once; None when it is not installed.
+fn decks_version() -> Option<String> {
     static V: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
     V.get_or_init(|| {
-        let exe = super::mashup_page::harvesta_exe()?;
+        let exe = super::mashup_page::decks_exe()?;
         let out = std::process::Command::new(exe).arg("--build-info").output().ok()?;
         String::from_utf8_lossy(&out.stdout).split_whitespace().find_map(|w| w.strip_prefix("version=").map(str::to_string))
     })
@@ -127,7 +127,7 @@ fn opts(v: &[&str]) -> Vec<String> {
 impl CrateApp {
     /// Once at start: the saved pre-listen output and volume go to the player.
     pub(super) fn apply_prefs_once(&mut self, ctx: &egui::Context) {
-        let id = egui::Id::new("prefs-applied");
+        let id = egui::Id::unique("prefs-applied");
         if ctx.data(|d| d.get_temp::<bool>(id)).unwrap_or(false) {
             return;
         }
@@ -149,11 +149,11 @@ impl CrateApp {
         let painter = ui.painter().clone();
         painter.rect_filled(aside, 0.0, theme::BOARD_PANEL);
         painter.vline(aside.right() - 0.5, aside.y_range(), egui::Stroke::new(1.0, theme::BOARD_LINE));
-        let sel_id = egui::Id::new("prf-section");
+        let sel_id = egui::Id::unique("prf-section");
         let selected = ui.ctx().data(|d| d.get_temp::<usize>(sel_id)).unwrap_or(0);
         for (i, name) in SECTIONS.iter().enumerate() {
             let r = egui::Rect::from_min_size(egui::pos2(aside.left() + 12.0, aside.top() + 12.0 + i as f32 * 38.0), egui::vec2(235.0, 36.0));
-            let resp = ui.interact(r, egui::Id::new(("prf-aside", i)), egui::Sense::click());
+            let resp = ui.interact(r, egui::Id::unique(("prf-aside", i)), egui::Sense::click());
             if i == selected {
                 painter.rect_filled(r, 6.0, theme::SEL);
             } else if resp.hovered() {
@@ -163,7 +163,7 @@ impl CrateApp {
             if resp.clicked() {
                 ui.ctx().data_mut(|d| {
                     d.insert_temp(sel_id, i);
-                    d.insert_temp(egui::Id::new("prf-goto"), name.to_string());
+                    d.insert_temp(egui::Id::unique("prf-goto"), name.to_string());
                 });
             }
         }
@@ -199,7 +199,7 @@ impl CrateApp {
         let mut p = Prefs::load(&self.dir);
         let before = p.clone();
         let lib_dir = self.dir.display().to_string();
-        let _harvesta_live = ui.ctx().data(|d| d.get_temp::<bool>(egui::Id::new("harvesta-live"))).unwrap_or(false);
+        let _decks_live = ui.ctx().data(|d| d.get_temp::<bool>(egui::Id::unique("decks-live"))).unwrap_or(false);
         let mut pre_changed = false;
         let mut test_sound = false;
         let mut find = false;
@@ -232,7 +232,7 @@ impl CrateApp {
                             ui.horizontal(|ui| {
                                 label(ui, lw, row_h, "DECKS");
                                 // PRF-011: the version is read once from the installed program (its --build-info line)
-                                let ver = harvesta_version();
+                                let ver = decks_version();
                                 let text = match &ver {
                                     Some(v) => format!("{v} on this laptop \u{00B7} uses this library"),
                                     None => "not found on this laptop".to_string(),
@@ -427,7 +427,7 @@ impl CrateApp {
                                     }
                                 }
                                 let w = (card_inner_w - lw - 16.0).clamp(120.0, 220.0);
-                                let r = ui.add(egui::TextEdit::singleline(&mut name).desired_width(w).min_size(egui::vec2(w, row_h.min(32.0))).vertical_align(egui::Align::Center));
+                                let r = ui.add(egui::TextEdit::singleline(&mut name).desired_width(w).min_size(egui::vec2(w, row_h.min(32.0))).align(egui::Align2::LEFT_CENTER));
                                 if r.changed() {
                                     p.set("slsk_user", &name);
                                 }
@@ -441,7 +441,7 @@ impl CrateApp {
                                     }
                                 }
                                 let w = (card_inner_w - lw - 16.0).clamp(120.0, 220.0);
-                                let r = ui.add(egui::TextEdit::singleline(&mut pass).password(true).desired_width(w).min_size(egui::vec2(w, row_h.min(32.0))).vertical_align(egui::Align::Center));
+                                let r = ui.add(egui::TextEdit::singleline(&mut pass).password(true).desired_width(w).min_size(egui::vec2(w, row_h.min(32.0))).align(egui::Align2::LEFT_CENTER));
                                 if r.changed() {
                                     p.set("slsk_pass", &pass);
                                 }
@@ -531,6 +531,7 @@ impl CrateApp {
         let mut close = false;
         let mut start_scan = false;
         let mut clean_orphans = false;
+        let mut trigger_full_stems = false;
         let mut move_target: Option<PathBuf> = None;
 
         if let Some(dlg) = self.stems_dlg.as_mut() {
@@ -581,7 +582,7 @@ impl CrateApp {
         let current_store = stems_store::effective_stems_store(&self.dir);
         let dlg = self.stems_dlg.as_mut().unwrap();
         egui::Window::new("Manage stems storage")
-            .id(egui::Id::new("stems-manage-modal"))
+            .id(egui::Id::unique("stems-manage-modal"))
             .collapsible(false)
             .resizable(false)
             .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
@@ -672,6 +673,9 @@ impl CrateApp {
                 let orphan_count = dlg.report.as_ref().map(|r| r.orphans.len()).unwrap_or(0);
                 let orphan_bytes = dlg.report.as_ref().map(|r| r.orphan_bytes).unwrap_or(0);
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui.add_enabled(!busy, egui::Button::new("Generate all stems\u{2026}")).clicked() {
+                        trigger_full_stems = true;
+                    }
                     if ui
                         .add_enabled(
                             !busy && orphan_count > 0,
@@ -732,6 +736,9 @@ impl CrateApp {
                     ctx_bg.request_repaint();
                 });
             }
+        }
+        if trigger_full_stems {
+            self.prompt_full_library_stems();
         }
         if close {
             self.stems_dlg = None;

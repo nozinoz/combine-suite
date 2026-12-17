@@ -254,12 +254,12 @@ impl Pre {
                 p.pause();
             }
         }
-        // idle: one line, flush right, naming the real output ("nothing playing · <output>")
+        // idle: one line, flush right, naming the real output ("nothing playing Â· <output>")
         if !locked && self.loading.is_none() && self.error.is_none() && self.shot_preview.is_none() && (self.player.is_none() || self.title.is_empty()) {
             // test render (CRATE_SHOT_FIXTURE): the boards' output name, not this machine's (GET-006)
             let fixture_dev = std::env::var_os("CRATE_SHOT_FIXTURE").is_some().then(|| "Headphones (cue)".to_string());
             let dev = self.device.clone().or(fixture_dev).unwrap_or_else(|| {
-                let id = egui::Id::new("default-output-name");
+                let id = egui::Id::unique("default-output-name");
                 let cached: Option<(std::time::Instant, String)> = ui.ctx().data(|d| d.get_temp(id));
                 match cached {
                     Some((at, n)) if at.elapsed() < std::time::Duration::from_secs(60) => n,
@@ -379,7 +379,7 @@ fn draw_playing_bar(
     let galley = ui.painter().layout_no_wrap(title.to_string(), font, theme::TEXT);
     let overflow = (galley.size().x - name_rect.width()).max(0.0);
     let offset = if overflow > 1.0 {
-        let id = egui::Id::new("prelisten-marquee");
+        let id = egui::Id::unique("prelisten-marquee");
         let now = std::time::Instant::now();
         let started = ui.ctx().data_mut(|d| {
             let prev = d.get_temp::<(String, std::time::Instant)>(id);
@@ -416,10 +416,6 @@ fn draw_playing_bar(
         #[cfg(test)]
         rects: [play_rect, name_rect, time_rect, seek_resp.rect, vol_lbl_resp.rect, vol_resp.rect],
     }
-}
-
-fn play_pause_icon_btn(ui: &mut egui::Ui, playing: bool) -> bool {
-    play_pause_icon_btn_with_rect(ui, playing).0
 }
 
 fn play_pause_icon_btn_with_rect(ui: &mut egui::Ui, playing: bool) -> (bool, egui::Rect) {
@@ -515,7 +511,7 @@ mod tests {
                 egui::Panel::bottom("status")
                     .exact_size(36.0)
                     .frame(egui::Frame::new().fill(theme::BOARD_BAR).inner_margin(egui::Margin::symmetric(8, 2)))
-                    .show_inside(ui, |ui| {
+                    .show(ui, |ui| {
                         let full = ui.max_rect();
                         panel_inner = full;
                         let right_resp = ui.scope_builder(

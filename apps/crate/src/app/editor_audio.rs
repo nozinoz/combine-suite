@@ -144,7 +144,6 @@ pub fn forget() {
 
 pub enum HeaderAct {
     Discard,
-    Back,
     SaveMenu(egui::Pos2),
 }
 
@@ -177,7 +176,7 @@ fn icon_btn(ui: &mut egui::Ui, glyph: &str, tip: &str, on: bool, enabled: bool) 
     } else {
         ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, glyph, egui::FontId::proportional(14.0), col);
     }
-    resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled, tip));
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, tip));
     resp.on_hover_text(tip)
 }
 
@@ -191,20 +190,6 @@ pub(super) fn set_active(on: bool) {
 }
 
 impl CrateApp {
-    pub(super) fn apply_level_effect(&mut self, uid: [u8; 16], effect: Effect, path: Option<String>, title: String) -> Result<String, String> {
-        let was_active = active();
-        self.aud_enter(uid, path, title);
-        with(|a| a.on = was_active);
-        let sel = self.sel_frames();
-        let applied = with(|a| a.ses.as_mut().map(|s| s.apply(&effect, sel)).unwrap_or(false)).unwrap_or(false);
-        if applied {
-            self.aud_changed();
-            Ok(format!("Applied to audio copy ({} unsaved change{}) — Save as new file in Edit audio.", unsaved(), if unsaved() == 1 { "" } else { "s" }))
-        } else {
-            Err("Audio is still loading — try again in a moment.".into())
-        }
-    }
-
     /// "Edit audio": the song is decoded (read only) and the audio mode opens.
     pub(super) fn aud_enter(&mut self, uid: [u8; 16], path: Option<String>, title: String) {
         let keep = AUD.with(|a| a.borrow().as_ref().is_some_and(|a| a.uid == uid));
@@ -245,7 +230,7 @@ impl CrateApp {
         AUD.with(|s| *s.borrow_mut() = Some(a));
     }
 
-    /// Inline header row inside the bottom Edit audio tab (`Editing audio · N changes | Discard | Save as new file ▾`).
+    /// Inline header row inside the bottom Edit audio tab (`Editing audio Â· N changes | Discard | Save as new file â–¾`).
     pub(super) fn aud_inline_header(&mut self, ui: &mut egui::Ui) -> Option<HeaderAct> {
         let mut act = None;
         let n = unsaved();
@@ -271,39 +256,8 @@ impl CrateApp {
         act
     }
 
-    /// The right group of the title bar in audio mode (EDT-008): the chip, then the three buttons. Returns what was pressed.
-    pub(super) fn aud_header(&mut self, ui: &mut egui::Ui, right: f32, cy: f32, button: &dyn Fn(&mut egui::Ui, f32, f32, &str, bool, bool) -> (f32, bool)) -> Option<HeaderAct> {
-        let mut act = None;
-        let (r1, save) = button(ui, right, 150.0, "Save as new file \u{25BE}", true, false);
-        if save {
-            act = Some(HeaderAct::SaveMenu(egui::pos2(right - 150.0, cy + 18.0)));
-        }
-        let (r2, back) = button(ui, r1, 150.0, "Back to grid and cues", false, false);
-        if back {
-            act = Some(HeaderAct::Back);
-        }
-        let (r3, discard) = button(ui, r2, 72.0, "Discard", false, false);
-        if discard {
-            act = Some(HeaderAct::Discard);
-        }
-        let n = unsaved();
-        let text = format!("Editing audio \u{00B7} {n} change{} not saved", if n == 1 { "" } else { "s" });
-        let g = ui.painter().layout_no_wrap(text, egui::FontId::proportional(11.5), theme::ACCENT_TEXT);
-        let rect = egui::Rect::from_min_size(egui::pos2(r3 - 12.0 - g.size().x - 14.0, cy - 11.0), egui::vec2(g.size().x + 14.0, 22.0));
-        ui.painter().rect(rect, 11.0, theme::ACCENT_FILL, egui::Stroke::new(1.0, theme::ACCENT_LINE), egui::StrokeKind::Inside);
-        ui.painter().galley(rect.min + egui::vec2(7.0, 11.0 - g.size().y / 2.0), g, theme::ACCENT_TEXT);
-        act
-    }
-
     pub(super) fn aud_header_act(&mut self, act: HeaderAct) {
         match act {
-            HeaderAct::Back => {
-                with(|a| {
-                    a.on = false;
-                    a.played_rev = u64::MAX;
-                });
-                self.pre.stop();
-            }
             HeaderAct::Discard => {
                 self.pre.stop();
                 let restore = with(|a| {
@@ -328,12 +282,12 @@ impl CrateApp {
         }
     }
 
-    /// The small menu under "Save as new file ▾" and the work it starts.
+    /// The small menu under "Save as new file â–¾" and the work it starts.
     pub(super) fn aud_menu(&mut self, ctx: &egui::Context) {
         let Some(pos) = with(|a| a.menu).flatten() else { return };
         let mut chosen: Option<SaveFmt> = None;
         let busy = with(|a| a.save_job.is_some()).unwrap_or(false);
-        let area = egui::Area::new(egui::Id::new("aud-save-menu")).order(egui::Order::Tooltip).fixed_pos(pos).show(ctx, |ui| {
+        let area = egui::Area::new(egui::Id::unique("aud-save-menu")).order(egui::Order::Tooltip).fixed_pos(pos).show(ctx, |ui| {
             egui::Frame::new().fill(theme::BOARD_RAISE).stroke(egui::Stroke::new(1.0, theme::LINE2)).corner_radius(8.0).inner_margin(4.0).show(ui, |ui| {
                 ui.set_width(216.0);
                 for (label, fmt) in [
@@ -825,7 +779,7 @@ impl CrateApp {
                     continue;
                 }
                 let hit = egui::Rect::from_min_max(egui::pos2(x - 5.0, zr.top()), egui::pos2(x + 5.0, zr.bottom()));
-                let resp = ui.interact(hit, ui.id().with(("aud-edge", which)), egui::Sense::drag());
+                let resp = ui.interact(hit, ui.scope_id().with(("aud-edge", which)), egui::Sense::drag());
                 if resp.hovered() || resp.dragged() {
                     ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
                 }
@@ -842,10 +796,10 @@ impl CrateApp {
                 let m = snapped(ms_at(pos.x));
                 with(|a| a.text.2 = u64::MAX);
                 with(|a| a.sel = Some((m, m)));
-                ui.data_mut(|d| d.insert_temp(egui::Id::new("aud-anchor"), m));
+                ui.data_mut(|d| d.insert_temp(egui::Id::unique("aud-anchor"), m));
             }
         } else if moved.is_none() && zresp.dragged() {
-            if let (Some(pos), Some(anchor)) = (zresp.interact_pointer_pos(), ui.data(|d| d.get_temp::<f64>(egui::Id::new("aud-anchor")))) {
+            if let (Some(pos), Some(anchor)) = (zresp.interact_pointer_pos(), ui.data(|d| d.get_temp::<f64>(egui::Id::unique("aud-anchor")))) {
                 let m = snapped(ms_at(pos.x));
                 moved = Some((anchor.min(m), anchor.max(m)));
             }
@@ -905,6 +859,35 @@ impl CrateApp {
                     s.snap = snap;
                     s.follow = follow;
                 });
+                if ready {
+                    let busy = with(|a| a.save_job.is_some()).unwrap_or(false);
+                    let has_path = self.table.rows.iter().any(|r| r.uid == uid && r.path.as_deref().is_some_and(|p| !p.is_empty()));
+                    let mut preview_steady = false;
+                    let mut render_steady = false;
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.spacing_mut().item_spacing.x = 6.0;
+                        if ui
+                            .add_enabled(!busy && has_path, egui::Button::new(RichText::new("Steady-Beat Copy").size(11.5)).corner_radius(5.0))
+                            .on_hover_text("Render a lossless steady-BPM WAV copy in Crate's Edits folder (source untouched)")
+                            .clicked()
+                        {
+                            render_steady = true;
+                        }
+                        if ui
+                            .add(egui::Button::new(RichText::new("\u{25B6} Preview Steady-Beat").size(11.5)).corner_radius(5.0))
+                            .on_hover_text("Preview non-destructive steady-BPM DSP conformance without saving")
+                            .clicked()
+                        {
+                            preview_steady = true;
+                        }
+                    });
+                    if preview_steady {
+                        self.aud_steady_beat_preview(uid, beats);
+                    }
+                    if render_steady {
+                        self.aud_steady_beat_copy(ui.ctx(), uid, beats);
+                    }
+                }
             });
             if let Some((x, y)) = typed {
                 with(|s| {
@@ -1159,6 +1142,106 @@ impl CrateApp {
                 self.aud_changed();
             }
         }
+    }
+}
+
+impl CrateApp {
+    fn aud_steady_beat_params(&self, beats: Option<super::editor_view::Beats>) -> (f64, f64, Vec<(f64, f64)>) {
+        let base_bpm = beats
+            .map(|b| b.bpm)
+            .or_else(|| self.editor_grid.as_ref().and_then(|(_, g)| g.as_ref()).and_then(|g| g.bpm))
+            .unwrap_or(120.0)
+            .clamp(20.0, 400.0);
+        let target_bpm = (base_bpm * 100.0).round() / 100.0;
+        let markers = self.ed.extras.markers.list().to_vec();
+        (target_bpm, base_bpm, markers)
+    }
+
+    fn aud_steady_beat_preview(&mut self, uid: [u8; 16], beats: Option<super::editor_view::Beats>) {
+        let (target_bpm, base_bpm, markers) = self.aud_steady_beat_params(beats);
+        let rendered = with(|a| {
+            let s = a.ses.as_ref()?;
+            let segs = ae::steady_beat_segments(base_bpm, &markers, s.frames(), s.sr);
+            let data = ae::render_steady_beat_pcm(&s.data, s.sr, &segs, target_bpm);
+            Some((s.sr, data))
+        })
+        .flatten();
+        if let Some((sr, data)) = rendered {
+            self.pre.play_decoded(
+                uid,
+                format!("Steady-Beat Preview ({target_bpm:.2} BPM)"),
+                crate::prelisten::Decoded { sr, truncated: false, data },
+            );
+            with(|a| {
+                a.played_rev = u64::MAX;
+                a.play_end = None;
+                a.note = Some(format!("Previewing non-destructive steady-beat DSP @ {target_bpm:.2} BPM."));
+            });
+            self.ed.pending_seek = Some(0.0);
+        }
+    }
+
+    fn aud_steady_beat_copy(&mut self, ctx: &egui::Context, uid: [u8; 16], beats: Option<super::editor_view::Beats>) {
+        let Some(h) = self.library.as_ref().ok().map(|l| l.handle.clone()) else { return };
+        let Some(row) = self.table.rows.iter().find(|r| r.uid == uid).cloned() else { return };
+        let Some(src_str) = row.path.clone().filter(|p| !p.is_empty()) else {
+            with(|a| a.note = Some("This track has no source audio file.".into()));
+            return;
+        };
+        if with(|a| a.save_job.is_some()).unwrap_or(false) {
+            return;
+        }
+        let (target_bpm, base_bpm, markers) = self.aud_steady_beat_params(beats);
+        let first_ms = beats
+            .map(|b| b.first_ms)
+            .or_else(|| self.editor_grid.as_ref().and_then(|(_, g)| g.as_ref()).and_then(|g| g.first_ms))
+            .unwrap_or(0.0);
+        let edits_dir = self.dir.join("Edits");
+        let src_path = std::path::PathBuf::from(src_str);
+        let slot: SaveJob = Arc::new(Mutex::new(None));
+        let slot_out = slot.clone();
+        let ctx2 = ctx.clone();
+        with(|a| {
+            a.save_job = Some(slot);
+            a.note = Some(format!("Rendering lossless Steady-Beat Copy @ {target_bpm:.2} BPM\u{2026}"));
+        });
+        std::thread::spawn(move || {
+            let res = ae::render_steady_beat_copy(&src_path, &edits_dir, target_bpm, base_bpm, &markers).and_then(
+                |(out_path, secs, _segs)| {
+                    let ps = out_path.display().to_string();
+                    let run = h
+                        .begin_import(combine_library::Role::Prep, "Steady-Beat Copy", &ps)
+                        .map_err(|e| format!("{e:?}"))?;
+                    let title_base = row.title.clone().filter(|t| !t.trim().is_empty()).unwrap_or_else(|| "Track".into());
+                    let rec = combine_library::api::ImportRecord {
+                        title: format!("{title_base} (steady-beat)"),
+                        artist: row.artist.clone().unwrap_or_default(),
+                        album: row.album.clone().unwrap_or_default(),
+                        genre: row.genre.clone().unwrap_or_default(),
+                        key: row.key.clone().unwrap_or_default(),
+                        bpm: Some(target_bpm),
+                        year: row.year,
+                        length_s: Some(secs),
+                        comment: format!("Steady-beat lossless copy from: {title_base}"),
+                        path: ps.clone(),
+                        original_path: ps.clone(),
+                        grid: Some(combine_library::api::ImportGrid {
+                            kind: "constant".into(),
+                            bpm: target_bpm,
+                            offset_ms: first_ms,
+                            locked: false,
+                            anchors: vec![],
+                        }),
+                        ..Default::default()
+                    };
+                    h.import_records(combine_library::Role::Prep, run, vec![rec])
+                        .map_err(|e| format!("{e:?}"))?;
+                    Ok(ps)
+                },
+            );
+            *slot_out.lock().unwrap_or_else(|e| e.into_inner()) = Some(res);
+            ctx2.request_repaint();
+        });
     }
 }
 

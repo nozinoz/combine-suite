@@ -49,7 +49,8 @@ struct Loading {
 struct StemJob {
     track: usize,
     state: Arc<Mutex<(f32, Option<Result<(), String>>)>>,
-    child: Option<std::process::Child>,
+    /// Keeps the spawned DECKS child handle owned for the job lifetime.
+    _child: Option<std::process::Child>,
 }
 
 struct MixJob {
@@ -73,7 +74,6 @@ struct Rendered {
     title: String,
     uid: Option<[u8; 16]>,
     path: Option<PathBuf>,
-    stem_dir: Option<PathBuf>,
     error: Option<String>,
 }
 
@@ -224,7 +224,7 @@ impl Mashup {
             m.dirty = false;
         }
         if std::env::var_os("CRATE_SHOT_MASHUP_RENDERED").is_some() {
-            m.rendered = Some(Rendered { title: mashup::render_title(&m.p), uid: Some([9; 16]), path: None, stem_dir: None, error: None });
+            m.rendered = Some(Rendered { title: mashup::render_title(&m.p), uid: Some([9; 16]), path: None, error: None });
         }
         m
     }
@@ -241,14 +241,27 @@ pub(super) fn shot_render_into_library(app: &mut CrateApp) {
     app.library_reload();
 }
 
-pub(super) fn harvesta_exe() -> Option<std::path::PathBuf> {
-    if let Some(p) = std::env::var_os("CRATE_HARVESTA_EXE") {
+pub(super) fn decks_exe() -> Option<std::path::PathBuf> {
+    if let Some(p) = std::env::var_os("CRATE_DECKS_EXE").or_else(|| std::env::var_os("CRATE_HARVESTA_EXE")) {
         return Some(p.into());
     }
     let mut found: Vec<std::path::PathBuf> = Vec::new();
-    for dir in [std::path::PathBuf::from(r"C:\Harvesta-portable"), std::env::var_os("LOCALAPPDATA").map(|l| std::path::PathBuf::from(l).join("Programs").join("Harvesta")).unwrap_or_default()] {
+    let local_progs = std::env::var_os("LOCALAPPDATA").map(|l| std::path::PathBuf::from(l).join("Programs"));
+    let dirs = [
+        Some(std::path::PathBuf::from(r"C:\DECKS")),
+        local_progs.as_ref().map(|lp| lp.join("DECKS")),
+        Some(std::path::PathBuf::from(r"C:\Harvesta-portable")),
+        local_progs.as_ref().map(|lp| lp.join("Harvesta")),
+    ];
+    for dir in dirs.into_iter().flatten() {
         if let Ok(rd) = std::fs::read_dir(&dir) {
-            found.extend(rd.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e == "exe") && p.file_name().is_some_and(|n| n.to_string_lossy().to_lowercase().starts_with("harvesta"))));
+            found.extend(rd.flatten().map(|e| e.path()).filter(|p| {
+                p.extension().is_some_and(|e| e.eq_ignore_ascii_case("exe"))
+                    && p.file_name().is_some_and(|n| {
+                        let lo = n.to_string_lossy().to_lowercase();
+                        lo.starts_with("decks") || lo.starts_with("harvesta")
+                    })
+            }));
         }
     }
     found.sort_by_key(|p| std::fs::metadata(p).and_then(|m| m.modified()).ok());
@@ -265,7 +278,7 @@ fn can_make_stems() -> bool {
     if det.preferred_backend().is_some() {
         return true;
     }
-    harvesta_exe().is_some() && ["onnxruntime.dll", "htdemucs.onnx"].iter().all(|f| models_dir().join(f).exists())
+    decks_exe().is_some() && ["onnxruntime.dll", "htdemucs.onnx"].iter().all(|f| models_dir().join(f).exists())
 }
 
 /// Start stem separation for one song using Photon (preferred when installed) or DECKS/Harvesta `--separate`.
@@ -318,10 +331,10 @@ fn start_stem_job(track: usize, song: &str) -> Result<StemJob, String> {
                 g.1 = Some(res);
             }
         });
-        return Ok(StemJob { track, state, child: None });
+        return Ok(StemJob { track, state, _child: None });
     }
 
-    let exe = harvesta_exe().ok_or("Harvesta was not found on this computer")?;
+    let exe = decks_exe().ok_or("DECKS was not found on this computer")?;
     let store = mashup::stems_store();
     let _ = std::fs::create_dir_all(&store);
     let mut cmd = std::process::Command::new(exe);
@@ -332,7 +345,7 @@ fn start_stem_job(track: usize, song: &str) -> Result<StemJob, String> {
         cmd.creation_flags(0x0800_0000 | 0x0000_4000); // no window, below normal priority
     }
     let mut child = cmd.spawn().map_err(|e| e.to_string())?;
-    let out = child.stdout.take().ok_or("no output from Harvesta")?;
+    let out = child.stdout.take().ok_or("no output from DECKS")?;
     let state = Arc::new(Mutex::new((0.0f32, None)));
     let st = state.clone();
     std::thread::spawn(move || {
@@ -351,10 +364,10 @@ fn start_stem_job(track: usize, song: &str) -> Result<StemJob, String> {
         }
         let mut g = st.lock().unwrap_or_else(|e| e.into_inner());
         if g.1.is_none() {
-            g.1 = Some(Err("Harvesta stopped before the stems were made".into()));
+            g.1 = Some(Err("DECKS stopped before the stems were made".into()));
         }
     });
-    Ok(StemJob { track, state, child: Some(child) })
+    Ok(StemJob { track, state, _child: Some(child) })
 }
 
 /// Load a track's stems from the store and retime them to the project, on a thread.
@@ -528,7 +541,6 @@ impl CrateApp {
                         title: res.title,
                         uid: Some(res.uid),
                         path: Some(res.path),
-                        stem_dir: res.stem_dir,
                         error: None,
                     });
                     m.status = Some("Rendered mashup added to Library.".into());
@@ -540,7 +552,6 @@ impl CrateApp {
                         title: job.title,
                         uid: None,
                         path: None,
-                        stem_dir: None,
                         error: Some(e),
                     });
                 }
@@ -553,7 +564,6 @@ impl CrateApp {
                         title: job.title,
                         uid: None,
                         path: None,
-                        stem_dir: None,
                         error: Some("Render worker stopped unexpectedly.".into()),
                     });
                 }
@@ -678,12 +688,12 @@ impl CrateApp {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 14.0;
                 ui.label(RichText::new("PROJECT").size(11.0).color(theme::GREY));
-                ui.add(egui::TextEdit::singleline(&mut m.p.name).desired_width(240.0).min_size(vec2(240.0, 32.0)).vertical_align(egui::Align::Center));
+                ui.add(egui::TextEdit::singleline(&mut m.p.name).desired_width(240.0).min_size(vec2(240.0, 32.0)).align(egui::Align2::LEFT_CENTER));
                 ui.label(RichText::new("TEMPO").size(11.0).color(theme::GREY));
                 if m.tempo_text.is_empty() {
                     m.tempo_text = format!("{:.2} BPM", m.p.tempo);
                 }
-                let r = ui.add(egui::TextEdit::singleline(&mut m.tempo_text).desired_width(130.0).min_size(vec2(130.0, 32.0)).vertical_align(egui::Align::Center));
+                let r = ui.add(egui::TextEdit::singleline(&mut m.tempo_text).desired_width(130.0).min_size(vec2(130.0, 32.0)).align(egui::Align2::LEFT_CENTER));
                 if r.lost_focus() {
                     let v: Option<f64> = m.tempo_text.trim().trim_end_matches("BPM").trim().parse().ok();
                     match v.filter(|v| (40.0..=240.0).contains(v)) {
@@ -702,7 +712,7 @@ impl CrateApp {
                     m.tempo_text = format!("{:.2} BPM", m.p.tempo);
                 }
                 ui.label(RichText::new("KEY").size(11.0).color(theme::GREY));
-                let r = ui.add(egui::TextEdit::singleline(&mut m.p.key).desired_width(90.0).min_size(vec2(90.0, 32.0)).vertical_align(egui::Align::Center));
+                let r = ui.add(egui::TextEdit::singleline(&mut m.p.key).desired_width(90.0).min_size(vec2(90.0, 32.0)).align(egui::Align2::LEFT_CENTER));
                 if r.lost_focus() {
                     m.dirty = true;
                 }
@@ -732,10 +742,10 @@ impl CrateApp {
     fn mashup_tracks_row(&mut self, ui: &mut egui::Ui, m: &mut Mashup) {
         ui.horizontal(|ui| {
             ui.set_min_height(42.0); // the board's strip is 42 px
-            ui.add_space(12.0);
-            ui.spacing_mut().item_spacing.x = 4.0;
+            ui.add_space(10.0);
+            ui.spacing_mut().item_spacing.x = 3.0;
             ui.label(RichText::new("TRACKS").size(10.5).color(theme::GREY));
-            let pill_max = if m.p.tracks.len() > 2 { 82.0 } else { 96.0 };
+            let pill_max = if m.p.tracks.len() > 2 { 74.0 } else { 86.0 };
             for (i, t) in m.p.tracks.iter().enumerate() {
                 let c = TRACK_COLOURS[i % TRACK_COLOURS.len()];
                 let busy = m.jobs.iter().find(|j| j.track == i).map(|j| j.state.lock().unwrap_or_else(|e| e.into_inner()).0);
@@ -761,13 +771,13 @@ impl CrateApp {
             let legend = "M mute \u{00B7} S solo \u{00B7} \u{21BB} loops \u{00B7} dashed = copy";
             let font = egui::FontId::proportional(11.0);
             let lw = ui.painter().layout_no_wrap(legend.to_string(), font.clone(), theme::GREY).size().x;
-            let room = ui.available_width() - lw - 12.0;
+            let room = ui.available_width() - lw - 8.0;
             if room > 40.0 {
                 let shown = super::setup_page::ellipsize(ui.painter(), &sub, &font, room).0;
                 ui.label(RichText::new(shown).size(11.0).color(theme::GREY));
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.add_space(10.0);
+                ui.add_space(6.0);
                 ui.label(RichText::new(legend).size(11.0).color(theme::GREY));
             });
         });
@@ -802,7 +812,7 @@ impl CrateApp {
                     ui.painter().rect_filled(cell.shrink(1.0), 7.0, Color32::from_rgb(0x24, 0x30, 0x3F));
                 }
                 ui.painter().text(cell.center(), egui::Align2::CENTER_CENTER, text, egui::FontId::proportional(12.5), if on { Color32::WHITE } else { theme::TEXT_2 });
-                let resp = ui.interact(cell, ui.id().with(("tool", i)), egui::Sense::click());
+                let resp = ui.interact(cell, ui.scope_id().with(("tool", i)), egui::Sense::click());
                 if resp.clicked() {
                     m.tool = t;
                 }
@@ -867,7 +877,7 @@ impl CrateApp {
         }
         // a click/drag on the ruler moves the playhead; Shift+drag selects a loop range
         let rr_rect = Rect::from_min_max(pos2(lane_x0, ruler.top()), pos2(outer.right(), ruler.bottom()));
-        let rr = ui.interact(rr_rect, ui.id().with("ruler"), egui::Sense::click_and_drag());
+        let rr = ui.interact(rr_rect, ui.scope_id().with("ruler"), egui::Sense::click_and_drag());
         if rr.secondary_clicked() {
             m.loop_bars = None;
             m.looping = false;
@@ -941,7 +951,7 @@ impl CrateApp {
             let chev_rect = Rect::from_center_size(pos2(lane_x0 - 22.0, gh.center().y), vec2(26.0, GROUP_H - 4.0));
             let chev_glyph = if is_collapsed { "\u{25B8}" } else { "\u{25BE}" };
             ui.painter().text(chev_rect.center(), egui::Align2::CENTER_CENTER, chev_glyph, egui::FontId::proportional(12.0), theme::GREY);
-            if ui.interact(Rect::from_min_max(gh.min, pos2(lane_x0, gh.bottom())), ui.id().with(("track-collapse", ti)), egui::Sense::click()).on_hover_text(if is_collapsed { "Expand stem lanes" } else { "Collapse stem lanes" }).clicked() {
+            if ui.interact(Rect::from_min_max(gh.min, pos2(lane_x0, gh.bottom())), ui.scope_id().with(("track-collapse", ti)), egui::Sense::click()).on_hover_text(if is_collapsed { "Expand stem lanes" } else { "Collapse stem lanes" }).clicked() {
                 if is_collapsed {
                     m.collapsed.remove(&ti);
                 } else {
@@ -991,7 +1001,7 @@ impl CrateApp {
             }
         }
         // Library row DragAndDrop target onto mashup_timeline
-        let dnd_resp = ui.interact(outer, ui.id().with("mashup-dnd-drop"), egui::Sense::hover());
+        let dnd_resp = ui.interact(outer, ui.scope_id().with("mashup-dnd-drop"), egui::Sense::hover());
         if egui::DragAndDrop::payload::<combine_library::api::Row>(ui.ctx()).is_some() {
             let over_tl = pointer.is_some_and(|p| outer.contains(p));
             if over_tl {
@@ -1074,7 +1084,8 @@ impl CrateApp {
         self.mashup_apply(ui, m, act, lane_x0, ppb);
         // transport row and selection row under the timeline
         let t0 = outer.bottom() + 18.0;
-        let trow = Rect::from_min_max(pos2(outer.left(), t0), pos2((outer.left() + 270.0).min(outer.right()), t0 + 30.0));
+        let trow = Rect::from_min_max(pos2(outer.left(), t0), pos2((outer.left() + 300.0).min(outer.right()), t0 + 30.0));
+        let mut transport_right = (outer.left() + 258.0).min(outer.right());
         ui.scope_builder(egui::UiBuilder::new().max_rect(trow).layout(egui::Layout::left_to_right(egui::Align::Center)), |ui| {
             ui.spacing_mut().item_spacing.x = 6.0;
             let is_mashup_pre = self.pre.uid == Some(MASHUP_PRE_UID);
@@ -1119,8 +1130,9 @@ impl CrateApp {
             if let Some(s) = &m.status {
                 ui.label(RichText::new(s.as_str()).size(12.0).color(theme::WARN));
             }
+            transport_right = ui.min_rect().right();
         });
-        let srow = Rect::from_min_max(pos2((outer.left() + 278.0).min(outer.right()), t0), pos2(outer.right(), t0 + 30.0));
+        let srow = Rect::from_min_max(pos2((transport_right + 14.0).min(outer.right()), t0), pos2(outer.right(), t0 + 30.0));
         ui.scope_builder(egui::UiBuilder::new().max_rect(srow), |ui| {
             ui.spacing_mut().item_spacing.x = 6.0;
             if let Some(c) = m.sel.and_then(|i| m.p.clips.get(i)).cloned() {
@@ -1166,7 +1178,7 @@ impl CrateApp {
                 .range(-24.0..=6.0)
                 .speed(0.2)
                 .custom_formatter(|v, _| if v.abs() < 0.05 { "0dB".into() } else { format!("{v:+.0}") }),
-        ).on_hover_text("Lane gain (dB) · drag or double-click to reset");
+        ).on_hover_text("Lane gain (dB) Â· drag or double-click to reset");
         if gain_resp.double_clicked() {
             lane_db = 0.0;
         }
@@ -1181,7 +1193,7 @@ impl CrateApp {
             ui.painter().rect_filled(r, 5.0, if on { fill } else { theme::BOARD_RAISE });
             ui.painter().rect_stroke(r, 5.0, egui::Stroke::new(1.0, theme::LINE2), egui::StrokeKind::Inside);
             ui.painter().text(r.center(), egui::Align2::CENTER_CENTER, text, egui::FontId::proportional(11.0), if on { Color32::BLACK } else { theme::TEXT });
-            if ui.interact(r, ui.id().with(("ms", ti, s.idx(), id)), egui::Sense::click()).clicked() {
+            if ui.interact(r, ui.scope_id().with(("ms", ti, s.idx(), id)), egui::Sense::click()).clicked() {
                 *act = Act::Toggle(ti, s, id == 0);
             }
         }
@@ -1320,7 +1332,7 @@ impl CrateApp {
                         ui.painter().rect_filled(bg, 3.0, theme::BG.gamma_multiply(0.88));
                         ui.painter().galley(pos2(bg.left() + 3.0, bg.top() + 1.0), g, theme::TEXT_2);
                     }
-                    let resp = ui.interact(Rect::from_center_size(pp, vec2(14.0, 14.0)), ui.id().with(("pt", ci, pi)), egui::Sense::click_and_drag());
+                    let resp = ui.interact(Rect::from_center_size(pp, vec2(14.0, 14.0)), ui.scope_id().with(("pt", ci, pi)), egui::Sense::click_and_drag());
                     if resp.secondary_clicked() {
                         *act = Act::RemovePoint(ci, pi);
                     } else if resp.drag_started() {
@@ -1350,7 +1362,7 @@ impl CrateApp {
                     ui.painter().rect_filled(hr, 2.0, Color32::WHITE);
                     ui.painter().vline(hr.center().x, hr.top() + 6.0..=hr.bottom() - 6.0, egui::Stroke::new(1.0, Color32::from_rgb(0x55, 0x58, 0x60)));
                 }
-                // MSH-017: the label of the block being edited, "bars 33-64 · 32 bars"
+                // MSH-017: the label of the block being edited, "bars 33-64 Â· 32 bars"
                 let label = format!("bars {}\u{2013}{} \u{00B7} {} bars", c.pos.round() as i64 + 1, (c.pos + c.len).round() as i64, c.len.round() as i64);
                 let g = ui.painter().layout_no_wrap(label, egui::FontId::proportional(10.5), Color32::WHITE);
                 let tag = Rect::from_center_size(pos2(r.center().x, r.top() + 14.0), g.size() + vec2(10.0, 4.0));
@@ -1359,7 +1371,7 @@ impl CrateApp {
                     ui.painter().galley(tag.center() - g.size() / 2.0, g, Color32::WHITE);
                 }
             }
-            let resp = ui.interact(r, ui.id().with(("clip", ci)), egui::Sense::click_and_drag());
+            let resp = ui.interact(r, ui.scope_id().with(("clip", ci)), egui::Sense::click_and_drag());
             if resp.clicked() {
                 m.sel = Some(ci);
                 if m.tool == Tool::Split {
@@ -2001,7 +2013,7 @@ impl CrateApp {
         }
         let title = mashup::render_title(&m.p);
         let Ok(l) = &self.library else {
-            m.rendered = Some(Rendered { title, uid: None, path: None, stem_dir: None, error: Some("no library".into()) });
+            m.rendered = Some(Rendered { title, uid: None, path: None, error: Some("no library".into()) });
             return;
         };
         let handle = l.handle.clone();
@@ -2171,7 +2183,6 @@ mod tests {
         let au = TrackAudio {
             stems: [empty.clone(), std::sync::Arc::new(drums), empty.clone(), empty],
             first_beat: 0.0,
-            seconds: 8.0,
             env: [Vec::new(), Vec::new(), Vec::new(), Vec::new()],
         };
         let audio = vec![Some(au)];

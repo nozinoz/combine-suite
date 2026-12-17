@@ -16,6 +16,7 @@ pub fn create(h: &LibraryHandle, parent: Option<i64>, name: &str, rule: &str) ->
 }
 
 /// Change a smart playlist's rule.
+#[cfg_attr(not(test), allow(dead_code))]
 pub fn set_rule(h: &LibraryHandle, id: i64, rule: &str) -> Result<(), String> {
     h.set_playlist_rule(Role::Prep, id, rule).map(|_| ()).map_err(|e| e.plain)
 }

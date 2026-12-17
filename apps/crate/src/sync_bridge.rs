@@ -87,6 +87,7 @@ pub fn sync_dir(library_dir: &Path) -> PathBuf {
     library_dir.join("sync")
 }
 
+#[cfg_attr(not(test), allow(dead_code))]
 pub fn emit_delta(library_dir: &Path, delta: &CrateSyncDelta) -> Result<(), String> {
     let dir = sync_dir(library_dir);
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;

@@ -130,6 +130,7 @@ mod wincred {
     #[link(name = "advapi32")]
     unsafe extern "system" {
         fn CredWriteW(credential: *const CredentialW, flags: u32) -> i32;
+        #[cfg_attr(not(test), allow(dead_code))]
         fn CredReadW(
             target_name: *const u16,
             ty: u32,
@@ -234,6 +235,7 @@ mod wincred {
         Ok(())
     }
 
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn read_target(target: &str) -> Option<Credentials> {
         let target_w = to_wide(target);
         let mut out: *mut CredentialW = std::ptr::null_mut();
@@ -343,6 +345,7 @@ pub fn save_credentials(creds: &Credentials) -> Result<(), String> {
     save_credentials_to(&credentials_path(), creds)
 }
 
+#[cfg_attr(not(test), allow(dead_code))]
 pub fn save_credentials_to(path: &Path, creds: &Credentials) -> Result<(), String> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).map_err(|e| format!("Could not create config dir: {e}"))?;
@@ -418,11 +421,7 @@ pub fn save_wantlist(items: &[WantItem]) -> Result<(), String> {
     save_wantlist_to(&wantlist_path(), items)
 }
 
-/// Appends `query` to the want list if not already present (case-insensitive). Returns `Ok(true)` if added.
-pub fn append_wantlist_query(query: &str) -> Result<bool, String> {
-    append_wantlist_query_to(&wantlist_path(), query)
-}
-
+#[cfg_attr(not(test), allow(dead_code))]
 pub fn append_wantlist_query_to(path: &Path, query: &str) -> Result<bool, String> {
     let q = query.trim();
     if q.is_empty() {
@@ -631,7 +630,6 @@ impl TransferItem {
 pub struct SoulseekSnapshot {
     pub status: ConnectionState,
     pub active_query: String,
-    pub active_token: Option<u32>,
     pub search_in_flight: bool,
     pub results: Vec<SearchResult>,
     pub transfers: Vec<TransferItem>,
@@ -748,7 +746,6 @@ impl SoulseekClient {
         SoulseekSnapshot {
             status: g.status.clone(),
             active_query: g.active_query.clone(),
-            active_token: g.active_token,
             search_in_flight,
             results: g.results.clone(),
             transfers: g.transfers.clone(),

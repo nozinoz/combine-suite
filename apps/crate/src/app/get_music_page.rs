@@ -261,7 +261,7 @@ fn live_search_header(
             let resp = ui
                 .interact(
                     cell_rect,
-                    egui::Id::new(("live-col-hdr", i)),
+                    egui::Id::unique(("live-col-hdr", i)),
                     egui::Sense::click(),
                 )
                 .on_hover_cursor(egui::CursorIcon::PointingHand)
@@ -570,7 +570,7 @@ fn draw_folder_group_header(
         );
         ui.interact(
             tip_rect,
-            egui::Id::new(("gm-folder-tip", group_idx)),
+            egui::Id::unique(("gm-folder-tip", group_idx)),
             egui::Sense::hover(),
         )
         .on_hover_text(format!("{prefix}{count_suffix}"));
@@ -783,7 +783,7 @@ fn copy_device_track_to_inbox(track: &DeviceTrack, inbox_dir: &Path) -> Result<P
 impl CrateApp {
     /// The Inbox's new arrivals (read-only listing), looked at again every few seconds, not every frame.
     pub(super) fn arrivals(&self, ui: &egui::Ui) -> std::sync::Arc<Vec<crate::inbox::Arrival>> {
-        let key = egui::Id::new("inbox-arrivals");
+        let key = egui::Id::unique("inbox-arrivals");
         if let Some((at, v)) = ui.data(|d| {
             d.get_temp::<(std::time::Instant, std::sync::Arc<Vec<crate::inbox::Arrival>>)>(key)
         }) {
@@ -935,7 +935,6 @@ impl CrateApp {
             soulseek::SoulseekSnapshot {
                 status: ConnectionState::Disconnected,
                 active_query: String::new(),
-                active_token: None,
                 search_in_flight: false,
                 results: Vec::new(),
                 transfers: Vec::new(),
@@ -1169,6 +1168,7 @@ impl CrateApp {
                         ui.spacing_mut().item_spacing.x = 0.0;
                         ui.add_space(24.0);
                         let vt_w = 122.0;
+                        let pill_reserve = if shot_empty { 0.0 } else { 12.0 + 160.0 };
                         let bw = (main.width()
                             - 24.0
                             - 24.0
@@ -1178,7 +1178,7 @@ impl CrateApp {
                             - 57.0
                             - 12.0
                             - vt_w
-                            - (12.0 + 160.0))
+                            - pill_reserve)
                             .max(160.0);
                         let (bx, _) =
                             ui.allocate_exact_size(egui::vec2(bw, 36.0), egui::Sense::hover());
@@ -1205,7 +1205,7 @@ impl CrateApp {
                                 .hint_text("Artist, track or remix\u{2026}")
                                 .frame(egui::Frame::NONE)
                                 .desired_width(bw - 40.0)
-                                .vertical_align(egui::Align::Center),
+                                .align(egui::Align2::LEFT_CENTER),
                         );
                         if te.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
                             trigger_search = true;
@@ -1274,39 +1274,41 @@ impl CrateApp {
                             }
                         }
 
-                        let pill = at(vt.right() + 12.0, 160.0, 24.0);
-                        let (pill_label, fill, line, ink) = status_pill_colors(&snap.status);
-                        let pill_resp = ui.interact(
-                            pill,
-                            egui::Id::new("slsk-conn-pill"),
-                            egui::Sense::click(),
-                        );
-                        ui.painter().rect(
-                            pill,
-                            12.0,
-                            fill,
-                            egui::Stroke::new(1.0, line),
-                            egui::StrokeKind::Inside,
-                        );
-                        ui.painter().text(
-                            pill.center(),
-                            egui::Align2::CENTER_CENTER,
-                            pill_label,
-                            egui::FontId::proportional(11.0),
-                            ink,
-                        );
-                        let pill_resp = match &snap.status {
-                            ConnectionState::Error(msg) => pill_resp.on_hover_text(msg),
-                            ConnectionState::Connected { username, listen_port } => {
-                                pill_resp.on_hover_text(format!(
-                                    "Signed in as {username} (port {listen_port}) \u{2014} click to manage"
-                                ))
+                        if !shot_empty {
+                            let pill = at(vt.right() + 12.0, 160.0, 24.0);
+                            let (pill_label, fill, line, ink) = status_pill_colors(&snap.status);
+                            let pill_resp = ui.interact(
+                                pill,
+                                egui::Id::unique("slsk-conn-pill"),
+                                egui::Sense::click(),
+                            );
+                            ui.painter().rect(
+                                pill,
+                                12.0,
+                                fill,
+                                egui::Stroke::new(1.0, line),
+                                egui::StrokeKind::Inside,
+                            );
+                            ui.painter().text(
+                                pill.center(),
+                                egui::Align2::CENTER_CENTER,
+                                pill_label,
+                                egui::FontId::proportional(11.0),
+                                ink,
+                            );
+                            let pill_resp = match &snap.status {
+                                ConnectionState::Error(msg) => pill_resp.on_hover_text(msg),
+                                ConnectionState::Connected { username, listen_port } => {
+                                    pill_resp.on_hover_text(format!(
+                                        "Signed in as {username} (port {listen_port}) \u{2014} click to manage"
+                                    ))
+                                }
+                                _ => pill_resp.on_hover_text("Click to sign in to Soulseek"),
+                            };
+                            if pill_resp.clicked() {
+                                let mut st = gm_state().lock().unwrap();
+                                st.login_open = !st.login_open;
                             }
-                            _ => pill_resp.on_hover_text("Click to sign in to Soulseek"),
-                        };
-                        if pill_resp.clicked() {
-                            let mut st = gm_state().lock().unwrap();
-                            st.login_open = !st.login_open;
                         }
                     });
 
@@ -1518,7 +1520,7 @@ impl CrateApp {
         if let Some((at, res_id)) = menu_info {
             if let Some(res) = snap.results.iter().find(|r| r.id == res_id).cloned() {
                 let mut close = false;
-                egui::Area::new(egui::Id::new("gm-live-res-menu"))
+                egui::Area::new(egui::Id::unique("gm-live-res-menu"))
                     .fixed_pos(at)
                     .order(egui::Order::Foreground)
                     .show(ui.ctx(), |ui| {
@@ -1974,7 +1976,7 @@ impl CrateApp {
                                                             ));
                                                             ui.ctx().data_mut(|d| {
                                                                 d.remove::<(Instant, std::sync::Arc<Vec<crate::inbox::Arrival>>)>(
-                                                                    egui::Id::new("inbox-arrivals"),
+                                                                    egui::Id::unique("inbox-arrivals"),
                                                                 );
                                                             });
                                                         }
@@ -2020,7 +2022,7 @@ impl CrateApp {
                                             if cut {
                                                 ui.interact(
                                                     clip,
-                                                    egui::Id::new(("dev-tip", idx, col_i)),
+                                                    egui::Id::unique(("dev-tip", idx, col_i)),
                                                     egui::Sense::hover(),
                                                 )
                                                 .on_hover_text(owned);
@@ -2924,7 +2926,7 @@ impl CrateApp {
                         egui::TextEdit::singleline(&mut self.gm_query)
                             .frame(egui::Frame::NONE)
                             .desired_width(bw - 40.0)
-                            .vertical_align(egui::Align::Center),
+                            .align(egui::Align2::LEFT_CENTER),
                     );
                     let at = |x: f32, w: f32, h: f32| {
                         egui::Rect::from_min_size(
@@ -3127,7 +3129,7 @@ impl CrateApp {
                                     if cut {
                                         ui.interact(
                                             clip,
-                                            egui::Id::new(("dl-name", n, i)),
+                                            egui::Id::unique(("dl-name", n, i)),
                                             egui::Sense::hover(),
                                         )
                                         .on_hover_text(text.to_string());
@@ -3350,7 +3352,7 @@ fn draw_search_row(
                 theme::GREY,
             );
             if title_cut || sub_cut {
-                ui.interact(clip, egui::Id::new(("sr-tip", row.id, 0)), egui::Sense::hover())
+                ui.interact(clip, egui::Id::unique(("sr-tip", row.id, 0)), egui::Sense::hover())
                     .on_hover_text(format!("{}\n{}", row.display_name, row.filename));
             }
             x += w;
@@ -3451,7 +3453,7 @@ fn draw_search_row(
             );
             if cut || i == 0 {
                 let tip = if i == 0 { &row.filename } else { text };
-                ui.interact(clip, egui::Id::new(("sr-tip", row.id, i)), egui::Sense::hover())
+                ui.interact(clip, egui::Id::unique(("sr-tip", row.id, i)), egui::Sense::hover())
                     .on_hover_text(tip);
             }
         }
@@ -3530,7 +3532,7 @@ fn draw_transfer_row(ui: &mut egui::Ui, t: &TransferItem, inbox_dir: &Path) {
                 .with_clip_rect(pill)
                 .text(pill.center(), egui::Align2::CENTER_CENTER, shown, font, ink);
             if cut || matches!(t.status, TransferStatus::Failed(_)) {
-                ui.interact(pill, egui::Id::new(("tx-st", t.id)), egui::Sense::hover())
+                ui.interact(pill, egui::Id::unique(("tx-st", t.id)), egui::Sense::hover())
                     .on_hover_text(&status_txt);
             }
 
@@ -3605,7 +3607,7 @@ fn draw_transfer_row(ui: &mut egui::Ui, t: &TransferItem, inbox_dir: &Path) {
                 col,
             );
             if cut {
-                ui.interact(clip, egui::Id::new(("tx-tip", t.id, i)), egui::Sense::hover())
+                ui.interact(clip, egui::Id::unique(("tx-tip", t.id, i)), egui::Sense::hover())
                     .on_hover_text(text);
             }
             if i == 3 {

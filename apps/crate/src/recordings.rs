@@ -45,6 +45,7 @@ pub fn scan_folders(library: &Path) -> Vec<PathBuf> {
 }
 
 /// All WAV files in `<library>\Recordings`, newest first. A missing folder is an empty list.
+#[cfg_attr(not(test), allow(dead_code))]
 pub fn scan(library: &Path) -> Vec<Rec> {
     scan_dir(&folder(library), false)
 }
@@ -228,18 +229,84 @@ pub fn time_code(s: u64) -> String {
     }
 }
 
-/// Parse a companion `.m3u`/`.m3u8` or `.txt` tracklist beside `rec_path`.
+/// Parse a companion `.m3u`/`.m3u8`, `.txt`, or `.cue` tracklist beside `rec_path`.
 pub fn read_tracklist(rec_path: &Path) -> Vec<TracklistEntry> {
-    for ext in ["m3u8", "m3u", "txt"] {
+    for ext in ["m3u8", "m3u", "txt", "cue"] {
         let cand = rec_path.with_extension(ext);
         if let Ok(text) = std::fs::read_to_string(&cand) {
-            let entries = if ext == "txt" { parse_txt_tracklist(&text) } else { parse_m3u_tracklist(&text) };
+            let entries = match ext {
+                "txt" => parse_txt_tracklist(&text),
+                "cue" => parse_cue_tracklist(&text),
+                _ => parse_m3u_tracklist(&text),
+            };
             if !entries.is_empty() {
                 return entries;
             }
         }
     }
     Vec::new()
+}
+
+/// Parse a `.cue` sheet into `TracklistEntry` rows.
+pub fn parse_cue_tracklist(text: &str) -> Vec<TracklistEntry> {
+    let mut out = Vec::new();
+    let mut in_track = false;
+    let mut title = String::new();
+    let mut artist = String::new();
+    let mut time_secs: Option<u64> = None;
+
+    let flush = |out: &mut Vec<TracklistEntry>, in_track: bool, title: &mut String, artist: &mut String, time_secs: &mut Option<u64>| {
+        if in_track && (!title.is_empty() || !artist.is_empty() || time_secs.is_some()) {
+            let secs = time_secs.unwrap_or(0);
+            out.push(TracklistEntry {
+                time_secs: secs,
+                time_text: time_code(secs),
+                title: std::mem::take(title),
+                artist: std::mem::take(artist),
+                key: String::new(),
+                path: None,
+            });
+        } else {
+            title.clear();
+            artist.clear();
+        }
+        *time_secs = None;
+    };
+
+    let unquote = |s: &str| -> String {
+        let s = s.trim();
+        if s.starts_with('"') && s.ends_with('"') && s.len() >= 2 {
+            s[1..s.len() - 1].to_string()
+        } else {
+            s.to_string()
+        }
+    };
+
+    for raw in text.lines() {
+        let line = raw.trim();
+        if line.starts_with("TRACK ") {
+            flush(&mut out, in_track, &mut title, &mut artist, &mut time_secs);
+            in_track = true;
+            continue;
+        }
+        if !in_track {
+            continue;
+        }
+        if let Some(rest) = line.strip_prefix("TITLE ") {
+            title = unquote(rest);
+        } else if let Some(rest) = line.strip_prefix("PERFORMER ") {
+            artist = unquote(rest);
+        } else if let Some(rest) = line.strip_prefix("INDEX 01 ") {
+            let parts: Vec<&str> = rest.trim().split(':').collect();
+            if parts.len() >= 2 {
+                if let (Ok(m), Ok(s)) = (parts[0].parse::<u64>(), parts[1].parse::<u64>()) {
+                    time_secs = Some(m * 60 + s);
+                }
+            }
+        }
+    }
+    flush(&mut out, in_track, &mut title, &mut artist, &mut time_secs);
+    out
 }
 
 pub fn parse_m3u_tracklist(text: &str) -> Vec<TracklistEntry> {
@@ -574,6 +641,101 @@ pub fn export_mp3(src: &Path, dest: &Path, progress: &AtomicU64) -> Result<(), S
     Ok(())
 }
 
+/// Snapshot of `(path, len, mtime_nanos)` for audio recordings and companion `.cue`/`.m3u`/`.txt` files
+/// across `scan_folders(library)`, sorted deterministically for diffing.
+pub fn snapshot_folder_state(library: &Path) -> Vec<(PathBuf, u64, u128)> {
+    let mut entries = Vec::new();
+    for dir in scan_folders(library) {
+        let Ok(rd) = std::fs::read_dir(&dir) else { continue };
+        for e in rd.flatten() {
+            let p = e.path();
+            let ext = p.extension().and_then(|x| x.to_str()).unwrap_or("").to_ascii_lowercase();
+            if !matches!(
+                ext.as_str(),
+                "wav" | "flac" | "mp3" | "aiff" | "aif" | "cue" | "m3u" | "m3u8" | "txt"
+            ) {
+                continue;
+            }
+            if let Ok(meta) = e.metadata() {
+                let mtime = meta
+                    .modified()
+                    .ok()
+                    .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+                    .map(|d| d.as_nanos())
+                    .unwrap_or(0);
+                entries.push((p, meta.len(), mtime));
+            }
+        }
+    }
+    entries.sort_by(|a, b| a.0.cmp(&b.0));
+    entries
+}
+
+/// Compares the current recordings folder state against `last` and returns `true` when new recordings or `.cue` sheets arrive/change.
+pub fn poll_snapshot_changed(library: &Path, last: &mut Vec<(PathBuf, u64, u128)>) -> bool {
+    let now = snapshot_folder_state(library);
+    if now != *last {
+        *last = now;
+        true
+    } else {
+        false
+    }
+}
+
+/// NB-008: Background watcher for `<library>/Recordings` and DECKS `Recordings/` so new recordings and `.cue` sheets
+/// appear automatically without manual reload.
+pub struct RecordingsWatcher {
+    stop: Option<std::sync::mpsc::Sender<()>>,
+    count: std::sync::Arc<AtomicU64>,
+    seen: u64,
+    handle: Option<std::thread::JoinHandle<()>>,
+}
+
+impl RecordingsWatcher {
+    pub fn start(library: &Path, wake: impl Fn() + Send + 'static) -> Self {
+        let lib = library.to_path_buf();
+        let mut last = snapshot_folder_state(&lib);
+        let count = std::sync::Arc::new(AtomicU64::new(0));
+        let c2 = count.clone();
+        let (stop, rx) = std::sync::mpsc::channel::<()>();
+        let handle = std::thread::spawn(move || loop {
+            if !matches!(
+                rx.recv_timeout(std::time::Duration::from_millis(750)),
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout)
+            ) {
+                break;
+            }
+            if poll_snapshot_changed(&lib, &mut last) {
+                c2.fetch_add(1, Ordering::SeqCst);
+                wake();
+            }
+        });
+        Self {
+            stop: Some(stop),
+            count,
+            seen: 0,
+            handle: Some(handle),
+        }
+    }
+
+    /// True once per detected recording or `.cue` sheet change in the watched folders.
+    pub fn changed(&mut self) -> bool {
+        let n = self.count.load(Ordering::SeqCst);
+        let was = self.seen != n;
+        self.seen = n;
+        was
+    }
+}
+
+impl Drop for RecordingsWatcher {
+    fn drop(&mut self) {
+        self.stop.take();
+        if let Some(h) = self.handle.take() {
+            let _ = h.join();
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -716,6 +878,54 @@ mod tests {
         assert_eq!(prog.load(Ordering::Relaxed), 100);
         assert!(std::fs::metadata(&mp3_out).unwrap().len() > 10_000);
         assert_eq!(std::fs::read(&src).unwrap(), v);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn nb_008_recordings_watcher_and_cue_parser_detect_new_files_automatically() {
+        let d = std::env::temp_dir().join(format!("crate-rec-watch-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        let rec_dir = folder(&d);
+        std::fs::create_dir_all(&rec_dir).unwrap();
+
+        let woke = std::sync::Arc::new(AtomicU64::new(0));
+        let w2 = woke.clone();
+        let mut watcher = RecordingsWatcher::start(&d, move || {
+            w2.fetch_add(1, Ordering::SeqCst);
+        });
+        assert!(!watcher.changed());
+
+        let wav_path = rec_dir.join("decks_set_01.wav");
+        std::fs::write(&wav_path, wav(2, 44100, 16, 44100 * 4 * 2, 0)).unwrap();
+        let cue_path = rec_dir.join("decks_set_01.cue");
+        let cue_body = concat!(
+            "PERFORMER \"DECKS\"\r\n",
+            "TITLE \"Live Set 01\"\r\n",
+            "FILE \"decks_set_01.wav\" WAVE\r\n",
+            "  TRACK 01 AUDIO\r\n",
+            "    TITLE \"Opening Groove\"\r\n",
+            "    PERFORMER \"Artist One\"\r\n",
+            "    INDEX 01 00:00:00\r\n",
+            "  TRACK 02 AUDIO\r\n",
+            "    TITLE \"Peak Cut\"\r\n",
+            "    PERFORMER \"Artist Two\"\r\n",
+            "    INDEX 01 03:45:00\r\n",
+        );
+        std::fs::write(&cue_path, cue_body).unwrap();
+
+        let parsed = read_tracklist(&wav_path);
+        assert_eq!(parsed.len(), 2);
+        assert_eq!((parsed[0].time_secs, parsed[0].title.as_str()), (0, "Opening Groove"));
+        assert_eq!((parsed[1].time_secs, parsed[1].title.as_str(), parsed[1].artist.as_str()), (225, "Peak Cut", "Artist Two"));
+
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while !watcher.changed() {
+            assert!(std::time::Instant::now() < deadline, "RecordingsWatcher did not detect new recording + .cue");
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        assert!(woke.load(Ordering::SeqCst) >= 1);
+        assert!(!watcher.changed());
+
         let _ = std::fs::remove_dir_all(&d);
     }
 }

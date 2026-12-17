@@ -485,6 +485,7 @@ pub fn change_times(slots: &[Slot], at: usize, start: &str, end: &str, move_late
 }
 
 /// Move the slot at `from` to position `to` (the others keep their order). Out of range does nothing.
+#[cfg_attr(not(test), allow(dead_code))]
 pub fn move_slot(slots: &mut Vec<Slot>, from: usize, to: usize) {
     if from >= slots.len() || to >= slots.len() || from == to {
         return;
@@ -494,6 +495,7 @@ pub fn move_slot(slots: &mut Vec<Slot>, from: usize, to: usize) {
 }
 
 /// A copy of the slot at `at`, placed right after it.
+#[cfg_attr(not(test), allow(dead_code))]
 pub fn duplicate_slot(slots: &mut Vec<Slot>, at: usize) {
     if let Some(s) = slots.get(at).cloned() {
         slots.insert(at + 1, s);
@@ -576,6 +578,7 @@ impl Store {
     }
 
     /// One more slot at the end of a gig (its colour is the next of the board's four).
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn add_slot(&mut self, gig: i64, name: &str) -> Result<(), String> {
         let next: i64 = self.conn.query_row("SELECT coalesce(max(pos) + 1, 0) FROM slot WHERE gig = ?1", [gig], |r| r.get(0)).map_err(|e| e.to_string())?;
         self.conn.execute("INSERT INTO slot(gig, pos, name, hours, colour) VALUES (?1, ?2, ?3, NULL, ?4)", params![gig, next, name, next % 4 + 1]).map(|_| ()).map_err(|e| e.to_string())
@@ -899,6 +902,7 @@ pub fn today() -> String {
     iso_from_days(days)
 }
 
+#[cfg_attr(not(test), allow(dead_code))]
 fn iso_from_days(days: i64) -> String {
     let z = days + 719_468;
     let era = z.div_euclid(146_097);

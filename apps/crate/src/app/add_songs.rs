@@ -76,12 +76,7 @@ pub struct SelectionBarAction {
     pub lookup_metadata: bool,
 }
 
-/// The Library page's selection bar: shown while songs are picked. It returns true when "Add to a gig list" was pressed.
-pub fn selection_bar(ui: &mut egui::Ui, picked: &mut std::collections::BTreeSet<[u8; 16]>, anchor: &mut Option<usize>, scope: &str) -> bool {
-    selection_bar_actions(ui, picked, anchor, scope).add_to_gig
-}
-
-/// The Library page's selection bar with batch actions ("Add to a gig list", "Look up metadata…", "Clear").
+/// The Library page's selection bar with batch actions ("Add to a gig list", "Look up metadataâ€¦", "Clear").
 pub fn selection_bar_actions(ui: &mut egui::Ui, picked: &mut std::collections::BTreeSet<[u8; 16]>, anchor: &mut Option<usize>, scope: &str) -> SelectionBarAction {
     if picked.is_empty() {
         return SelectionBarAction::default();
@@ -151,7 +146,7 @@ impl CrateApp {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.add_space(16.0);
                     let x = ui.add(egui::Button::new(RichText::new("\u{00D7}").size(16.0)).frame(false));
-                    x.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, "Close"));
+                    x.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Close"));
                     if x.clicked() {
                         close = true;
                     }
@@ -300,7 +295,7 @@ impl CrateApp {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.add_space(16.0);
                     let x = ui.add(egui::Button::new(RichText::new("\u{00D7}").size(16.0)).frame(false));
-                    x.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, format!("Add songs to {list_name}")));
+                    x.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("Add songs to {list_name}")));
                     if x.clicked() {
                         close = true;
                     }
@@ -341,7 +336,7 @@ impl CrateApp {
                             ui.painter().text(pill.center(), egui::Align2::CENTER_CENTER, "in this list", egui::FontId::proportional(12.0), theme::OK_TEXT);
                         } else {
                             let plus = egui::Rect::from_center_size(egui::pos2(rect.right() - 12.0, rect.center().y), egui::vec2(24.0, 24.0));
-                            let resp = ui.interact(plus, ui.id().with(("pick-add", r.uid)), egui::Sense::click());
+                            let resp = ui.interact(plus, ui.scope_id().with(("pick-add", r.uid)), egui::Sense::click());
                             ui.painter().rect_filled(plus, 6.0, theme::BOARD_RAISE);
                             ui.painter().rect_stroke(plus, 6.0, egui::Stroke::new(1.0, theme::LINE2), egui::StrokeKind::Inside);
                             ui.painter().text(plus.center(), egui::Align2::CENTER_CENTER, "+", egui::FontId::proportional(14.0), theme::TEXT);

@@ -693,6 +693,152 @@ pub fn render_gain_eq_to_copy(
     Ok((out_path, secs))
 }
 
+/// One tempo segment used to conform a drifting or variable-grid track onto a steady BPM.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SteadyBeatSegment {
+    pub start_frame: usize,
+    pub end_frame: usize,
+    pub source_bpm: f64,
+}
+
+/// Builds contiguous frame segments covering `0..total_frames` from a base BPM and optional
+/// variable grid markers `(pos_ms, bpm)`.
+pub fn steady_beat_segments(
+    base_bpm: f64,
+    markers: &[(f64, f64)],
+    total_frames: usize,
+    sr: u32,
+) -> Vec<SteadyBeatSegment> {
+    if total_frames == 0 {
+        return Vec::new();
+    }
+    let safe_base = base_bpm.clamp(20.0, 400.0);
+    let sr_f = sr.max(1) as f64;
+    let mut cleaned: Vec<(usize, f64)> = markers
+        .iter()
+        .filter(|(ms, bpm)| ms.is_finite() && *bpm >= 20.0 && *bpm <= 400.0)
+        .map(|(ms, bpm)| {
+            let f = ((ms.max(0.0) / 1000.0) * sr_f).round() as usize;
+            (f.min(total_frames), *bpm)
+        })
+        .collect();
+    cleaned.sort_by_key(|x| x.0);
+
+    let mut segs = Vec::new();
+    let mut cur_start = 0usize;
+    let mut cur_bpm = safe_base;
+    for (pos, bpm) in cleaned {
+        if pos > cur_start {
+            segs.push(SteadyBeatSegment {
+                start_frame: cur_start,
+                end_frame: pos,
+                source_bpm: cur_bpm,
+            });
+            cur_start = pos;
+        }
+        cur_bpm = bpm;
+    }
+    if cur_start < total_frames {
+        segs.push(SteadyBeatSegment {
+            start_frame: cur_start,
+            end_frame: total_frames,
+            source_bpm: cur_bpm,
+        });
+    }
+    segs
+}
+
+/// Pure lossless DSP render that conforms each tempo segment in `data` (interleaved stereo at `sr`)
+/// onto a steady `target_bpm` using pitch-preserving WSOLA time-stretching and click-free crossfades.
+pub fn render_steady_beat_pcm(
+    data: &[f32],
+    sr: u32,
+    segments: &[SteadyBeatSegment],
+    target_bpm: f64,
+) -> Vec<f32> {
+    let total_frames = data.len() / 2;
+    if total_frames == 0 {
+        return Vec::new();
+    }
+    let target = target_bpm.clamp(20.0, 400.0);
+    if segments.is_empty() {
+        return data.to_vec();
+    }
+    let xfade_max = ((sr as usize) / 100).clamp(16, 256);
+    let mut out: Vec<f32> = Vec::with_capacity(data.len());
+    for seg in segments {
+        let a = seg.start_frame.min(total_frames);
+        let b = seg.end_frame.min(total_frames);
+        if b <= a {
+            continue;
+        }
+        let slice = &data[a * 2..b * 2];
+        let speed = (target / seg.source_bpm.clamp(20.0, 400.0)).clamp(0.5, 2.0);
+        let rendered = if (speed - 1.0).abs() < 1e-4 {
+            slice.to_vec()
+        } else {
+            retime(slice, speed, 0)
+        };
+        let r_frames = rendered.len() / 2;
+        if out.is_empty() {
+            out.extend_from_slice(&rendered);
+        } else {
+            let out_frames = out.len() / 2;
+            let xf = xfade_max.min(out_frames).min(r_frames);
+            if xf > 0 {
+                let tail_start = out_frames - xf;
+                for i in 0..xf {
+                    let t = (i + 1) as f32 / (xf + 1) as f32;
+                    let oi = (tail_start + i) * 2;
+                    let ri = i * 2;
+                    out[oi] = out[oi] * (1.0 - t) + rendered[ri] * t;
+                    out[oi + 1] = out[oi + 1] * (1.0 - t) + rendered[ri + 1] * t;
+                }
+                out.extend_from_slice(&rendered[xf * 2..]);
+            } else {
+                out.extend_from_slice(&rendered);
+            }
+        }
+    }
+    out
+}
+
+/// Decodes `src` read-only, renders a steady-BPM lossless 24-bit WAV copy into `dest_dir` atomically,
+/// and returns `(out_path, duration_secs, segment_count)`. Never mutates `src`.
+pub fn render_steady_beat_copy(
+    src: &std::path::Path,
+    dest_dir: &std::path::Path,
+    target_bpm: f64,
+    base_bpm: f64,
+    markers: &[(f64, f64)],
+) -> Result<(std::path::PathBuf, f64, usize), String> {
+    let dec = combine_wave::decode_file(src, combine_wave::Timeline::Traktor)?;
+    let segs = steady_beat_segments(base_bpm, markers, dec.data.len() / 2, dec.sr);
+    let seg_count = segs.len();
+    let processed = render_steady_beat_pcm(&dec.data, dec.sr, &segs, target_bpm);
+    let secs = (processed.len() / 2) as f64 / dec.sr.max(1) as f64;
+    std::fs::create_dir_all(dest_dir).map_err(|e| e.to_string())?;
+    let stem = src.file_stem().and_then(|s| s.to_str()).unwrap_or("track");
+    let mut out_path = dest_dir.join(format!("{stem} (steady-beat).wav"));
+    let mut n = 2usize;
+    while out_path.exists() {
+        out_path = dest_dir.join(format!("{stem} (steady-beat {n}).wav"));
+        n += 1;
+    }
+    if out_path == src {
+        return Err("Refused: cannot overwrite source audio file.".into());
+    }
+    let tmp_path = out_path.with_extension("wav.tmp");
+    let bytes = wav_bytes(&processed, dec.sr, 24);
+    std::fs::write(&tmp_path, &bytes).map_err(|e| e.to_string())?;
+    if std::fs::metadata(&tmp_path).map_err(|e| e.to_string())?.len() != bytes.len() as u64 {
+        let _ = std::fs::remove_file(&tmp_path);
+        return Err("Steady-Beat copy verification failed".into());
+    }
+    std::fs::rename(&tmp_path, &out_path).map_err(|e| e.to_string())?;
+    Ok((out_path, secs, seg_count))
+}
+
 /// 16- or 24-bit stereo WAV bytes at `sr`, with TPDF dither at 16 bit; a song above full scale is turned down to 0.98 first.
 pub fn wav_bytes(m: &[f32], sr: u32, bits: u16) -> Vec<u8> {
     let pk = crate::mashup::peak(m);
@@ -1002,6 +1148,48 @@ mod spectrum_tests {
         assert!(out_path.file_name().unwrap().to_str().unwrap().contains("(gain-eq)"));
         assert!((secs - 0.1).abs() < 0.01);
         assert_eq!(std::fs::read(&src).unwrap(), src_bytes, "source WAV must remain untouched");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn steady_beat_segments_and_copy_render_conform_tempo_without_mutating_source() {
+        let sr = 44100u32;
+        let frames = sr as usize * 2; // 2 seconds total
+        let pcm: Vec<f32> = (0..frames)
+            .flat_map(|i| {
+                let s = 0.25 * (std::f32::consts::TAU * 220.0 * i as f32 / sr as f32).sin();
+                [s, s]
+            })
+            .collect();
+
+        // First half at 100 BPM, second half drifted to 150 BPM -> target 125 BPM
+        let segs = steady_beat_segments(100.0, &[(1000.0, 150.0)], frames, sr);
+        assert_eq!(segs.len(), 2);
+        assert_eq!((segs[0].start_frame, segs[0].end_frame), (0, 44100));
+        assert_eq!((segs[1].start_frame, segs[1].end_frame), (44100, 88200));
+
+        // 1s @ 100 BPM -> 125 BPM is 0.80s; 1s @ 150 BPM -> 125 BPM is 1.20s => ~2.00s total
+        let conformed = render_steady_beat_pcm(&pcm, sr, &segs, 125.0);
+        let out_secs = (conformed.len() / 2) as f64 / sr as f64;
+        assert!((out_secs - 2.0).abs() < 0.08, "expected ~2.0s conformed audio, got {out_secs}");
+
+        // Non-destructive file render writes lossless 24-bit WAV copy into dest_dir and leaves src untouched
+        let root = std::env::temp_dir().join(format!("crate-steady-beat-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let src = root.join("live_drummer.wav");
+        let edits_dir = root.join("Edits");
+        let src_bytes = wav_bytes(&pcm, sr, 16);
+        std::fs::write(&src, &src_bytes).unwrap();
+
+        let (out_path, secs, seg_count) =
+            render_steady_beat_copy(&src, &edits_dir, 125.0, 100.0, &[(1000.0, 150.0)]).unwrap();
+        assert_eq!(seg_count, 2);
+        assert!(out_path.is_file());
+        assert!(out_path.starts_with(&edits_dir));
+        assert!(out_path.file_name().unwrap().to_str().unwrap().contains("(steady-beat)"));
+        assert!((secs - 2.0).abs() < 0.08);
+        assert_eq!(std::fs::read(&src).unwrap(), src_bytes, "source WAV must never be mutated");
         let _ = std::fs::remove_dir_all(&root);
     }
 }

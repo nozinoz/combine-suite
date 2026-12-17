@@ -1,4 +1,4 @@
-//! Q-51: "Customise the rail" (CustomiseRail board): the small menu a right-click on the rail opens ("Customise the rail…", "Reset the rail") and the
+//! Q-51: "Customise the rail" (CustomiseRail board): the small menu a right-click on the rail opens ("Customise the railâ€¦", "Reset the rail") and the
 //! dialog with the items in the rail (drag the handle to reorder, switch off to hide) and those not in it (switch on to add). Home is fixed first and
 //! Preferences fixed last: no handle, no switch. The choice is saved by `crate::rail`.
 use super::import_page::{draw_icon, Icon};
@@ -34,7 +34,7 @@ pub(super) fn icon_of(name: &str) -> Icon {
 
 fn switch(ui: &mut egui::Ui, rect: egui::Rect, on: bool, id: egui::Id) -> bool {
     let r = ui.interact(rect, id, egui::Sense::click());
-    r.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, if on { "Switch on" } else { "Switch off" }));
+    r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, if on { "Switch on" } else { "Switch off" }));
     // on: the dark blue fill with a pale blue knob; off: the raised grey with a grey knob
     ui.painter().rect_filled(rect, 9.0, if on { theme::ACCENT_FILL } else { theme::BOARD_RAISE });
     ui.painter().rect_stroke(rect, 9.0, egui::Stroke::new(1.0, if on { theme::ACCENT_FILL } else { theme::LINE2 }), egui::StrokeKind::Inside);
@@ -48,7 +48,7 @@ impl CrateApp {
         if let Some(pos) = self.rail_menu {
             let mut open = false;
             let mut reset = false;
-            let menu = egui::Area::new(egui::Id::new("rail-menu")).order(egui::Order::Foreground).fixed_pos(pos).show(ctx, |ui| {
+            let menu = egui::Area::new(egui::Id::unique("rail-menu")).order(egui::Order::Foreground).fixed_pos(pos).show(ctx, |ui| {
                 egui::Frame::new().fill(Color32::from_rgb(0x1A, 0x1D, 0x22)).stroke(egui::Stroke::new(1.0, Color32::from_rgb(0x3A, 0x3F, 0x48))).corner_radius(8.0).inner_margin(4.0).show(ui, |ui| {
                     ui.set_width(212.0);
                     for (text, hot) in [("Customise the rail\u{2026}", true), ("Reset the rail", false)] {
@@ -82,7 +82,7 @@ impl CrateApp {
             return;
         }
         let mut act: Option<Act> = None;
-        egui::Area::new(egui::Id::new("rail-veil")).order(egui::Order::Middle).fixed_pos(egui::pos2(0.0, 0.0)).show(ctx, |ui| {
+        egui::Area::new(egui::Id::unique("rail-veil")).order(egui::Order::Middle).fixed_pos(egui::pos2(0.0, 0.0)).show(ctx, |ui| {
             let screen = ctx.content_rect();
             ui.painter().rect_filled(screen, 0.0, Color32::from_rgba_unmultiplied(0, 0, 0, 158));
             ui.allocate_rect(screen, egui::Sense::click());
@@ -98,7 +98,7 @@ impl CrateApp {
         const W: f32 = 420.0;
         const ROW: f32 = 40.0;
         let top_left = egui::pos2((ctx.content_rect().center().x - W / 2.0).max(8.0), 70.0);
-        egui::Area::new(egui::Id::new("rail-dialog")).order(egui::Order::Foreground).fixed_pos(top_left).show(ctx, |ui| {
+        egui::Area::new(egui::Id::unique("rail-dialog")).order(egui::Order::Foreground).fixed_pos(top_left).show(ctx, |ui| {
             egui::Frame::new().fill(theme::BOARD_PANEL).stroke(egui::Stroke::new(1.0, theme::BOARD_LINE)).corner_radius(12.0).inner_margin(20.0).show(ui, |ui| {
                 ui.set_width(W);
                 ui.spacing_mut().item_spacing.y = 0.0;
@@ -134,7 +134,7 @@ impl CrateApp {
                 for (i, name) in on.iter().enumerate() {
                     let r = row(ui, name, None, true, false, 67.0);
                     let grip = egui::Rect::from_center_size(egui::pos2(r.left() + 16.0, r.center().y), egui::vec2(24.0, ROW - 6.0));
-                    let gr = ui.interact(grip, egui::Id::new(("rail-grip", name)), egui::Sense::drag()).on_hover_text("Drag to reorder");
+                    let gr = ui.interact(grip, egui::Id::unique(("rail-grip", name)), egui::Sense::drag()).on_hover_text("Drag to reorder");
                     if gr.hovered() || gr.dragged() {
                         ctx.set_cursor_icon(if gr.dragged() { egui::CursorIcon::Grabbing } else { egui::CursorIcon::Grab });
                     }
@@ -144,7 +144,7 @@ impl CrateApp {
                             act = Some(Act::Move(i, to));
                         }
                     }
-                    if switch(ui, egui::Rect::from_center_size(egui::pos2(r.right() - 36.0, r.center().y), egui::vec2(38.0, 20.0)), true, egui::Id::new(("rail-sw", name))) {
+                    if switch(ui, egui::Rect::from_center_size(egui::pos2(r.right() - 36.0, r.center().y), egui::vec2(38.0, 20.0)), true, egui::Id::unique(("rail-sw", name))) {
                         act = Some(Act::Set(name.clone(), false));
                     }
                 }
@@ -168,7 +168,7 @@ impl CrateApp {
                         _ => "other libraries",
                     };
                     let r = row(ui, name, Some(note), false, true, 67.0);
-                    if switch(ui, egui::Rect::from_center_size(egui::pos2(r.right() - 36.0, r.center().y), egui::vec2(38.0, 20.0)), false, egui::Id::new(("rail-sw", name))) {
+                    if switch(ui, egui::Rect::from_center_size(egui::pos2(r.right() - 36.0, r.center().y), egui::vec2(38.0, 20.0)), false, egui::Id::unique(("rail-sw", name))) {
                         act = Some(Act::Set(name.to_string(), true));
                     }
                 }
@@ -176,7 +176,7 @@ impl CrateApp {
                 let (f, _) = ui.allocate_exact_size(egui::vec2(W, 32.0), egui::Sense::hover());
                 let reset_r = egui::Rect::from_min_size(f.min, egui::vec2(130.0, 32.0));
                 ui.painter().text(reset_r.left_center(), egui::Align2::LEFT_CENTER, "Reset to default", egui::FontId::proportional(12.5), theme::ACCENT_TEXT);
-                if ui.interact(reset_r, egui::Id::new("rail-reset"), egui::Sense::click()).clicked() {
+                if ui.interact(reset_r, egui::Id::unique("rail-reset"), egui::Sense::click()).clicked() {
                     act = Some(Act::Reset);
                 }
                 let done_r = egui::Rect::from_min_size(egui::pos2(f.right() - 90.0, f.top()), egui::vec2(90.0, 32.0));

@@ -16,6 +16,7 @@ pub enum SectionKind {
 }
 
 impl SectionKind {
+    #[cfg_attr(not(test), allow(dead_code))]
     pub const ALL: [SectionKind; 6] = [
         SectionKind::Intro,
         SectionKind::Verse,

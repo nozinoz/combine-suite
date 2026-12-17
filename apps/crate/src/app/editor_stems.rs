@@ -82,14 +82,14 @@ impl EngineStatus {
             missing.push("htdemucs.onnx");
         }
         format!(
-            "Stems not installed ({}) — open Combine Package Manager -> Stems & Packs to download it.",
+            "Stems not installed ({}) â€” open Combine Package Manager -> Stems & Packs to download it.",
             missing.join(", ")
         )
     }
 }
 
 fn find_engine_exe() -> Option<PathBuf> {
-    if let Some(p) = super::mashup_page::harvesta_exe() {
+    if let Some(p) = super::mashup_page::decks_exe() {
         if p.is_file() {
             return Some(p);
         }
@@ -1129,7 +1129,7 @@ pub fn strips(ui: &mut egui::Ui) -> bool {
 
             // Interactive M and S buttons
             let m_rect = egui::Rect::from_min_size(egui::pos2(r.left() + 190.0, r.center().y - 10.0), egui::vec2(24.0, 20.0));
-            let m_resp = ui.interact(m_rect, ui.id().with(("stem-m", i)), egui::Sense::click()).on_hover_text(format!("Mute {stem_name}"));
+            let m_resp = ui.interact(m_rect, ui.scope_id().with(("stem-m", i)), egui::Sense::click()).on_hover_text(format!("Mute {stem_name}"));
             p.rect(m_rect, 4.0, if muted { MUTE_FILL } else { theme::BOARD_RAISE }, egui::Stroke::new(1.0, if muted { COLOURS[0] } else { theme::LINE2 }), egui::StrokeKind::Inside);
             p.text(m_rect.center(), egui::Align2::CENTER_CENTER, "M", egui::FontId::proportional(11.0), if muted { theme::TEXT } else { theme::TEXT_2 });
             if m_resp.clicked() {
@@ -1138,7 +1138,7 @@ pub fn strips(ui: &mut egui::Ui) -> bool {
             }
 
             let s_rect = egui::Rect::from_min_size(egui::pos2(r.left() + 218.0, r.center().y - 10.0), egui::vec2(24.0, 20.0));
-            let s_resp = ui.interact(s_rect, ui.id().with(("stem-s", i)), egui::Sense::click()).on_hover_text(format!("Solo {stem_name}"));
+            let s_resp = ui.interact(s_rect, ui.scope_id().with(("stem-s", i)), egui::Sense::click()).on_hover_text(format!("Solo {stem_name}"));
             p.rect(s_rect, 4.0, if soloed { SOLO_FILL } else { theme::BOARD_RAISE }, egui::Stroke::new(1.0, if soloed { theme::ACCENT_LINE } else { theme::LINE2 }), egui::StrokeKind::Inside);
             p.text(s_rect.center(), egui::Align2::CENTER_CENTER, "S", egui::FontId::proportional(11.0), if soloed { theme::TEXT } else { theme::TEXT_2 });
             if s_resp.clicked() {

@@ -5,7 +5,6 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 pub const FILE: &str = "song-extras.tsv";
-pub const NAMES: [&str; 5] = ["composer", "colour", "grouping", "tags", "image"];
 
 fn hex(u: &[u8; 16]) -> String {
     u.iter().map(|b| format!("{b:02x}")).collect()

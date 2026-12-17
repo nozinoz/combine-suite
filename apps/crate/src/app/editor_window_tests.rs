@@ -68,7 +68,7 @@ fn edf_009_done_and_esc_close_through_one_function_and_clear_the_dialog() {
 #[test]
 fn edf_010_the_window_opens_at_the_same_place_every_time() {
     let (ctx, mut app, uid, dir) = rig("pos");
-    let id = egui::Id::new("editor-window");
+    let id = egui::Id::unique("editor-window");
     let mut seen: Vec<egui::Rect> = Vec::new();
     for _ in 0..2 {
         app.editor = Some(uid);
@@ -173,7 +173,7 @@ fn waveform_keeps_exact_size_and_position_across_tabs_and_edit_audio() {
             super::super::editor_audio::set_active(false);
         }
         let rect = run_1440(&mut app);
-        let area = ctx.memory(|m| m.area_rect(egui::Id::new("editor-window")));
+        let area = ctx.memory(|m| m.area_rect(egui::Id::unique("editor-window")));
         assert!(
             (rect.min.x - baseline.min.x).abs() < 0.5
                 && (rect.min.y - baseline.min.y).abs() < 0.5

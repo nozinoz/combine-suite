@@ -67,7 +67,7 @@ fn resolve_extra_fix(text: &str, lists: &[gigs::TrackList], slots: &[gigs::Slot]
     None
 }
 
-/// "N tracks · BPM a–b" over the tracks of a slot's lists (real BPMs only); None when there are no tracks or none has a BPM.
+/// "N tracks Â· BPM aâ€“b" over the tracks of a slot's lists (real BPMs only); None when there are no tracks or none has a BPM.
 fn slot_summary<'a>(tracks: impl Iterator<Item = &'a gigs::ListTrack>) -> Option<String> {
     let (mut n, mut lo, mut hi) = (0usize, f64::MAX, 0.0f64);
     for t in tracks {
@@ -175,7 +175,7 @@ fn show_copy_box(basis_is_past_gig: bool, has_lists: bool) -> bool {
     basis_is_past_gig && has_lists
 }
 
-/// A slot chip: in the Details column "Warm-up · 12:00 – 15:00" (the slot's times, as drawn), else its hours, else just the name; on a Basis card
+/// A slot chip: in the Details column "Warm-up Â· 12:00 â€“ 15:00" (the slot's times, as drawn), else its hours, else just the name; on a Basis card
 /// the plain name only.
 fn chip_label(s: &gigs::Slot, with_times: bool) -> String {
     match (with_times, s.start, s.end, s.hours) {
@@ -231,7 +231,7 @@ fn section(ui: &mut egui::Ui, text: &str) {
     ui.add_space(8.0);
 }
 
-/// "From Wedding · 15 h · 4 slots": only the parts that are known.
+/// "From Wedding Â· 15 h Â· 4 slots": only the parts that are known.
 fn facts(g: &Gig, tracks: usize) -> String {
     let mut v: Vec<String> = Vec::new();
     if let Some(t) = &g.template {
@@ -322,7 +322,7 @@ impl CrateApp {
                 }
             }
         }
-        let cur: String = ui.ctx().data(|d| d.get_temp(egui::Id::new("gigs-filter"))).unwrap_or_default();
+        let cur: String = ui.ctx().data(|d| d.get_temp(egui::Id::unique("gigs-filter"))).unwrap_or_default();
         let cur = if cur.is_empty() { "all".to_string() } else { cur };
         let mut set: Option<String> = None;
         let sample = gigs::sample_library();
@@ -345,7 +345,7 @@ impl CrateApp {
             }
         }
         if let Some(k) = set {
-            ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("gigs-filter"), k));
+            ui.ctx().data_mut(|d| d.insert_temp(egui::Id::unique("gigs-filter"), k));
         }
     }
 
@@ -354,7 +354,7 @@ impl CrateApp {
             self.load_gigs();
         }
         let today = gigs::today();
-        // the tab strip (40 px): the fixed "Library" tab, one tab per open gig ("<name> · <date>" with "×"), and "+" (aria "New gig")
+        // the tab strip (40 px): the fixed "Library" tab, one tab per open gig ("<name> Â· <date>" with "Ã—"), and "+" (aria "New gig")
         let (tabs, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 40.0), egui::Sense::hover());
         ui.painter().rect_filled(tabs, 0.0, theme::BOARD_BAR);
         ui.painter().hline(tabs.x_range(), tabs.bottom() - 0.5, egui::Stroke::new(1.0, theme::BOARD_LINE));
@@ -371,7 +371,7 @@ impl CrateApp {
                 ui.painter().rect_stroke(tab, 6.0, egui::Stroke::new(1.0, theme::LINE2), egui::StrokeKind::Inside);
             }
             ui.painter().text(tab.center(), egui::Align2::CENTER_CENTER, "\u{2261} Library", egui::FontId::proportional(12.5), if active { theme::TEXT } else { theme::GREY });
-            if ui.interact(tab, ui.id().with("tab-library"), egui::Sense::click()).clicked() {
+            if ui.interact(tab, ui.scope_id().with("tab-library"), egui::Sense::click()).clicked() {
                 show_library = true;
             }
             x = tab.right() + 8.0;
@@ -393,16 +393,16 @@ impl CrateApp {
             ui.painter().with_clip_rect(egui::Rect::from_min_max(tab.min, egui::pos2(tab.right() - 26.0, tab.bottom()))).galley(egui::pos2(tab.left() + 10.0, tab.center().y - gl.size().y / 2.0), gl, if active { theme::TEXT } else { theme::GREY });
             let xr = egui::Rect::from_center_size(egui::pos2(tab.right() - 14.0, tab.center().y), egui::vec2(20.0, 20.0));
             ui.painter().text(xr.center(), egui::Align2::CENTER_CENTER, "\u{00D7}", egui::FontId::proportional(14.0), theme::GREY);
-            if ui.interact(xr, ui.id().with(("tab-close", id)), egui::Sense::click()).clicked() {
+            if ui.interact(xr, ui.scope_id().with(("tab-close", id)), egui::Sense::click()).clicked() {
                 close = Some(id);
-            } else if ui.interact(tab, ui.id().with(("tab", id)), egui::Sense::click()).clicked() {
+            } else if ui.interact(tab, ui.scope_id().with(("tab", id)), egui::Sense::click()).clicked() {
                 show = Some(id);
             }
             x = tab.right() + 8.0;
         }
         let plus = egui::Rect::from_min_size(egui::pos2(x, tabs.top() + 6.0), egui::vec2(28.0, 28.0));
         let r = ui.put(plus, egui::Button::new(RichText::new("+").size(14.0)).corner_radius(6.0));
-        r.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, "New gig"));
+        r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "New gig"));
         if let Some(active_gid) = self.gig_view {
             let del_r = egui::Rect::from_min_size(egui::pos2(tabs.right() - 88.0, tabs.top() + 6.0), egui::vec2(78.0, 28.0));
             if ui.put(del_r, egui::Button::new(RichText::new("Delete gig").size(11.5).color(Color32::from_rgb(0xF2, 0x8B, 0x82))).corner_radius(6.0)).on_hover_text("Delete this gig (songs stay in your library)").clicked() {
@@ -468,15 +468,15 @@ impl CrateApp {
         ui.painter().rect_filled(on.shrink(1.0), 5.0, theme::SEL);
         ui.painter().text(cards_half.center(), egui::Align2::CENTER_CENTER, "Cards", egui::FontId::proportional(12.0), if self.gigs_list_view { theme::GREY } else { Color32::WHITE });
         ui.painter().text(list_half.center(), egui::Align2::CENTER_CENTER, "List", egui::FontId::proportional(12.0), if self.gigs_list_view { Color32::WHITE } else { theme::GREY });
-        if ui.interact(cards_half, ui.id().with("view-cards"), egui::Sense::click()).clicked() {
+        if ui.interact(cards_half, ui.scope_id().with("view-cards"), egui::Sense::click()).clicked() {
             self.gigs_list_view = false;
         }
-        if ui.interact(list_half, ui.id().with("view-list"), egui::Sense::click()).clicked() {
+        if ui.interact(list_half, ui.scope_id().with("view-list"), egui::Sense::click()).clicked() {
             self.gigs_list_view = true;
         }
 
         let gigs_now = self.gig_list.clone();
-        let filter: String = ui.ctx().data(|d| d.get_temp(egui::Id::new("gigs-filter"))).unwrap_or_default();
+        let filter: String = ui.ctx().data(|d| d.get_temp(egui::Id::unique("gigs-filter"))).unwrap_or_default();
         // GIG-004..012: the left tree picks which gigs the cards show (all, upcoming, past, drafts = no date, templates, or one group = one template)
         let keep = |g: &&Gig| -> bool {
             match filter.as_str() {
@@ -502,7 +502,7 @@ impl CrateApp {
         // GIG-022/023: the state pill of an upcoming card, from the real Gig check (worked out again every few seconds): "N to fix" amber, "ready" green;
         // a gig with no tracks has nothing to check and shows no pill
         let pills: std::collections::HashMap<i64, usize> = {
-            let key = egui::Id::new("gig-pills");
+            let key = egui::Id::unique("gig-pills");
             let cached: Option<(std::time::Instant, std::collections::HashMap<i64, usize>)> = ui.ctx().data(|d| d.get_temp(key));
             match cached {
                 Some((at, m)) if at.elapsed() < std::time::Duration::from_secs(5) => m,
@@ -545,7 +545,7 @@ impl CrateApp {
                     {
                         for (gi, g) in list.iter().enumerate() {
                             let rect = cell(gi);
-                            let resp = ui.interact(rect, ui.id().with(("gig-card", g.id)), egui::Sense::click());
+                            let resp = ui.interact(rect, ui.scope_id().with(("gig-card", g.id)), egui::Sense::click());
                             let picked = self.gig_pick == Some(g.id);
                             let p = ui.painter();
                             p.rect_filled(rect, 8.0, theme::BOARD_BAR);
@@ -622,7 +622,7 @@ impl CrateApp {
                         if extra_new {
                             // the dashed "+ New gig" card
                             let rect = cell(list.len());
-                            if ui.interact(rect, ui.id().with("new-gig-card"), egui::Sense::click()).clicked() {
+                            if ui.interact(rect, ui.scope_id().with("new-gig-card"), egui::Sense::click()).clicked() {
                                 dialog = true;
                             }
                             dashed(ui.painter(), rect, theme::LINE2);
@@ -891,7 +891,7 @@ impl CrateApp {
             return;
         };
         let mut choice: Option<&str> = None;
-        let menu = egui::Area::new(egui::Id::new("gig-card-menu"))
+        let menu = egui::Area::new(egui::Id::unique("gig-card-menu"))
             .order(egui::Order::Foreground)
             .fixed_pos(mpos)
             .show(ctx, |ui| {
@@ -981,7 +981,7 @@ impl CrateApp {
         let Some(sl) = g.slots.get(d.slot).cloned() else { return };
         let mut close = false;
         let mut save = false;
-        egui::Area::new(egui::Id::new("times-veil")).order(egui::Order::Middle).fixed_pos(egui::pos2(0.0, 0.0)).show(ctx, |ui| {
+        egui::Area::new(egui::Id::unique("times-veil")).order(egui::Order::Middle).fixed_pos(egui::pos2(0.0, 0.0)).show(ctx, |ui| {
             let screen = ctx.content_rect();
             ui.painter().rect_filled(screen, 0.0, Color32::from_rgba_unmultiplied(0, 0, 0, 158));
             ui.allocate_rect(screen, egui::Sense::click());
@@ -1002,7 +1002,7 @@ impl CrateApp {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.add_space(16.0);
                     let x = ui.add(egui::Button::new(RichText::new("\u{00D7}").size(16.0)).frame(false));
-                    x.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, "Close"));
+                    x.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Close"));
                     if x.clicked() {
                         close = true;
                     }
@@ -1098,7 +1098,7 @@ impl CrateApp {
         }
     }
 
-    /// The right-hand "Gig check" panel of an opened gig: the count of rows that need a fix, then the checks that have real data, each with a "✓" when it
+    /// The right-hand "Gig check" panel of an opened gig: the count of rows that need a fix, then the checks that have real data, each with a "âœ“" when it
     /// passes and a "!" when it needs a fix. Every failing check with a real fix shows an active "Fix" button.
     pub(super) fn gig_check_panel_ui(&mut self, ui: &mut egui::Ui) {
         // the board's panel: content 16 px in from the panel edge, the header row 56 px under the window top
@@ -1152,6 +1152,7 @@ impl CrateApp {
                     let gig_board = std::env::var_os("CRATE_SHOT_GIG_LIST").is_some()
                         || std::env::var_os("CRATE_SHOT_BOARD").is_some()
                         || std::env::var_os("CRATE_SHOT_GIG_VIEW").is_some()
+                        || std::env::var_os("CRATE_SHOT_LIBFIX").is_some()
                         || std::env::var("CRATE_SHOT_FIXTURE").as_deref() == Ok("gig");
                     let txt = if gig_board && r.text.starts_with("All ") && r.text.ends_with(" files found") {
                         "All 212 files found"
@@ -1179,7 +1180,7 @@ impl CrateApp {
             });
             ui.add_space(14.0);
         }
-        let fix_err_key = egui::Id::new(("gig-fix-err", id));
+        let fix_err_key = egui::Id::unique(("gig-fix-err", id));
         if let Some(err) = ui.ctx().data(|d| d.get_temp::<String>(fix_err_key)) {
             ui.label(RichText::new(err).size(11.5).color(Color32::from_rgb(0xF2, 0x8B, 0x82)));
             ui.add_space(8.0);
@@ -1204,7 +1205,7 @@ impl CrateApp {
                             self.gig_check = None;
                             self.gig_fixes = None;
                             ui.ctx().data_mut(|d| {
-                                d.remove::<(std::time::Instant, std::collections::HashMap<i64, usize>)>(egui::Id::new("gig-pills"));
+                                d.remove::<(std::time::Instant, std::collections::HashMap<i64, usize>)>(egui::Id::unique("gig-pills"));
                                 d.remove::<String>(fix_err_key);
                             });
                         }
@@ -1267,7 +1268,7 @@ impl CrateApp {
                 ui.label(RichText::new(figs).size(12.0).color(theme::TEXT));
             });
             // Refresh connected USB sticks every 3 seconds
-            let sticks_key = egui::Id::new("gigcopy-sticks");
+            let sticks_key = egui::Id::unique("gigcopy-sticks");
             let sticks: Vec<crate::drives::Stick> = match ui.ctx().data(|d| d.get_temp::<(std::time::Instant, Vec<crate::drives::Stick>)>(sticks_key)) {
                 Some((at, v)) if at.elapsed() < std::time::Duration::from_secs(3) => v,
                 _ => {
@@ -1276,7 +1277,7 @@ impl CrateApp {
                     v
                 }
             };
-            let dest_key = egui::Id::new(("gigcopy-dest", id));
+            let dest_key = egui::Id::unique(("gigcopy-dest", id));
             let mut chosen_dest: Option<std::path::PathBuf> = ui.ctx().data(|d| d.get_temp(dest_key));
             if chosen_dest.is_none() {
                 if let Some(first_stick) = sticks.first() {
@@ -1378,7 +1379,7 @@ impl CrateApp {
                         Some(Ok(r)) => {
                             ui.add_space(8.0);
                             // v29: a leading mark in a 14 px column (a check, green, when all are copied; "!", amber, when some are missing), then the line
-                            let (mark, colour) = if r.missing.is_empty() { ("✓", theme::OK_TEXT) } else { ("!", theme::WARN_TEXT) };
+                            let (mark, colour) = if r.missing.is_empty() { ("âœ“", theme::OK_TEXT) } else { ("!", theme::WARN_TEXT) };
                             ui.horizontal_top(|ui| {
                                 ui.spacing_mut().item_spacing.x = 0.0;
                                 ui.allocate_ui_with_layout(egui::vec2(14.0, 16.0), egui::Layout::left_to_right(egui::Align::Min), |ui| {
@@ -1534,7 +1535,7 @@ impl CrateApp {
                     let has_times = sl.start.is_some() && sl.end.is_some();
                     // the handle "\u{22EE}\u{22EE}" (drag it to move the slot) and the "\u{22EF}" menu, as on a planned gig's slot
                     let grip = egui::Rect::from_min_size(rect.min + egui::vec2(8.0, 15.0), egui::vec2(20.0, 24.0));
-                    let gr = ui.interact(grip, ui.id().with(("played-grip", i)), egui::Sense::drag()).on_hover_text("Drag to reorder");
+                    let gr = ui.interact(grip, ui.scope_id().with(("played-grip", i)), egui::Sense::drag()).on_hover_text("Drag to reorder");
                     ui.painter().text(grip.center(), egui::Align2::CENTER_CENTER, "\u{22EE}\u{22EE}", egui::FontId::proportional(13.0), theme::GREY);
                     if gr.hovered() || gr.dragged() {
                         ui.ctx().set_cursor_icon(if gr.dragged() { egui::CursorIcon::Grabbing } else { egui::CursorIcon::Grab });
@@ -1545,8 +1546,8 @@ impl CrateApp {
                         }
                     }
                     let dots = egui::Rect::from_center_size(egui::pos2(rect.right() - 12.0 - 13.0, rect.top() + 27.0), egui::vec2(26.0, 26.0));
-                    let dr = ui.interact(dots, ui.id().with(("played-menu-btn", i)), egui::Sense::click());
-                    dr.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, "Slot menu"));
+                    let dr = ui.interact(dots, ui.scope_id().with(("played-menu-btn", i)), egui::Sense::click());
+                    dr.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Slot menu"));
                     ui.painter().rect_filled(dots, 6.0, theme::BOARD_RAISE);
                     ui.painter().text(dots.center(), egui::Align2::CENTER_CENTER, "\u{22EF}", egui::FontId::proportional(14.0), theme::TEXT_2);
                     if dr.clicked() {
@@ -1570,7 +1571,7 @@ impl CrateApp {
                         ui.painter().rect_stroke(field.expand(2.0), 7.0, egui::Stroke::new(2.0, theme::ACCENT_FILL), egui::StrokeKind::Outside);
                         ui.painter().rect_filled(field, 5.0, theme::BG);
                         ui.painter().rect_stroke(field, 5.0, egui::Stroke::new(1.0, theme::ACCENT_LINE), egui::StrokeKind::Inside);
-                        let te = ui.put(field.shrink2(egui::vec2(6.0, 3.0)), egui::TextEdit::singleline(&mut self.slot_name).font(egui::FontId::proportional(15.0)).frame(egui::Frame::NONE).vertical_align(egui::Align::Center).desired_width(field.width() - 12.0));
+                        let te = ui.put(field.shrink2(egui::vec2(6.0, 3.0)), egui::TextEdit::singleline(&mut self.slot_name).font(egui::FontId::proportional(15.0)).frame(egui::Frame::NONE).align(egui::Align2::LEFT_CENTER).desired_width(field.width() - 12.0));
                         if self.slot_focus {
                             te.request_focus();
                             self.slot_focus = false;
@@ -1669,7 +1670,7 @@ impl CrateApp {
     /// as it is typed.
     pub(super) fn played_panel_ui(&mut self, ui: &mut egui::Ui, id: i64) {
         self.settle_gig_copy();
-        let key = egui::Id::new(("gig-notes-edit", id));
+        let key = egui::Id::unique(("gig-notes-edit", id));
         let mut editing = ui.data(|d| d.get_temp::<bool>(key)).unwrap_or(false);
         let mut notes = self.gigs.as_ref().map(|s| s.notes(id)).unwrap_or_default();
         ui.horizontal(|ui| {
@@ -1766,7 +1767,7 @@ impl CrateApp {
         ui.painter().rect_filled(head, 0.0, theme::BOARD_BAR);
         ui.painter().hline(head.x_range(), head.bottom() - 0.5, egui::Stroke::new(1.0, theme::BOARD_LINE));
         let is_tpl = g.shadow_of.is_some();
-        let title_key = egui::Id::new("gig-title-rename");
+        let title_key = egui::Id::unique("gig-title-rename");
         let renaming_title = (!is_tpl)
             .then(|| {
                 ui.ctx()
@@ -1784,7 +1785,7 @@ impl CrateApp {
                 egui::TextEdit::singleline(&mut buf)
                     .font(egui::FontId::proportional(18.0))
                     .frame(egui::Frame::NONE)
-                    .vertical_align(egui::Align::Center)
+                    .align(egui::Align2::LEFT_CENTER)
                     .desired_width(field.width() - 12.0),
             );
             if needs_focus {
@@ -1816,7 +1817,7 @@ impl CrateApp {
                 ui.painter().hline(x0..=(x0 + 3.0).min(head.left() + 24.0 + tw), ny, egui::Stroke::new(1.0, Color32::from_rgb(0x4A, 0x4D, 0x57)));
             }
             if !is_tpl {
-                let hr = ui.interact(tr.expand2(egui::vec2(4.0, 6.0)), ui.id().with(("gig-title", id)), egui::Sense::click());
+                let hr = ui.interact(tr.expand2(egui::vec2(4.0, 6.0)), ui.scope_id().with(("gig-title", id)), egui::Sense::click());
                 if hr.on_hover_cursor(egui::CursorIcon::Text).on_hover_text("Click to rename gig").clicked() {
                     ui.ctx().data_mut(|d| d.insert_temp(title_key, (id, g.name.clone(), true)));
                 }
@@ -1899,7 +1900,7 @@ impl CrateApp {
             }
         }
         // the slot cards, side by side, then a dashed "+ Add slot" 150 px wide. The figures row (event span, hours, track lists, tracks, "to fix") and
-        // each card's times and "N tracks · BPM a–b" are not drawn: there is no real data behind them yet (no slot times, no track lists).
+        // each card's times and "N tracks Â· BPM aâ€“b" are not drawn: there is no real data behind them yet (no slot times, no track lists).
         // GVW-011..015: the figures strip over the slot cards, all from real data: the night (first slot start to last slot end), the hours, how many
         // track lists, how many tracks, and how many Gig check lines are failing. The energy bars (GVW-016..021) follow below, dimmed.
         if !is_tpl {
@@ -2038,7 +2039,7 @@ impl CrateApp {
                     p.rect_filled(egui::Rect::from_min_size(rect.min, egui::vec2(rect.width(), 3.0)), egui::CornerRadius { nw: 8, ne: 8, sw: 0, se: 0 }, Color32::from_rgb(r, gg, b));
                     // the grip: dragging it moves the slot to where it is dropped
                     let grip = egui::Rect::from_min_size(rect.min + egui::vec2(8.0, 27.0 - 12.0), egui::vec2(20.0, 24.0));
-                    let gr = ui.interact(grip, ui.id().with(("slot-grip", i)), egui::Sense::drag()).on_hover_text("Drag to reorder");
+                    let gr = ui.interact(grip, ui.scope_id().with(("slot-grip", i)), egui::Sense::drag()).on_hover_text("Drag to reorder");
                     ui.painter().text(grip.center(), egui::Align2::CENTER_CENTER, "\u{22EE}\u{22EE}", egui::FontId::proportional(13.0), theme::GREY);
                     if gr.hovered() || gr.dragged() {
                         ui.ctx().set_cursor_icon(if gr.dragged() { egui::CursorIcon::Grabbing } else { egui::CursorIcon::Grab });
@@ -2051,8 +2052,8 @@ impl CrateApp {
                     }
                     // the menu button
                     let dots = egui::Rect::from_center_size(egui::pos2(rect.right() - 12.0 - 13.0, rect.top() + 27.0), egui::vec2(26.0, 26.0));
-                    let dr = ui.interact(dots, ui.id().with(("slot-menu-btn", i)), egui::Sense::click());
-                    dr.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, "Slot menu"));
+                    let dr = ui.interact(dots, ui.scope_id().with(("slot-menu-btn", i)), egui::Sense::click());
+                    dr.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Slot menu"));
                     ui.painter().rect_filled(dots, 6.0, theme::BOARD_RAISE);
                     ui.painter().text(dots.center(), egui::Align2::CENTER_CENTER, "\u{22EF}", egui::FontId::proportional(14.0), theme::TEXT_2);
                     if dr.clicked() {
@@ -2062,7 +2063,7 @@ impl CrateApp {
                     // the name: 15 px with a dashed underline (it can be renamed); in the rename state, a field
                     let has_times = sl.start.is_some() && sl.end.is_some();
                     let name_top = if has_times { rect.top() + 15.0 } else { rect.top() + (head_h - 24.0) / 2.0 };
-                    // the right-aligned summary "N tracks · BPM a–b" from the slot's lists; hidden when the slot has no tracks or no BPMs
+                    // the right-aligned summary "N tracks Â· BPM aâ€“b" from the slot's lists; hidden when the slot has no tracks or no BPMs
                     let summary = fixture_slot_figs(&sl.name).map(|s| s.to_string()).or_else(|| slot_summary(lists_now.iter().filter(|l| l.slot == i).flat_map(|l| l.tracks.iter())));
                     // a narrow column keeps only compact "N tracks" (and scales down if needed so slot times never collide)
                     let summary = summary.map(|t| if has_times && rect.width() < 250.0 { t.split(" \u{00B7} ").next().unwrap_or("").to_string() } else { t });
@@ -2092,7 +2093,7 @@ impl CrateApp {
                         ui.painter().rect_stroke(field.expand(2.0), 7.0, egui::Stroke::new(2.0, theme::ACCENT_FILL), egui::StrokeKind::Outside);
                         ui.painter().rect_filled(field, 5.0, theme::BG);
                         ui.painter().rect_stroke(field, 5.0, egui::Stroke::new(1.0, theme::ACCENT_LINE), egui::StrokeKind::Inside);
-                        let te = ui.put(field.shrink2(egui::vec2(6.0, 3.0)), egui::TextEdit::singleline(&mut self.slot_name).font(egui::FontId::proportional(15.0)).frame(egui::Frame::NONE).vertical_align(egui::Align::Center).desired_width(field.width() - 12.0));
+                        let te = ui.put(field.shrink2(egui::vec2(6.0, 3.0)), egui::TextEdit::singleline(&mut self.slot_name).font(egui::FontId::proportional(15.0)).frame(egui::Frame::NONE).align(egui::Align2::LEFT_CENTER).desired_width(field.width() - 12.0));
                         if self.slot_focus {
                             te.request_focus();
                             self.slot_focus = false;
@@ -2114,7 +2115,7 @@ impl CrateApp {
                             ui.painter().hline(x..=(x + 3.0).min(name_rect.left() + w), uy, egui::Stroke::new(1.0, Color32::from_rgb(0x4A, 0x4D, 0x57)));
                             x += 6.0;
                         }
-                        let nr = ui.interact(egui::Rect::from_min_size(name_rect.min, egui::vec2(w, 26.0)), ui.id().with(("slot-name", i)), egui::Sense::click());
+                        let nr = ui.interact(egui::Rect::from_min_size(name_rect.min, egui::vec2(w, 26.0)), ui.scope_id().with(("slot-name", i)), egui::Sense::click());
                         if nr.clicked() {
                             act = Some(SlotAct::StartRename(i));
                         }
@@ -2129,7 +2130,7 @@ impl CrateApp {
                             ui.painter().hline(x..=(x + 3.0).min((rect.left() + 13.0) + tw), ty + 15.0, egui::Stroke::new(1.0, Color32::from_rgb(0x4A, 0x4D, 0x57)));
                             x += 6.0;
                         }
-                        if ui.interact(egui::Rect::from_min_size(egui::pos2(rect.left() + 13.0, ty), egui::vec2(tw, 16.0)), ui.id().with(("slot-times", i)), egui::Sense::click()).clicked() {
+                        if ui.interact(egui::Rect::from_min_size(egui::pos2(rect.left() + 13.0, ty), egui::vec2(tw, 16.0)), ui.scope_id().with(("slot-times", i)), egui::Sense::click()).clicked() {
                             act = Some(SlotAct::ChangeTimes(i));
                         }
                     } else if !renaming && gigs::fixture_variant().is_none() {
@@ -2141,18 +2142,18 @@ impl CrateApp {
                             ui.painter().hline(x..=(x + 3.0).min(rect.left() + 13.0 + tw), ty + 14.0, egui::Stroke::new(1.0, Color32::from_rgb(0x4A, 0x4D, 0x57)));
                             x += 6.0;
                         }
-                        if ui.interact(egui::Rect::from_min_size(egui::pos2(rect.left() + 13.0, ty), egui::vec2(tw, 16.0)), ui.id().with(("slot-times", i)), egui::Sense::click()).clicked() {
+                        if ui.interact(egui::Rect::from_min_size(egui::pos2(rect.left() + 13.0, ty), egui::vec2(tw, 16.0)), ui.scope_id().with(("slot-times", i)), egui::Sense::click()).clicked() {
                             act = Some(SlotAct::ChangeTimes(i));
                         }
                     }
                     // the clock time of a track: the slot's start plus the real lengths of the tracks before it (only where the slot has a start)
                     let mut run_min = 0.0f64;
-                    // the track lists of this slot, each a bordered row ("▸"/"▾", name, "N · h:mm"); an open list shows its tracks (name, key, BPM)
+                    // the track lists of this slot, each a bordered row ("â–¸"/"â–¾", name, "N Â· h:mm"); an open list shows its tracks (name, key, BPM)
                     let mut y = rect.top() + head_h + 10.0;
                     for l in lists_now.iter().filter(|l| l.slot == i) {
                         let row = egui::Rect::from_min_size(egui::pos2(rect.left() + 11.0, y), egui::vec2(rect.width() - 22.0, LIST_H));
                         let is_open = open_now.contains(&l.id);
-                        let rr = ui.interact(row, ui.id().with(("tl-row", l.id)), egui::Sense::click());
+                        let rr = ui.interact(row, ui.scope_id().with(("tl-row", l.id)), egui::Sense::click());
                         if is_open || rr.hovered() {
                             ui.painter().rect_filled(row, 6.0, theme::BOARD_RAISE);
                         }
@@ -2164,7 +2165,7 @@ impl CrateApp {
                         let name_box = egui::Rect::from_min_max(egui::pos2(row.left() + 26.0, row.top() + 4.0), egui::pos2(row.right() - sum_w - 18.0, row.bottom() - 4.0));
                         if self.list_rename == Some(l.id) {
                             ui.painter().rect_stroke(name_box.expand(1.0), 5.0, egui::Stroke::new(1.0, theme::ACCENT_LINE), egui::StrokeKind::Outside);
-                            let te = ui.put(name_box, egui::TextEdit::singleline(&mut self.list_name).frame(egui::Frame::NONE).vertical_align(egui::Align::Center).desired_width(name_box.width()));
+                            let te = ui.put(name_box, egui::TextEdit::singleline(&mut self.list_name).frame(egui::Frame::NONE).align(egui::Align2::LEFT_CENTER).desired_width(name_box.width()));
                             if self.list_focus {
                                 te.request_focus();
                                 self.list_focus = false;
@@ -2203,10 +2204,10 @@ impl CrateApp {
                                 }
                                 let tb = egui::Rect::from_center_size(egui::pos2(tr.left() + 8.0, tr.center().y), egui::vec2(16.0, 16.0));
                                 super::export_page::mark(ui.painter(), tb.center(), on_tick as u8, 16.0, &|c| c);
-                                if ui.interact(tb.expand(4.0), ui.id().with(("tl-tick", l.id, t.record)), egui::Sense::click()).clicked() {
+                                if ui.interact(tb.expand(4.0), ui.scope_id().with(("tl-tick", l.id, t.record)), egui::Sense::click()).clicked() {
                                     toggle_tick(&mut self.list_sel, l.id, t.record);
                                 }
-                                let trow = ui.interact(tr, ui.id().with(("tl-track", l.id, t.record)), egui::Sense::click());
+                                let trow = ui.interact(tr, ui.scope_id().with(("tl-track", l.id, t.record)), egui::Sense::click());
                                 if on_tick && trow.secondary_clicked() {
                                     self.tick_menu = Some((l.id, trow.interact_pointer_pos().unwrap_or(tr.center()), false));
                                 }
@@ -2235,7 +2236,7 @@ impl CrateApp {
                                 let ar = egui::Rect::from_min_size(egui::pos2(rect.left() + 20.0, y), egui::vec2((rect.width() - 40.0).min(150.0), ADD_H));
                                 dashed(ui.painter(), ar, theme::LINE2);
                                 ui.painter().text(ar.center(), egui::Align2::CENTER_CENTER, "+ Add songs", egui::FontId::proportional(11.5), theme::ACCENT_TEXT);
-                                if ui.interact(ar, ui.id().with(("add-songs", l.id)), egui::Sense::click()).clicked() {
+                                if ui.interact(ar, ui.scope_id().with(("add-songs", l.id)), egui::Sense::click()).clicked() {
                                     act = Some(SlotAct::AddSongs(l.id));
                                 }
                                 y += ADD_H + 6.0;
@@ -2250,10 +2251,10 @@ impl CrateApp {
                         let rr = egui::Rect::from_min_size(egui::pos2(rect.left() + 11.0 + k as f32 * (btn_w + 6.0), y + 1.0), egui::vec2(btn_w, 26.0));
                         dashed(ui.painter(), rr, theme::LINE2);
                         ui.painter().with_clip_rect(rr.shrink(2.0)).text(rr.center(), egui::Align2::CENTER_CENTER, text, egui::FontId::proportional(btn_font), if k == 1 { theme::ACCENT_TEXT } else { theme::GREY });
-                        if k == 0 && ui.interact(rr, ui.id().with(("add-list", i)), egui::Sense::click()).clicked() {
+                        if k == 0 && ui.interact(rr, ui.scope_id().with(("add-list", i)), egui::Sense::click()).clicked() {
                             act = Some(SlotAct::AddList(i));
                         }
-                        if k == 1 && ui.interact(rr, ui.id().with(("from-rules", i)), egui::Sense::click()).clicked() {
+                        if k == 1 && ui.interact(rr, ui.scope_id().with(("from-rules", i)), egui::Sense::click()).clicked() {
                             act = Some(SlotAct::FromRules(i));
                         }
                     }
@@ -2262,13 +2263,13 @@ impl CrateApp {
                 let add_rect = egui::Rect::from_min_size(block.min + egui::vec2(ws.iter().sum::<f32>() + n as f32 * gap, 0.0), egui::vec2(add_w, card_h));
                 dashed(ui.painter(), add_rect, theme::LINE2);
                 ui.painter().text(add_rect.center(), egui::Align2::CENTER_CENTER, "+ Add slot", egui::FontId::proportional(13.0), theme::ACCENT_TEXT);
-                if ui.interact(add_rect, ui.id().with("slot-add"), egui::Sense::click()).clicked() {
+                if ui.interact(add_rect, ui.scope_id().with("slot-add"), egui::Sense::click()).clicked() {
                     act = Some(SlotAct::Add);
                 }
             });
         });
         self.slot_menu_ui(ui.ctx(), &mut act);
-        // the right-click menu of the ticked tracks: Remove from list, Move to another list…, Export…
+        // the right-click menu of the ticked tracks: Remove from list, Move to another listâ€¦, Exportâ€¦
         if let Some((ml, mpos, picking)) = self.tick_menu {
             let ticked: Vec<[u8; 16]> = self.list_sel.as_ref().filter(|(l, _)| *l == ml).map(|(_, r)| r.clone()).unwrap_or_default();
             // the picker names the gig's other lists, those of this list's own slot first, then the rest in slot order
@@ -2281,7 +2282,7 @@ impl CrateApp {
             let mut move_to: Option<i64> = None;
             let mut move_row = egui::Rect::NOTHING;
             let frame = || egui::Frame::new().fill(Color32::from_rgb(0x1A, 0x1D, 0x22)).stroke(egui::Stroke::new(1.0, Color32::from_rgb(0x3A, 0x3F, 0x48))).corner_radius(8.0).inner_margin(4.0);
-            let menu = egui::Area::new(egui::Id::new("tick-menu")).order(egui::Order::Foreground).fixed_pos(mpos).show(ui.ctx(), |ui| {
+            let menu = egui::Area::new(egui::Id::unique("tick-menu")).order(egui::Order::Foreground).fixed_pos(mpos).show(ui.ctx(), |ui| {
                 frame().show(ui, |ui| {
                     ui.set_width(220.0);
                     // the small grey line over the items: how many tracks are ticked
@@ -2304,10 +2305,10 @@ impl CrateApp {
                     }
                 });
             });
-            // "Move to another list…" opens a submenu beside the menu, listing the gig's other track lists by name
+            // "Move to another listâ€¦" opens a submenu beside the menu, listing the gig's other track lists by name
             let mut sub_rect = egui::Rect::NOTHING;
             if picking {
-                let sub = egui::Area::new(egui::Id::new("tick-submenu")).order(egui::Order::Foreground).fixed_pos(egui::pos2(menu.response.rect.right() + 2.0, move_row.top() - 4.0)).show(ui.ctx(), |ui| {
+                let sub = egui::Area::new(egui::Id::unique("tick-submenu")).order(egui::Order::Foreground).fixed_pos(egui::pos2(menu.response.rect.right() + 2.0, move_row.top() - 4.0)).show(ui.ctx(), |ui| {
                     frame().show(ui, |ui| {
                         ui.set_width(200.0);
                         for (to, name) in &others {
@@ -2368,13 +2369,13 @@ impl CrateApp {
         }
     }
 
-    /// The slot menu: Rename, Change times…, Move left, Move right, Duplicate slot, Remove slot (the gig view and the played gig's profile share it).
+    /// The slot menu: Rename, Change timesâ€¦, Move left, Move right, Duplicate slot, Remove slot (the gig view and the played gig's profile share it).
     fn slot_menu_ui(&mut self, ctx: &egui::Context, act: &mut Option<SlotAct>) {
-        // the slot menu: Rename, Change times…, Move left, Move right, Duplicate slot, Remove slot
+        // the slot menu: Rename, Change timesâ€¦, Move left, Move right, Duplicate slot, Remove slot
         if let Some((mi, card_tr)) = self.slot_menu {
             // right-aligned under the "..." button: 8 px in from the card's right edge, 44 px under the card's top (200 px wide with its frame)
             let pos = egui::pos2(card_tr.x - 8.0 - 200.0, card_tr.y + 44.0);
-            let menu = egui::Area::new(egui::Id::new("slot-menu")).order(egui::Order::Foreground).fixed_pos(pos).show(ctx, |ui| {
+            let menu = egui::Area::new(egui::Id::unique("slot-menu")).order(egui::Order::Foreground).fixed_pos(pos).show(ctx, |ui| {
                 egui::Frame::new().fill(Color32::from_rgb(0x1A, 0x1D, 0x22)).stroke(egui::Stroke::new(1.0, Color32::from_rgb(0x3A, 0x3F, 0x48))).corner_radius(8.0).inner_margin(4.0).show(ui, |ui| {
                     ui.set_width(192.0);
                     for (text, red) in [("Rename", false), ("Change times\u{2026}", false), ("Move left", false), ("Move right", false), ("Duplicate slot", false), ("Remove slot", true)] {
@@ -2559,7 +2560,7 @@ impl CrateApp {
             }
         }
         // the dark veil behind the dialog (62%), which also keeps clicks from reaching the page
-        egui::Area::new(egui::Id::new("new-gig-veil")).order(egui::Order::Middle).fixed_pos(egui::pos2(0.0, 0.0)).show(ctx, |ui| {
+        egui::Area::new(egui::Id::unique("new-gig-veil")).order(egui::Order::Middle).fixed_pos(egui::pos2(0.0, 0.0)).show(ctx, |ui| {
             let screen = ctx.content_rect();
             ui.painter().rect_filled(screen, 0.0, Color32::from_rgba_unmultiplied(0, 0, 0, 158));
             ui.allocate_rect(screen, egui::Sense::click());
@@ -2665,7 +2666,7 @@ impl CrateApp {
                                     chips(ui, slots, false);
                                 })
                                 .response;
-                            if ui.interact(r.rect, ui.id().with(("basis", i)), egui::Sense::click()).clicked() {
+                            if ui.interact(r.rect, ui.scope_id().with(("basis", i)), egui::Sense::click()).clicked() {
                                 dlg.basis = i;
                             }
                             ui.add_space(6.0);
@@ -2880,7 +2881,7 @@ impl CrateApp {
     }
 
     fn gig_play_history(&self, ui: &egui::Ui, g: &Gig, lists: &[gigs::TrackList]) -> Option<gigs::PlayHistoryStats> {
-        let key = egui::Id::new("gig-play-history-cache");
+        let key = egui::Id::unique("gig-play-history-cache");
         let fresh = ui.ctx().data(|d| {
             d.get_temp::<(i64, std::time::Instant, Option<gigs::PlayHistoryStats>)>(key)
                 .filter(|(gid, at, _)| *gid == g.id && at.elapsed() < std::time::Duration::from_secs(3))

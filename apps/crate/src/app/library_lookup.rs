@@ -18,8 +18,6 @@ pub struct LibraryLookupUi {
     pub queue: Option<BatchLookupQueue>,
     pub modal_open: bool,
     pub note: Option<String>,
-    /// NB-001: pending whole-library confirmation (`None` when confirmed or idle)
-    pub confirm_uids: Option<Vec<[u8; 16]>>,
 }
 
 #[derive(Clone, Default)]
@@ -44,7 +42,6 @@ impl CrateApp {
                     queue: None,
                     modal_open: false,
                     note: Some("All tracks already have album, genre, year, and cover art.".into()),
-                    confirm_uids: None,
                 });
             }
             return;
@@ -87,7 +84,6 @@ impl CrateApp {
             queue: Some(queue),
             modal_open: open_modal,
             note: None,
-            confirm_uids: None,
         });
     }
 
@@ -130,12 +126,7 @@ impl CrateApp {
             return;
         }
         // NB-001: any library-wide batch job shows estimated time & cost and waits for user confirmation
-        self.lookup_batch = Some(LibraryLookupUi {
-            queue: None,
-            modal_open: false,
-            note: None,
-            confirm_uids: Some(uids),
-        });
+        self.heavy_job_confirm = Some(crate::heavy_job::ConfirmHeavyJob::for_hunt_all(uids));
     }
 
     /// Non-blocking progress banner shown at the top of the Library page during/after a batch hunt.
@@ -264,56 +255,6 @@ impl CrateApp {
     /// Review/apply modal for matched & ambiguous fields before committing to DB + `art-cache`.
     pub(super) fn lookup_review_modal_ui(&mut self, ctx: &egui::Context) {
         let lib_dir = self.library.as_ref().ok().map(|l| l.dir.clone());
-        let pending_confirm = self
-            .lookup_batch
-            .as_ref()
-            .and_then(|b| b.confirm_uids.clone());
-        if let Some(uids) = pending_confirm {
-            let mut confirm_start = false;
-            let mut confirm_cancel = false;
-            let n = uids.len();
-            let est_secs = n as u64;
-            let est_art_mb = (n as f64 * 0.25).round().max(1.0);
-            egui::Window::new("Confirm library metadata hunt")
-                .id(egui::Id::new("library-lookup-confirm-modal"))
-                .collapsible(false)
-                .resizable(false)
-                .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
-                .fixed_size([480.0, 210.0])
-                .frame(
-                    egui::Frame::new()
-                        .fill(theme::BOARD_PANEL)
-                        .stroke(egui::Stroke::new(1.0, theme::LINE2))
-                        .corner_radius(10.0)
-                        .inner_margin(16.0),
-                )
-                .show(ctx, |ui| {
-                    ui.label(RichText::new("Whole-library metadata & art hunt (NB-001)").size(15.0).color(theme::TEXT));
-                    ui.add_space(6.0);
-                    ui.label(
-                        RichText::new(format!(
-                            "Found {n} unmatched tracks.\nEstimated time: ~{est_secs} s (rate-limited to 1 req/s).\nEstimated cache disk cost: ~{est_art_mb:.0} MB in art-cache.\nMusic files on disk are never touched."
-                        ))
-                        .size(12.0)
-                        .color(theme::TEXT_2),
-                    );
-                    ui.add_space(12.0);
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui.add(egui::Button::new("Start hunt").fill(theme::ACCENT).stroke(egui::Stroke::NONE)).clicked() {
-                            confirm_start = true;
-                        }
-                        if ui.button("Cancel").clicked() {
-                            confirm_cancel = true;
-                        }
-                    });
-                });
-            if confirm_start {
-                self.start_batch_lookup(&uids, false);
-            } else if confirm_cancel {
-                self.lookup_batch = None;
-            }
-            return;
-        }
         let Some(ref mut batch) = self.lookup_batch else { return };
         if !batch.modal_open {
             return;
@@ -330,7 +271,7 @@ impl CrateApp {
 
         let mut open = true;
         egui::Window::new("Look up metadata & album art")
-            .id(egui::Id::new("library-lookup-review-modal"))
+            .id(egui::Id::unique("library-lookup-review-modal"))
             .open(&mut open)
             .collapsible(false)
             .resizable(true)
@@ -350,7 +291,7 @@ impl CrateApp {
                 let done = g.done;
                 let running = g.running;
 
-                let tok_id = egui::Id::new("library-lookup-discogs-token");
+                let tok_id = egui::Id::unique("library-lookup-discogs-token");
                 let mut tok_ui = ui.ctx().data(|d| d.get_temp::<LookupTokenUi>(tok_id)).unwrap_or_default();
 
                 ui.horizontal(|ui| {

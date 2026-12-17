@@ -170,6 +170,7 @@ pub enum Tab {
     Format,
 }
 
+#[cfg(test)]
 fn clock_ms(ms: f64) -> String {
     let t = (ms / 100.0).round() as u64; // tenths of a second
     format!("{}:{:02}.{}", t / 600, (t / 10) % 60, t % 10)
@@ -178,7 +179,7 @@ fn clock_ms(ms: f64) -> String {
 /// The File column's facts for a song: format, sample rate, bit depth, bitrate, channels, length, size, location, played. Read once per song from the
 /// file's own properties (read-only) and kept for the session; what cannot be read is left out.
 fn file_facts(ctx: &egui::Context, r: &combine_library::api::Row, db: Option<&std::path::Path>) -> Vec<(&'static str, String)> {
-    let id = egui::Id::new(("ed-file-facts", r.uid));
+    let id = egui::Id::unique(("ed-file-facts", r.uid));
     if let Some(v) = ctx.data(|d| d.get_temp::<Vec<(&'static str, String)>>(id)) {
         return v;
     }
@@ -218,7 +219,7 @@ fn file_facts(ctx: &egui::Context, r: &combine_library::api::Row, db: Option<&st
         }
         out.push(("Location", p.to_string()));
     }
-    // EDT-056: "Added 10 Nov 2026 · from Traktor"; the source is the import the song came from, or Crate itself
+    // EDT-056: "Added 10 Nov 2026 Â· from Traktor"; the source is the import the song came from, or Crate itself
     if let Some(d) = r.date_added {
         let src = db.and_then(|db| crate::lib_facts::source_of(db, r.uid)).unwrap_or_else(|| "Crate".to_string());
         out.push(("Added", format!("{} \u{00B7} from {src}", super::track_panel::day_month_year(d))));
@@ -236,11 +237,11 @@ fn file_facts(ctx: &egui::Context, r: &combine_library::api::Row, db: Option<&st
 }
 
 fn editor_is_floating(ctx: &egui::Context) -> bool {
-    ctx.data(|d| d.get_temp::<bool>(egui::Id::new("crate_editor_floating_open"))).unwrap_or(false)
+    ctx.data(|d| d.get_temp::<bool>(egui::Id::unique("crate_editor_floating_open"))).unwrap_or(false)
 }
 
 fn set_editor_floating(ctx: &egui::Context, v: bool) {
-    ctx.data_mut(|d| d.insert_temp(egui::Id::new("crate_editor_floating_open"), v));
+    ctx.data_mut(|d| d.insert_temp(egui::Id::unique("crate_editor_floating_open"), v));
 }
 
 impl CrateApp {
@@ -327,18 +328,18 @@ impl CrateApp {
                 done = true;
             }
             // a dimmed backdrop: the Library stays behind, unchanged
-            egui::Area::new(egui::Id::new("editor-dim")).order(egui::Order::Middle).fixed_pos(screen.min).show(ctx, |ui| {
+            egui::Area::new(egui::Id::unique("editor-dim")).order(egui::Order::Middle).fixed_pos(screen.min).show(ctx, |ui| {
                 ui.painter().rect_filled(screen, 0.0, egui::Color32::from_black_alpha(140));
                 ui.allocate_rect(screen, egui::Sense::click_and_drag());
             });
             // EDF-005 / EDF-010: the caption chip and window open at fixed coordinates (112 / 150)
-            egui::Area::new(egui::Id::new("editor-chip")).order(egui::Order::Foreground).fixed_pos(egui::pos2(screen.left() + 240.0, screen.top() + 112.0)).show(ctx, |ui| {
+            egui::Area::new(egui::Id::unique("editor-chip")).order(egui::Order::Foreground).fixed_pos(egui::pos2(screen.left() + 240.0, screen.top() + 112.0)).show(ctx, |ui| {
                 egui::Frame::new().fill(theme::BOARD_BAR.gamma_multiply(0.92)).stroke(egui::Stroke::new(1.0, theme::LINE2)).corner_radius(14.0).inner_margin(egui::Margin::symmetric(12, 4)).show(ui, |ui| {
                     ui.label(RichText::new("Opened from Edit grid and cues \u{00B7} floats over the library \u{00B7} Esc or Done closes it").size(12.0).color(theme::TEXT_2));
                 });
             });
             let lower_max_h = (screen.height() - 150.0 - 44.0 - 28.0 - 265.0).max(160.0);
-            egui::Area::new(egui::Id::new("editor-window")).order(egui::Order::Foreground).fixed_pos(egui::pos2(screen.left() + 240.0, screen.top() + 150.0)).show(ctx, |ui| {
+            egui::Area::new(egui::Id::unique("editor-window")).order(egui::Order::Foreground).fixed_pos(egui::pos2(screen.left() + 240.0, screen.top() + 150.0)).show(ctx, |ui| {
                 egui::Frame::new().fill(egui::Color32::from_rgb(0x11, 0x13, 0x17)).stroke(egui::Stroke::new(1.0, egui::Color32::from_rgb(0x3A, 0x3F, 0x48))).corner_radius(12.0).shadow(egui::Shadow { offset: [0, 8], blur: 24, spread: 0, color: egui::Color32::from_black_alpha(160) }).inner_margin(14.0).show(ui, |ui| {
                     ui.set_width(w - 28.0);
                     ui.set_max_width(w - 28.0);
@@ -422,7 +423,7 @@ impl CrateApp {
         // buttons: 28 px tall, 6 px corners
         let button = |ui: &mut egui::Ui, right: f32, w: f32, text: &str, solid: bool| -> (f32, bool) {
             let rect = egui::Rect::from_min_size(egui::pos2(right - w, cy - 14.0), egui::vec2(w, 28.0));
-            let resp = ui.interact(rect, ui.id().with(text), egui::Sense::click());
+            let resp = ui.interact(rect, ui.scope_id().with(text), egui::Sense::click());
             let (fill, stroke, col) = if solid {
                 (egui::Color32::from_rgb(0x2F, 0x6F, 0xDB), egui::Stroke::NONE, egui::Color32::WHITE)
             } else {
@@ -434,7 +435,7 @@ impl CrateApp {
         };
         // Small pop-out / dock-back icon button to the right of Done
         let pop_rect = egui::Rect::from_min_size(egui::pos2(hr.right() - 28.0, cy - 14.0), egui::vec2(28.0, 28.0));
-        let pop_resp = ui.interact(pop_rect, ui.id().with("pop-out-btn"), egui::Sense::click());
+        let pop_resp = ui.interact(pop_rect, ui.scope_id().with("pop-out-btn"), egui::Sense::click());
         let p = ui.painter();
         p.rect(
             pop_rect,
@@ -475,7 +476,7 @@ impl CrateApp {
         // EDT-006: the tooltip; CRATE_SHOT_EDITOR_TIP=1 draws it open for a still
         let tip = "Your chosen external editor, set in Preferences";
         let brect = egui::Rect::from_min_size(egui::pos2(r1 - 140.0, cy - 14.0), egui::vec2(140.0, 28.0));
-        ui.interact(brect, ui.id().with("audacity-tip"), egui::Sense::hover()).on_hover_text(tip);
+        ui.interact(brect, ui.scope_id().with("audacity-tip"), egui::Sense::hover()).on_hover_text(tip);
         let show_audacity_tip = std::env::var_os("CRATE_SHOT_EDITOR_TIP").is_some()
             || matches!(std::env::var("CRATE_SHOT_HOVER").ok().as_deref(), Some("audacity" | "EDT-006"));
         if show_audacity_tip {
@@ -483,7 +484,7 @@ impl CrateApp {
             let tw = g.size().x + 16.0;
             let x = brect.left().clamp(8.0, (ui.ctx().content_rect().right() - tw - 8.0).max(8.0));
             let pos = egui::pos2(x, brect.bottom() + 6.0);
-            egui::Area::new(egui::Id::new("audacity-tip-layer"))
+            egui::Area::new(egui::Id::unique("audacity-tip-layer"))
                 .order(egui::Order::Tooltip)
                 .fixed_pos(pos)
                 .interactable(false)
@@ -644,6 +645,7 @@ impl CrateApp {
 
     /// Reverts all Crate-only edits for `uid`: edited tags (back to `tags_read`), editor extras (`ed_store`),
     /// local extras (`composer`/`colour`/`grouping`/`tags`), and beat grid (back to earliest `'grid:before'`).
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(super) fn revert_all_edits(&mut self, uid: combine_library::api::Uid) {
         self.ed.cue_undo.clear();
         self.ed.cue_redo.clear();
@@ -710,8 +712,8 @@ impl CrateApp {
     }
 
     /// EDT-047..058: Track info. Left: the song image box, the fields the library keeps (an input per editable field, saved when you leave it; Key, BPM and
-    /// Rating shown), the "Fits in" line. Right, 250 px: the File column (facts read from the file, Show in folder, Write tags to file…). A field the library
-    /// has no place for (Remixer, Label, Catalog no. …) is not drawn: the board's rule is that rows without real data are hidden.
+    /// Rating shown), the "Fits in" line. Right, 250 px: the File column (facts read from the file, Show in folder, Write tags to fileâ€¦). A field the library
+    /// has no place for (Remixer, Label, Catalog no. â€¦) is not drawn: the board's rule is that rows without real data are hidden.
     fn editor_info(&mut self, ui: &mut egui::Ui, r: &combine_library::api::Row) {
         use crate::table::Column as C;
         let edited = self.table.edited.get(&r.uid).cloned().unwrap_or_default();
@@ -732,7 +734,7 @@ impl CrateApp {
                     let ext = xdir.as_ref().map(|d| crate::extras::get(d, &r.uid)).unwrap_or_default();
                     let img = ext.get("image").cloned().filter(|p| std::path::Path::new(p).is_file());
                     let tex = img.as_ref().and_then(|p| {
-                        let id = egui::Id::new(("song-image", p.clone()));
+                        let id = egui::Id::unique(("song-image", p.clone()));
                         match ui.data(|d| d.get_temp::<Option<egui::TextureHandle>>(id)) {
                             Some(t) => t,
                             None => {
@@ -751,7 +753,7 @@ impl CrateApp {
                     }
                     let (mut add, mut remove) = (false, false);
                     let shot_lookup = self.shot.is_some() && lookup_src().is_some();
-                    let mb_id = egui::Id::new(("ed-mb-lookup", r.uid));
+                    let mb_id = egui::Id::unique(("ed-mb-lookup", r.uid));
                     let mb_arc: std::sync::Arc<std::sync::Mutex<MbLookupState>> = ui.ctx().data_mut(|d| {
                         d.get_temp_mut_or_insert_with(mb_id, || std::sync::Arc::new(std::sync::Mutex::new(MbLookupState::default()))).clone()
                     });
@@ -795,7 +797,7 @@ impl CrateApp {
                                         match crate::online_lookup::apply_lookup_match_to_library(&l.handle, &l.dir, r.uid, r.rev, &[], Some(&bytes)) {
                                             Ok(summary) => {
                                                 if let Some(p) = summary.art_saved_path {
-                                                    ui.ctx().data_mut(|data| data.remove::<Option<egui::TextureHandle>>(egui::Id::new(("song-image", p))));
+                                                    ui.ctx().data_mut(|data| data.remove::<Option<egui::TextureHandle>>(egui::Id::unique(("song-image", p))));
                                                 }
                                             }
                                             Err(e) => self.table.error = Some(e),
@@ -813,7 +815,7 @@ impl CrateApp {
                         spawn_musicbrainz_lookup(ui.ctx(), &mb_arc, r);
                     }
                     if accept_all_empty {
-                        ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("ed-mb-accept-empty", r.uid)), true));
+                        ui.ctx().data_mut(|d| d.insert_temp(egui::Id::unique(("ed-mb-accept-empty", r.uid)), true));
                     }
                     if let Some(d) = xdir.as_ref() {
                         if add {
@@ -832,7 +834,7 @@ impl CrateApp {
                 // the fields grid: four columns, label 66 px, input 24 px
                 // the board's order; Composer, Grouping and Tags have no place in the library yet, so they are not drawn (rows without real data are hidden)
                 let ex = {
-                    let id = egui::Id::new(("ed-extra", r.uid, r.rev));
+                    let id = egui::Id::unique(("ed-extra", r.uid, r.rev));
                     match ui.data(|d| d.get_temp::<crate::edits::Extra>(id)) {
                         Some(e) => e,
                         None => {
@@ -868,7 +870,7 @@ impl CrateApp {
                     ("Tags", None, None, loc("tags")),
                 ];
                     let shot_lookup = self.shot.is_some() && lookup_src().is_some();
-                    let mb_id = egui::Id::new(("ed-mb-lookup", r.uid));
+                    let mb_id = egui::Id::unique(("ed-mb-lookup", r.uid));
                     let mb_arc: std::sync::Arc<std::sync::Mutex<MbLookupState>> = ui.ctx().data_mut(|d| {
                         d.get_temp_mut_or_insert_with(mb_id, || std::sync::Arc::new(std::sync::Mutex::new(MbLookupState::default()))).clone()
                     });
@@ -885,9 +887,9 @@ impl CrateApp {
                     } else {
                         Default::default()
                     };
-                    let mb_accept_empty = ui.data(|d| d.get_temp::<bool>(egui::Id::new(("ed-mb-accept-empty", r.uid))).unwrap_or(false));
+                    let mb_accept_empty = ui.data(|d| d.get_temp::<bool>(egui::Id::unique(("ed-mb-accept-empty", r.uid))).unwrap_or(false));
                     if mb_accept_empty {
-                        ui.data_mut(|d| d.remove::<bool>(egui::Id::new(("ed-mb-accept-empty", r.uid))));
+                        ui.data_mut(|d| d.remove::<bool>(egui::Id::unique(("ed-mb-accept-empty", r.uid))));
                     }
                     let mut apply_sugg: Vec<(String, String)> = Vec::new();
                     let label_w = 58.0_f32;
@@ -897,7 +899,7 @@ impl CrateApp {
                             ui.allocate_ui_with_layout(egui::vec2(label_w, 24.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
                                 ui.label(RichText::new(*name).size(11.5).color(theme::GREY));
                             });
-                            let id = egui::Id::new(("ed-field", r.uid, *name));
+                            let id = egui::Id::unique(("ed-field", r.uid, *name));
                             let live_val = live_sugg
                                 .get(*name)
                                 .filter(|s| !s.is_empty() && !live_field_matches(*name, value, s, r.key.as_deref(), r.bpm))
@@ -1176,13 +1178,13 @@ impl CrateApp {
         let Some(dlg) = self.tag_dlg.as_ref() else { return };
         let screen = ctx.content_rect();
         let (mut write, mut close) = (false, ctx.input(|i| i.key_pressed(egui::Key::Escape)));
-        egui::Area::new(egui::Id::new("tag-dim")).order(egui::Order::Tooltip).fixed_pos(screen.min).show(ctx, |ui| {
+        egui::Area::new(egui::Id::unique("tag-dim")).order(egui::Order::Tooltip).fixed_pos(screen.min).show(ctx, |ui| {
             ui.painter().rect_filled(screen, 0.0, egui::Color32::from_rgba_unmultiplied(5, 6, 8, 158));
             ui.allocate_rect(screen, egui::Sense::click_and_drag());
         });
         let (line, row_line, fill, line2) = (theme::BOARD_LINE, theme::BOARD_ROW_LINE, egui::Color32::from_rgb(0x1A, 0x1D, 0x22), egui::Color32::from_rgb(0x3A, 0x3F, 0x48));
         let w = 720.0;
-        egui::Area::new(egui::Id::new("tag-dialog")).order(egui::Order::Tooltip).fixed_pos(egui::pos2(screen.center().x - w / 2.0, screen.top() + 340.0f32.min(screen.height() * 0.3))).show(ctx, |ui| {
+        egui::Area::new(egui::Id::unique("tag-dialog")).order(egui::Order::Tooltip).fixed_pos(egui::pos2(screen.center().x - w / 2.0, screen.top() + 340.0f32.min(screen.height() * 0.3))).show(ctx, |ui| {
             egui::Frame::new().fill(fill).stroke(egui::Stroke::new(1.0, line2)).corner_radius(12.0).shadow(egui::Shadow { offset: [0, 12], blur: 40, spread: 0, color: egui::Color32::from_black_alpha(140) }).show(ui, |ui| {
                 ui.set_width(w);
                 ui.spacing_mut().item_spacing = egui::vec2(8.0, 0.0);
@@ -1231,7 +1233,7 @@ impl CrateApp {
                 ui.painter().text(egui::pos2(fr.left() + 18.0, cy), egui::Align2::LEFT_CENTER, "Crate keeps these edits in its own library unless you write them.", egui::FontId::proportional(12.0), theme::GREY);
                 let btn = |ui: &mut egui::Ui, right: f32, bw: f32, text: &str, primary: bool| -> bool {
                     let rect = egui::Rect::from_min_size(egui::pos2(right - bw, cy - 16.0), egui::vec2(bw, 32.0));
-                    let resp = ui.interact(rect, ui.id().with(text), egui::Sense::click());
+                    let resp = ui.interact(rect, ui.scope_id().with(text), egui::Sense::click());
                     let (f, st, col) = if primary { (egui::Color32::from_rgb(0x1D, 0x3A, 0x66), egui::Stroke::new(1.0, egui::Color32::from_rgb(0x36, 0x50, 0x6F)), egui::Color32::from_rgb(0xCF, 0xE2, 0xFF)) } else { (theme::BOARD_RAISE, egui::Stroke::new(1.0, theme::LINE2), theme::TEXT) };
                     ui.painter().rect(rect, 8.0, f, st, egui::StrokeKind::Inside);
                     ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, text, egui::FontId::proportional(13.0), col);
@@ -1473,6 +1475,7 @@ mod tests {
 }
 
 /// Read the earliest `'grid:before'` origin row for `uid` so `Revert all` can restore the imported/original grid.
+#[cfg_attr(not(test), allow(dead_code))]
 fn earliest_grid_before(db: &std::path::Path, uid: combine_library::api::Uid) -> Option<(f64, f64, bool)> {
     let c = rusqlite::Connection::open_with_flags(db, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).ok()?;
     let json_str: String = c
@@ -1791,7 +1794,7 @@ fn suggestion(src: &str, field: &str) -> Option<&'static str> {
     })
 }
 
-/// The slot after a field's input: a dimmed green "✓ value" button when the look-up state is shown and the suggestion differs, else the plain gap.
+/// The slot after a field's input: a dimmed green "âœ“ value" button when the look-up state is shown and the suggestion differs, else the plain gap.
 fn sugg_slot(ui: &mut egui::Ui, name: &str, current: &str, slot_w: f32) {
     match lookup_src().and_then(|s| suggestion(s, name).map(|v| (s, v))) {
         Some((src, v)) if v != current => {

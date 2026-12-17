@@ -45,6 +45,7 @@ fn probe(path: &Path) -> Option<(AudioCodecId, u32)> {
     Some((p.codec, p.sample_rate.unwrap_or(0)))
 }
 
+#[cfg_attr(not(test), allow(dead_code))]
 pub fn is_lossless(path: &Path) -> bool {
     lossless_extension(path) || (mixed_extension(path) && probe(path).is_some_and(|(c, _)| codec_is_lossless(c)))
 }

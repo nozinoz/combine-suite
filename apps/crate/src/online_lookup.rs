@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 
 use crate::table::Column as C;
 
-const USER_AGENT: &str = "CombineCrate/0.4.1 (+https://combine.audio)";
+const USER_AGENT: &str = "CombineCrate/0.4.24 (+https://combine.audio)";
 
 static ACTIVE_DISCOGS_TOKEN: Mutex<Option<String>> = Mutex::new(None);
 
@@ -1653,6 +1653,7 @@ impl BatchLookupQueue {
 /// Minimal recursive-descent JSON value for parsing MusicBrainz, iTunes, and `grid:before` JSON.
 pub(crate) enum MbJson {
     Null,
+    #[allow(dead_code)] // JSON parser variant retained for schema completeness
     Bool(bool),
     Num(f64),
     Str(String),

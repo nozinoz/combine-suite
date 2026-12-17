@@ -206,7 +206,7 @@ impl CrateApp {
                                         egui::ScrollArea::vertical().id_salt("smart-preview").max_height(140.0).show(ui, |ui| {
                                             for r in &page.rows {
                                                 ui.horizontal(|ui| {
-                                                    ui.label(RichText::new(format!("{} — {}", r.title.as_deref().unwrap_or(""), r.artist.as_deref().unwrap_or(""))).size(11.5).color(theme::TEXT_2));
+                                                    ui.label(RichText::new(format!("{} â€” {}", r.title.as_deref().unwrap_or(""), r.artist.as_deref().unwrap_or(""))).size(11.5).color(theme::TEXT_2));
                                                 });
                                             }
                                         });
@@ -350,7 +350,7 @@ impl CrateApp {
                 }
                 for m in &found {
                     ui.horizontal(|ui| {
-                        let id = egui::Id::new(("related-row", m.uid));
+                        let id = egui::Id::unique(("related-row", m.uid));
                         ui.dnd_drag_source(id, Carry::Song(m.uid), |ui| {
                             ui.horizontal(|ui| {
                                 ui.add_sized([44.0, 22.0], egui::Label::new(RichText::new(format!("{}%", m.percent)).size(12.5).color(theme::ACCENT)));
@@ -379,7 +379,7 @@ impl CrateApp {
         let Some(h) = self.library.as_ref().ok().map(|l| l.handle.clone()) else { return };
         let dir = self.dir.clone();
         let rows = crate::related::cached_rows(&h);
-        let key = egui::Id::new("to-play-list");
+        let key = egui::Id::unique("to-play-list");
         let mut list: Vec<[u8; 16]> = ui.data(|d| d.get_temp(key)).unwrap_or_else(|| crate::to_play::load(&dir));
         // test render only: CRATE_SHOT_TOPLAY=1 fills the list with the first four songs
         if std::env::var_os("CRATE_SHOT_TOPLAY").is_some() && list.is_empty() && self.shot.is_some() {
@@ -416,7 +416,7 @@ impl CrateApp {
                     None => ("(a song that is no longer in the library)".to_string(), String::new(), theme::LINE),
                 };
                 let resp = ui
-                    .dnd_drag_source(egui::Id::new(("to-play-row", i)), Carry::At(i), |ui| {
+                    .dnd_drag_source(egui::Id::unique(("to-play-row", i)), Carry::At(i), |ui| {
                         ui.horizontal(|ui| {
                             ui.set_height(38.0);
                             ui.label(RichText::new("\u{22EE}\u{22EE}").size(12.0).color(theme::GREY));

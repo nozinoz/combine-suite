@@ -53,13 +53,13 @@ pub fn run_rule(h: &combine_library::LibraryHandle, rule: &str) -> Found {
     out
 }
 
-/// A chip in plain words, as the board draws it: "bpm:122-126" reads "bpm 122-126", "rating:>=3" reads "rating ≥ 3".
+/// A chip in plain words, as the board draws it: "bpm:122-126" reads "bpm 122-126", "rating:>=3" reads "rating â‰¥ 3".
 fn chip_words(label: &str) -> String {
     let Some((k, v)) = label.split_once(':') else { return label.to_string() };
     let v = if let Some(r) = v.strip_prefix(">=") {
-        format!("≥ {r}")
+        format!("â‰¥ {r}")
     } else if let Some(r) = v.strip_prefix("<=") {
-        format!("≤ {r}")
+        format!("â‰¤ {r}")
     } else {
         v.trim_matches('"').to_string()
     };
@@ -120,7 +120,7 @@ impl CrateApp {
         }
         let mut close = false;
         let mut add = false;
-        egui::Area::new(egui::Id::new("rules-veil")).order(egui::Order::Middle).fixed_pos(egui::pos2(0.0, 0.0)).show(ctx, |ui| {
+        egui::Area::new(egui::Id::unique("rules-veil")).order(egui::Order::Middle).fixed_pos(egui::pos2(0.0, 0.0)).show(ctx, |ui| {
             let screen = ctx.content_rect();
             ui.painter().rect_filled(screen, 0.0, Color32::from_rgba_unmultiplied(0, 0, 0, 158));
             ui.allocate_rect(screen, egui::Sense::click());
@@ -135,7 +135,7 @@ impl CrateApp {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.add_space(16.0);
                     let x = ui.add(egui::Button::new(RichText::new("\u{00D7}").size(16.0)).frame(false));
-                    x.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, "Close"));
+                    x.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Close"));
                     if x.clicked() {
                         close = true;
                     }
@@ -267,7 +267,7 @@ mod tests {
         let t = |n: usize, secs: f64| Found { tracks: (0..n).map(|i| ListTrack { record: [i as u8; 16], title: String::new(), artist: String::new(), key: String::new(), bpm: None, secs: None, path: String::new() }).collect(), secs };
         assert_eq!(match_text(&t(64, 250.0 * 60.0)), "64 tracks \u{00B7} 4:10 match");
         assert_eq!(match_text(&t(1, 300.0)), "1 track \u{00B7} 0:05 match");
-        assert_eq!((chip_words("bpm:122-126"), chip_words("rating:>=3"), chip_words("genre:deep house")), ("bpm 122-126".to_string(), "rating ≥ 3".to_string(), "genre deep house".to_string()));
+        assert_eq!((chip_words("bpm:122-126"), chip_words("rating:>=3"), chip_words("genre:deep house")), ("bpm 122-126".to_string(), "rating â‰¥ 3".to_string(), "genre deep house".to_string()));
         assert_eq!(match_text(&t(0, 0.0)), "0 tracks \u{00B7} 0:00 match");
     }
 

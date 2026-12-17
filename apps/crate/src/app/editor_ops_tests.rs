@@ -16,7 +16,6 @@ struct Rig {
     lib: crate::library::Library,
     uid: [u8; 16],
     db: PathBuf,
-    run: i64,
 }
 
 fn rig(name: &str, grid: Option<(f64, f64)>) -> Rig {
@@ -30,7 +29,7 @@ fn rig(name: &str, grid: Option<(f64, f64)>) -> Rig {
     let uid = lib.handle.find_by_path(&path).unwrap().expect("in");
     lib.handle.convert_pending(Role::Prep, uid, SR, 0).unwrap();
     let db = dir.join(crate::library::DB_NAME);
-    Rig { dir, lib, uid, db, run }
+    Rig { dir, lib, uid, db }
 }
 
 impl Rig {

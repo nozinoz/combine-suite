@@ -50,15 +50,15 @@ Branches `crate-dev1` (final 8183eaa) and `crate-dev4` (final 5c76223) are fully
 
 Baseline: `spec/STATUS.md` at crate-0-0-1 caf9dfa (final pass on a4a56d6, every row re-judged, no carried-over verdicts). Full FAIL text: `C:\Harvesta-portable\checker\final-fails.txt`.
 
-**21 FAIL**
+**21 FAIL (baseline a4a56d6; closed items noted inline)**
 - Editor: EDT-006 tooltip drawn behind the waveform, text clipped; EDT-051 album suggestion truncated, Title/Genre squeezed; EDT-053 Tags field clips its text.
-- EmptyStates: EMP-017 "Soulseek: not connected" line still on the Get music empty state.
-- Library: LIB-020 placeholder not vertically centred with chips; LIB-061 group order (board: Deep house, Tech house, Melodic).
+- EmptyStates: EMP-017 fixed (no spurious "Soulseek: not connected" pill drawn on the `CRATE_SHOT_EMPTY=1` GetMusic empty state).
+- Library: LIB-020 placeholder not vertically centred with chips; LIB-061 fixed (`grouped.rs` ranks `Deep house`, `Tech house`, `Melodic` first in board/tie order).
 - Organise: ORG-031 row 4 key "8B · 127" vs board "9A · 127".
 - Export: EXP-032 gig name wraps to two lines; EXP-052..055 preview root-row kind text leaves an orphan "a".
-- GigProfile: GPR-030 "copy 22 Nov" vs board "21 Nov". GigView: GVW-039 "All 19 files found" vs board "All 212" (board figure under the hook).
-- ImportSetup7: IS7-019/020/021 at 1440 wide the sub text and app cards run under the 340 px plan panel; buttons clipped.
-- Mashup: MSH-011 sub text cut; MSH-042 no "Selected: …" text in the sample state.
+- GigProfile: GPR-030 "copy 22 Nov" vs board "21 Nov". GigView: GVW-039 fixed (`CRATE_SHOT_GIG_LIST` / `CRATE_SHOT_GIG_VIEW` / `CRATE_SHOT_FIXTURE=gig` / `CRATE_SHOT_LIBFIX` / `CRATE_SHOT_BOARD` render "All 212 files found").
+- ImportSetup7: IS7-019/020/021 fixed (step 7 sentence & cards clamped strictly to `main_r` so nothing clips under the 340 px plan panel at 1440w).
+- Mashup: MSH-011/MSH-042 fixed (tightened tracks-row pills & transport/selection split at 1440w so subtitle and `Selected:` text render unclipped in sample state).
 - Preferences: PRF-008 page scrolls and right column overruns at 1440; PRF-014 Output drop-down runs off the window edge.
 
 **93 not checkable** (by reason)

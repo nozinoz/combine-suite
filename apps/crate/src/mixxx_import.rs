@@ -98,7 +98,6 @@ pub struct Report {
 
 /// A read under way on its own thread: poll `done` from the window's frame.
 pub struct Job {
-    pub source: PathBuf,
     rx: std::sync::mpsc::Receiver<Result<Report, String>>,
 }
 
@@ -145,7 +144,7 @@ impl Job {
             });
             let _ = tx.send(r);
         });
-        Job { source: db.to_path_buf(), rx }
+        Job { rx }
     }
 
     pub fn done(&self) -> Option<Result<Report, String>> {

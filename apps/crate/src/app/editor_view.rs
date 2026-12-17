@@ -9,8 +9,6 @@ use crate::theme;
 use eframe::egui::{self, Color32, RichText};
 
 pub const ZOOMS: [f64; 5] = [4.0, 8.0, 16.0, 32.0, 64.0];
-pub const JUMPS: [f64; 5] = [1.0, 2.0, 4.0, 16.0, 32.0];
-pub const LOOPS: [f64; 7] = [0.5, 1.0, 2.0, 4.0, 8.0, 16.0, 32.0];
 pub const DECK_LOOP_SIZES: [f64; 7] = [1.0, 2.0, 4.0, 8.0, 16.0, 32.0, 64.0];
 pub const EQ_FREQS: [&str; 10] = ["31", "62", "125", "250", "500", "1k", "2k", "4k", "8k", "16k"];
 
@@ -35,7 +33,6 @@ pub struct EdState {
     pub head_ms: f64,
     pub glide: combine_wave::Glide,
     pub pad: i64,
-    pub jump: usize,
     pub loop_i: usize,
     pub loop_in: Option<f64>,
     pub loop_out: Option<f64>,
@@ -58,8 +55,6 @@ pub struct EdState {
     pub grid_drag: Option<f64>,
     /// EDT-038: the zoomed section shows frequency over time instead of the waveform
     pub spectral: bool,
-    /// dragging loop In (true) or Out (false) edge on the zoomed waveform
-    pub loop_drag: Option<bool>,
     /// cue undo/redo stacks
     pub cue_undo: Vec<Vec<CueRow>>,
     pub cue_redo: Vec<Vec<CueRow>>,
@@ -105,7 +100,6 @@ impl Default for EdState {
             head_ms: 0.0,
             glide: combine_wave::Glide::default(),
             pad: 1,
-            jump: 2,
             loop_i: 2,
             loop_in: None,
             loop_out: None,
@@ -126,7 +120,6 @@ impl Default for EdState {
             started: std::time::Instant::now(),
             grid_drag: None,
             spectral: false,
-            loop_drag: None,
             cue_undo: Vec::new(),
             cue_redo: Vec::new(),
             adv_panel: AdvPanel::Cue,
@@ -869,7 +862,7 @@ if self.shot.is_some() && std::env::var_os("CRATE_SHOT_EDITOR_AUDIO").is_some() 
                             if r.width() >= 28.0 {
                                 sp.text(r.left_center() + egui::vec2(3.0, 0.0), egui::Align2::LEFT_CENTER, sec.kind.short_label(), egui::FontId::proportional(8.5), Color32::WHITE);
                             }
-                            let sresp = ui.interact(r, ui.id().with(("sec-strip", sec.start_ms as i64)), egui::Sense::click())
+                            let sresp = ui.interact(r, ui.scope_id().with(("sec-strip", sec.start_ms as i64)), egui::Sense::click())
                                 .on_hover_text(format!("{} \u{00B7} {} (click to jump)", sec.kind.label(), clock(sec.start_ms)));
                             if sresp.clicked() {
                                 sec_seek = Some(sec.start_ms);
@@ -1167,7 +1160,7 @@ if self.shot.is_some() && std::env::var_os("CRATE_SHOT_EDITOR_AUDIO").is_some() 
             // a flag is dragged sideways (saved on release); anywhere else a click or a drag moves the playhead
             let mut over_flag = false;
             for (id, r) in &flag_hits {
-                let fr = ui.interact(*r, ui.id().with(("flag", *id)), egui::Sense::click_and_drag());
+                let fr = ui.interact(*r, ui.scope_id().with(("flag", *id)), egui::Sense::click_and_drag());
                 if fr.dragged() {
                     over_flag = true;
                     if let Some(pos) = fr.interact_pointer_pos() {
@@ -1201,7 +1194,7 @@ if self.shot.is_some() && std::env::var_os("CRATE_SHOT_EDITOR_AUDIO").is_some() 
                         let ex = x_at(ms);
                         if ex >= zr.left() - 6.0 && ex <= zr.right() + 6.0 {
                             let er = egui::Rect::from_center_size(egui::pos2(ex, zr.center().y), egui::vec2(10.0, zr.height()));
-                            let lr = ui.interact(er, ui.id().with(("ed-loop-edge", is_in)), egui::Sense::drag()).on_hover_cursor(egui::CursorIcon::ResizeHorizontal);
+                            let lr = ui.interact(er, ui.scope_id().with(("ed-loop-edge", is_in)), egui::Sense::drag()).on_hover_cursor(egui::CursorIcon::ResizeHorizontal);
                             if lr.dragged() {
                                 over_flag = true;
                                 if let Some(pos) = lr.interact_pointer_pos() {
@@ -1521,7 +1514,7 @@ if self.shot.is_some() && std::env::var_os("CRATE_SHOT_EDITOR_AUDIO").is_some() 
         }
     }
 
-    /// DECKS-style Advanced Deck panel (`CUE | GRID | TRIM` — no `MOVE` tab).
+    /// DECKS-style Advanced Deck panel (`CUE | GRID | TRIM` â€” no `MOVE` tab).
     fn ed_adv_panel(&mut self, ui: &mut egui::Ui, uid: [u8; 16], beats: Option<Beats>) {
         let total_w = ui.available_width();
         let sw_w = 54.0;
@@ -1555,7 +1548,7 @@ if self.shot.is_some() && std::env::var_os("CRATE_SHOT_EDITOR_AUDIO").is_some() 
         });
     }
 
-    /// DECKS CUE sub-panel: 8-cell hotcue bar (via `combine_deck_ui`) + cue management row (`◀| |▶ ▾ pos name | ▾ Type ‹ ▼ › 🗑 MAP`).
+    /// DECKS CUE sub-panel: 8-cell hotcue bar (via `combine_deck_ui`) + cue management row (`â—€| |â–¶ â–¾ pos name | â–¾ Type â€¹ â–¼ â€º ðŸ—‘ MAP`).
     fn ed_adv_cue(&mut self, ui: &mut egui::Ui, uid: [u8; 16], width: f32) {
         let cues = self.ed.cues.clone();
         let slots: Vec<combine_deck_ui::HotcueSlot> = (0..8i64)
@@ -1786,7 +1779,7 @@ if self.shot.is_some() && std::env::var_os("CRATE_SHOT_EDITOR_AUDIO").is_some() 
             // Center Wide BPM Readout Bar (leaves ~232 px for right cluster + TAP + spacing so nothing clips)
             let bpm_w = (ui.available_width() - 232.0).max(78.0);
             ui.allocate_ui_with_layout(egui::vec2(bpm_w, 54.0), egui::Layout::centered_and_justified(egui::Direction::LeftToRight), |ui| {
-                let te = ui.add_enabled(can_init, egui::TextEdit::singleline(&mut self.ed.bpm_buf).font(egui::FontId::monospace(14.0)).horizontal_align(egui::Align::Center));
+                let te = ui.add_enabled(can_init, egui::TextEdit::singleline(&mut self.ed.bpm_buf).font(egui::FontId::monospace(14.0)).align(egui::Align2::CENTER_CENTER));
                 if !te.has_focus() && self.ed.bpm_buf.trim().is_empty() {
                     if let Some(c) = cur {
                         self.ed.bpm_buf = format!("{:.3}", c.bpm);
@@ -2058,7 +2051,7 @@ if self.shot.is_some() && std::env::var_os("CRATE_SHOT_EDITOR_AUDIO").is_some() 
             if tool_btn(ui, "\u{2212}", false, live, 30.0).on_hover_text("BPM down 0.01").clicked() {
                 next = cur.map(|c| crate::grid_edit::nudge_bpm(c, -crate::grid_edit::BPM_STEP));
             }
-            let te = ui.add_enabled(live, egui::TextEdit::singleline(&mut self.ed.bpm_buf).desired_width(66.0).horizontal_align(egui::Align::Center));
+            let te = ui.add_enabled(live, egui::TextEdit::singleline(&mut self.ed.bpm_buf).desired_width(66.0).align(egui::Align2::CENTER_CENTER));
             if te.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
                 if let (Some(c), Ok(v)) = (cur, self.ed.bpm_buf.trim().parse::<f64>()) {
                     next = Some(crate::grid_edit::NewGrid { bpm: ((v * 100.0).round() / 100.0).clamp(20.0, 400.0), ..c });
@@ -2438,7 +2431,7 @@ if self.shot.is_some() && std::env::var_os("CRATE_SHOT_EDITOR_AUDIO").is_some() 
             (raw_peak_db, raw_peak_db)
         } else {
             let now = std::time::Instant::now();
-            let bid = egui::Id::new(("ed-peak-ballistics", uid));
+            let bid = egui::Id::unique(("ed-peak-ballistics", uid));
             let (mut held_db, mut held_at, mut meter_val, last_at) = ui
                 .ctx()
                 .data(|d| d.get_temp::<(f32, std::time::Instant, f32, std::time::Instant)>(bid))
@@ -2462,7 +2455,7 @@ if self.shot.is_some() && std::env::var_os("CRATE_SHOT_EDITOR_AUDIO").is_some() 
         // Compact top utility bar: Peak readout + Presets + Loudness tools + Save/Undo
         let measured = self.table.rows.iter().find(|r| r.uid == uid).and_then(|_| crate::lib_facts::gain_of(&self.ed_db(), uid));
         type Slot = std::sync::Arc<std::sync::Mutex<Option<Option<f64>>>>;
-        let sid = egui::Id::new(("ed-autogain", uid));
+        let sid = egui::Id::unique(("ed-autogain", uid));
         let slot: Option<Slot> = ui.ctx().data(|d| d.get_temp::<Slot>(sid));
         let path = self.table.rows.iter().find(|r| r.uid == uid).and_then(|r| r.path.clone());
         let busy = slot.is_some();
@@ -2535,7 +2528,7 @@ if self.shot.is_some() && std::env::var_os("CRATE_SHOT_EDITOR_AUDIO").is_some() 
                 self.ed.eq_preset = 0;
             }
             ui.add_space(6.0);
-            let mode_id = egui::Id::new("ed-gain-eq-visual-mode");
+            let mode_id = egui::Id::unique("ed-gain-eq-visual-mode");
             let mut visual_mode = ui
                 .ctx()
                 .data(|d| d.get_temp::<bool>(mode_id))
@@ -2637,7 +2630,7 @@ if self.shot.is_some() && std::env::var_os("CRATE_SHOT_EDITOR_AUDIO").is_some() 
 
         let visual_mode = ui
             .ctx()
-            .data(|d| d.get_temp::<bool>(egui::Id::new("ed-gain-eq-visual-mode")))
+            .data(|d| d.get_temp::<bool>(egui::Id::unique("ed-gain-eq-visual-mode")))
             .unwrap_or_else(|| std::env::var_os("CRATE_SHOT_GAIN_EQ_CURVE").is_some());
         if visual_mode {
             let pcm_opt = super::editor_audio::session_pcm()
@@ -2684,7 +2677,7 @@ if self.shot.is_some() && std::env::var_os("CRATE_SHOT_EDITOR_AUDIO").is_some() 
                     );
                     draw_console_fader(
                         ui,
-                        egui::Id::new(("ed-eq-fader", i)),
+                        egui::Id::unique(("ed-eq-fader", i)),
                         strip,
                         top_led_y,
                         track_top,
@@ -2714,7 +2707,7 @@ if self.shot.is_some() && std::env::var_os("CRATE_SHOT_EDITOR_AUDIO").is_some() 
                 let prev_gain = gain_edit;
                 draw_console_fader(
                     ui,
-                    egui::Id::new("ed-gain-fader"),
+                    egui::Id::unique("ed-gain-fader"),
                     gain_strip,
                     top_led_y,
                     track_top,
@@ -2753,7 +2746,7 @@ if self.shot.is_some() && std::env::var_os("CRATE_SHOT_EDITOR_AUDIO").is_some() 
 /// The 44 bars of a song's spectrum: computed once on a thread (the file is only read), None until it is ready or when the file cannot be read.
 fn spectrum_for(ctx: &egui::Context, path: &str) -> Option<Vec<f32>> {
     type Slot = std::sync::Arc<std::sync::Mutex<Option<Vec<f32>>>>;
-    let id = egui::Id::new(("ed-spectrum", path));
+    let id = egui::Id::unique(("ed-spectrum", path));
     let slot: Slot = match ctx.data(|d| d.get_temp::<Slot>(id)) {
         Some(s) => s,
         None => {
@@ -2797,7 +2790,7 @@ fn spectrum_for(ctx: &egui::Context, path: &str) -> Option<Vec<f32>> {
         ];
         let mb = |secs: f64, bps: f64| format!("{:.1} MB", secs * bps / 1_048_576.0);
         let cur = self.ed.preset.min(4);
-        let custom_id = egui::Id::new("ed-custom-v2");
+        let custom_id = egui::Id::unique("ed-custom-v2");
         let (mut c_fmt, mut c_q, mut c_rate, mut c_wav_bits): (usize, f32, usize, u16) = ui.data(|d| d.get_temp(custom_id)).unwrap_or((0, 320.0, 0, 16));
         let (name, _, mut badge, mut lossless, mut bps, mut cut) = P[cur];
         if cur == 4 {
@@ -2965,7 +2958,7 @@ fn spectrum_for(ctx: &egui::Context, path: &str) -> Option<Vec<f32>> {
                 ui.label(RichText::new(format!("{} \u{00B7} {detail_str}", badge.split(" \u{00B7} ").next().unwrap_or(""))).size(12.5).color(theme::TEXT));
                 let _ = name;
                 ui.add_space(4.0);
-                let save_as_id = egui::Id::new("ed-save-as-mode");
+                let save_as_id = egui::Id::unique("ed-save-as-mode");
                 let mut save_as: usize = ui.data(|d| d.get_temp(save_as_id)).unwrap_or(0);
                 ui.horizontal(|ui| {
                     ui.label(RichText::new("Save as").size(12.0).color(theme::GREY));
@@ -2978,7 +2971,7 @@ fn spectrum_for(ctx: &egui::Context, path: &str) -> Option<Vec<f32>> {
                 });
                 ui.data_mut(|d| d.insert_temp(save_as_id, save_as));
 
-                let apply_to_id = egui::Id::new("ed-apply-to-mode");
+                let apply_to_id = egui::Id::unique("ed-apply-to-mode");
                 let mut apply_to: usize = ui.data(|d| d.get_temp(apply_to_id)).unwrap_or(0);
                 if self.picked.len() <= 1 {
                     apply_to = 0;
@@ -2997,7 +2990,7 @@ fn spectrum_for(ctx: &egui::Context, path: &str) -> Option<Vec<f32>> {
                 ui.data_mut(|d| d.insert_temp(apply_to_id, apply_to));
 
                 ui.label(RichText::new("Tags, image, cues, loops and grid carried over").size(11.0).color(theme::GREY));
-                let job_id = egui::Id::new("ed-convert-job-v2");
+                let job_id = egui::Id::unique("ed-convert-job-v2");
                 let job_arc: std::sync::Arc<std::sync::Mutex<ConvertJobState>> = ui.data_mut(|d| {
                     d.get_temp_mut_or_insert_with(job_id, || std::sync::Arc::new(std::sync::Mutex::new(ConvertJobState::default()))).clone()
                 });
@@ -3545,7 +3538,7 @@ fn draw_visual_eq_panel(
     const MIN_HZ: f32 = 20.0;
     const MAX_HZ: f32 = 20000.0;
 
-    let sel_id = egui::Id::new("ed-visual-eq-sel");
+    let sel_id = egui::Id::unique("ed-visual-eq-sel");
     let mut sel_band = ui.ctx().data(|d| d.get_temp::<usize>(sel_id)).unwrap_or(4).min(9);
 
     egui::Frame::new()
@@ -3647,8 +3640,8 @@ fn draw_visual_eq_panel(
                 };
                 raw_bins.push(db);
             }
-            let spec_id = egui::Id::new("ed-spectrum-ballistics");
-            let hold_id = egui::Id::new("ed-spectrum-peak-hold");
+            let spec_id = egui::Id::unique("ed-spectrum-ballistics");
+            let hold_id = egui::Id::unique("ed-spectrum-peak-hold");
             let now = std::time::Instant::now();
             let (smoothed_bins, hold_bins): (Vec<f32>, Vec<f32>) = if pcm.is_some() {
                 let (mut prev, last_at) = ui
@@ -3736,7 +3729,7 @@ fn draw_visual_eq_panel(
                 let ny = y_of_db(eq_bands[i]);
                 let node_pos = egui::pos2(nx, ny);
                 let hit = egui::Rect::from_center_size(node_pos, egui::vec2(22.0, 22.0));
-                let resp = ui.interact(hit, egui::Id::new(("ed-veq-node", i)), egui::Sense::click_and_drag());
+                let resp = ui.interact(hit, egui::Id::unique(("ed-veq-node", i)), egui::Sense::click_and_drag());
                 if resp.clicked() || resp.dragged() {
                     sel_band = i;
                     ui.ctx().data_mut(|d| d.insert_temp(sel_id, sel_band));

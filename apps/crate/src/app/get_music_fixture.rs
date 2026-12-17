@@ -51,7 +51,7 @@ pub(super) fn download_menu(state: u8) -> Vec<Item> {
 /// A right-click menu of the board (250 px): a small title, the items with their glyphs, separators between the groups. Returns true when an item was clicked.
 pub(super) fn menu(ctx: &egui::Context, id: &str, at: egui::Pos2, title: &str, items: &[Item]) -> bool {
     let mut clicked = false;
-    egui::Area::new(egui::Id::new(id)).fixed_pos(at).order(egui::Order::Foreground).show(ctx, |ui| {
+    egui::Area::new(egui::Id::unique(id)).fixed_pos(at).order(egui::Order::Foreground).show(ctx, |ui| {
         egui::Frame::new().fill(theme::BOARD_BAR).stroke(egui::Stroke::new(1.0, theme::LINE2)).corner_radius(10.0).inner_margin(egui::Margin::symmetric(6, 4)).show(ui, |ui| {
             ui.set_width(238.0);
             ui.spacing_mut().item_spacing.y = 0.0;
@@ -86,7 +86,7 @@ pub(super) fn menu(ctx: &egui::Context, id: &str, at: egui::Pos2, title: &str, i
 
 /// The selected row of a list and whether its menu is open, kept between frames (the first row, open: as the board shows it when the tab opens).
 pub(super) fn state(ctx: &egui::Context, key: &str) -> (usize, bool) {
-    ctx.data(|d| d.get_temp::<(usize, bool)>(egui::Id::new(key))).unwrap_or_else(|| (std::env::var("CRATE_SHOT_GM_ROW").ok().and_then(|v| v.parse().ok()).unwrap_or(0), std::env::var("CRATE_SHOT_GM_MENU").map_or(true, |v| v != "0")))
+    ctx.data(|d| d.get_temp::<(usize, bool)>(egui::Id::unique(key))).unwrap_or_else(|| (std::env::var("CRATE_SHOT_GM_ROW").ok().and_then(|v| v.parse().ok()).unwrap_or(0), std::env::var("CRATE_SHOT_GM_MENU").map_or(true, |v| v != "0")))
 }
 
 /// GET-020/024: what a click does. A click on a row selects it and opens its menu next to it; a click on a menu item closes the menu.
@@ -112,7 +112,7 @@ mod tests {
 }
 
 pub(super) fn set_state(ctx: &egui::Context, key: &str, v: (usize, bool)) {
-    ctx.data_mut(|d| d.insert_temp(egui::Id::new(key), v));
+    ctx.data_mut(|d| d.insert_temp(egui::Id::unique(key), v));
 }
 
 /// GET-014..020: the result rows, 32 px each, in the columns of the header; the first column takes what the fixed ones leave. Returns the row rects, and the row

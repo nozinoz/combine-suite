@@ -368,9 +368,9 @@ impl CrateApp {
                 }
             }
         } else {
-            let wfr = ui.interact(wf, ui.id().with(("panel-wave-fallback", uid)), egui::Sense::click_and_drag())
+            let wfr = ui.interact(wf, ui.scope_id().with(("panel-wave-fallback", uid)), egui::Sense::click_and_drag())
                 .on_hover_cursor(if total_secs.is_some_and(|t| t > 0.0) { egui::CursorIcon::PointingHand } else { egui::CursorIcon::Default });
-            wfr.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, "Waveform preview"));
+            wfr.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, "Waveform preview"));
             let p = ui.painter_at(inner);
             let mid = inner.center().y;
             let bars = self.panel_wave.as_ref().map(|(_, w)| w.as_slice()).unwrap_or(&[]);
@@ -610,7 +610,7 @@ mod tests {
             input.screen_rect = Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(340.0, 800.0)));
             input.events = events;
             let mut out = ctx.run_ui(input, |ui| {
-                egui::Panel::right("panel").exact_size(340.0).show_inside(ui, |ui| {
+                egui::Panel::right("panel").exact_size(340.0).show(ui, |ui| {
                     app.track_panel_ui(ui);
                 });
             });

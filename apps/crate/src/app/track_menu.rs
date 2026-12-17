@@ -12,7 +12,7 @@ const ITEM: f32 = 25.0;
 
 /// The row under the pointer this frame, left by whichever Library view drew it.
 pub(super) fn mark_under(ctx: &egui::Context, uid: [u8; 16]) {
-    ctx.data_mut(|d| d.insert_temp(egui::Id::new("row-under"), uid));
+    ctx.data_mut(|d| d.insert_temp(egui::Id::unique("row-under"), uid));
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -111,7 +111,7 @@ impl CrateApp {
                 self.track_menu = Some((egui::pos2(520.0, 240.0), r.uid, t));
             }
         }
-        let under: Option<[u8; 16]> = ctx.data_mut(|d| d.remove_temp(egui::Id::new("row-under")));
+        let under: Option<[u8; 16]> = ctx.data_mut(|d| d.remove_temp(egui::Id::unique("row-under")));
         if self.page == super::Page::Library && ctx.input(|i| i.pointer.secondary_clicked()) {
             if let Some(uid) = under {
                 // a right-click on an unticked row works on that row alone; on a ticked row, on every ticked row
@@ -135,10 +135,10 @@ impl CrateApp {
 
         let mut chosen: Option<Pick> = None;
         let mut color_rect: Option<egui::Rect> = None;
-        let sub_id = egui::Id::new("track-menu-color-open");
+        let sub_id = egui::Id::unique("track-menu-color-open");
         let mut color_open = ctx.data(|d| d.get_temp::<bool>(sub_id).unwrap_or(false));
 
-        let menu = egui::Area::new(egui::Id::new("track-menu")).order(egui::Order::Foreground).fixed_pos(pos).show(ctx, |ui| {
+        let menu = egui::Area::new(egui::Id::unique("track-menu")).order(egui::Order::Foreground).fixed_pos(pos).show(ctx, |ui| {
             egui::Frame::new()
                 .fill(Color32::from_rgb(0x1E, 0x21, 0x27))
                 .stroke(egui::Stroke::new(1.0, Color32::from_rgb(0x30, 0x34, 0x3C)))
@@ -186,7 +186,7 @@ impl CrateApp {
         if color_open {
             if let Some(cr) = color_rect {
                 let sub_pos = egui::pos2(menu.response.rect.right() + 2.0, cr.top() - 4.0);
-                let sub = egui::Area::new(egui::Id::new("track-menu-color-sub")).order(egui::Order::Foreground).fixed_pos(sub_pos).show(ctx, |ui| {
+                let sub = egui::Area::new(egui::Id::unique("track-menu-color-sub")).order(egui::Order::Foreground).fixed_pos(sub_pos).show(ctx, |ui| {
                     egui::Frame::new()
                         .fill(Color32::from_rgb(0x1E, 0x21, 0x27))
                         .stroke(egui::Stroke::new(1.0, Color32::from_rgb(0x30, 0x34, 0x3C)))

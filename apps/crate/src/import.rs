@@ -66,6 +66,7 @@ pub struct Scan {
 }
 
 /// One streaming pass: the file is read once, each track is counted into the dry run and dropped.
+#[cfg_attr(not(test), allow(dead_code))]
 pub fn scan_file(path: &Path, map: &PathMap, progress: &AtomicU64) -> Result<Scan, String> {
     scan_file_with(path, map, progress, None, None)
 }
@@ -101,10 +102,6 @@ pub struct ScanJob {
 }
 
 impl ScanJob {
-    pub fn start(path: &Path, map: PathMap) -> ScanJob {
-        Self::start_known(path, map, None)
-    }
-
     /// A scan that also counts the songs the library already has.
     pub fn start_known(path: &Path, map: PathMap, library: Option<combine_library::LibraryHandle>) -> ScanJob {
         let (tx, rx) = channel();
@@ -135,7 +132,7 @@ pub enum Stage {
     Idle,
     Reading(ScanJob),
     /// the dry-run report, with the drive mapping the user may type
-    Report { scan: Scan, from: String, to: String, map: PathMap, source: PathBuf },
+    Report { scan: Scan, map: PathMap, source: PathBuf },
     /// the same two steps for a Mixxx library
     ReadingMixxx(crate::mixxx_import::Job),
     ReportMixxx(Box<crate::mixxx_import::Report>),
@@ -146,7 +143,7 @@ pub enum Stage {
 
 impl Stage {
     pub fn report(scan: Scan, source: PathBuf, map: PathMap) -> Stage {
-        Stage::Report { scan, from: String::new(), to: String::new(), map, source }
+        Stage::Report { scan, map, source }
     }
 }
 

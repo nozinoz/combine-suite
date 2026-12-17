@@ -31,6 +31,7 @@ pub struct DryRun {
     /// the volumes those paths are on
     pub unmapped_volumes: BTreeSet<String>,
     pub cues: u64,
+    #[cfg_attr(not(test), allow(dead_code))]
     pub unverified: Vec<&'static str>,
     pub error: Option<String>,
 }
@@ -135,6 +136,7 @@ pub fn dry_run(tracks: &[NmlTrack], tree: &[NmlNode], rep: &NmlReport, map: &Pat
 
 impl DryRun {
     /// The one-screen text the user confirms before anything is written.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn text(&self) -> String {
         let mut s = format!("{} tracks", self.tracks);
         if let Some(n) = self.declared {

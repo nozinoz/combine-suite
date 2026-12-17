@@ -21,6 +21,7 @@ pub enum Source {
 }
 
 pub struct Found {
+    #[cfg_attr(not(test), allow(dead_code))]
     pub source: Source,
     pub bytes: Vec<u8>,
 }
