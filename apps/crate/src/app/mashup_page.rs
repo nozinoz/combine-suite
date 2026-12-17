@@ -958,25 +958,30 @@ impl CrateApp {
                     m.collapsed.insert(ti);
                 }
             }
-            let mut x = lane_x0 + 12.0;
-            let pill = format!("{:.0} BPM \u{00B7} {}", t.bpm, crate::keys::show(&t.key));
-            let g = ui.painter().layout_no_wrap(pill, egui::FontId::proportional(12.0), theme::TEXT_2);
-            let pr = Rect::from_min_size(pos2(x, gh.center().y - 10.0), vec2(g.size().x + 18.0, 20.0));
+            let speed = if t.bpm > 0.0 { m.p.tempo / t.bpm } else { 1.0 };
+            let tempo_part = if ti == 0 && (speed - 1.0).abs() < 0.0005 {
+                "tempo: project".to_string()
+            } else {
+                format!("tempo {:+.1}%", (speed - 1.0) * 100.0)
+            };
+            let sh = mashup::key_shift(&t.key, &m.p.key);
+            let key_part = if ti == 0 && sh == 0 {
+                "key: project".to_string()
+            } else {
+                format!("key {sh}")
+            };
+            let telemetry = format!(
+                "{:.0} BPM \u{00B7} {} \u{00B7} {} \u{00B7} {}",
+                t.bpm,
+                crate::keys::show(&t.key),
+                tempo_part,
+                key_part
+            );
+            let g = ui.painter().layout_no_wrap(telemetry, egui::FontId::proportional(11.5), theme::TEXT_2);
+            let pr = Rect::from_min_size(pos2(lane_x0 + 12.0, gh.center().y - 10.0), vec2(g.size().x + 18.0, 20.0));
             ui.painter().rect_filled(pr, 10.0, theme::BOARD_RAISE);
             ui.painter().rect_stroke(pr, 10.0, egui::Stroke::new(1.0, theme::LINE2), egui::StrokeKind::Inside);
             ui.painter().galley(pos2(pr.left() + 9.0, pr.center().y - g.size().y / 2.0), g, theme::TEXT_2);
-            x = pr.right() + 10.0;
-            let speed = if t.bpm > 0.0 { m.p.tempo / t.bpm } else { 1.0 };
-            let tempo_chip = if ti == 0 && (speed - 1.0).abs() < 0.0005 { "tempo: project".to_string() } else { format!("tempo {:+.1}%", (speed - 1.0) * 100.0) };
-            let sh = mashup::key_shift(&t.key, &m.p.key);
-            let key_chip = if ti == 0 && sh == 0 { "key: project".to_string() } else { format!("key {sh}") };
-            for c in [tempo_chip, key_chip] {
-                let g = ui.painter().layout_no_wrap(c, egui::FontId::proportional(12.0), theme::TEXT_2);
-                let cr = Rect::from_min_size(pos2(x, gh.center().y - 11.0), vec2(g.size().x + 16.0, 22.0));
-                ui.painter().rect_filled(cr, 6.0, theme::BOARD_RAISE);
-                ui.painter().galley(pos2(cr.left() + 8.0, cr.center().y - g.size().y / 2.0), g, theme::TEXT_2);
-                x = cr.right() + 10.0;
-            }
             y += GROUP_H;
             if !is_collapsed {
                 for s in Stem::ALL {
@@ -1296,19 +1301,31 @@ impl CrateApp {
                     let f = k as f64 / 24.0;
                     pts.push(pos2(r.left() + (r.width() * f as f32), line_y(c.db_at(f))));
                 }
-                ui.painter().add(egui::Shape::line(pts, egui::Stroke::new(1.5, Color32::from_rgb(0xE8, 0xE9, 0xEB))));
+                let curve_stroke = if selected {
+                    egui::Stroke::new(2.0, Color32::from_rgb(0xE8, 0xE9, 0xEB))
+                } else {
+                    egui::Stroke::new(1.0, Color32::from_rgb(0xE8, 0xE9, 0xEB).gamma_multiply(0.38))
+                };
+                let pt_radius = if selected { 4.5 } else { 3.0 };
+                let pt_fill = if selected { Color32::WHITE } else { Color32::WHITE.gamma_multiply(0.45) };
+                let pt_stroke = if selected {
+                    egui::Stroke::new(1.0, theme::BG)
+                } else {
+                    egui::Stroke::new(1.0, theme::BG.gamma_multiply(0.6))
+                };
+                ui.painter().add(egui::Shape::line(pts, curve_stroke));
                 // a block with no points yet still shows its two end handles (a click on the line adds a point)
                 if c.points.is_empty() {
                     for fx in [0.0f32, 1.0] {
                         let pp = pos2(r.left() + r.width() * fx, line_y(c.level_db));
-                        ui.painter().circle_filled(pp, 4.5, Color32::WHITE);
-                        ui.painter().circle_stroke(pp, 4.5, egui::Stroke::new(1.0, theme::BG));
+                        ui.painter().circle_filled(pp, pt_radius, pt_fill);
+                        ui.painter().circle_stroke(pp, pt_radius, pt_stroke);
                     }
                 }
                 for (pi, (fx, db)) in c.points.iter().enumerate() {
                     let pp = pos2(r.left() + r.width() * *fx as f32, line_y(c.level_db + db));
-                    ui.painter().circle_filled(pp, 4.5, Color32::WHITE);
-                    ui.painter().circle_stroke(pp, 4.5, egui::Stroke::new(1.0, theme::BG));
+                    ui.painter().circle_filled(pp, pt_radius, pt_fill);
+                    ui.painter().circle_stroke(pp, pt_radius, pt_stroke);
                     if selected {
                         // MSH-025: keep label inside lane with vertical clearance and opaque backdrop so Volume curve never strikes through "0 dB".
                         let (al, dx, dy) = if *fx > 0.9 {
@@ -1758,47 +1775,7 @@ impl CrateApp {
                         }
                     });
                 }
-                ui.add_space(12.0);
-                ui.label(RichText::new("FINISH THE MASHUP").size(10.5).color(theme::GREY));
-                ui.add_space(6.0);
-                card(ui, "1. Save mashup", |ui| {
-                    ui.horizontal(|ui| {
-                        ui.spacing_mut().item_spacing.x = 6.0;
-                        if ui.add(egui::Button::new(RichText::new("Save mashup").size(12.0))).clicked() {
-                            m.status = Some(match mashup::save(&self.dir, &m.p) {
-                                Ok(p) => format!("Saved to {}", p.display()),
-                                Err(e) => format!("Could not save: {e}"),
-                            });
-                        }
-                        if ui.add(egui::Button::new(RichText::new("Open\u{2026}").size(12.0))).clicked() {
-                            m.proj_picker = Some(ProjPicker { items: mashup::list_saved(&self.dir), error: None });
-                        }
-                        if ui.add(egui::Button::new(RichText::new("New").size(12.0))).clicked() {
-                            self.mashup_reset_project(m, Project::new());
-                        }
-                    });
-                    ui.add(egui::Label::new(RichText::new("The project file: lanes, clips, loops and settings. Reopen it later to keep working.").size(11.0).color(theme::GREY)).wrap());
-                });
                 ui.add_space(8.0);
-                card(ui, "2. Render", |ui| {
-                    let have = m.audio.iter().any(|a| a.is_some());
-                    let render_busy = m.render_job.is_some();
-                    if ui.add_enabled(have && !render_busy, egui::Button::new(RichText::new(if render_busy { "Rendering\u{2026}" } else { "Render" }).size(12.0).color(theme::ACCENT_TEXT)).fill(theme::ACCENT_FILL).stroke(egui::Stroke::new(1.0, theme::ACCENT_LINE))).clicked() {
-                        self.mashup_render(ui.ctx(), m);
-                    }
-                    if let Some(rj) = &m.render_job {
-                        let (frac, stage) = rj.progress.lock().map(|g| (g.0, g.1.clone())).unwrap_or((0.0, String::new()));
-                        ui.add_space(4.0);
-                        ui.add(egui::ProgressBar::new(frac.clamp(0.0, 1.0)).text(stage));
-                    }
-                    ui.add(egui::Label::new(RichText::new("Mixes down to one stereo file, a new track in the Crate folder linked \"made from\".").size(11.0).color(theme::GREY)).wrap());
-                    ui.add_space(6.0);
-                    ui.checkbox(&mut m.p.also_stems, "Also render stems");
-                    ui.add(egui::Label::new(RichText::new("A stem version is made at the same time, next to the stereo file.").size(11.0).color(theme::GREY)).wrap());
-                });
-                ui.add_space(8.0);
-                ui.add(egui::Label::new(RichText::new("Sources untouched. The stereo file appears in the Library and in DECKS like any track.").size(11.0).color(theme::GREY)).wrap());
-                ui.add_space(12.0);
             });
         });
     }
@@ -2044,15 +2021,6 @@ impl CrateApp {
 
 fn m_path_of(r: &Rendered) -> Option<String> {
     r.path.as_ref().map(|p| p.display().to_string())
-}
-
-fn card(ui: &mut egui::Ui, title: &str, body: impl FnOnce(&mut egui::Ui)) {
-    egui::Frame::new().fill(theme::BOARD_BAR).stroke(egui::Stroke::new(1.0, theme::BOARD_LINE)).corner_radius(10.0).inner_margin(12.0).show(ui, |ui| {
-        ui.set_width(ui.available_width());
-        ui.label(RichText::new(title).font(theme::semibold(13.0)).color(theme::TEXT));
-        ui.add_space(6.0);
-        body(ui);
-    });
 }
 
 /// Real stereo peak-envelope levels `(left, right)` in `0.0..=1.0` for a track stem lane,

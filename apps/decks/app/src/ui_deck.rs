@@ -2523,24 +2523,73 @@ fn short_stem_name(n: &str) -> String {
     n.trim().to_uppercase().chars().take(8).collect()
 }
 
-/// HV-081: width of a stem deck's controls column (Traktor 4's Multi-Track Waveform), and of it
-/// folded away to its arrow.
-const STEM_CTL_W: f32 = 160.0;
-const STEM_CTL_FOLDED_W: f32 = 12.0;
+/// Returns `true` when the deck is in Acapella solo state (only Vocals unmuted).
+pub fn is_aca(deck: &Deck) -> bool {
+    deck.stem[0].mute && deck.stem[1].mute && deck.stem[2].mute && !deck.stem[3].mute
+}
+
+/// Returns `true` when the deck is in Instrumental state (Drums/Bass/Other unmuted, Vocals muted).
+pub fn is_inst(deck: &Deck) -> bool {
+    !deck.stem[0].mute && !deck.stem[1].mute && !deck.stem[2].mute && deck.stem[3].mute
+}
+
+/// Toggles Vocals solo (ACA): mutes Drums/Bass/Other and unmutes Vocals; if already in ACA state,
+/// restores all four stems unmuted.
+pub fn toggle_aca(deck: &mut Deck) {
+    let restore = is_aca(deck);
+    for (k, st) in deck.stem.iter_mut().enumerate() {
+        st.mute = if restore { false } else { k != 3 };
+    }
+}
+
+/// Toggles Instrumental (INST): mutes Vocals and unmutes Drums/Bass/Other; if already in INST
+/// state, restores all four stems unmuted.
+pub fn toggle_inst(deck: &mut Deck) {
+    let restore = is_inst(deck);
+    for (k, st) in deck.stem.iter_mut().enumerate() {
+        st.mute = if restore { false } else { k == 3 };
+    }
+}
+
+/// Compact pill / chip button used in the stem control rail (`ACA`, `INST`, and `D`/`B`/`O`/`V`).
+#[allow(clippy::too_many_arguments)]
+fn stem_pill(ui: &mut Ui, rect: Rect, id: impl egui::AsIdSalt, label: &str, active: bool, active_col: Color32, font_size: f32, tip: &str) -> bool {
+    let resp = ui.interact(rect, ui.scope_id().with(id), Sense::click());
+    let (fill, border, text_col) = if active {
+        let base = active_col.gamma_multiply(if resp.hovered() { 0.42 } else { 0.30 });
+        (base, active_col, Color32::WHITE)
+    } else if resp.hovered() {
+        (DECK_BTN_HOVER, grey(0x58), DECK_BTN_TEXT)
+    } else {
+        (grey(0x18), active_col.gamma_multiply(0.32), grey(0x88))
+    };
+    ui.painter().rect_filled(rect, CornerRadius::from(2.0), fill);
+    ui.painter().rect_stroke(rect, CornerRadius::from(2.0), Stroke::new(1.0, border), StrokeKind::Inside);
+    ui.painter().text(rect.center(), Align2::CENTER_CENTER, label, egui::FontId::proportional(font_size), text_col);
+    resp.on_hover_text(tip).clicked()
+}
+
+/// HV-081: width of a stem deck's controls column (Traktor 4's Multi-Track Waveform), and of its
+/// folded left quick-toggle rail.
+const STEM_CTL_W: f32 = 182.0;
+const STEM_CTL_FOLDED_W: f32 = 32.0;
 
 /// HV-081: the stem controls at the left of a stem deck's waveform, one row per stem (Traktor 4's
-/// Multi-Track Waveform): the stem's name, its Volume knob (white) with the Mute dot, the Filter
-/// dot and knob (blue), the FX Send dot and knob (orange); a small arrow shows or hides them all.
+/// Multi-Track Waveform): a left quick-toggle rail (expand/collapse arrow, `ACA`/`INST` pills, and
+/// `D|B|O|V` mute chips when folded) plus, when expanded, each stem's clickable name, its Volume
+/// knob (white) with Mute dot, Filter dot and knob (blue), and FX Send dot and knob (orange).
 /// Returns what is left of `r` for the waveform.
 fn stem_controls(ui: &mut Ui, r: Rect, d: usize, deck: &mut Deck, hidden: &mut bool) -> Rect {
     use crate::stemdeck::{STEM_COLORS, STEM_NAMES};
     const FILTER_BLUE: Color32 = Color32::from_rgb(0x44, 0x8b, 0xf6);
     const SEND_ORANGE: Color32 = Color32::from_rgb(0xf0, 0x8c, 0x28);
+    const STEM_LETTERS: [&str; 4] = ["D", "B", "O", "V"];
     let w = if *hidden { STEM_CTL_FOLDED_W } else { STEM_CTL_W };
     let cr = Rect::from_min_max(r.min, pos2((r.left() + w).min(r.right()), r.bottom()));
     ui.painter().rect_filled(cr, CornerRadius::ZERO, DECK_ROW_BG);
-    // the arrow: top left, pointing to where the controls go
-    let ar = Rect::from_min_size(cr.min, vec2(STEM_CTL_FOLDED_W, 12.0));
+    let rail_w = STEM_CTL_FOLDED_W.min(cr.width());
+    // the arrow: top left of the rail, pointing to where the controls go
+    let ar = Rect::from_min_size(cr.min, vec2(rail_w, 12.0));
     let aresp = ui.interact(ar, ui.scope_id().with(("stem_fold", d)), Sense::click());
     let ac = if aresp.hovered() { DECK_BTN_TEXT } else { grey(0x99) };
     let (c, s) = (ar.center(), 3.0);
@@ -2549,30 +2598,76 @@ fn stem_controls(ui: &mut Ui, r: Rect, d: usize, deck: &mut Deck, hidden: &mut b
     if aresp.on_hover_text(if *hidden { "Show the stem controls" } else { "Hide the stem controls" }).clicked() {
         *hidden = !*hidden;
     }
-    if !*hidden {
+    // left rail quick-toggles: ACA (Vocals solo) & INST (Instrumental)
+    let avail = (cr.height() - 14.0).max(0.0);
+    let pill_h = if *hidden { ((avail - 6.0) / 4.2).clamp(9.0, 13.0) } else { ((avail - 4.0) / 2.2).clamp(10.0, 14.0) };
+    let pill_w = (rail_w - 4.0).max(8.0);
+    let aca_r = Rect::from_min_size(pos2(cr.left() + 2.0, cr.top() + 13.0), vec2(pill_w, pill_h));
+    if aca_r.bottom() <= cr.bottom() && stem_pill(ui, aca_r, ("staca", d), "ACA", is_aca(deck), STEM_COLORS[3], 7.5, "Acapella solo (Vocals only)") {
+        toggle_aca(deck);
+    }
+    let inst_r = Rect::from_min_size(pos2(cr.left() + 2.0, aca_r.bottom() + 2.0), vec2(pill_w, pill_h));
+    if inst_r.bottom() <= cr.bottom() && stem_pill(ui, inst_r, ("stinst", d), "INST", is_inst(deck), DECK_BLUE, 7.5, "Instrumental (Drums + Bass + Other)") {
+        toggle_inst(deck);
+    }
+    if *hidden {
+        // collapsed rail: clickable colored D | B | O | V mute/unmute letter chips in a 2x2 grid
+        let chip_top = inst_r.bottom() + 4.0;
+        let chip_w = ((pill_w - 2.0) * 0.5).max(6.0);
+        let chip_h = ((cr.bottom() - chip_top - 4.0) * 0.5).clamp(9.0, 13.0);
+        for k in 0..4 {
+            let col = deck.stems.as_ref().map_or(STEM_COLORS[k], |st| st[k].color);
+            let name = deck.stems.as_ref().map(|st| st[k].name.as_str()).filter(|n| !n.is_empty()).unwrap_or(STEM_NAMES[k]);
+            let cx = cr.left() + 2.0 + (k % 2) as f32 * (chip_w + 2.0);
+            let cy = chip_top + (k / 2) as f32 * (chip_h + 2.0);
+            let chip_r = Rect::from_min_size(pos2(cx, cy), vec2(chip_w, chip_h));
+            if chip_r.bottom() <= cr.bottom() {
+                let tip = if deck.stem[k].mute { format!("Unmute {name}") } else { format!("Mute {name}") };
+                if stem_pill(ui, chip_r, ("stchip", d, k), STEM_LETTERS[k], !deck.stem[k].mute, col, 8.0, &tip) {
+                    deck.stem[k].mute = !deck.stem[k].mute;
+                }
+            }
+        }
+    } else {
+        let rows_left = cr.left() + rail_w;
+        ui.painter().vline(rows_left - 0.5, cr.y_range(), Stroke::new(1.0, grey(0x30)));
         let rh = cr.height() / 4.0;
         let kr = (rh * 0.36).clamp(5.0, 10.0);
-        // a lit dot (a small round button): click to switch
+        // a lit dot (a small round button) with a crisp dark well and active border ring
         let dot = |ui: &mut Ui, c: egui::Pos2, id: (&str, usize, usize), on: bool, col: Color32, tip: &str| -> bool {
             let hit = Rect::from_center_size(c, vec2(12.0, 12.0));
             let resp = ui.interact(hit, ui.scope_id().with(id), Sense::click());
-            let fill = if on { col } else if resp.hovered() { grey(0x70) } else { grey(0x4a) };
+            let fill = if on { col } else if resp.hovered() { grey(0x68) } else { grey(0x36) };
+            let ring = if on { col.gamma_multiply(0.75) } else if resp.hovered() { grey(0x78) } else { grey(0x46) };
+            ui.painter().circle_filled(c, 4.2, grey(0x12));
             ui.painter().circle_filled(c, 3.0, fill);
+            ui.painter().circle_stroke(c, 4.2, Stroke::new(1.0, ring));
             resp.on_hover_text(tip).clicked()
         };
         for k in 0..4 {
-            let row = Rect::from_min_size(pos2(cr.left(), cr.top() + rh * k as f32), vec2(cr.width(), rh));
+            let row = Rect::from_min_size(pos2(rows_left, cr.top() + rh * k as f32), vec2((cr.right() - rows_left).max(0.0), rh));
             let cy = row.center().y;
             if k > 0 {
-                ui.painter().hline(cr.x_range(), row.top().round() + 0.5, Stroke::new(1.0, grey(0x30)));
+                ui.painter().hline(rows_left..=cr.right(), row.top().round() + 0.5, Stroke::new(1.0, grey(0x30)));
             }
             // rc.40: the song's own stem names and colours (a Stems file's), else the defaults
             let (name, col) = deck.stems.as_ref().map_or((STEM_NAMES[k].to_string(), STEM_COLORS[k]), |s| (s[k].name.clone(), s[k].color));
             let name = if name.is_empty() { STEM_NAMES[k].to_string() } else { name };
             let st = &mut deck.stem[k];
-            ui.painter().text(pos2(row.left() + 14.0, cy), Align2::LEFT_CENTER, short_stem_name(&name), egui::FontId::proportional(9.0), col);
+            let vx = row.left() + 58.0;
+            // clickable stem name label toggles mute
+            let label_r = Rect::from_min_max(pos2(row.left() + 2.0, row.top() + 1.0), pos2((vx - kr - 2.0).max(row.left() + 10.0), row.bottom() - 1.0));
+            let lresp = ui.interact(label_r, ui.scope_id().with(("stlbl", d, k)), Sense::click());
+            if lresp.hovered() {
+                ui.painter().rect_filled(label_r, CornerRadius::from(2.0), grey(0x2a));
+            }
+            let text_col = if st.mute { col.gamma_multiply(0.45) } else if lresp.hovered() { col.lerp_to_gamma(Color32::WHITE, 0.25) } else { col };
+            ui.painter().text(pos2(row.left() + 5.0, cy), Align2::LEFT_CENTER, short_stem_name(&name), egui::FontId::proportional(9.0), text_col);
+            let label_tip = if st.mute { format!("Unmute {name}") } else { format!("Mute {name}") };
+            if lresp.on_hover_text(label_tip).clicked() {
+                st.mute = !st.mute;
+            }
             // Volume (white) and its Mute dot: lit while the stem is in the mix
-            let vx = row.left() + 66.0;
             knob(ui, pos2(vx, cy), kr, &format!("stv{d}_{k}"), &mut st.volume, 1.0, "", Color32::WHITE, false);
             if dot(ui, pos2(vx + kr + 6.0, cy), ("stm", d, k), !st.mute, Color32::WHITE, "Mute the stem") {
                 st.mute = !st.mute;
@@ -2740,5 +2835,67 @@ mod stems_banner_tests {
         assert!(l[0].starts_with("Rough stems playing; the full stems: 40 %"), "{l:?}");
         let done = LiveState { rough: 1.0, ml: 1.0, full: true, finished: true, ..Default::default() };
         assert!(lines(Some(&done), 90.0, None, false, false).is_none(), "the label is gone when the full stems are in");
+    }
+}
+
+#[cfg(test)]
+mod stem_quick_toggle_tests {
+    use super::*;
+
+    fn mutes(d: &Deck) -> [bool; 4] {
+        std::array::from_fn(|k| d.stem[k].mute)
+    }
+
+    #[test]
+    fn toggle_aca_solos_vocals_and_restores_all_on_second_press() {
+        let mut e = Engine::new(44100.0);
+        let d = &mut e.decks[0];
+        assert_eq!(mutes(d), [false, false, false, false]);
+        assert!(!is_aca(d));
+
+        toggle_aca(d);
+        assert_eq!(mutes(d), [true, true, true, false]);
+        assert!(is_aca(d));
+        assert!(!is_inst(d));
+
+        toggle_aca(d);
+        assert_eq!(mutes(d), [false, false, false, false]);
+        assert!(!is_aca(d));
+    }
+
+    #[test]
+    fn toggle_inst_mutes_vocals_and_restores_all_on_second_press() {
+        let mut e = Engine::new(44100.0);
+        let d = &mut e.decks[0];
+        assert_eq!(mutes(d), [false, false, false, false]);
+        assert!(!is_inst(d));
+
+        toggle_inst(d);
+        assert_eq!(mutes(d), [false, false, false, true]);
+        assert!(is_inst(d));
+        assert!(!is_aca(d));
+
+        toggle_inst(d);
+        assert_eq!(mutes(d), [false, false, false, false]);
+        assert!(!is_inst(d));
+    }
+
+    #[test]
+    fn aca_and_inst_switch_cleanly_between_each_other_and_from_custom_mutes() {
+        let mut e = Engine::new(44100.0);
+        let d = &mut e.decks[0];
+        // Custom mute state: Drums + Bass muted
+        d.stem[0].mute = true;
+        d.stem[1].mute = true;
+        assert!(!is_aca(d) && !is_inst(d));
+
+        toggle_aca(d);
+        assert_eq!(mutes(d), [true, true, true, false]);
+
+        toggle_inst(d);
+        assert_eq!(mutes(d), [false, false, false, true]);
+
+        toggle_aca(d);
+        assert_eq!(mutes(d), [true, true, true, false]);
     }
 }

@@ -33,8 +33,8 @@ fn shot_mode() -> Option<Mode> {
 
 pub const NAMES: [&str; 4] = ["Drums", "Bass", "Vocals", "Other"];
 pub const COLOURS: [Color32; 4] = [
-    Color32::from_rgb(0xF2, 0x8B, 0x82),
-    Color32::from_rgb(0xE3, 0xA2, 0x4A),
+    Color32::from_rgb(0xE8, 0x60, 0x48),
+    Color32::from_rgb(0xE3, 0xB8, 0x4A),
     Color32::from_rgb(0x5C, 0xC9, 0x8A),
     Color32::from_rgb(0xB9, 0x8C, 0xF5),
 ];
@@ -186,6 +186,8 @@ struct PhotonRuntimeExt {
     backend: combine_io::stems_runtime::BackendDetection,
     algorithm: combine_engine::stems::StemAlgorithm,
     cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    /// Whether the Advanced Photon DSP controls (Dereverb / Speaker print) are expanded.
+    show_advanced_dsp: bool,
     /// Signed Voice Enhance / Dereverb gain in `-1.0..=1.0` (used by `mix_signed_stems_clamped`).
     dereverb_gain: f32,
     /// Active Q8_0 speaker-print key passed into Photon `VoiceSeparator`/`VoiceRestore` jobs.
@@ -201,6 +203,7 @@ impl Default for PhotonRuntimeExt {
             backend: combine_io::stems_runtime::detect_backends(None, None),
             algorithm: combine_engine::stems::StemAlgorithm::Music4Stems,
             cancel: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            show_advanced_dsp: false,
             dereverb_gain: 0.0,
             active_print_key: None,
             print_name: "lead-vocal".to_string(),
@@ -236,6 +239,46 @@ fn runtime_summary(engine: &EngineStatus) -> String {
         } else {
             engine.summary()
         }
+    })
+}
+
+fn engine_badge_info(engine: &EngineStatus, has_entry: bool) -> (&'static str, String, Color32) {
+    PHOTON_EXT.with(|cell| {
+        let b = &cell.borrow().backend;
+        if b.has_photon() {
+            let mut lines = vec![b.summary()];
+            if let Some(ref ph) = b.photon {
+                lines.push(format!("Engine exe: {}", ph.inference_exe.display()));
+                lines.push(format!("Models dir: {}", ph.models_dir.display()));
+            }
+            if engine.ready() {
+                if let Some(ref exe) = engine.exe {
+                    lines.push(format!("Fallback exe: {}", exe.display()));
+                }
+                if let Some(ref dir) = engine.models_dir {
+                    lines.push(format!("ONNX models: {}", dir.display()));
+                }
+            }
+            let col = if has_entry { GREEN } else { theme::ACCENT_LINE };
+            return ("Engine: Ready (BS-Roformer)", lines.join("\n"), col);
+        }
+        if engine.ready() {
+            let mut lines = vec![engine.summary()];
+            if let Some(ref exe) = engine.exe {
+                lines.push(format!("Engine exe: {}", exe.display()));
+            }
+            if let Some(ref dir) = engine.models_dir {
+                lines.push(format!("Models dir: {}", dir.display()));
+            }
+            let col = if has_entry { GREEN } else { theme::ACCENT_LINE };
+            return ("Engine: HT-Demucs", lines.join("\n"), col);
+        }
+        let tip = format!(
+            "{}\nChecked models dir: {}",
+            engine.summary(),
+            engine.checked_models_dir.display()
+        );
+        ("Engine: Missing", tip, AMBER)
     })
 }
 
@@ -1428,10 +1471,22 @@ pub fn tab(ui: &mut egui::Ui, ctx: &egui::Context, lib_dir: Option<&Path>, song_
 
         // Top actionable status & controls row
         ui.horizontal_wrapped(|ui| {
-            let dot_col = if has_entry { GREEN } else if ready { theme::ACCENT_LINE } else { AMBER };
-            let (dr, _) = ui.allocate_exact_size(egui::vec2(10.0, 18.0), egui::Sense::hover());
-            ui.painter().circle_filled(dr.center(), 4.0, dot_col);
-            ui.label(RichText::new(runtime_summary(&st.engine)).size(12.0).color(theme::TEXT));
+            let (badge_text, badge_tip, badge_col) = engine_badge_info(&st.engine, has_entry);
+            let badge_resp = egui::Frame::new()
+                .fill(theme::BOARD_RAISE)
+                .stroke(egui::Stroke::new(1.0, badge_col.gamma_multiply(0.65)))
+                .corner_radius(11.0)
+                .inner_margin(egui::Margin::symmetric(8, 3))
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 5.0;
+                        let (dr, _) = ui.allocate_exact_size(egui::vec2(8.0, 14.0), egui::Sense::hover());
+                        ui.painter().circle_filled(dr.center(), 3.5, badge_col);
+                        ui.label(RichText::new(badge_text).size(11.5).color(theme::TEXT));
+                    });
+                });
+            ui.interact(badge_resp.response.rect, ui.scope_id().with("stem-engine-badge"), egui::Sense::hover())
+                .on_hover_text(badge_tip);
 
             if ui.add(egui::Button::new(RichText::new("Re-scan").size(11.0)).corner_radius(5.0)).clicked() {
                 st.engine = detect_engine();
@@ -1495,22 +1550,25 @@ pub fn tab(ui: &mut egui::Ui, ctx: &egui::Context, lib_dir: Option<&Path>, song_
                 }
             } else if !has_entry {
                 let can_run = ready && has_song;
-                let sep_label = if photon_ready() {
-                    "Separate 4 stems (Photon BS-Roformer)"
+                let sep_tip = if photon_ready() {
+                    "Run 4-stem separation using Photon BS-Roformer"
                 } else {
-                    "Separate 4 stems (HT-Demucs)"
+                    "Run 4-stem separation using HT-Demucs"
                 };
-                let btn = egui::Button::new(RichText::new(sep_label).size(12.0).color(if can_run { Color32::WHITE } else { theme::GREY }))
+                let btn = egui::Button::new(RichText::new("Separate 4 stems").size(12.0).color(if can_run { Color32::WHITE } else { theme::GREY }))
                     .fill(if can_run { Color32::from_rgb(0x2F, 0x6F, 0xDB) } else { theme::BOARD_RAISE })
                     .corner_radius(6.0);
-                let resp = ui.add_enabled(can_run, btn).on_disabled_hover_text(if !has_song {
-                    "This track has no file to separate.".to_string()
-                } else {
-                    format!(
-                        "Install Photon or DECKS and place onnxruntime.dll + htdemucs.onnx in {}",
-                        st.engine.checked_models_dir.display()
-                    )
-                });
+                let resp = ui
+                    .add_enabled(can_run, btn)
+                    .on_hover_text(sep_tip)
+                    .on_disabled_hover_text(if !has_song {
+                        "This track has no file to separate.".to_string()
+                    } else {
+                        format!(
+                            "Install Photon or DECKS and place onnxruntime.dll + htdemucs.onnx in {}",
+                            st.engine.checked_models_dir.display()
+                        )
+                    });
                 if resp.clicked() {
                     start_separation_smart(st, ctx);
                 }
@@ -1532,7 +1590,7 @@ pub fn tab(ui: &mut egui::Ui, ctx: &egui::Context, lib_dir: Option<&Path>, song_
             }
         });
 
-        ui.add_space(6.0);
+        ui.add_space(5.0);
         // Audio fidelity & bleed-removal tuning bar (Vocal Focus / De-bleed / Instrumental Clean + selected stem HP/LP/Gate/Level)
         egui::Frame::new()
             .fill(theme::BOARD_RAISE)
@@ -1578,341 +1636,384 @@ pub fn tab(ui: &mut egui::Ui, ctx: &egui::Context, lib_dir: Option<&Path>, song_
                         }
                         ui.label(RichText::new(format!("{}", st.dials[k][di])).size(10.5).color(theme::TEXT_2));
                     }
-                });
-                ui.add_space(4.0);
-                ui.horizontal_wrapped(|ui| {
-                    let mut dereverb_pct = PHOTON_EXT.with(|cell| cell.borrow().dereverb_gain * 100.0);
-                    ui.label(RichText::new("Dereverb / Enhance (signed):").size(11.0).color(theme::GREY));
-                    if ui.add(egui::Slider::new(&mut dereverb_pct, -100.0..=100.0).step_by(1.0).suffix("%")).changed() {
-                        PHOTON_EXT.with(|cell| cell.borrow_mut().dereverb_gain = dereverb_pct / 100.0);
-                        act = TabAct::MixChanged;
-                    }
                     ui.separator();
-                    let (mut tag, active_key) = PHOTON_EXT.with(|cell| {
-                        let ext = cell.borrow();
-                        (ext.print_name.clone(), ext.active_print_key.clone())
-                    });
-                    ui.label(RichText::new("Speaker print (Q8_0):").size(11.0).color(theme::GREY));
-                    if ui.add(egui::TextEdit::singleline(&mut tag).desired_width(96.0)).changed() {
-                        PHOTON_EXT.with(|cell| cell.borrow_mut().print_name = tag.clone());
+                    let adv_open = PHOTON_EXT.with(|cell| cell.borrow().show_advanced_dsp);
+                    let adv_label = if adv_open {
+                        "Advanced Photon DSP \u{25BE}"
+                    } else {
+                        "Advanced Photon DSP \u{25B8}"
+                    };
+                    let adv_btn = egui::Button::new(
+                        RichText::new(adv_label)
+                            .size(10.5)
+                            .color(if adv_open { theme::ACCENT_TEXT } else { theme::TEXT_2 }),
+                    )
+                    .fill(if adv_open { theme::ACCENT_FILL } else { theme::BOARD_PANEL })
+                    .stroke(egui::Stroke::new(1.0, if adv_open { theme::ACCENT_LINE } else { theme::LINE2 }))
+                    .corner_radius(11.0);
+                    if ui.add(adv_btn).on_hover_text("Toggle Dereverb / Enhance and Speaker print (Q8_0)").clicked() {
+                        PHOTON_EXT.with(|cell| {
+                            let mut ext = cell.borrow_mut();
+                            ext.show_advanced_dsp = !ext.show_advanced_dsp;
+                        });
                     }
-                    let vocal_pcm: Option<Vec<f32>> = st
-                        .loaded
-                        .as_ref()
-                        .and_then(|l| l.vocals_index().and_then(|vi| l.stems.get(vi)))
-                        .filter(|s| !s.pcm.is_empty())
-                        .map(|s| s.pcm.iter().copied().take(64).collect());
-                    if ui.add_enabled(vocal_pcm.is_some() && !tag.trim().is_empty(), egui::Button::new(RichText::new("Save print").size(10.5)).corner_radius(5.0)).clicked() {
-                        if let Some(sample_slice) = vocal_pcm {
+                });
+                if PHOTON_EXT.with(|cell| cell.borrow().show_advanced_dsp) {
+                    ui.add_space(4.0);
+                    ui.horizontal_wrapped(|ui| {
+                        let mut dereverb_pct = PHOTON_EXT.with(|cell| cell.borrow().dereverb_gain * 100.0);
+                        ui.label(RichText::new("Dereverb / Enhance (signed):").size(11.0).color(theme::GREY));
+                        if ui.add(egui::Slider::new(&mut dereverb_pct, -100.0..=100.0).step_by(1.0).suffix("%")).changed() {
+                            PHOTON_EXT.with(|cell| cell.borrow_mut().dereverb_gain = dereverb_pct / 100.0);
+                            act = TabAct::MixChanged;
+                        }
+                        ui.separator();
+                        let (mut tag, active_key) = PHOTON_EXT.with(|cell| {
+                            let ext = cell.borrow();
+                            (ext.print_name.clone(), ext.active_print_key.clone())
+                        });
+                        ui.label(RichText::new("Speaker print (Q8_0):").size(11.0).color(theme::GREY));
+                        if ui.add(egui::TextEdit::singleline(&mut tag).desired_width(96.0)).changed() {
+                            PHOTON_EXT.with(|cell| cell.borrow_mut().print_name = tag.clone());
+                        }
+                        let vocal_pcm: Option<Vec<f32>> = st
+                            .loaded
+                            .as_ref()
+                            .and_then(|l| l.vocals_index().and_then(|vi| l.stems.get(vi)))
+                            .filter(|s| !s.pcm.is_empty())
+                            .map(|s| s.pcm.iter().copied().take(64).collect());
+                        if ui.add_enabled(vocal_pcm.is_some() && !tag.trim().is_empty(), egui::Button::new(RichText::new("Save print").size(10.5)).corner_radius(5.0)).clicked() {
+                            if let Some(sample_slice) = vocal_pcm {
+                                let clean_key = tag.trim().to_string();
+                                match combine_io::stems_runtime::StemChunkCache::open(&crate_stem_cache_path())
+                                    .and_then(|c| c.put_print(&clean_key, combine_engine::stems::StemAlgorithm::VoiceSeparator, &sample_slice))
+                                {
+                                    Ok(()) => PHOTON_EXT.with(|cell| {
+                                        let mut ext = cell.borrow_mut();
+                                        ext.active_print_key = Some(clean_key.clone());
+                                        ext.print_note = Some(format!("Saved & armed Q8_0 print '{clean_key}'"));
+                                    }),
+                                    Err(e) => PHOTON_EXT.with(|cell| cell.borrow_mut().print_note = Some(e)),
+                                }
+                            }
+                        }
+                        if ui.add_enabled(!tag.trim().is_empty(), egui::Button::new(RichText::new("Load print").size(10.5)).corner_radius(5.0)).clicked() {
                             let clean_key = tag.trim().to_string();
                             match combine_io::stems_runtime::StemChunkCache::open(&crate_stem_cache_path())
-                                .and_then(|c| c.put_print(&clean_key, combine_engine::stems::StemAlgorithm::VoiceSeparator, &sample_slice))
+                                .and_then(|c| c.get_print(&clean_key))
                             {
-                                Ok(()) => PHOTON_EXT.with(|cell| {
+                                Ok(Some(vec)) => PHOTON_EXT.with(|cell| {
                                     let mut ext = cell.borrow_mut();
                                     ext.active_print_key = Some(clean_key.clone());
-                                    ext.print_note = Some(format!("Saved & armed Q8_0 print '{clean_key}'"));
+                                    ext.print_note = Some(format!("Armed Q8_0 print '{clean_key}' ({} dims)", vec.len()));
                                 }),
+                                Ok(None) => PHOTON_EXT.with(|cell| cell.borrow_mut().print_note = Some(format!("No print '{clean_key}' in cache"))),
                                 Err(e) => PHOTON_EXT.with(|cell| cell.borrow_mut().print_note = Some(e)),
                             }
                         }
-                    }
-                    if ui.add_enabled(!tag.trim().is_empty(), egui::Button::new(RichText::new("Load print").size(10.5)).corner_radius(5.0)).clicked() {
-                        let clean_key = tag.trim().to_string();
-                        match combine_io::stems_runtime::StemChunkCache::open(&crate_stem_cache_path())
-                            .and_then(|c| c.get_print(&clean_key))
-                        {
-                            Ok(Some(vec)) => PHOTON_EXT.with(|cell| {
-                                let mut ext = cell.borrow_mut();
-                                ext.active_print_key = Some(clean_key.clone());
-                                ext.print_note = Some(format!("Armed Q8_0 print '{clean_key}' ({} dims)", vec.len()));
-                            }),
-                            Ok(None) => PHOTON_EXT.with(|cell| cell.borrow_mut().print_note = Some(format!("No print '{clean_key}' in cache"))),
-                            Err(e) => PHOTON_EXT.with(|cell| cell.borrow_mut().print_note = Some(e)),
-                        }
-                    }
-                    if let Some(ref key) = active_key {
-                        if ui.add(egui::Button::new(RichText::new(format!("Print: {key} \u{2715}")).size(10.0).color(theme::ACCENT_TEXT)).corner_radius(5.0)).on_hover_text("Clear armed Speaker Print for VoiceSeparator / VoiceRestore").clicked() {
-                            PHOTON_EXT.with(|cell| {
-                                let mut ext = cell.borrow_mut();
-                                ext.active_print_key = None;
-                                ext.print_note = Some("Speaker print cleared".to_string());
-                            });
-                        }
-                    }
-                    if let Some(note) = PHOTON_EXT.with(|cell| cell.borrow().print_note.clone()) {
-                        ui.label(RichText::new(note).size(10.5).color(theme::TEXT_2));
-                    }
-                });
-            });
-
-        ui.add_space(6.0);
-        let cards: [(&str, Color32, &str, [&str; 3]); 5] = [
-            ("Clean up", GREEN, "Pick a stem, then isolate or solo it", ["Solo selected", "Mute selected", "Reset mixer"]),
-            ("Rebuild", theme::ACCENT_LINE, "Separate again from the source file", ["Re-separate track", "Reload from store", "Check engine"]),
-            ("Vocal", AMBER, "Focus on the vocals stem", ["Solo vocals", "Mute vocals", "Reset vocals"]),
-            ("Check", COLOURS[3], "See and hear the result", ["Spectral view", "A/B with original", "Sum check"]),
-            ("Versions", theme::GREY, if has_entry { "Stems stored in local cache" } else { "No cached stems yet" }, ["Open store folder", "Export stems (WAV)", "Remove stems"]),
-        ];
-        ui.columns(5, |cols| {
-            for (i, (title, col, desc, items)) in cards.iter().enumerate() {
-                let ui = &mut cols[i];
-                egui::Frame::new()
-                    .fill(theme::BOARD_RAISE)
-                    .stroke(egui::Stroke::new(1.0, theme::BOARD_LINE))
-                    .corner_radius(8.0)
-                    .inner_margin(egui::Margin::same(8))
-                    .show(ui, |ui| {
-                        ui.set_width(ui.available_width());
-                        ui.label(RichText::new(*title).font(theme::semibold(12.0)).color(*col));
-                        ui.label(RichText::new(*desc).size(10.0).color(theme::GREY));
-                        ui.add_space(4.0);
-                        if i == 0 {
-                            ui.horizontal_wrapped(|ui| {
-                                let buttons: Vec<(usize, String, Color32)> = if let Some(ld) = st.loaded.as_ref() {
-                                    ld.stems
-                                        .iter()
-                                        .enumerate()
-                                        .map(|(k, s)| (k, s.name.clone(), s.color))
-                                        .collect()
-                                } else {
-                                    NAMES
-                                        .iter()
-                                        .enumerate()
-                                        .map(|(k, &n)| (k, n.to_string(), COLOURS[k]))
-                                        .collect()
-                                };
-                                for (k, name, col) in buttons {
-                                    let on = st.selected_stem == k;
-                                    if ui
-                                        .add(
-                                            egui::Button::new(RichText::new(name).size(10.0).color(if on { theme::TEXT } else { theme::TEXT_2 }))
-                                                .stroke(egui::Stroke::new(1.0, if on { col } else { theme::LINE2 }))
-                                                .corner_radius(5.0),
-                                        )
-                                        .clicked()
-                                    {
-                                        st.selected_stem = k;
-                                    }
-                                }
-                            });
-                        }
-                        for it in items {
-                            let red = *it == "Remove stems";
-                            let enabled = match *it {
-                                "Re-separate track" => ready && has_song && !running,
-                                "Check engine" => true,
-                                "Open store folder" => mashup::stems_store().exists(),
-                                "Spectral view" => has_song,
-                                _ => has_entry,
-                            };
-                            let b = egui::Button::new(
-                                RichText::new(*it)
-                                    .size(11.0)
-                                    .color(if !enabled { theme::GREY } else if red { COLOURS[0] } else { theme::TEXT }),
-                            )
-                            .corner_radius(5.0);
-                            if ui.add_enabled(enabled, b).clicked() {
-                                match *it {
-                                    "Solo selected" => {
-                                        let k = st.selected_stem;
-                                        st.soloed = if st.soloed == Some(k) { None } else { Some(k) };
-                                        st.view_on = true;
-                                        start_load_stems(st, ctx);
-                                        act = TabAct::MixChanged;
-                                    }
-                                    "Mute selected" => {
-                                        let k = st.selected_stem.min(st.stem_count().saturating_sub(1));
-                                        st.ensure_lane_capacity(k + 1);
-                                        st.muted[k] = !st.muted[k];
-                                        st.view_on = true;
-                                        start_load_stems(st, ctx);
-                                        act = TabAct::MixChanged;
-                                    }
-                                    "Reset mixer" => {
-                                        st.muted.fill(false);
-                                        st.soloed = None;
-                                        st.dials.fill(DEFAULT_STEM_DIALS);
-                                        st.debleed_preset = DeBleedPreset::Off;
-                                        st.debleed_params = DeBleedPreset::Off.stem_params();
-                                        st.status = Some("Stem mixer reset to default levels.".into());
-                                        act = TabAct::MixChanged;
-                                    }
-                                    "Re-separate track" => {
-                                        st.loaded = None;
-                                        start_separation_smart(st, ctx);
-                                    }
-                                    "Reload from store" => {
-                                        st.loaded = None;
-                                        st.entry = st
-                                            .song_path
-                                            .as_deref()
-                                            .and_then(|p| mashup::stems_entry(&mashup::stems_store(), Path::new(p)));
-                                        start_load_stems(st, ctx);
-                                    }
-                                    "Check engine" => {
-                                        st.engine = detect_engine();
-                                        refresh_photon_backend();
-                                        st.status = Some(runtime_summary(&st.engine));
-                                    }
-                                    "Solo vocals" => {
-                                        let vi = st.loaded.as_ref().and_then(|l| l.vocals_index()).unwrap_or(2.min(st.stem_count().saturating_sub(1)));
-                                        st.soloed = if st.soloed == Some(vi) { None } else { Some(vi) };
-                                        st.view_on = true;
-                                        start_load_stems(st, ctx);
-                                        act = TabAct::MixChanged;
-                                    }
-                                    "Mute vocals" => {
-                                        let vi = st.loaded.as_ref().and_then(|l| l.vocals_index()).unwrap_or(2.min(st.stem_count().saturating_sub(1)));
-                                        st.ensure_lane_capacity(vi + 1);
-                                        st.muted[vi] = !st.muted[vi];
-                                        st.view_on = true;
-                                        start_load_stems(st, ctx);
-                                        act = TabAct::MixChanged;
-                                    }
-                                    "Reset vocals" => {
-                                        let vi = st.loaded.as_ref().and_then(|l| l.vocals_index()).unwrap_or(2.min(st.stem_count().saturating_sub(1)));
-                                        st.ensure_lane_capacity(vi + 1);
-                                        st.muted[vi] = false;
-                                        if st.soloed == Some(vi) {
-                                            st.soloed = None;
-                                        }
-                                        st.dials[vi] = DEFAULT_STEM_DIALS;
-                                        act = TabAct::MixChanged;
-                                    }
-                                    "Spectral view" => {
-                                        act = TabAct::ToggleSpectral;
-                                    }
-                                    "A/B with original" => {
-                                        st.view_on = !st.view_on;
-                                        if st.view_on {
-                                            start_load_stems(st, ctx);
-                                        }
-                                        act = TabAct::MixChanged;
-                                    }
-                                    "Sum check" => {
-                                        if let Some(ld) = st.loaded.as_ref() {
-                                            let frames = ld.stems.iter().map(|s| s.pcm.len() / 2).min().unwrap_or(0);
-                                            let mut peak = 0.0f32;
-                                            for idx in 0..frames * 2 {
-                                                let sum: f32 = ld.stems.iter().map(|s| s.pcm[idx]).sum();
-                                                peak = peak.max(sum.abs());
-                                            }
-                                            st.status = Some(format!(
-                                                "Sum check: {} stems loaded ({} s @ {} Hz), summed peak {:.2} FS.",
-                                                ld.stems.len(),
-                                                frames / ld.sr.max(1) as usize,
-                                                ld.sr,
-                                                peak
-                                            ));
-                                        } else {
-                                            start_load_stems(st, ctx);
-                                            st.status = Some("Loading stems for sum check\u{2026}".into());
-                                        }
-                                    }
-                                    "Open store folder" => {
-                                        let _ = std::process::Command::new("explorer").arg(mashup::stems_store()).spawn();
-                                    }
-                                    "Export stems (WAV)" => {
-                                        if let (Some(ld), Some(lib)) = (st.loaded.as_ref(), lib_dir) {
-                                            let safe: String = song_title.chars().map(|c| if c.is_alphanumeric() || " -_()".contains(c) { c } else { '_' }).collect();
-                                            let folder_name = if safe.trim().is_empty() { "track".to_string() } else { safe.trim().to_string() };
-                                            let out_dir = lib.join("Stems").join(folder_name);
-                                            match std::fs::create_dir_all(&out_dir) {
-                                                Ok(()) => {
-                                                    let debleeded = process_debleeded_stems(ld, st.debleed_preset, st.debleed_params);
-                                                    let mut err = None;
-                                                    let mut written = 0usize;
-                                                    for (k, stem_meta) in ld.stems.iter().enumerate() {
-                                                        let dest = out_dir.join(format!("{}.wav", stem_meta.name.to_lowercase()));
-                                                        let dials = st.dials.get(k).copied().unwrap_or(DEFAULT_STEM_DIALS);
-                                                        let processed = condition_stem_pcm(&debleeded[k], ld.sr, dials);
-                                                        let bytes = crate::audio_edit::wav_bytes(&processed, ld.sr, 16);
-                                                        if let Err(e) = std::fs::write(&dest, bytes) {
-                                                            err = Some(e.to_string());
-                                                            break;
-                                                        }
-                                                        written += 1;
-                                                    }
-                                                    st.status = Some(match err {
-                                                        None => format!("Exported {written} stem WAVs ({}) to {}", st.debleed_preset.label(), out_dir.display()),
-                                                        Some(e) => format!("Export failed: {e}"),
-                                                    });
-                                                }
-                                                Err(e) => st.status = Some(format!("Could not create export folder: {e}")),
-                                            }
-                                        } else if st.loaded.is_none() {
-                                            start_load_stems(st, ctx);
-                                            st.status = Some("Loading stems before export\u{2026}".into());
-                                        } else {
-                                            st.status = Some("No library folder available for export.".into());
-                                        }
-                                    }
-                                    "Remove stems" => {
-                                        if let Some(dir) = st.entry.take() {
-                                            // Only remove the cached stems entry inside mashup::stems_store() (never original music files).
-                                            let store = mashup::stems_store();
-                                            if dir.starts_with(&store) {
-                                                let _ = std::fs::remove_dir_all(&dir);
-                                            }
-                                            st.loaded = None;
-                                            st.view_on = false;
-                                            st.status = Some("Removed cached stems for this track (original file untouched).".into());
-                                            act = TabAct::CloseToInfo;
-                                        }
-                                    }
-                                    _ => {}
-                                }
+                        if let Some(ref key) = active_key {
+                            if ui.add(egui::Button::new(RichText::new(format!("Print: {key} \u{2715}")).size(10.0).color(theme::ACCENT_TEXT)).corner_radius(5.0)).on_hover_text("Clear armed Speaker Print for VoiceSeparator / VoiceRestore").clicked() {
+                                PHOTON_EXT.with(|cell| {
+                                    let mut ext = cell.borrow_mut();
+                                    ext.active_print_key = None;
+                                    ext.print_note = Some("Speaker print cleared".to_string());
+                                });
                             }
                         }
+                        if let Some(note) = PHOTON_EXT.with(|cell| cell.borrow().print_note.clone()) {
+                            ui.label(RichText::new(note).size(10.5).color(theme::TEXT_2));
+                        }
                     });
+                }
+            });
+
+        ui.add_space(5.0);
+        let store_note = if has_entry { "Stems stored in local cache" } else { "No cached stems yet" };
+        let groups: [(&str, Color32, &str, [&str; 3], Option<&str>); 5] = [
+            ("Clean up", GREEN, "Pick a stem, then isolate or solo it", ["Solo selected", "Mute selected", "Reset mixer"], None),
+            ("Rebuild", theme::ACCENT_LINE, "Separate again from the source file", ["Re-separate track", "Reload from store", "Check engine"], None),
+            ("Vocal", AMBER, "Focus on the vocals stem", ["Solo vocals", "Mute vocals", "Reset vocals"], None),
+            ("Check", COLOURS[3], "See and hear the result", ["Spectral view", "A/B with original", "Sum check"], None),
+            ("Versions", theme::GREY, store_note, ["Open store folder", "Export stems (WAV)", "Remove stems"], Some(store_note)),
+        ];
+        let stem_chips: Vec<(usize, String, Color32)> = if let Some(ld) = st.loaded.as_ref() {
+            ld.stems
+                .iter()
+                .enumerate()
+                .map(|(k, s)| (k, s.name.clone(), s.color))
+                .collect()
+        } else {
+            NAMES
+                .iter()
+                .enumerate()
+                .map(|(k, &n)| (k, n.to_string(), COLOURS[k]))
+                .collect()
+        };
+        let mut clicked_action: Option<String> = None;
+        render_action_strip(
+            ui,
+            &groups,
+            &stem_chips,
+            &mut st.selected_stem,
+            |it| match it {
+                "Re-separate track" => ready && has_song && !running,
+                "Check engine" => true,
+                "Open store folder" => mashup::stems_store().exists(),
+                "Spectral view" => has_song,
+                _ => has_entry,
+            },
+            |it| clicked_action = Some(it.to_string()),
+        );
+        if let Some(it) = clicked_action {
+            match it.as_str() {
+                "Solo selected" => {
+                    let k = st.selected_stem;
+                    st.soloed = if st.soloed == Some(k) { None } else { Some(k) };
+                    st.view_on = true;
+                    start_load_stems(st, ctx);
+                    act = TabAct::MixChanged;
+                }
+                "Mute selected" => {
+                    let k = st.selected_stem.min(st.stem_count().saturating_sub(1));
+                    st.ensure_lane_capacity(k + 1);
+                    st.muted[k] = !st.muted[k];
+                    st.view_on = true;
+                    start_load_stems(st, ctx);
+                    act = TabAct::MixChanged;
+                }
+                "Reset mixer" => {
+                    st.muted.fill(false);
+                    st.soloed = None;
+                    st.dials.fill(DEFAULT_STEM_DIALS);
+                    st.debleed_preset = DeBleedPreset::Off;
+                    st.debleed_params = DeBleedPreset::Off.stem_params();
+                    st.status = Some("Stem mixer reset to default levels.".into());
+                    act = TabAct::MixChanged;
+                }
+                "Re-separate track" => {
+                    st.loaded = None;
+                    start_separation_smart(st, ctx);
+                }
+                "Reload from store" => {
+                    st.loaded = None;
+                    st.entry = st
+                        .song_path
+                        .as_deref()
+                        .and_then(|p| mashup::stems_entry(&mashup::stems_store(), Path::new(p)));
+                    start_load_stems(st, ctx);
+                }
+                "Check engine" => {
+                    st.engine = detect_engine();
+                    refresh_photon_backend();
+                    st.status = Some(runtime_summary(&st.engine));
+                }
+                "Solo vocals" => {
+                    let vi = st.loaded.as_ref().and_then(|l| l.vocals_index()).unwrap_or(2.min(st.stem_count().saturating_sub(1)));
+                    st.soloed = if st.soloed == Some(vi) { None } else { Some(vi) };
+                    st.view_on = true;
+                    start_load_stems(st, ctx);
+                    act = TabAct::MixChanged;
+                }
+                "Mute vocals" => {
+                    let vi = st.loaded.as_ref().and_then(|l| l.vocals_index()).unwrap_or(2.min(st.stem_count().saturating_sub(1)));
+                    st.ensure_lane_capacity(vi + 1);
+                    st.muted[vi] = !st.muted[vi];
+                    st.view_on = true;
+                    start_load_stems(st, ctx);
+                    act = TabAct::MixChanged;
+                }
+                "Reset vocals" => {
+                    let vi = st.loaded.as_ref().and_then(|l| l.vocals_index()).unwrap_or(2.min(st.stem_count().saturating_sub(1)));
+                    st.ensure_lane_capacity(vi + 1);
+                    st.muted[vi] = false;
+                    if st.soloed == Some(vi) {
+                        st.soloed = None;
+                    }
+                    st.dials[vi] = DEFAULT_STEM_DIALS;
+                    act = TabAct::MixChanged;
+                }
+                "Spectral view" => {
+                    act = TabAct::ToggleSpectral;
+                }
+                "A/B with original" => {
+                    st.view_on = !st.view_on;
+                    if st.view_on {
+                        start_load_stems(st, ctx);
+                    }
+                    act = TabAct::MixChanged;
+                }
+                "Sum check" => {
+                    if let Some(ld) = st.loaded.as_ref() {
+                        let frames = ld.stems.iter().map(|s| s.pcm.len() / 2).min().unwrap_or(0);
+                        let mut peak = 0.0f32;
+                        for idx in 0..frames * 2 {
+                            let sum: f32 = ld.stems.iter().map(|s| s.pcm[idx]).sum();
+                            peak = peak.max(sum.abs());
+                        }
+                        st.status = Some(format!(
+                            "Sum check: {} stems loaded ({} s @ {} Hz), summed peak {:.2} FS.",
+                            ld.stems.len(),
+                            frames / ld.sr.max(1) as usize,
+                            ld.sr,
+                            peak
+                        ));
+                    } else {
+                        start_load_stems(st, ctx);
+                        st.status = Some("Loading stems for sum check\u{2026}".into());
+                    }
+                }
+                "Open store folder" => {
+                    let _ = std::process::Command::new("explorer").arg(mashup::stems_store()).spawn();
+                }
+                "Export stems (WAV)" => {
+                    if let (Some(ld), Some(lib)) = (st.loaded.as_ref(), lib_dir) {
+                        let safe: String = song_title.chars().map(|c| if c.is_alphanumeric() || " -_()".contains(c) { c } else { '_' }).collect();
+                        let folder_name = if safe.trim().is_empty() { "track".to_string() } else { safe.trim().to_string() };
+                        let out_dir = lib.join("Stems").join(folder_name);
+                        match std::fs::create_dir_all(&out_dir) {
+                            Ok(()) => {
+                                let debleeded = process_debleeded_stems(ld, st.debleed_preset, st.debleed_params);
+                                let mut err = None;
+                                let mut written = 0usize;
+                                for (k, stem_meta) in ld.stems.iter().enumerate() {
+                                    let dest = out_dir.join(format!("{}.wav", stem_meta.name.to_lowercase()));
+                                    let dials = st.dials.get(k).copied().unwrap_or(DEFAULT_STEM_DIALS);
+                                    let processed = condition_stem_pcm(&debleeded[k], ld.sr, dials);
+                                    let bytes = crate::audio_edit::wav_bytes(&processed, ld.sr, 16);
+                                    if let Err(e) = std::fs::write(&dest, bytes) {
+                                        err = Some(e.to_string());
+                                        break;
+                                    }
+                                    written += 1;
+                                }
+                                st.status = Some(match err {
+                                    None => format!("Exported {written} stem WAVs ({}) to {}", st.debleed_preset.label(), out_dir.display()),
+                                    Some(e) => format!("Export failed: {e}"),
+                                });
+                            }
+                            Err(e) => st.status = Some(format!("Could not create export folder: {e}")),
+                        }
+                    } else if st.loaded.is_none() {
+                        start_load_stems(st, ctx);
+                        st.status = Some("Loading stems before export\u{2026}".into());
+                    } else {
+                        st.status = Some("No library folder available for export.".into());
+                    }
+                }
+                "Remove stems" => {
+                    if let Some(dir) = st.entry.take() {
+                        // Only remove the cached stems entry inside mashup::stems_store() (never original music files).
+                        let store = mashup::stems_store();
+                        if dir.starts_with(&store) {
+                            let _ = std::fs::remove_dir_all(&dir);
+                        }
+                        st.loaded = None;
+                        st.view_on = false;
+                        st.status = Some("Removed cached stems for this track (original file untouched).".into());
+                        act = TabAct::CloseToInfo;
+                    }
+                }
+                _ => {}
             }
-        });
+        }
         if let Some(msg) = &st.status {
-            ui.add_space(6.0);
+            ui.add_space(4.0);
             ui.label(RichText::new(msg).size(11.5).color(theme::TEXT_2));
         }
     });
     act
 }
 
-fn tab_fixture(ui: &mut egui::Ui) {
-    let cards: [(&str, Color32, &str, [&str; 3]); 5] = [
-        ("Clean up", GREEN, "Pick a stem, then remove what leaked into it", ["De-bleed", "De-reverb", "De-noise"]),
-        ("Rebuild", theme::ACCENT_LINE, "Separate again, or split finer", ["Re-separate selection", "Finer split\u{2026}", "Move sound to stem\u{2026}"]),
-        ("Vocal", AMBER, "Works on the vocals stem", ["Pitch / key \u{00B1}", "Tune to 8A", "Cut phrase"]),
-        ("Check", COLOURS[3], "See and hear the result", ["Spectral view", "A/B with original", "Sum check"]),
-        ("Versions", theme::GREY, "Version 2 \u{00B7} cleaned (1 earlier)", ["Earlier versions\u{2026}", "Export stems", "Remove stems"]),
-    ];
-    ui.add_enabled_ui(false, |ui| {
-        ui.columns(5, |cols| {
-            for (i, (title, col, desc, items)) in cards.iter().enumerate() {
-                let ui = &mut cols[i];
-                egui::Frame::new()
-                    .fill(theme::BOARD_RAISE)
-                    .stroke(egui::Stroke::new(1.0, theme::BOARD_LINE))
-                    .corner_radius(8.0)
-                    .inner_margin(egui::Margin::same(8))
-                    .show(ui, |ui| {
-                        ui.set_width(ui.available_width());
-                        ui.label(RichText::new(*title).font(theme::semibold(12.0)).color(*col));
-                        ui.label(RichText::new(*desc).size(10.0).color(theme::GREY));
-                        ui.add_space(4.0);
-                        if i == 0 {
-                            ui.horizontal_wrapped(|ui| {
-                                for (k, n) in NAMES.iter().enumerate() {
-                                    let on = k == 2;
-                                    ui.add(egui::Button::new(RichText::new(*n).size(10.0)).stroke(egui::Stroke::new(1.0, if on { COLOURS[k] } else { theme::LINE2 })).corner_radius(5.0));
-                                }
-                            });
-                        }
-                        for it in items {
-                            let red = *it == "Remove stems";
-                            ui.add(egui::Button::new(RichText::new(*it).size(11.0).color(if red { COLOURS[0] } else { theme::TEXT_2 })).corner_radius(5.0));
-                        }
-                    });
+fn render_action_strip(
+    ui: &mut egui::Ui,
+    groups: &[(&str, Color32, &str, [&str; 3], Option<&str>); 5],
+    stem_chips: &[(usize, String, Color32)],
+    selected_stem: &mut usize,
+    is_enabled: impl Fn(&str) -> bool,
+    mut on_click: impl FnMut(&str),
+) {
+    let mut render_group = |ui: &mut egui::Ui, idx: usize| {
+        let (title, col, desc, items, note) = &groups[idx];
+        ui.horizontal_wrapped(|ui| {
+            ui.allocate_ui_with_layout(
+                egui::vec2(58.0, 18.0),
+                egui::Layout::left_to_right(egui::Align::Center),
+                |ui| {
+                    ui.label(RichText::new(*title).font(theme::semibold(11.0)).color(*col))
+                        .on_hover_text(*desc);
+                },
+            );
+            if idx == 0 {
+                for (k, name, scol) in stem_chips {
+                    let on = *selected_stem == *k;
+                    if ui
+                        .add(
+                            egui::Button::new(RichText::new(name).size(10.0).color(if on { theme::TEXT } else { theme::TEXT_2 }))
+                                .stroke(egui::Stroke::new(1.0, if on { *scol } else { theme::LINE2 }))
+                                .corner_radius(5.0),
+                        )
+                        .clicked()
+                    {
+                        *selected_stem = *k;
+                    }
+                }
+            }
+            for it in items {
+                let red = *it == "Remove stems";
+                let enabled = is_enabled(it);
+                let b = egui::Button::new(
+                    RichText::new(*it)
+                        .size(10.5)
+                        .color(if !enabled { theme::GREY } else if red { COLOURS[0] } else { theme::TEXT }),
+                )
+                .corner_radius(5.0);
+                if ui.add_enabled(enabled, b).on_hover_text(*desc).clicked() {
+                    on_click(it);
+                }
+            }
+            if let Some(n) = note {
+                ui.label(RichText::new(*n).size(9.5).color(theme::GREY));
             }
         });
+    };
+
+    egui::Frame::new()
+        .fill(theme::BOARD_RAISE)
+        .stroke(egui::Stroke::new(1.0, theme::BOARD_LINE))
+        .corner_radius(8.0)
+        .inner_margin(egui::Margin::symmetric(8, 5))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.spacing_mut().item_spacing = egui::vec2(4.0, 3.0);
+            render_group(ui, 0);
+            ui.add_space(2.0);
+            ui.columns(2, |cols| {
+                cols[0].spacing_mut().item_spacing = egui::vec2(4.0, 3.0);
+                cols[1].spacing_mut().item_spacing = egui::vec2(4.0, 3.0);
+                render_group(&mut cols[0], 1);
+                render_group(&mut cols[0], 2);
+                render_group(&mut cols[1], 3);
+                render_group(&mut cols[1], 4);
+            });
+        });
+}
+
+fn tab_fixture(ui: &mut egui::Ui) {
+    let groups: [(&str, Color32, &str, [&str; 3], Option<&str>); 5] = [
+        ("Clean up", GREEN, "Pick a stem, then remove what leaked into it", ["De-bleed", "De-reverb", "De-noise"], None),
+        ("Rebuild", theme::ACCENT_LINE, "Separate again, or split finer", ["Re-separate selection", "Finer split\u{2026}", "Move sound to stem\u{2026}"], None),
+        ("Vocal", AMBER, "Works on the vocals stem", ["Pitch / key \u{00B1}", "Tune to 8A", "Cut phrase"], None),
+        ("Check", COLOURS[3], "See and hear the result", ["Spectral view", "A/B with original", "Sum check"], None),
+        ("Versions", theme::GREY, "Version 2 \u{00B7} cleaned (1 earlier)", ["Earlier versions\u{2026}", "Export stems", "Remove stems"], Some("Version 2 \u{00B7} cleaned (1 earlier)")),
+    ];
+    let stem_chips: Vec<(usize, String, Color32)> = NAMES
+        .iter()
+        .enumerate()
+        .map(|(k, &n)| (k, n.to_string(), COLOURS[k]))
+        .collect();
+    let mut selected = 2usize;
+    ui.add_enabled_ui(false, |ui| {
+        render_action_strip(ui, &groups, &stem_chips, &mut selected, |_| true, |_| {});
     });
 }
 
@@ -2099,5 +2200,25 @@ mod tests {
 
         drop(cache);
         let _ = std::fs::remove_file(&db);
+    }
+
+    #[test]
+    fn canonical_stem_colours_and_collapsed_advanced_dsp_defaults() {
+        assert_eq!(COLOURS[0], Color32::from_rgb(0xE8, 0x60, 0x48));
+        assert_eq!(COLOURS[1], Color32::from_rgb(0xE3, 0xB8, 0x4A));
+        assert_eq!(COLOURS[2], Color32::from_rgb(0x5C, 0xC9, 0x8A));
+        assert_eq!(COLOURS[3], Color32::from_rgb(0xB9, 0x8C, 0xF5));
+        assert!(!PhotonRuntimeExt::default().show_advanced_dsp);
+
+        let eng = EngineStatus {
+            exe: Some(PathBuf::from(r"C:\DECKS\decks.exe")),
+            models_dir: Some(PathBuf::from(r"C:\DECKS\models")),
+            has_ort: true,
+            has_model: true,
+            checked_models_dir: PathBuf::from(r"C:\DECKS\models"),
+        };
+        let (label, tip, _) = engine_badge_info(&eng, false);
+        assert!(label == "Engine: Ready (BS-Roformer)" || label == "Engine: HT-Demucs", "got {label}");
+        assert!(tip.contains("models") || tip.contains("Models"), "tip={tip}");
     }
 }

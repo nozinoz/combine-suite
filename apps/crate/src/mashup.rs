@@ -33,7 +33,7 @@ impl Stem {
         Stem::ALL.into_iter().find(|t| t.file() == s)
     }
     pub fn rgb(self) -> [u8; 3] {
-        [[0x5C, 0xC9, 0x8A], [0xF2, 0x8B, 0x82], [0xE3, 0xC0, 0x6A], [0xB9, 0x8C, 0xF5]][self.idx()]
+        [[0x5C, 0xC9, 0x8A], [0xE8, 0x60, 0x48], [0xE3, 0xB8, 0x4A], [0xB9, 0x8C, 0xF5]][self.idx()]
     }
 }
 
@@ -1414,5 +1414,13 @@ mod tests {
         let shifted = retime_formant(&src, 1.0, 4.0, true);
         assert!((shifted.len() as isize - src.len() as isize).abs() <= 16, "len {} vs {}", shifted.len(), src.len());
         assert!(peak(&shifted) > 0.1);
+    }
+
+    #[test]
+    fn canonical_four_stem_palette_matches_suite_spec() {
+        assert_eq!(Stem::Drums.rgb(), [0xE8, 0x60, 0x48]);
+        assert_eq!(Stem::Bass.rgb(), [0xE3, 0xB8, 0x4A]);
+        assert_eq!(Stem::Vocals.rgb(), [0x5C, 0xC9, 0x8A]);
+        assert_eq!(Stem::Other.rgb(), [0xB9, 0x8C, 0xF5]);
     }
 }

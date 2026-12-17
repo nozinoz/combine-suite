@@ -401,13 +401,13 @@ impl StemMaster {
 }
 
 /// The stems' names and colours on the decks and in the browser (drums, bass, other, vocals;
-/// **estimated** colours: Traktor 4's were not read).
+/// shared canonical Suite palette).
 pub const STEM_NAMES: [&str; 4] = ["DRUMS", "BASS", "OTHER", "VOCALS"];
 pub const STEM_COLORS: [egui::Color32; 4] = [
-    egui::Color32::from_rgb(232, 96, 72),
-    egui::Color32::from_rgb(236, 188, 64),
-    egui::Color32::from_rgb(96, 196, 120),
-    egui::Color32::from_rgb(84, 160, 238),
+    egui::Color32::from_rgb(0xE8, 0x60, 0x48),
+    egui::Color32::from_rgb(0xE3, 0xB8, 0x4A),
+    egui::Color32::from_rgb(0xB9, 0x8C, 0xF5),
+    egui::Color32::from_rgb(0x5C, 0xC9, 0x8A),
 ];
 
 /// rc.40: a stem's name and colour, per song (a Stems file says them in its metadata).
@@ -935,6 +935,15 @@ mod tests {
         assert_eq!(file[1].name, "BASS");
         // the global defaults are untouched
         assert_eq!(STEM_NAMES[2], "OTHER");
+        assert_eq!(
+            STEM_COLORS,
+            [
+                egui::Color32::from_rgb(0xE8, 0x60, 0x48),
+                egui::Color32::from_rgb(0xE3, 0xB8, 0x4A),
+                egui::Color32::from_rgb(0xB9, 0x8C, 0xF5),
+                egui::Color32::from_rgb(0x5C, 0xC9, 0x8A),
+            ]
+        );
     }
 
     /// rc.37: the key lock's latency (Signalsmith Stretch), for the "mix the stems before the
