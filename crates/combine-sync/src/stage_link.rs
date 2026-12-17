@@ -430,6 +430,7 @@ impl StageClockHandle {
                             let is_follow = g.status.role != "Master";
                             let local_phase_now = g.status.phase;
                             let local_bpm_now = g.status.bpm;
+                            let was_playing = g.status.playing;
 
                             let peer = g.peers.entry(pkt.device_hash).or_insert_with(|| {
                                 ClockPeerState {
@@ -445,12 +446,17 @@ impl StageClockHandle {
                             });
                             peer.last_seen_instant = Instant::now();
                             peer.estimator.observe_timing(pkt.sender_time_us, local_us);
+                            let blend = if !was_playing || peer.estimator.sample_count <= 1 {
+                                1.0
+                            } else {
+                                0.5
+                            };
                             let aligned_phase = peer.estimator.align_phase(
                                 local_phase_now,
                                 pkt.phase,
                                 pkt.bpm,
                                 pkt.quantum as f64,
-                                0.5,
+                                blend,
                             );
                             peer.info.role = audiolink_role_str(pkt.role).to_string();
                             peer.info.addr = from.to_string();
@@ -1234,7 +1240,11 @@ mod tests {
         let mut synced = false;
         for _ in 0..40 {
             let st = follower.status();
-            if st.peer_count >= 1 && (st.bpm - 128.0).abs() < 1e-6 && st.playing {
+            if st.peer_count >= 1
+                && (st.bpm - 128.0).abs() < 1e-6
+                && st.playing
+                && st.phase_err_ms <= 3.0
+            {
                 synced = true;
                 break;
             }
