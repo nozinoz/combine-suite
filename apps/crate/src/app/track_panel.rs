@@ -391,7 +391,17 @@ impl CrateApp {
                 if is_current {
                     let frac = (shown_secs / total).clamp(0.0, 1.0) as f32;
                     let hx = inner.left() + frac * inner.width();
-                    p.rect_filled(egui::Rect::from_min_max(inner.left_top(), egui::pos2(hx, inner.bottom())), 0.0, Color32::from_black_alpha(140));
+                    let warn_active = total > 30.0
+                        && (total - shown_secs) <= 30.0
+                        && ((shown_secs * 2.0).floor() as i64 % 2 == 0);
+                    combine_deck_ui::draw_played_and_end_warning_overlay(
+                        &p,
+                        inner,
+                        hx,
+                        warn_active,
+                        false,
+                        Color32::from_rgba_premultiplied(150, 0, 0, 0),
+                    );
                     combine_deck_ui::draw_playhead_needle(&p, inner, hx, Color32::from_rgb(242, 76, 68), None);
                 }
                 if (wfr.clicked() || wfr.dragged()) && !track_path_str.is_empty() {

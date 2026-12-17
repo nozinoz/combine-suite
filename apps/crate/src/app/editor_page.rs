@@ -107,7 +107,8 @@ impl WaveLoad {
             let hat = if (ph - 0.5).abs() < 0.08 { 0.5 } else { 0.1 };
             let body = 0.25 + 0.2 * ((i as f32 / 900.0).sin() * 0.5 + 0.5);
             let top = (body + kick * 0.6).min(1.0);
-            w.push([kick, 0.3, hat, top, -top, 0.0]);
+            let rms = (top * 0.55).min(1.0);
+            w.push([kick, 0.3, hat, top, -top, rms]);
         }
         let result = std::sync::Arc::new(std::sync::Mutex::new(Some((secs, w, sr))));
         // a kick every beat in the low bands, hats above, a slow sweep through the middle

@@ -6,6 +6,7 @@ use super::CrateApp;
 use crate::cue_edit::{self, CueRow, Edit};
 use crate::ed_store::{self, Extras, Set};
 use crate::theme;
+use combine_deck_ui::{DECK_LOOP_GREEN, DECK_PLAYHEAD};
 use eframe::egui::{self, Color32, RichText};
 
 pub const ZOOMS: [f64; 5] = [4.0, 8.0, 16.0, 32.0, 64.0];
@@ -13,10 +14,7 @@ pub const DECK_LOOP_SIZES: [f64; 7] = [1.0, 2.0, 4.0, 8.0, 16.0, 32.0, 64.0];
 pub const EQ_FREQS: [&str; 10] = ["31", "62", "125", "250", "500", "1k", "2k", "4k", "8k", "16k"];
 
 const SEL_FILL: Color32 = Color32::from_rgb(0x24, 0x30, 0x3F);
-const LOOP_FILL: Color32 = Color32::from_rgb(0x3A, 0x2A, 0x55);
 const RED: Color32 = Color32::from_rgb(0xFF, 0x5A, 0x4E);
-const DECK_PLAYHEAD: Color32 = Color32::from_rgb(0xe3, 0x42, 0x3f);
-const DECK_LOOP_GREEN: Color32 = Color32::from_rgb(0xbd, 0xf1, 0x64);
 
 #[derive(Clone, Copy, PartialEq, Eq, Default)]
 pub enum AdvPanel {
@@ -55,6 +53,8 @@ pub struct EdState {
     pub grid_drag: Option<f64>,
     /// EDT-038: the zoomed section shows frequency over time instead of the waveform
     pub spectral: bool,
+    /// Shared DECKS / Crate waveform colour mode (`Spectrum`, `ThreeBand`, etc.).
+    pub wave_color: combine_deck_ui::DeckWaveColorMode,
     /// cue undo/redo stacks
     pub cue_undo: Vec<Vec<CueRow>>,
     pub cue_redo: Vec<Vec<CueRow>>,
@@ -120,6 +120,7 @@ impl Default for EdState {
             started: std::time::Instant::now(),
             grid_drag: None,
             spectral: false,
+            wave_color: combine_deck_ui::DeckWaveColorMode::Spectrum,
             cue_undo: Vec::new(),
             cue_redo: Vec::new(),
             adv_panel: AdvPanel::Cue,
@@ -821,7 +822,7 @@ if self.shot.is_some() && std::env::var_os("CRATE_SHOT_EDITOR_AUDIO").is_some() 
                     ((win_l.max(0.0) / secs_ms).clamp(0.0, 1.0), ((win_l + span).min(secs_ms) / secs_ms).clamp(0.0, 1.0))
                 });
                 let ov_opts = combine_deck_ui::OverviewOpts {
-                    color_mode: combine_wave::WaveColorMode::Spectrum,
+                    color_mode: overview_wave_color_mode(self.ed.wave_color),
                     duration_secs: dur_s,
                     playhead_norm: if secs_ms > 0.0 { (shown_ms / secs_ms).clamp(0.0, 1.0) } else { 0.0 },
                     floating_cue_norm: (secs_ms > 0.0).then(|| (self.ed.cue_point_ms / secs_ms).clamp(0.0, 1.0)),
@@ -958,65 +959,49 @@ if self.shot.is_some() && std::env::var_os("CRATE_SHOT_EDITOR_AUDIO").is_some() 
                     .as_ref()
                     .filter(|(psr, _)| *psr == *sr)
                     .map(|(_, d)| (d.as_slice(), 2usize));
-                combine_deck_ui::draw_spectrum_waveform(
+                let ppp = ui.ctx().pixels_per_point().max(0.5);
+                render_zoomed_wave_columns(
                     &p,
                     zr,
                     wave,
-                    &combine_deck_ui::SpectrumWaveOpts {
-                        start_s: win_l / 1000.0,
-                        span_s: span / 1000.0,
-                        sample_rate: *sr,
-                        color_mode: combine_wave::WaveColorMode::Spectrum,
-                        pcm: pcm_slice,
-                        stem_lanes: None,
-                        show_center_line: true,
-                    },
+                    *sr,
+                    win_l / 1000.0,
+                    span / 1000.0,
+                    ppp,
+                    self.ed.wave_color,
+                    pcm_slice,
                 );
             }
-            // Trim start/end region shading on the zoomed waveform
-            if let Some(t0) = self.ed.extras.trim.0 {
-                let tx = x_at(t0);
-                if tx > zr.left() {
-                    p.rect_filled(egui::Rect::from_min_max(zr.left_top(), egui::pos2(tx.min(zr.right()), zr.bottom())), 0.0, Color32::from_black_alpha(135));
-                    if tx >= zr.left() && tx <= zr.right() {
-                        p.vline(tx, zr.y_range(), egui::Stroke::new(2.0, Color32::from_rgb(0xA8, 0x55, 0xF7)));
-                    }
-                }
-            }
-            if let Some(t1) = self.ed.extras.trim.1 {
-                let tx = x_at(t1);
-                if tx < zr.right() {
-                    p.rect_filled(egui::Rect::from_min_max(egui::pos2(tx.max(zr.left()), zr.top()), zr.right_bottom()), 0.0, Color32::from_black_alpha(135));
-                    if tx >= zr.left() && tx <= zr.right() {
-                        p.vline(tx, zr.y_range(), egui::Stroke::new(2.0, Color32::from_rgb(0xA8, 0x55, 0xF7)));
-                    }
-                }
+            // Trim start/end region shading, bracket markers, and fade ramps via shared combine-deck-ui
+            let (t0, t1) = self.ed.extras.trim;
+            if t0.is_some() || t1.is_some() {
+                let trim = combine_deck_ui::TrimRange {
+                    in_s: t0.map_or((win_l - span * 2.0) / 1000.0, |m| m / 1000.0),
+                    out_s: t1.map_or((win_l + span * 3.0) / 1000.0, |m| m / 1000.0),
+                    fade_in_s: t0.map(|_| self.ed.trim_fade_in_ms / 1000.0).filter(|&f| f > 0.0),
+                    fade_out_s: t1.map(|_| self.ed.trim_fade_out_ms / 1000.0).filter(|&f| f > 0.0),
+                };
+                combine_deck_ui::draw_trim_markers(&p, zr, trim, win_l / 1000.0, span / 1000.0);
             }
             // EDT-029: with stems on, the zoomed section shows the stem lanes
             if super::editor_stems::mode() == super::editor_stems::Mode::On && !super::editor_audio::active() {
                 super::editor_stems::lanes(&p, zr, win_l, span);
             }
-            // the loop region: all saved loop cues plus any active in/out loop (DECKS green fill)
+            // the loop region: all saved loop cues plus any active in/out loop via shared combine-deck-ui
             for c in self.ed.cues.iter().filter(|c| c.is_loop() && c.end_ms.is_some()) {
                 let (a, z) = (c.pos_ms, c.end_ms.unwrap());
                 if z > a {
-                    let r = egui::Rect::from_min_max(egui::pos2(x_at(a).max(zr.left()), zr.top()), egui::pos2(x_at(z).min(zr.right()), zr.bottom()));
-                    if r.width() > 0.0 {
-                        p.rect_filled(r, 0.0, LOOP_FILL.gamma_multiply(0.55));
-                        p.vline(x_at(a), zr.y_range(), egui::Stroke::new(1.5, colour_of_cue(c)));
-                        p.vline(x_at(z), zr.y_range(), egui::Stroke::new(1.5, colour_of_cue(c)));
-                    }
+                    let is_active = self
+                        .ed
+                        .loop_in
+                        .zip(self.ed.loop_out)
+                        .is_some_and(|(la, lz)| (la - a).abs() < 2.0 && (lz - z).abs() < 2.0);
+                    combine_deck_ui::draw_loop_span_overlay(&p, zr, x_at(a), x_at(z), is_active, colour_of_cue(c), 7.0);
                 }
             }
             if let (Some(a), Some(z)) = (self.ed.loop_in, self.ed.loop_out) {
                 if z > a {
-                    let r = egui::Rect::from_min_max(egui::pos2(x_at(a).max(zr.left()), zr.top()), egui::pos2(x_at(z).min(zr.right()), zr.bottom()));
-                    if r.width() > 0.0 {
-                        p.rect_filled(r, 0.0, Color32::from_rgba_unmultiplied(0xbd, 0xf1, 0x64, 42));
-                        p.line_segment([egui::pos2(r.left(), zr.top() + 1.0), egui::pos2(r.right(), zr.top() + 1.0)], egui::Stroke::new(2.0, DECK_LOOP_GREEN));
-                        p.vline(x_at(a), zr.y_range(), egui::Stroke::new(1.5, DECK_LOOP_GREEN));
-                        p.vline(x_at(z), zr.y_range(), egui::Stroke::new(1.5, DECK_LOOP_GREEN));
-                    }
+                    combine_deck_ui::draw_loop_span_overlay(&p, zr, x_at(a), x_at(z), true, DECK_LOOP_GREEN, 8.0);
                 }
             }
             // Shared beatgrid overlay + Grid Edit Contrast + white bottom grid markers + bar ruler ticks
@@ -1097,7 +1082,7 @@ if self.shot.is_some() && std::env::var_os("CRATE_SHOT_EDITOR_AUDIO").is_some() 
                     );
                 }
             }
-            // stored cue points: coloured vertical line + numbered top pentagon flag (DECKS parity)
+            // stored cue points: coloured vertical line + numbered top pentagon flag via shared combine-deck-ui
             let mut flag_hits: Vec<(i64, egui::Rect)> = Vec::new();
             for c in self.ed.cues.iter() {
                 let ms = match self.ed.drag {
@@ -1109,25 +1094,30 @@ if self.shot.is_some() && std::env::var_os("CRATE_SHOT_EDITOR_AUDIO").is_some() 
                 }
                 let x = x_at(ms);
                 let col = colour_of_cue(c);
-                p.vline(x, zr.y_range(), egui::Stroke::new(1.0, col));
+                let loop_end_x = c.is_loop().then(|| c.end_ms).flatten().filter(|&e| e > ms).map(x_at);
                 let slot_txt = c.slot.map(|s| format!("{}", s + 1)).unwrap_or_default();
                 let fw = if slot_txt.is_empty() { 10.0 } else { 16.0 };
-                draw_flag(&p, x, zr.top() + 1.0, fw, 12.0, col, &slot_txt);
+                combine_deck_ui::draw_stored_cue_marker(
+                    &p,
+                    zr,
+                    x,
+                    loop_end_x,
+                    &slot_txt,
+                    col,
+                    Color32::from_rgb(0x10, 0x10, 0x10),
+                );
                 let flag_rect = egui::Rect::from_min_size(egui::pos2(x, zr.top() + 1.0), egui::vec2(fw, 12.0));
                 flag_hits.push((c.id, flag_rect.union(egui::Rect::from_min_max(egui::pos2(x - 4.0, zr.top()), egui::pos2(x + 4.0, zr.bottom())))));
             }
-            // Floating Cue Point: white vertical line + top white triangle (DECKS parity)
-            if self.ed.cue_point_ms >= win_l - 200.0 && self.ed.cue_point_ms <= win_l + span + 200.0 {
-                let cx = x_at(self.ed.cue_point_ms);
-                p.vline(cx, zr.y_range(), egui::Stroke::new(1.0, Color32::WHITE));
-                draw_tri(&p, cx, zr.top() + 1.0, 9.0, 7.0, false, Color32::WHITE);
-            }
-            // Flux ghost timeline indicator (cyan vertical line)
-            if let Some(fm) = self.ed.flux_ms {
-                if fm >= win_l - 50.0 && fm <= win_l + span + 50.0 {
-                    p.vline(x_at(fm), zr.y_range(), egui::Stroke::new(1.5, Color32::from_rgb(0x4D, 0xA6, 0xFF)));
-                }
-            }
+            // Floating Cue Point (white line + top triangle) + Flux ghost timeline via shared combine-deck-ui
+            let flux_x = self.ed.flux_ms.filter(|&fm| fm >= win_l - 50.0 && fm <= win_l + span + 50.0).map(x_at);
+            combine_deck_ui::draw_floating_cue_and_flux(
+                &p,
+                zr,
+                x_at(self.ed.cue_point_ms),
+                flux_x,
+                Color32::from_rgb(0x4D, 0xA6, 0xFF),
+            );
             let head_label = if let Some(b) = beats {
                 let (bar, bib) = b.bar_beat(shown_ms);
                 format!("{}   bar {bar}.{bib}", clock(shown_ms))
@@ -1487,7 +1477,7 @@ if self.shot.is_some() && std::env::var_os("CRATE_SHOT_EDITOR_AUDIO").is_some() 
             }
             self.pre.set_loop(self.ed.loop_in, self.ed.loop_out);
         }
-        // Right side: Spectral, STEM
+        // Right side: Spectral, Color Mode, STEM
         let mut stem_act = super::editor_stems::ButtonAct::None;
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if tool_btn(ui, "Spectral", self.ed.spectral, true, 58.0).on_hover_text("Spectral view: frequency over time").clicked() {
@@ -1497,6 +1487,20 @@ if self.shot.is_some() && std::env::var_os("CRATE_SHOT_EDITOR_AUDIO").is_some() 
                         w.request_spec(ui.ctx());
                     }
                 }
+            }
+            let mode_lbl = match self.ed.wave_color {
+                combine_deck_ui::DeckWaveColorMode::Spectrum => "Spectrum",
+                combine_deck_ui::DeckWaveColorMode::ThreeBand => "3-Band",
+                combine_deck_ui::DeckWaveColorMode::Ultraviolet => "UV",
+                combine_deck_ui::DeckWaveColorMode::Infrared => "IR",
+                combine_deck_ui::DeckWaveColorMode::XRay => "X-Ray",
+                combine_deck_ui::DeckWaveColorMode::Monochrome => "Mono",
+            };
+            if tool_btn(ui, mode_lbl, self.ed.wave_color != combine_deck_ui::DeckWaveColorMode::Spectrum, true, 62.0)
+                .on_hover_text("Cycle waveform colour mode (Spectrum / 3-Band / UV / IR / X-Ray / Mono)")
+                .clicked()
+            {
+                self.ed.wave_color = next_deck_wave_color_mode(self.ed.wave_color);
             }
             if !super::editor_audio::active() {
                 let ctx = ui.ctx().clone();
@@ -3932,12 +3936,99 @@ fn fmt_msms(s: f64) -> String {
     format!("{m:02}:{sec:02}:{ms:03}")
 }
 
-fn draw_tri(p: &egui::Painter, x: f32, y: f32, w: f32, h: f32, up: bool, col: Color32) {
-    combine_deck_ui::draw_triangle(p, x, y, w, h, up, col);
+fn deck_wave_color(mode: combine_deck_ui::DeckWaveColorMode, lo: f32, mid: f32, hi: f32) -> Color32 {
+    match mode {
+        combine_deck_ui::DeckWaveColorMode::ThreeBand => combine_deck_ui::three_band_color(lo, mid, hi),
+        other => combine_deck_ui::color_for_deck_mode(other, lo, mid, hi),
+    }
 }
 
-fn draw_flag(p: &egui::Painter, x: f32, top: f32, w: f32, h: f32, col: Color32, label: &str) {
-    combine_deck_ui::draw_cue_flag(p, x, top, w, h, col, label, Color32::from_rgb(0x10, 0x10, 0x10));
+fn overview_wave_color_mode(mode: combine_deck_ui::DeckWaveColorMode) -> combine_wave::WaveColorMode {
+    match mode {
+        combine_deck_ui::DeckWaveColorMode::Spectrum | combine_deck_ui::DeckWaveColorMode::ThreeBand => combine_wave::WaveColorMode::Spectrum,
+        combine_deck_ui::DeckWaveColorMode::Ultraviolet => combine_wave::WaveColorMode::Ultraviolet,
+        combine_deck_ui::DeckWaveColorMode::Infrared => combine_wave::WaveColorMode::Infrared,
+        combine_deck_ui::DeckWaveColorMode::XRay => combine_wave::WaveColorMode::XRay,
+        combine_deck_ui::DeckWaveColorMode::Monochrome => combine_wave::WaveColorMode::Monochrome,
+    }
+}
+
+fn next_deck_wave_color_mode(mode: combine_deck_ui::DeckWaveColorMode) -> combine_deck_ui::DeckWaveColorMode {
+    use combine_deck_ui::DeckWaveColorMode as M;
+    match mode {
+        M::Spectrum => M::ThreeBand,
+        M::ThreeBand => M::Ultraviolet,
+        M::Ultraviolet => M::Infrared,
+        M::Infrared => M::XRay,
+        M::XRay => M::Monochrome,
+        M::Monochrome => M::Spectrum,
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn render_zoomed_wave_columns(
+    painter: &egui::Painter,
+    rect: egui::Rect,
+    wave: &[[f32; 6]],
+    sample_rate: u32,
+    start_s: f64,
+    span_s: f64,
+    ppp: f32,
+    color_mode: combine_deck_ui::DeckWaveColorMode,
+    pcm: Option<(&[f32], usize)>,
+) {
+    if span_s <= 0.0 || rect.width() <= 0.0 || rect.height() <= 0.0 {
+        return;
+    }
+    painter.hline(
+        rect.x_range(),
+        rect.center().y,
+        egui::Stroke::new(1.0, Color32::from_white_alpha(20)),
+    );
+    if wave.is_empty() || sample_rate == 0 {
+        return;
+    }
+    let ppp = ppp.max(0.5);
+    let col_w = 1.0 / ppp;
+    let dt = span_s / (rect.width().max(1.0) * ppp) as f64;
+    let k0 = (start_s / dt).floor() as i64;
+    let k1 = ((start_s + span_s) / dt).ceil() as i64;
+    let col_s = combine_wave::WAVE_HOP as f64 / sample_rate as f64;
+    let cy = rect.center().y;
+    let hh = (rect.height() * 0.5 - 4.0).max(1.0);
+    let mut mesh = egui::Mesh::default();
+
+    for k in k0..=k1 {
+        let t0 = k as f64 * dt;
+        let t1 = t0 + dt;
+        if t1 <= 0.0 {
+            continue;
+        }
+        let i0 = (t0.max(0.0) / col_s).floor() as usize;
+        if i0 >= wave.len() {
+            continue;
+        }
+        let i1 = ((t1.max(0.0) / col_s).ceil() as usize)
+            .saturating_sub(1)
+            .max(i0)
+            .min(wave.len() - 1);
+        let mut s: combine_deck_ui::WaveColumnSample = combine_deck_ui::aggregate_wave_column(wave, i0, i1);
+        if dt < col_s {
+            if let Some((samples, ch)) = pcm {
+                let (slo, shi) = combine_wave::sample_peak_window(samples, ch, sample_rate, t0, t1);
+                if slo < shi || slo != 0.0 || shi != 0.0 {
+                    s.min = slo;
+                    s.max = shi;
+                }
+            }
+        }
+        let x = combine_wave::time_to_x(t0, start_s, span_s, rect.left(), rect.width());
+        let x_snap = (x * ppp).round() / ppp;
+        combine_deck_ui::draw_wave_column_with(&mut mesh, x_snap, col_w, cy, hh, s, ppp, true, |lo, mid, hi| {
+            deck_wave_color(color_mode, lo, mid, hi)
+        });
+    }
+    painter.add(egui::Shape::mesh(mesh));
 }
 
 fn stereo_window_at_ms(pcm: &[f32], sr: u32, ms: f64, win_ms: f64) -> Vec<f32> {
@@ -4153,5 +4244,38 @@ mod grid_loop_tests {
 
         drop(app);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn unified_deck_ui_renders_all_color_modes_and_editor_overlays() {
+        use combine_deck_ui::DeckWaveColorMode as M;
+        assert_eq!(
+            deck_wave_color(M::ThreeBand, 0.9, 0.1, 0.05),
+            combine_deck_ui::three_band_color(0.9, 0.1, 0.05)
+        );
+        let mut cur = M::Spectrum;
+        let mut visited = Vec::new();
+        for _ in 0..6 {
+            visited.push(cur);
+            cur = next_deck_wave_color_mode(cur);
+        }
+        assert_eq!(cur, M::Spectrum);
+        assert_eq!(
+            visited,
+            vec![M::Spectrum, M::ThreeBand, M::Ultraviolet, M::Infrared, M::XRay, M::Monochrome]
+        );
+
+        let ctx = egui::Context::default();
+        let wl = crate::app::editor_page::WaveLoad::synthetic([1u8; 16]);
+        let (_, wave, sr) = wl.result.lock().unwrap().clone().unwrap();
+        let pcm = vec![0.3f32; sr as usize * 2];
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let (rect, _) = ui.allocate_exact_size(egui::vec2(480.0, 124.0), egui::Sense::hover());
+            let p = ui.painter();
+            for &mode in &visited {
+                render_zoomed_wave_columns(&p, rect, &wave, sr, 0.0, 2.0, 1.5, mode, Some((&pcm, 2)));
+            }
+        });
+        out.textures_delta.clear();
     }
 }
