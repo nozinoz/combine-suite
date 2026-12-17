@@ -7,10 +7,30 @@
 pub enum PluginFormat {
     /// Native CLAP block (in-process via clack-host for first-party blocks).
     Clap,
+    /// Third-party CLAP plugin hosted via out-of-process crash-isolated worker.
+    ClapAdapter,
     /// Third-party VST3 hosted via out-of-process adapter.
     Vst3Adapter,
     /// Combine DevKit custom block.
     DevKit,
+}
+
+impl PluginFormat {
+    /// Returns true if this format is permitted to run in-process on the audio thread.
+    #[inline]
+    pub const fn default_in_process(self) -> bool {
+        matches!(self, Self::Clap | Self::DevKit)
+    }
+
+    #[inline]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Clap => "CLAP (in-process)",
+            Self::ClapAdapter => "CLAP (worker)",
+            Self::Vst3Adapter => "VST3 (worker)",
+            Self::DevKit => "DevKit (in-process)",
+        }
+    }
 }
 
 /// Stable identifier for a plugin/block.
@@ -41,4 +61,5 @@ pub enum PluginBoundaryError {
     UnsupportedFormat,
     OutOfProcessCrashed,
     InvalidParameter,
+    LoadFailed,
 }

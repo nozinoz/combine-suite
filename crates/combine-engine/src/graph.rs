@@ -1,8 +1,10 @@
 //! EngineGraph: sums 4–8 DeckDsp channels (`A`–`H`) + cue bus + master bus, records block
 //! timings, and produces `combine_api::console::{ConsoleSnapshot, ExtendedConsoleSnapshot}`.
 
-pub use crate::deck_dsp::{DeckDsp, DeckKind};
+pub use crate::deck_dsp::{DeckDsp, DeckInsertSlotRef, DeckKind};
+use crate::drum_fill::DrumFillEngine;
 use crate::flight_recorder::FlightRecorder;
+use crate::plugin_runtime::DeckInsertBank;
 use combine_api::EngineError;
 use combine_api::console::{ConsoleDeckState, ConsoleSnapshot, ExtendedConsoleSnapshot};
 
@@ -262,6 +264,106 @@ impl EngineGraph {
                     cue_r[i] += sr;
                 }
             }
+        }
+
+        for i in 0..frames {
+            master_l[i] *= self.master_gain;
+            master_r[i] *= self.master_gain;
+        }
+
+        self.recorder.record_block(self.frame, work_ns, budget_ns);
+        self.frame = self.frame.saturating_add(frames as u64);
+    }
+
+    /// Process 4–8 hybrid decks (`Track`, `LiveInput`, `StemRemix`, `Synth`) with per-deck
+    /// [`DeckInsertBank`] plugin slots, optional [`DrumFillEngine`], and master insert chain.
+    #[allow(clippy::too_many_arguments)]
+    pub fn process_multi_deck_block_with_inserts(
+        &mut self,
+        deck_l: &mut [&mut [f32]],
+        deck_r: &mut [&mut [f32]],
+        master_l: &mut [f32],
+        master_r: &mut [f32],
+        cue_l: &mut [f32],
+        cue_r: &mut [f32],
+        mut aux_l: Option<&mut [f32]>,
+        mut aux_r: Option<&mut [f32]>,
+        mut inserts: Option<&mut DeckInsertBank>,
+        mut drum_fill: Option<&mut DrumFillEngine>,
+        start_beat: f64,
+        work_ns: u64,
+        budget_ns: u64,
+    ) {
+        let frames = master_l.len().min(master_r.len()).min(cue_l.len()).min(cue_r.len());
+        master_l[..frames].fill(0.0);
+        master_r[..frames].fill(0.0);
+        cue_l[..frames].fill(0.0);
+        cue_r[..frames].fill(0.0);
+        if let (Some(al), Some(ar)) = (aux_l.as_deref_mut(), aux_r.as_deref_mut()) {
+            let af = frames.min(al.len()).min(ar.len());
+            al[..af].fill(0.0);
+            ar[..af].fill(0.0);
+        }
+
+        let count = (self.active_decks as usize)
+            .min(MAX_DECKS)
+            .min(deck_l.len())
+            .min(deck_r.len());
+        let headroom = self.bus_config.headroom_scale(self.active_decks);
+        let aux_gain = self.bus_config.aux_gain;
+
+        for d in 0..count {
+            let route = self.bus_config.routes[d];
+            let (cue_on, muted) = {
+                let deck = self.deck_mut(d).expect("d < MAX_DECKS");
+                if route == DeckBusRoute::Muted {
+                    deck.peak_level = 0.0;
+                    (false, true)
+                } else {
+                    if deck.kind == DeckKind::Synth {
+                        deck.synth.render_block(deck_l[d], deck_r[d]);
+                    }
+                    let host = inserts.as_deref_mut().and_then(|bank| bank.deck_mut(d));
+                    deck.process_block_with_inserts(deck_l[d], deck_r[d], host);
+                    (deck.cue, false)
+                }
+            };
+            if muted {
+                continue;
+            }
+            let n = frames.min(deck_l[d].len()).min(deck_r[d].len());
+            for i in 0..n {
+                let sl = deck_l[d][i];
+                let sr = deck_r[d][i];
+                match route {
+                    DeckBusRoute::Main => {
+                        master_l[i] += sl * headroom;
+                        master_r[i] += sr * headroom;
+                    }
+                    DeckBusRoute::Aux(_) => {
+                        if let (Some(al), Some(ar)) = (aux_l.as_deref_mut(), aux_r.as_deref_mut())
+                            && i < al.len()
+                            && i < ar.len()
+                        {
+                            al[i] += sl * aux_gain;
+                            ar[i] += sr * aux_gain;
+                        }
+                    }
+                    DeckBusRoute::CueOnly | DeckBusRoute::Muted => {}
+                }
+                if cue_on || route == DeckBusRoute::CueOnly {
+                    cue_l[i] += sl;
+                    cue_r[i] += sr;
+                }
+            }
+        }
+
+        if let Some(fill) = drum_fill.as_deref_mut() {
+            fill.process_block(&mut master_l[..frames], &mut master_r[..frames], None, start_beat);
+        }
+
+        if let Some(bank) = inserts.as_deref_mut() {
+            bank.process_master(&mut master_l[..frames], &mut master_r[..frames]);
         }
 
         for i in 0..frames {

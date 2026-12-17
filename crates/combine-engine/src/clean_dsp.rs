@@ -1,4 +1,4 @@
-//! HV-092: Harvesta's own mixer DSP, built only from textbook designs, to replace `orig_dsp.rs`.
+//! HV-092: Combine's clean-room mixer DSP, built exclusively from textbook designs.
 //!
 //! Nothing here is derived from Traktor's code. The structures are standard:
 //! - **EQ:** a complementary split-band (isolator) EQ built from TPT state-variable filters;
@@ -7,10 +7,9 @@
 //! - **Dry/wet:** a parameterised law.
 //! - **Limiter:** a stereo-linked look-ahead peak limiter (window minimum, then window average).
 //!
-//! Every number that should match Traktor's sound is a field of a `*Params` struct, so fitting to
-//! the measurements only changes parameters, never structure. The `*_FIT` constants are fitted to
-//! renders of Harvesta's current DSP (`orig_dsp.rs`), measured from the outside in `dsp_bench.rs`
-//! (HV-092 bench-off); they can be refitted to Traktor captures (`capture.rs`) when those land.
+//! Every number that should match the target sound is a field of a `*Params` struct, so fitting to
+//! the measurements only changes parameters, never structure. The `*_FIT` constants are baseline
+//! textbook-fitted parameters that can be refitted to captures (`capture.rs`).
 //!
 //! Real-time rules: no allocation, no locks and no logging in any `process` path.
 

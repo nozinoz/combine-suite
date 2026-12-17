@@ -24,6 +24,7 @@ pub mod multitrack_ring;
 pub mod pattern_deck;
 pub mod perf_capture;
 pub mod plugin_runtime;
+pub mod script_vm;
 pub mod service;
 pub mod show_automation;
 pub mod stems;

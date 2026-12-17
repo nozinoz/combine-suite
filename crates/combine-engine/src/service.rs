@@ -19,9 +19,16 @@ use combine_api::console::{ConsoleDeckState, ConsoleSnapshot, ExtendedConsoleSna
 use combine_api::pipe_door::{
     DoorErrorCode, DoorMethod, MasterControlCmd, is_method_allowed,
 };
+use combine_api::plugin_host::{ParameterId, ParameterValue, PluginId};
+use combine_api::trellis::BeatTick;
 
+use crate::deck_dsp::{DeckKind, SynthWaveform};
+use crate::drum_fill::DrumFillEngine;
+use crate::graph::{DeckBusRoute, EngineGraph};
 use crate::json_lite::JsonValue;
 use crate::master_bus::MasterBus;
+use crate::perf_capture::{PerfAudioSource, PerfCaptureRecorder, PerfEventKind};
+use crate::plugin_runtime::DeckInsertBank;
 
 /// Error returned by abstract [`DoorTransport`] implementations.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -184,16 +191,55 @@ pub enum DoorAction {
     PlayToggle { deck: usize },
     SetMasterBpm { bpm: f32 },
     SetActiveDecks { count: u8 },
+    SetDeckKind { deck: usize, kind: DeckKind },
+    SetDeckRoute { deck: usize, route: DeckBusRoute },
+    SetDeckEq { deck: usize, low: f32, mid: f32, high: f32 },
+    SetDeckFilter { deck: usize, value: f32 },
+    SetDeckGain { deck: usize, value: f32 },
+    SetStemMute { deck: usize, stem: u8, muted: bool },
+    DrumFill {
+        density: Option<f32>,
+        toggle_buildup: bool,
+        cancel_buildup: bool,
+        trigger_crash: bool,
+    },
+    SynthNote { deck: usize, note: u8, velocity: f32, on: bool },
+    SynthPatch {
+        deck: usize,
+        waveform: SynthWaveform,
+        cutoff: f32,
+        fm_amount: f32,
+    },
+    PerfCaptureControl {
+        start: bool,
+        stop: bool,
+        clear: bool,
+        session_id: Option<String>,
+    },
+    PluginParam {
+        deck: usize,
+        plugin_id: u64,
+        param_id: u32,
+        value: f32,
+        ramp_samples: u32,
+    },
 }
 
 /// Headless engine state served by [`EngineService`] without any UI dependencies.
 pub struct EngineServiceState {
     pub epoch: u32,
+    pub sample_rate: f32,
     pub master_bpm: f32,
     pub gig_mode: bool,
     pub active_decks: u8,
+    pub frame_cursor: u64,
+    pub beat_pos: f64,
     pub decks: [ConsoleDeckState; 8],
     pub deck_faders: [f32; 8],
+    pub graph: EngineGraph,
+    pub drum_fill: DrumFillEngine,
+    pub inserts: DeckInsertBank,
+    pub perf_capture: PerfCaptureRecorder,
     pub link_enabled: bool,
     pub link_peers: u32,
     pub audiolink_channels: u8,
@@ -211,6 +257,8 @@ impl std::fmt::Debug for EngineServiceState {
             .field("master_bpm", &self.master_bpm)
             .field("gig_mode", &self.gig_mode)
             .field("active_decks", &self.active_decks)
+            .field("frame_cursor", &self.frame_cursor)
+            .field("beat_pos", &self.beat_pos)
             .field("overloaded", &self.overloaded)
             .finish()
     }
@@ -224,13 +272,28 @@ impl Default for EngineServiceState {
 
 impl EngineServiceState {
     pub fn new(master_bpm: f32) -> Self {
+        Self::with_sample_rate(master_bpm, 48_000.0)
+    }
+
+    pub fn with_sample_rate(master_bpm: f32, sample_rate: f32) -> Self {
+        let sr = sample_rate.max(8_000.0);
+        let bpm = master_bpm.clamp(20.0, 300.0);
+        let mut graph = EngineGraph::with_active_decks(sr, 4);
+        graph.master_bpm = bpm;
         Self {
             epoch: 1,
-            master_bpm,
+            sample_rate: sr,
+            master_bpm: bpm,
             gig_mode: false,
             active_decks: 4,
+            frame_cursor: 0,
+            beat_pos: 0.0,
             decks: [ConsoleDeckState::default(); 8],
             deck_faders: [1.0; 8],
+            graph,
+            drum_fill: DrumFillEngine::new(sr, bpm),
+            inserts: DeckInsertBank::new(sr as u32, 512),
+            perf_capture: PerfCaptureRecorder::new(sr as u32, 512, 4),
             link_enabled: false,
             link_peers: 0,
             audiolink_channels: 2,
@@ -240,6 +303,11 @@ impl EngineServiceState {
             busy_ratio: 0.0,
             applied_actions: Vec::new(),
         }
+    }
+
+    #[inline]
+    pub fn current_beat_tick(&self) -> BeatTick {
+        BeatTick((self.beat_pos * BeatTick::TICKS_PER_BEAT as f64).round() as i64)
     }
 
     pub fn snapshot(&self) -> ConsoleSnapshot {
@@ -269,43 +337,372 @@ impl EngineServiceState {
         }
     }
 
+    /// Render one headless stereo audio block across all active `DeckKind::{Track, LiveInput, StemRemix, Synth}`
+    /// decks (`A..H`), [`DeckInsertBank`] plugin slots, [`DrumFillEngine`], and [`MasterBus`],
+    /// advancing `frame_cursor` and `beat_pos` deterministically.
+    pub fn process_audio_block(
+        &mut self,
+        source: &mut dyn PerfAudioSource,
+        master_l: &mut [f32],
+        master_r: &mut [f32],
+        cue_l: &mut [f32],
+        cue_r: &mut [f32],
+    ) {
+        let frames = master_l.len().min(master_r.len()).min(cue_l.len()).min(cue_r.len());
+        if frames == 0 {
+            return;
+        }
+        let n_decks = (self.active_decks as usize).clamp(4, 8);
+        let mut bufs_l: Vec<Vec<f32>> = vec![vec![0.0f32; frames]; n_decks];
+        let mut bufs_r: Vec<Vec<f32>> = vec![vec![0.0f32; frames]; n_decks];
+
+        for d in 0..n_decks {
+            let kind = self.graph.deck(d).map(|dk| dk.kind).unwrap_or(DeckKind::Track);
+            let playing = self.decks[d].playing;
+            match kind {
+                DeckKind::Synth => {
+                    // Synth rendering is driven inside EngineGraph::process_multi_deck_block_with_inserts.
+                }
+                DeckKind::Track | DeckKind::LiveInput | DeckKind::StemRemix => {
+                    if playing || kind == DeckKind::LiveInput {
+                        source.render_deck_block(
+                            d as u8,
+                            self.frame_cursor,
+                            self.frame_cursor,
+                            &mut bufs_l[d],
+                            &mut bufs_r[d],
+                        );
+                    }
+                }
+            }
+        }
+
+        let mut slice_l: Vec<&mut [f32]> = bufs_l.iter_mut().map(|v| v.as_mut_slice()).collect();
+        let mut slice_r: Vec<&mut [f32]> = bufs_r.iter_mut().map(|v| v.as_mut_slice()).collect();
+
+        let beat_start = self.beat_pos;
+        self.graph.process_multi_deck_block_with_inserts(
+            &mut slice_l,
+            &mut slice_r,
+            &mut master_l[..frames],
+            &mut master_r[..frames],
+            &mut cue_l[..frames],
+            &mut cue_r[..frames],
+            None,
+            None,
+            Some(&mut self.inserts),
+            Some(&mut self.drum_fill),
+            beat_start,
+            0,
+            1_000_000,
+        );
+
+        self.master_bus
+            .process_block(&mut master_l[..frames], &mut master_r[..frames]);
+
+        for d in 0..n_decks {
+            if let Some(dk) = self.graph.deck(d) {
+                self.decks[d].level_peak = dk.peak_level;
+                self.decks[d].bpm = self.master_bpm;
+            }
+        }
+
+        self.frame_cursor = self.frame_cursor.saturating_add(frames as u64);
+        let beats_per_sample =
+            (self.master_bpm.max(20.0) as f64) / (60.0 * self.sample_rate.max(8_000.0) as f64);
+        self.beat_pos += frames as f64 * beats_per_sample;
+    }
+
     pub fn apply_action(&mut self, action: DoorAction) -> Result<(), DoorErrorCode> {
-        match action {
+        let tick = self.current_beat_tick();
+        let frame = self.frame_cursor;
+        match &action {
             DoorAction::MasterControl(cmd) => {
-                self.master_bus.apply_control(cmd);
+                self.master_bus.apply_control(*cmd);
+                let avg_eq = (cmd.eq_lo + cmd.eq_mid + cmd.eq_hi) / 3.0;
+                self.perf_capture
+                    .record_at(frame, tick, 255, PerfEventKind::MasterGain { value: avg_eq });
             }
             DoorAction::DeckFader { deck, value } => {
-                if deck >= self.active_decks as usize {
+                if *deck >= self.active_decks as usize {
                     return Err(DoorErrorCode::InvalidRequest);
                 }
-                self.deck_faders[deck] = value.clamp(0.0, 1.0);
+                let v = value.clamp(0.0, 1.0);
+                self.deck_faders[*deck] = v;
+                if let Some(dk) = self.graph.deck_mut(*deck) {
+                    dk.fader = v;
+                }
+                self.perf_capture
+                    .record_at(frame, tick, *deck as u8, PerfEventKind::Fader { value: v });
             }
             DoorAction::DeckCue { deck, active } => {
-                if deck >= self.active_decks as usize {
+                if *deck >= self.active_decks as usize {
                     return Err(DoorErrorCode::InvalidRequest);
                 }
-                self.decks[deck].cue_active = active;
+                self.decks[*deck].cue_active = *active;
+                if let Some(dk) = self.graph.deck_mut(*deck) {
+                    dk.cue = *active;
+                }
+                self.perf_capture.record_at(
+                    frame,
+                    tick,
+                    *deck as u8,
+                    PerfEventKind::Cue {
+                        active: *active,
+                        cue_frame: frame,
+                    },
+                );
             }
             DoorAction::PlayToggle { deck } => {
-                if deck >= self.active_decks as usize {
+                if *deck >= self.active_decks as usize {
                     return Err(DoorErrorCode::InvalidRequest);
                 }
-                self.decks[deck].playing = !self.decks[deck].playing;
+                let next = !self.decks[*deck].playing;
+                self.decks[*deck].playing = next;
+                self.perf_capture.record_at(
+                    frame,
+                    tick,
+                    *deck as u8,
+                    PerfEventKind::PlayState { playing: next },
+                );
             }
             DoorAction::SetMasterBpm { bpm } => {
-                if !bpm.is_finite() || !(20.0..=300.0).contains(&bpm) {
+                if !bpm.is_finite() || !(20.0..=300.0).contains(bpm) {
                     return Err(DoorErrorCode::InvalidRequest);
                 }
-                self.master_bpm = bpm;
+                self.master_bpm = *bpm;
+                self.graph.master_bpm = *bpm;
+                self.drum_fill.grid.bpm = *bpm;
             }
             DoorAction::SetActiveDecks { count } => {
-                if !(4..=8).contains(&count) {
+                if !(4..=8).contains(count) {
                     return Err(DoorErrorCode::InvalidRequest);
                 }
-                self.active_decks = count;
+                self.active_decks = *count;
+                self.graph.set_active_decks(*count);
+                self.perf_capture.script.active_decks = *count;
+            }
+            DoorAction::SetDeckKind { deck, kind } => {
+                if *deck >= self.active_decks as usize {
+                    return Err(DoorErrorCode::InvalidRequest);
+                }
+                self.graph
+                    .set_deck_kind(*deck, *kind)
+                    .map_err(|_| DoorErrorCode::InvalidRequest)?;
+                self.perf_capture.record_at(
+                    frame,
+                    tick,
+                    *deck as u8,
+                    PerfEventKind::DeckKindChange { kind: *kind },
+                );
+            }
+            DoorAction::SetDeckRoute { deck, route } => {
+                if *deck >= self.active_decks as usize {
+                    return Err(DoorErrorCode::InvalidRequest);
+                }
+                self.graph
+                    .set_deck_route(*deck, *route)
+                    .map_err(|_| DoorErrorCode::InvalidRequest)?;
+            }
+            DoorAction::SetDeckEq {
+                deck,
+                low,
+                mid,
+                high,
+            } => {
+                if *deck >= self.active_decks as usize {
+                    return Err(DoorErrorCode::InvalidRequest);
+                }
+                if let Some(dk) = self.graph.deck_mut(*deck) {
+                    dk.eq_low = low.clamp(0.0, 2.0);
+                    dk.eq_mid = mid.clamp(0.0, 2.0);
+                    dk.eq_high = high.clamp(0.0, 2.0);
+                }
+                self.perf_capture.record_at(
+                    frame,
+                    tick,
+                    *deck as u8,
+                    PerfEventKind::Eq {
+                        low: *low,
+                        mid: *mid,
+                        high: *high,
+                    },
+                );
+            }
+            DoorAction::SetDeckFilter { deck, value } => {
+                if *deck >= self.active_decks as usize {
+                    return Err(DoorErrorCode::InvalidRequest);
+                }
+                let v = value.clamp(0.0, 1.0);
+                if let Some(dk) = self.graph.deck_mut(*deck) {
+                    dk.filter = v;
+                }
+                self.perf_capture
+                    .record_at(frame, tick, *deck as u8, PerfEventKind::Filter { value: v });
+            }
+            DoorAction::SetDeckGain { deck, value } => {
+                if *deck >= self.active_decks as usize {
+                    return Err(DoorErrorCode::InvalidRequest);
+                }
+                let v = value.clamp(0.0, 4.0);
+                if let Some(dk) = self.graph.deck_mut(*deck) {
+                    dk.gain = v;
+                }
+                self.perf_capture
+                    .record_at(frame, tick, *deck as u8, PerfEventKind::Gain { value: v });
+            }
+            DoorAction::SetStemMute { deck, stem, muted } => {
+                if *deck >= self.active_decks as usize || *stem >= 4 {
+                    return Err(DoorErrorCode::InvalidRequest);
+                }
+                if let Some(dk) = self.graph.deck_mut(*deck) {
+                    dk.stem_mutes[*stem as usize] = *muted;
+                }
+                self.perf_capture.record_at(
+                    frame,
+                    tick,
+                    *deck as u8,
+                    PerfEventKind::StemMute {
+                        stem_idx: *stem,
+                        muted: *muted,
+                    },
+                );
+            }
+            DoorAction::DrumFill {
+                density,
+                toggle_buildup,
+                cancel_buildup,
+                trigger_crash,
+            } => {
+                if let Some(d) = density {
+                    if !d.is_finite() {
+                        return Err(DoorErrorCode::InvalidRequest);
+                    }
+                    self.drum_fill.fill_density = d.clamp(0.0, 1.0);
+                }
+                if *cancel_buildup {
+                    self.drum_fill.cancel_buildup();
+                } else if *toggle_buildup {
+                    self.drum_fill.toggle_buildup(self.beat_pos);
+                }
+                if *trigger_crash {
+                    self.drum_fill.crash.trigger(self.drum_fill.crash_preset);
+                    self.drum_fill.crashes_triggered += 1;
+                }
+                self.perf_capture.record_at(
+                    frame,
+                    tick,
+                    255,
+                    PerfEventKind::DrumFill {
+                        density: *density,
+                        toggle_buildup: *toggle_buildup,
+                        cancel_buildup: *cancel_buildup,
+                        trigger_crash: *trigger_crash,
+                    },
+                );
+            }
+            DoorAction::SynthNote {
+                deck,
+                note,
+                velocity,
+                on,
+            } => {
+                if *deck >= self.active_decks as usize {
+                    return Err(DoorErrorCode::InvalidRequest);
+                }
+                if let Some(dk) = self.graph.deck_mut(*deck) {
+                    dk.kind = DeckKind::Synth;
+                    if *on {
+                        dk.synth.note_on(*note, *velocity);
+                    } else {
+                        dk.synth.note_off();
+                    }
+                }
+                self.perf_capture.record_at(
+                    frame,
+                    tick,
+                    *deck as u8,
+                    PerfEventKind::SynthNote {
+                        note: *note,
+                        velocity: *velocity,
+                        on: *on,
+                    },
+                );
+            }
+            DoorAction::SynthPatch {
+                deck,
+                waveform,
+                cutoff,
+                fm_amount,
+            } => {
+                if *deck >= self.active_decks as usize {
+                    return Err(DoorErrorCode::InvalidRequest);
+                }
+                if let Some(dk) = self.graph.deck_mut(*deck) {
+                    dk.kind = DeckKind::Synth;
+                    dk.synth.waveform = *waveform;
+                    dk.synth.cutoff = cutoff.clamp(0.03, 1.0);
+                    dk.synth.fm_amount = fm_amount.clamp(0.0, 2.0);
+                }
+                self.perf_capture.record_at(
+                    frame,
+                    tick,
+                    *deck as u8,
+                    PerfEventKind::SynthPatch {
+                        waveform: *waveform,
+                        cutoff: *cutoff,
+                        fm_amount: *fm_amount,
+                    },
+                );
+            }
+            DoorAction::PerfCaptureControl {
+                start,
+                stop,
+                clear,
+                session_id,
+            } => {
+                if *clear {
+                    self.perf_capture.clear();
+                }
+                if *start {
+                    self.perf_capture
+                        .start(session_id.as_deref(), self.active_decks);
+                } else if *stop {
+                    self.perf_capture.stop();
+                }
+            }
+            DoorAction::PluginParam {
+                deck,
+                plugin_id,
+                param_id,
+                value,
+                ramp_samples,
+            } => {
+                if *deck >= self.active_decks as usize || !value.is_finite() {
+                    return Err(DoorErrorCode::InvalidRequest);
+                }
+                self.inserts
+                    .queue_deck_parameter(
+                        *deck,
+                        PluginId(*plugin_id),
+                        ParameterId(*param_id),
+                        ParameterValue(value.clamp(0.0, 1.0)),
+                        *ramp_samples,
+                    )
+                    .map_err(|_| DoorErrorCode::InvalidRequest)?;
+                self.perf_capture.record_at(
+                    frame,
+                    tick,
+                    *deck as u8,
+                    PerfEventKind::Param {
+                        param_id: *param_id,
+                        value: *value,
+                    },
+                );
             }
         }
         self.epoch = self.epoch.saturating_add(1);
+        self.graph.epoch = self.epoch;
         self.applied_actions.push(action);
         Ok(())
     }
@@ -741,10 +1138,28 @@ fn build_manifest_result(state: &EngineServiceState) -> JsonValue {
     m.insert(
         "targets".into(),
         JsonValue::Array(
-            ["master_bus", "deck_fader", "deck_cue", "play_toggle", "master_bpm", "active_decks"]
-                .into_iter()
-                .map(|t| JsonValue::String(t.into()))
-                .collect(),
+            [
+                "master_bus",
+                "deck_fader",
+                "deck_cue",
+                "play_toggle",
+                "master_bpm",
+                "active_decks",
+                "deck_kind",
+                "deck_route",
+                "deck_eq",
+                "deck_filter",
+                "deck_gain",
+                "stem_mute",
+                "drum_fill",
+                "synth_note",
+                "synth_patch",
+                "perf_capture",
+                "plugin_param",
+            ]
+            .into_iter()
+            .map(|t| JsonValue::String(t.into()))
+            .collect(),
         ),
     );
     JsonValue::Object(m)
@@ -771,6 +1186,42 @@ fn handle_ask(params: Option<&JsonValue>, state: &EngineServiceState) -> Result<
         "gig_mode" => {
             let mut m = BTreeMap::new();
             m.insert("gig_mode".into(), JsonValue::Bool(state.gig_mode));
+            Ok(JsonValue::Object(m))
+        }
+        "decks_detail" => {
+            let mut arr = Vec::with_capacity(state.active_decks as usize);
+            for d in 0..(state.active_decks as usize).min(8) {
+                let mut obj = BTreeMap::new();
+                let dk = state.graph.deck(d);
+                obj.insert("deck".into(), JsonValue::Int(d as i64));
+                obj.insert(
+                    "kind".into(),
+                    JsonValue::String(dk.map(|k| k.kind.label()).unwrap_or("Track").into()),
+                );
+                obj.insert("fader".into(), JsonValue::Float(state.deck_faders[d] as f64));
+                obj.insert("playing".into(), JsonValue::Bool(state.decks[d].playing));
+                obj.insert("cue_active".into(), JsonValue::Bool(state.decks[d].cue_active));
+                obj.insert("level_peak".into(), JsonValue::Float(state.decks[d].level_peak as f64));
+                obj.insert(
+                    "insert_latency".into(),
+                    JsonValue::Int(state.inserts.deck_latency_samples(d) as i64),
+                );
+                arr.push(JsonValue::Object(obj));
+            }
+            let mut m = BTreeMap::new();
+            m.insert("active_decks".into(), JsonValue::Int(state.active_decks as i64));
+            m.insert("fill_density".into(), JsonValue::Float(state.drum_fill.fill_density as f64));
+            m.insert("crashes_triggered".into(), JsonValue::Int(state.drum_fill.crashes_triggered as i64));
+            m.insert("decks".into(), JsonValue::Array(arr));
+            Ok(JsonValue::Object(m))
+        }
+        "perf_capture" => {
+            let mut m = BTreeMap::new();
+            m.insert("active".into(), JsonValue::Bool(state.perf_capture.active));
+            m.insert("session_id".into(), JsonValue::String(state.perf_capture.script.session_id.clone()));
+            m.insert("event_count".into(), JsonValue::Int(state.perf_capture.script.events.len() as i64));
+            m.insert("frame_cursor".into(), JsonValue::Int(state.frame_cursor as i64));
+            m.insert("beat_tick".into(), JsonValue::Int(state.current_beat_tick().0));
             Ok(JsonValue::Object(m))
         }
         _ => Err(DoorErrorCode::InvalidRequest),
@@ -828,6 +1279,95 @@ fn handle_do(params: Option<&JsonValue>, state: &mut EngineServiceState) -> Resu
         "active_decks" => {
             let count = p.get("count").and_then(JsonValue::as_u64).ok_or(DoorErrorCode::InvalidRequest)? as u8;
             DoorAction::SetActiveDecks { count }
+        }
+        "deck_kind" => {
+            let deck = p.get("deck").and_then(JsonValue::as_u64).ok_or(DoorErrorCode::InvalidRequest)? as usize;
+            let kind_str = p.get("kind").and_then(JsonValue::as_str).ok_or(DoorErrorCode::InvalidRequest)?;
+            let kind = DeckKind::from_label(kind_str).ok_or(DoorErrorCode::InvalidRequest)?;
+            DoorAction::SetDeckKind { deck, kind }
+        }
+        "deck_route" => {
+            let deck = p.get("deck").and_then(JsonValue::as_u64).ok_or(DoorErrorCode::InvalidRequest)? as usize;
+            let route_str = p.get("route").and_then(JsonValue::as_str).ok_or(DoorErrorCode::InvalidRequest)?;
+            let aux = p.get("aux").and_then(JsonValue::as_u64).unwrap_or(0) as u8;
+            let route = match route_str.trim().to_ascii_lowercase().as_str() {
+                "main" => DeckBusRoute::Main,
+                "cue" | "cue_only" => DeckBusRoute::CueOnly,
+                "aux" => DeckBusRoute::Aux(aux),
+                "muted" => DeckBusRoute::Muted,
+                _ => return Err(DoorErrorCode::InvalidRequest),
+            };
+            DoorAction::SetDeckRoute { deck, route }
+        }
+        "deck_eq" => {
+            let deck = p.get("deck").and_then(JsonValue::as_u64).ok_or(DoorErrorCode::InvalidRequest)? as usize;
+            let low = p.get("low").and_then(JsonValue::as_f64).unwrap_or(1.0) as f32;
+            let mid = p.get("mid").and_then(JsonValue::as_f64).unwrap_or(1.0) as f32;
+            let high = p.get("high").and_then(JsonValue::as_f64).unwrap_or(1.0) as f32;
+            DoorAction::SetDeckEq { deck, low, mid, high }
+        }
+        "deck_filter" => {
+            let deck = p.get("deck").and_then(JsonValue::as_u64).ok_or(DoorErrorCode::InvalidRequest)? as usize;
+            let value = p.get("value").and_then(JsonValue::as_f64).ok_or(DoorErrorCode::InvalidRequest)? as f32;
+            DoorAction::SetDeckFilter { deck, value }
+        }
+        "deck_gain" => {
+            let deck = p.get("deck").and_then(JsonValue::as_u64).ok_or(DoorErrorCode::InvalidRequest)? as usize;
+            let value = p.get("value").and_then(JsonValue::as_f64).ok_or(DoorErrorCode::InvalidRequest)? as f32;
+            DoorAction::SetDeckGain { deck, value }
+        }
+        "stem_mute" => {
+            let deck = p.get("deck").and_then(JsonValue::as_u64).ok_or(DoorErrorCode::InvalidRequest)? as usize;
+            let stem = p.get("stem").and_then(JsonValue::as_u64).ok_or(DoorErrorCode::InvalidRequest)? as u8;
+            let muted = p.get("muted").and_then(JsonValue::as_bool).ok_or(DoorErrorCode::InvalidRequest)?;
+            DoorAction::SetStemMute { deck, stem, muted }
+        }
+        "drum_fill" => {
+            let density = p.get("density").and_then(JsonValue::as_f64).map(|v| v as f32);
+            let buildup = p.get("buildup").and_then(JsonValue::as_str).unwrap_or("none");
+            let toggle_buildup = buildup.eq_ignore_ascii_case("toggle");
+            let cancel_buildup = buildup.eq_ignore_ascii_case("cancel");
+            let trigger_crash = p.get("crash").and_then(JsonValue::as_bool).unwrap_or(false);
+            DoorAction::DrumFill {
+                density,
+                toggle_buildup,
+                cancel_buildup,
+                trigger_crash,
+            }
+        }
+        "synth_note" => {
+            let deck = p.get("deck").and_then(JsonValue::as_u64).ok_or(DoorErrorCode::InvalidRequest)? as usize;
+            let note = p.get("note").and_then(JsonValue::as_u64).unwrap_or(60) as u8;
+            let velocity = p.get("velocity").and_then(JsonValue::as_f64).unwrap_or(0.85) as f32;
+            let on = p.get("on").and_then(JsonValue::as_bool).unwrap_or(true);
+            DoorAction::SynthNote { deck, note, velocity, on }
+        }
+        "synth_patch" => {
+            let deck = p.get("deck").and_then(JsonValue::as_u64).ok_or(DoorErrorCode::InvalidRequest)? as usize;
+            let wf_str = p.get("waveform").and_then(JsonValue::as_str).unwrap_or("saw");
+            let waveform = SynthWaveform::from_label(wf_str).ok_or(DoorErrorCode::InvalidRequest)?;
+            let cutoff = p.get("cutoff").and_then(JsonValue::as_f64).unwrap_or(0.72) as f32;
+            let fm_amount = p.get("fm_amount").and_then(JsonValue::as_f64).unwrap_or(0.15) as f32;
+            DoorAction::SynthPatch { deck, waveform, cutoff, fm_amount }
+        }
+        "perf_capture" => {
+            let action_str = p.get("action").and_then(JsonValue::as_str).ok_or(DoorErrorCode::InvalidRequest)?;
+            let session_id = p.get("session_id").and_then(JsonValue::as_str).map(str::to_string);
+            let clear = p.get("clear").and_then(JsonValue::as_bool).unwrap_or(false);
+            match action_str.trim().to_ascii_lowercase().as_str() {
+                "start" => DoorAction::PerfCaptureControl { start: true, stop: false, clear, session_id },
+                "stop" => DoorAction::PerfCaptureControl { start: false, stop: true, clear, session_id },
+                "clear" => DoorAction::PerfCaptureControl { start: false, stop: false, clear: true, session_id },
+                _ => return Err(DoorErrorCode::InvalidRequest),
+            }
+        }
+        "plugin_param" => {
+            let deck = p.get("deck").and_then(JsonValue::as_u64).ok_or(DoorErrorCode::InvalidRequest)? as usize;
+            let plugin_id = p.get("plugin_id").and_then(JsonValue::as_u64).ok_or(DoorErrorCode::InvalidRequest)?;
+            let param_id = p.get("param_id").and_then(JsonValue::as_u64).ok_or(DoorErrorCode::InvalidRequest)? as u32;
+            let value = p.get("value").and_then(JsonValue::as_f64).ok_or(DoorErrorCode::InvalidRequest)? as f32;
+            let ramp_samples = p.get("ramp_samples").and_then(JsonValue::as_u64).unwrap_or(0) as u32;
+            DoorAction::PluginParam { deck, plugin_id, param_id, value, ramp_samples }
         }
         _ => return Err(DoorErrorCode::InvalidRequest),
     };
@@ -1086,5 +1626,89 @@ mod tests {
         let bpm = server.state().lock().unwrap().master_bpm;
         assert!((bpm - 132.0).abs() < 1e-5);
         server.shutdown();
+    }
+
+    #[test]
+    fn headless_service_wires_8_deck_hybrid_synth_drum_fill_and_perf_capture() {
+        use crate::perf_capture::{MemoryTrackSource, OfflineRenderDriver};
+
+        let mut svc = EngineService::new(124.0);
+        let mut router = EngineDoorRouter::new(Scope::Admin);
+        let _ = router.handle_request(
+            r#"{"jsonrpc":"2.0","id":1,"method":"Hello","params":{"scope":"control"}}"#,
+            &mut svc.state,
+        );
+
+        // Enable 8 decks and start beat-stamped PerfCapture.
+        let _ = router.handle_request(
+            r#"{"jsonrpc":"2.0","id":2,"method":"Do","params":{"target":"active_decks","count":8}}"#,
+            &mut svc.state,
+        );
+        let _ = router.handle_request(
+            r#"{"jsonrpc":"2.0","id":3,"method":"Do","params":{"target":"perf_capture","action":"start","session_id":"live-8deck"}}"#,
+            &mut svc.state,
+        );
+
+        // Configure Hybrid 8-deck types: Track(0), LiveInput(4), StemRemix(5), Synth(6).
+        let _ = router.handle_request(
+            r#"{"jsonrpc":"2.0","id":4,"method":"Do","params":{"target":"deck_kind","deck":4,"kind":"LiveInput"}}"#,
+            &mut svc.state,
+        );
+        let _ = router.handle_request(
+            r#"{"jsonrpc":"2.0","id":5,"method":"Do","params":{"target":"deck_kind","deck":5,"kind":"StemRemix"}}"#,
+            &mut svc.state,
+        );
+        let _ = router.handle_request(
+            r#"{"jsonrpc":"2.0","id":6,"method":"Do","params":{"target":"deck_kind","deck":6,"kind":"Synth"}}"#,
+            &mut svc.state,
+        );
+        let _ = router.handle_request(
+            r#"{"jsonrpc":"2.0","id":7,"method":"Do","params":{"target":"synth_patch","deck":6,"waveform":"saw","cutoff":0.8,"fm_amount":0.2}}"#,
+            &mut svc.state,
+        );
+        let _ = router.handle_request(
+            r#"{"jsonrpc":"2.0","id":8,"method":"Do","params":{"target":"synth_note","deck":6,"note":57,"velocity":0.9,"on":true}}"#,
+            &mut svc.state,
+        );
+        let _ = router.handle_request(
+            r#"{"jsonrpc":"2.0","id":9,"method":"Do","params":{"target":"play_toggle","deck":0}}"#,
+            &mut svc.state,
+        );
+
+        // Render 512 frames live, then trigger crash + record beat-stamped drum fill.
+        let mut src = MemoryTrackSource::default();
+        src.insert_deck(0, vec![0.2f32; 2048], vec![0.2f32; 2048]);
+        let mut ml = vec![0.0f32; 512];
+        let mut mr = vec![0.0f32; 512];
+        let mut cl = vec![0.0f32; 512];
+        let mut cr = vec![0.0f32; 512];
+        svc.state.process_audio_block(&mut src, &mut ml, &mut mr, &mut cl, &mut cr);
+        assert!(svc.state.frame_cursor == 512);
+        assert!(svc.state.beat_pos > 0.0);
+
+        let _ = router.handle_request(
+            r#"{"jsonrpc":"2.0","id":10,"method":"Do","params":{"target":"drum_fill","density":0.0,"crash":true}}"#,
+            &mut svc.state,
+        );
+        svc.state.process_audio_block(&mut src, &mut ml, &mut mr, &mut cl, &mut cr);
+        let live_energy: f32 = ml.iter().map(|s| s * s).sum();
+        assert!(live_energy > 0.05);
+
+        let ask_pc = router
+            .handle_request(
+                r#"{"jsonrpc":"2.0","id":11,"method":"Ask","params":{"target":"perf_capture"}}"#,
+                &mut svc.state,
+            )
+            .unwrap();
+        let pc_val = JsonValue::parse(&ask_pc).unwrap();
+        assert_eq!(pc_val.get("result").unwrap().get("active").unwrap().as_bool(), Some(true));
+        assert!(pc_val.get("result").unwrap().get("event_count").unwrap().as_i64().unwrap() >= 7);
+
+        let _ = router.handle_request(
+            r#"{"jsonrpc":"2.0","id":12,"method":"Do","params":{"target":"perf_capture","action":"stop"}}"#,
+            &mut svc.state,
+        );
+        let offline = OfflineRenderDriver::render(&svc.state.perf_capture.script, &mut src, 1024);
+        assert!(offline.peak > 0.05);
     }
 }

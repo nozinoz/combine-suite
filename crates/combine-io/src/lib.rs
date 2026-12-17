@@ -5,6 +5,7 @@
 pub mod door_io;
 pub mod msgpack;
 pub mod photon_ipc;
+pub mod plugin_host;
 pub mod stems_runtime;
 pub mod testtone;
 

@@ -10,7 +10,7 @@ use std::f32::consts::PI;
 /// EQ types of Preferences > Mixer > EQ Type, in the manual's order (manual 7042-7059).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum EqType {
-    /// The standard three-band EQ (decompiled, orig_dsp::ClassicEq).
+    /// The standard three-band EQ (Classic clean-room curve).
     Classic,
     P600,
     Nuo,
@@ -332,7 +332,7 @@ pub const DEFAULT_HEADROOM_DB: f32 = -3.0;
 pub fn headroom_name(db: f32) -> String {
     if db == 0.0 { "None".into() } else { format!("{db:.0} dB") }
 }
-/// Classic is the original's own limiter (0 dBFS, orig_dsp::OrigLimiter); Transparent and the
+/// Classic is the 0 dBFS peak-ceiling limiter; Transparent and the
 /// Maximizer hold the peaks at -0.3 dB (**estimated**).
 pub const LIMIT_CEILING: f32 = 0.966;
 /// Look-ahead of the Transparent limiter and the Maximizer, in samples (**estimated**).

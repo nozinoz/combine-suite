@@ -11,7 +11,8 @@ use std::collections::BTreeMap;
 
 use combine_api::trellis::BeatTick;
 
-use crate::deck_dsp::DeckDsp;
+use crate::deck_dsp::{DeckDsp, DeckKind, SynthWaveform};
+use crate::drum_fill::DrumFillEngine;
 use crate::json_lite::JsonValue;
 use crate::master_bus::MasterBus;
 
@@ -28,6 +29,9 @@ pub enum PerfTargetKind {
     StemMute,
     MasterGain,
     Param,
+    DeckKind,
+    DrumFill,
+    Synth,
 }
 
 /// Captured performance action payload.
@@ -70,6 +74,25 @@ pub enum PerfEventKind {
         param_id: u32,
         value: f32,
     },
+    DeckKindChange {
+        kind: DeckKind,
+    },
+    DrumFill {
+        density: Option<f32>,
+        toggle_buildup: bool,
+        cancel_buildup: bool,
+        trigger_crash: bool,
+    },
+    SynthNote {
+        note: u8,
+        velocity: f32,
+        on: bool,
+    },
+    SynthPatch {
+        waveform: SynthWaveform,
+        cutoff: f32,
+        fm_amount: f32,
+    },
 }
 
 impl PerfEventKind {
@@ -85,6 +108,9 @@ impl PerfEventKind {
             Self::StemMute { .. } => PerfTargetKind::StemMute,
             Self::MasterGain { .. } => PerfTargetKind::MasterGain,
             Self::Param { .. } => PerfTargetKind::Param,
+            Self::DeckKindChange { .. } => PerfTargetKind::DeckKind,
+            Self::DrumFill { .. } => PerfTargetKind::DrumFill,
+            Self::SynthNote { .. } | Self::SynthPatch { .. } => PerfTargetKind::Synth,
         }
     }
 
@@ -100,6 +126,10 @@ impl PerfEventKind {
             Self::StemMute { .. } => "stem_mute",
             Self::MasterGain { .. } => "master_gain",
             Self::Param { .. } => "param",
+            Self::DeckKindChange { .. } => "deck_kind",
+            Self::DrumFill { .. } => "drum_fill",
+            Self::SynthNote { .. } => "synth_note",
+            Self::SynthPatch { .. } => "synth_patch",
         }
     }
 }
@@ -513,6 +543,46 @@ fn event_to_json(ev: &PerfEvent) -> JsonValue {
             payload.insert("param_id".into(), JsonValue::Int(*param_id as i64));
             payload.insert("value".into(), JsonValue::Float(quantize_f32(*value)));
         }
+        PerfEventKind::DeckKindChange { kind } => {
+            payload.insert("kind".into(), JsonValue::String(kind.label().into()));
+        }
+        PerfEventKind::DrumFill {
+            density,
+            toggle_buildup,
+            cancel_buildup,
+            trigger_crash,
+        } => {
+            payload.insert(
+                "density".into(),
+                match density {
+                    Some(d) => JsonValue::Float(quantize_f32(*d)),
+                    None => JsonValue::Null,
+                },
+            );
+            payload.insert("toggle_buildup".into(), JsonValue::Bool(*toggle_buildup));
+            payload.insert("cancel_buildup".into(), JsonValue::Bool(*cancel_buildup));
+            payload.insert("trigger_crash".into(), JsonValue::Bool(*trigger_crash));
+        }
+        PerfEventKind::SynthNote { note, velocity, on } => {
+            payload.insert("note".into(), JsonValue::Int(*note as i64));
+            payload.insert("velocity".into(), JsonValue::Float(quantize_f32(*velocity)));
+            payload.insert("on".into(), JsonValue::Bool(*on));
+        }
+        PerfEventKind::SynthPatch {
+            waveform,
+            cutoff,
+            fm_amount,
+        } => {
+            let wf = match waveform {
+                SynthWaveform::Sine => "sine",
+                SynthWaveform::Saw => "saw",
+                SynthWaveform::Square => "square",
+                SynthWaveform::Triangle => "triangle",
+            };
+            payload.insert("waveform".into(), JsonValue::String(wf.into()));
+            payload.insert("cutoff".into(), JsonValue::Float(quantize_f32(*cutoff)));
+            payload.insert("fm_amount".into(), JsonValue::Float(quantize_f32(*fm_amount)));
+        }
     }
 
     let mut m = BTreeMap::new();
@@ -618,6 +688,42 @@ fn event_from_json(val: &JsonValue) -> Result<PerfEvent, String> {
             param_id: p.get("param_id").and_then(JsonValue::as_u64).unwrap_or(0) as u32,
             value: p.get("value").and_then(JsonValue::as_f64).unwrap_or(0.0) as f32,
         },
+        "deck_kind" => PerfEventKind::DeckKindChange {
+            kind: p
+                .get("kind")
+                .and_then(JsonValue::as_str)
+                .and_then(DeckKind::from_label)
+                .unwrap_or(DeckKind::Track),
+        },
+        "drum_fill" => PerfEventKind::DrumFill {
+            density: p.get("density").and_then(JsonValue::as_f64).map(|v| v as f32),
+            toggle_buildup: p
+                .get("toggle_buildup")
+                .and_then(JsonValue::as_bool)
+                .unwrap_or(false),
+            cancel_buildup: p
+                .get("cancel_buildup")
+                .and_then(JsonValue::as_bool)
+                .unwrap_or(false),
+            trigger_crash: p
+                .get("trigger_crash")
+                .and_then(JsonValue::as_bool)
+                .unwrap_or(false),
+        },
+        "synth_note" => PerfEventKind::SynthNote {
+            note: p.get("note").and_then(JsonValue::as_u64).unwrap_or(60) as u8,
+            velocity: p.get("velocity").and_then(JsonValue::as_f64).unwrap_or(0.85) as f32,
+            on: p.get("on").and_then(JsonValue::as_bool).unwrap_or(true),
+        },
+        "synth_patch" => PerfEventKind::SynthPatch {
+            waveform: p
+                .get("waveform")
+                .and_then(JsonValue::as_str)
+                .and_then(SynthWaveform::from_label)
+                .unwrap_or(SynthWaveform::Saw),
+            cutoff: p.get("cutoff").and_then(JsonValue::as_f64).unwrap_or(0.72) as f32,
+            fm_amount: p.get("fm_amount").and_then(JsonValue::as_f64).unwrap_or(0.15) as f32,
+        },
         other => return Err(format!("unknown perf event kind `{other}`")),
     };
 
@@ -690,6 +796,67 @@ impl PerfAudioSource for MemoryTrackSource {
     }
 }
 
+/// Continuous live beat-stamped performance capture recorder attached to [`crate::service::EngineServiceState`].
+#[derive(Debug, Clone)]
+pub struct PerfCaptureRecorder {
+    pub active: bool,
+    pub script: PerfSessionScript,
+    pub next_seq: u64,
+    pub source_user: String,
+    pub source_machine: String,
+}
+
+impl PerfCaptureRecorder {
+    pub fn new(sample_rate: u32, block_frames: usize, active_decks: u8) -> Self {
+        let mut script = PerfSessionScript::new("live-session", "combine-v2", sample_rate, block_frames);
+        script.active_decks = active_decks.clamp(4, 8);
+        Self {
+            active: false,
+            script,
+            next_seq: 1,
+            source_user: "local".to_string(),
+            source_machine: "combine".to_string(),
+        }
+    }
+
+    pub fn start(&mut self, session_id: Option<&str>, active_decks: u8) {
+        if let Some(id) = session_id
+            && !id.trim().is_empty()
+        {
+            self.script.session_id = id.trim().to_string();
+        }
+        self.script.active_decks = active_decks.clamp(4, 8);
+        self.active = true;
+    }
+
+    pub fn stop(&mut self) {
+        self.active = false;
+    }
+
+    pub fn clear(&mut self) {
+        self.script.events.clear();
+        self.next_seq = 1;
+    }
+
+    pub fn record_at(
+        &mut self,
+        frame: u64,
+        beat_tick: BeatTick,
+        deck: u8,
+        kind: PerfEventKind,
+    ) -> bool {
+        if !self.active {
+            return false;
+        }
+        let seq = self.next_seq;
+        self.next_seq = self.next_seq.saturating_add(1);
+        let mut ev = PerfEvent::new(seq, frame, beat_tick, deck, kind);
+        ev.source_user = self.source_user.clone();
+        ev.source_machine = self.source_machine.clone();
+        self.script.record_event(ev)
+    }
+}
+
 /// Output of an offline performance render pass.
 #[derive(Debug, Clone, PartialEq)]
 pub struct OfflineRenderResult {
@@ -698,6 +865,83 @@ pub struct OfflineRenderResult {
     pub peak: f32,
     pub frames_rendered: u64,
     pub events_applied: usize,
+}
+
+impl OfflineRenderResult {
+    /// Encode rendered stereo buffers as a deterministic 16-bit PCM RIFF/WAVE file.
+    pub fn to_wav_pcm16(&self, sample_rate: u32) -> Vec<u8> {
+        encode_wav_pcm16_stereo(&self.left, &self.right, sample_rate)
+    }
+
+    /// Encode rendered stereo buffers as a deterministic 32-bit IEEE float RIFF/WAVE file.
+    pub fn to_wav_f32(&self, sample_rate: u32) -> Vec<u8> {
+        encode_wav_f32_stereo(&self.left, &self.right, sample_rate)
+    }
+
+    /// Return interleaved stereo `f32` frames (`[L0, R0, L1, R1, ...]`).
+    pub fn to_interleaved_stereo(&self) -> Vec<f32> {
+        let n = self.left.len().min(self.right.len());
+        let mut out = Vec::with_capacity(n * 2);
+        for i in 0..n {
+            out.push(self.left[i]);
+            out.push(self.right[i]);
+        }
+        out
+    }
+}
+
+/// Encode stereo split `f32` buffers as deterministic 16-bit PCM WAV bytes.
+pub fn encode_wav_pcm16_stereo(left: &[f32], right: &[f32], sample_rate: u32) -> Vec<u8> {
+    let frames = left.len().min(right.len());
+    let data_bytes = (frames * 4) as u32;
+    let riff_size = 36u32.saturating_add(data_bytes);
+    let mut out = Vec::with_capacity(44 + frames * 4);
+    out.extend_from_slice(b"RIFF");
+    out.extend_from_slice(&riff_size.to_le_bytes());
+    out.extend_from_slice(b"WAVE");
+    out.extend_from_slice(b"fmt ");
+    out.extend_from_slice(&16u32.to_le_bytes()); // PCM chunk size
+    out.extend_from_slice(&1u16.to_le_bytes()); // PCM format
+    out.extend_from_slice(&2u16.to_le_bytes()); // stereo
+    out.extend_from_slice(&sample_rate.max(8_000).to_le_bytes());
+    out.extend_from_slice(&(sample_rate.max(8_000) * 4).to_le_bytes()); // byte rate
+    out.extend_from_slice(&4u16.to_le_bytes()); // block align
+    out.extend_from_slice(&16u16.to_le_bytes()); // bits per sample
+    out.extend_from_slice(b"data");
+    out.extend_from_slice(&data_bytes.to_le_bytes());
+    for i in 0..frames {
+        let l = (left[i].clamp(-1.0, 1.0) * 32767.0).round() as i16;
+        let r = (right[i].clamp(-1.0, 1.0) * 32767.0).round() as i16;
+        out.extend_from_slice(&l.to_le_bytes());
+        out.extend_from_slice(&r.to_le_bytes());
+    }
+    out
+}
+
+/// Encode stereo split `f32` buffers as deterministic 32-bit IEEE float WAV bytes.
+pub fn encode_wav_f32_stereo(left: &[f32], right: &[f32], sample_rate: u32) -> Vec<u8> {
+    let frames = left.len().min(right.len());
+    let data_bytes = (frames * 8) as u32;
+    let riff_size = 36u32.saturating_add(data_bytes);
+    let mut out = Vec::with_capacity(44 + frames * 8);
+    out.extend_from_slice(b"RIFF");
+    out.extend_from_slice(&riff_size.to_le_bytes());
+    out.extend_from_slice(b"WAVE");
+    out.extend_from_slice(b"fmt ");
+    out.extend_from_slice(&16u32.to_le_bytes());
+    out.extend_from_slice(&3u16.to_le_bytes()); // IEEE float format
+    out.extend_from_slice(&2u16.to_le_bytes());
+    out.extend_from_slice(&sample_rate.max(8_000).to_le_bytes());
+    out.extend_from_slice(&(sample_rate.max(8_000) * 8).to_le_bytes());
+    out.extend_from_slice(&8u16.to_le_bytes());
+    out.extend_from_slice(&32u16.to_le_bytes());
+    out.extend_from_slice(b"data");
+    out.extend_from_slice(&data_bytes.to_le_bytes());
+    for i in 0..frames {
+        out.extend_from_slice(&left[i].to_le_bytes());
+        out.extend_from_slice(&right[i].to_le_bytes());
+    }
+    out
 }
 
 /// Deterministic offline renderer executing a [`PerfSessionScript`] block-by-block.
@@ -720,6 +964,14 @@ impl OfflineRenderDriver {
         let mut stem_mutes = [[false; 4]; 8];
         let mut master_gain = 1.0f32;
         let mut master_bus = MasterBus::new();
+        let master_bpm = script
+            .tracks
+            .first()
+            .map(|t| t.bpm)
+            .unwrap_or(124.0)
+            .clamp(20.0, 300.0);
+        let mut drum_fill = DrumFillEngine::new(sr, master_bpm);
+        let mut beat_pos = 0.0f64;
 
         let mut sorted_events = script.events.clone();
         sorted_events.sort_by_key(|e| (e.frame, e.beat_tick.0, e.seq));
@@ -745,9 +997,12 @@ impl OfflineRenderDriver {
                 let ev = &sorted_events[ev_cursor];
                 let d = ev.deck as usize;
                 match &ev.kind {
-                    PerfEventKind::TrackLoad { .. } => {
+                    PerfEventKind::TrackLoad { bpm, .. } => {
                         if d < num_decks {
                             track_pos[d] = 0;
+                        }
+                        if bpm.is_finite() && (20.0..=300.0).contains(bpm) {
+                            drum_fill.grid.bpm = *bpm;
                         }
                     }
                     PerfEventKind::PlayState { playing: p } => {
@@ -794,6 +1049,51 @@ impl OfflineRenderDriver {
                         master_gain = value.clamp(0.0, 2.0);
                     }
                     PerfEventKind::Param { .. } => {}
+                    PerfEventKind::DeckKindChange { kind } => {
+                        if d < num_decks {
+                            decks[d].kind = *kind;
+                        }
+                    }
+                    PerfEventKind::DrumFill {
+                        density,
+                        toggle_buildup,
+                        cancel_buildup,
+                        trigger_crash,
+                    } => {
+                        if let Some(dens) = density {
+                            drum_fill.fill_density = dens.clamp(0.0, 1.0);
+                        }
+                        if *cancel_buildup {
+                            drum_fill.cancel_buildup();
+                        } else if *toggle_buildup {
+                            drum_fill.toggle_buildup(beat_pos);
+                        }
+                        if *trigger_crash {
+                            drum_fill.crash.trigger(drum_fill.crash_preset);
+                            drum_fill.crashes_triggered += 1;
+                        }
+                    }
+                    PerfEventKind::SynthNote { note, velocity, on } => {
+                        if d < num_decks {
+                            decks[d].kind = DeckKind::Synth;
+                            if *on {
+                                decks[d].synth.note_on(*note, *velocity);
+                            } else {
+                                decks[d].synth.note_off();
+                            }
+                        }
+                    }
+                    PerfEventKind::SynthPatch {
+                        waveform,
+                        cutoff,
+                        fm_amount,
+                    } => {
+                        if d < num_decks {
+                            decks[d].synth.waveform = *waveform;
+                            decks[d].synth.cutoff = *cutoff;
+                            decks[d].synth.fm_amount = *fm_amount;
+                        }
+                    }
                 }
                 events_applied += 1;
                 ev_cursor += 1;
@@ -803,25 +1103,29 @@ impl OfflineRenderDriver {
             mix_r[..frames].fill(0.0);
 
             for d in 0..num_decks {
-                if !playing[d] {
+                if !playing[d] && !(decks[d].kind == DeckKind::Synth && decks[d].synth.is_active()) {
                     continue;
                 }
-                source.render_deck_block(
-                    d as u8,
-                    cursor,
-                    track_pos[d],
-                    &mut scratch_l[..frames],
-                    &mut scratch_r[..frames],
-                );
-                track_pos[d] = track_pos[d].saturating_add(frames as u64);
+                if decks[d].kind == DeckKind::Synth {
+                    decks[d].synth.render_block(&mut scratch_l[..frames], &mut scratch_r[..frames]);
+                } else {
+                    source.render_deck_block(
+                        d as u8,
+                        cursor,
+                        track_pos[d],
+                        &mut scratch_l[..frames],
+                        &mut scratch_r[..frames],
+                    );
+                    track_pos[d] = track_pos[d].saturating_add(frames as u64);
 
-                // Deterministic stem-mute scaling when stems are muted.
-                let unmuted_stems = stem_mutes[d].iter().filter(|&&m| !m).count();
-                let stem_scale = unmuted_stems as f32 / 4.0;
-                if stem_scale < 1.0 {
-                    for i in 0..frames {
-                        scratch_l[i] *= stem_scale;
-                        scratch_r[i] *= stem_scale;
+                    // Deterministic stem-mute scaling when stems are muted.
+                    let unmuted_stems = stem_mutes[d].iter().filter(|&&m| !m).count();
+                    let stem_scale = unmuted_stems as f32 / 4.0;
+                    if stem_scale < 1.0 {
+                        for i in 0..frames {
+                            scratch_l[i] *= stem_scale;
+                            scratch_r[i] *= stem_scale;
+                        }
                     }
                 }
 
@@ -832,6 +1136,12 @@ impl OfflineRenderDriver {
                 }
             }
 
+            beat_pos = drum_fill.process_block(
+                &mut mix_l[..frames],
+                &mut mix_r[..frames],
+                None,
+                beat_pos,
+            );
             master_bus.process_block(&mut mix_l[..frames], &mut mix_r[..frames]);
 
             let dst_start = cursor as usize;
@@ -967,5 +1277,62 @@ mod tests {
         assert!(script.revert_last_edit());
         let reverted = OfflineRenderDriver::render(&script, &mut src, 1024);
         assert!(reverted.left[600].abs() < 1e-6);
+    }
+
+    #[test]
+    fn hybrid_eight_deck_synth_drum_fill_and_wav_mixdown_are_bit_exact() {
+        let mut rec = PerfCaptureRecorder::new(48_000, 256, 8);
+        rec.start(Some("hybrid-8deck"), 8);
+        rec.record_at(0, BeatTick(0), 6, PerfEventKind::DeckKindChange { kind: DeckKind::Synth });
+        rec.record_at(
+            0,
+            BeatTick(0),
+            6,
+            PerfEventKind::SynthPatch {
+                waveform: SynthWaveform::Square,
+                cutoff: 0.85,
+                fm_amount: 0.2,
+            },
+        );
+        rec.record_at(
+            0,
+            BeatTick(0),
+            6,
+            PerfEventKind::SynthNote {
+                note: 60,
+                velocity: 0.9,
+                on: true,
+            },
+        );
+        rec.record_at(
+            0,
+            BeatTick(0),
+            255,
+            PerfEventKind::DrumFill {
+                density: Some(0.0),
+                toggle_buildup: false,
+                cancel_buildup: false,
+                trigger_crash: true,
+            },
+        );
+        rec.stop();
+
+        let mut src = MemoryTrackSource::default();
+        let res_a = OfflineRenderDriver::render(&rec.script, &mut src, 2048);
+        assert!(res_a.peak > 0.05, "synth + crash should produce audio");
+
+        let parsed = PerfSessionScript::from_json(&rec.script.to_json()).unwrap();
+        let res_b = OfflineRenderDriver::render(&parsed, &mut src, 2048);
+        for (a, b) in res_a.left.iter().zip(&res_b.left) {
+            assert_eq!(a.to_bits(), b.to_bits());
+        }
+
+        let wav16 = res_a.to_wav_pcm16(48_000);
+        assert!(wav16.starts_with(b"RIFF"));
+        assert_eq!(&wav16[8..12], b"WAVE");
+        assert_eq!(wav16.len(), 44 + 2048 * 4);
+
+        let wav32 = res_a.to_wav_f32(48_000);
+        assert_eq!(wav32.len(), 44 + 2048 * 8);
     }
 }

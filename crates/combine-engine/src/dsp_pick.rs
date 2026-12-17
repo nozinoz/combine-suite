@@ -1,5 +1,5 @@
 //! HV-092 / Phase 1 Clean-Room Cutover: all mixer DSP parts default to Combine's textbook
-//! clean-room implementations in `clean_dsp.rs`. `orig_dsp.rs` is retired.
+//! clean-room implementations in `clean_dsp.rs`.
 
 /// Which implementation a part uses.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

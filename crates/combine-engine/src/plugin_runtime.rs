@@ -448,7 +448,7 @@ impl ParamSmoothingBank {
 /// 4-byte framing magic for out-of-process VST3 worker IPC (`"VST3"`).
 pub const VST3_IPC_MAGIC: [u8; 4] = *b"VST3";
 
-/// Wire message tags between host and out-of-process VST3 worker subprocess.
+/// Wire message tags between host and out-of-process VST3/CLAP worker subprocess.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]
 pub enum Vst3IpcOp {
@@ -458,6 +458,9 @@ pub enum Vst3IpcOp {
     AudioReply = 4,
     Ack = 5,
     Reset = 6,
+    Probe = 7,
+    ProbeReply = 8,
+    Shutdown = 9,
 }
 
 impl Vst3IpcOp {
@@ -469,6 +472,9 @@ impl Vst3IpcOp {
             4 => Some(Self::AudioReply),
             5 => Some(Self::Ack),
             6 => Some(Self::Reset),
+            7 => Some(Self::Probe),
+            8 => Some(Self::ProbeReply),
+            9 => Some(Self::Shutdown),
             _ => None,
         }
     }
@@ -536,6 +542,58 @@ impl Vst3IpcCodec {
         }
         Ok(frames)
     }
+
+    pub fn encode_init_payload(
+        descriptor: PluginDescriptor,
+        sample_rate: u32,
+        max_block_frames: u32,
+        plugin_path: Option<&str>,
+    ) -> Vec<u8> {
+        let format_tag: u8 = match descriptor.format {
+            PluginFormat::Clap => 1,
+            PluginFormat::ClapAdapter => 2,
+            PluginFormat::Vst3Adapter => 3,
+            PluginFormat::DevKit => 4,
+        };
+        let path_bytes = plugin_path.map(str::as_bytes).unwrap_or(&[]);
+        let mut payload = Vec::with_capacity(21 + path_bytes.len());
+        payload.extend_from_slice(&descriptor.id.0.to_le_bytes());
+        payload.extend_from_slice(&sample_rate.to_le_bytes());
+        payload.extend_from_slice(&max_block_frames.to_le_bytes());
+        payload.push(format_tag);
+        payload.extend_from_slice(&(path_bytes.len() as u32).to_le_bytes());
+        payload.extend_from_slice(path_bytes);
+        payload
+    }
+
+    pub fn decode_init_payload(payload: &[u8]) -> Option<(PluginId, PluginFormat, u32, u32, Option<String>)> {
+        if payload.len() < 16 {
+            return None;
+        }
+        let id = PluginId(u64::from_le_bytes(payload[0..8].try_into().ok()?));
+        let sr = u32::from_le_bytes(payload[8..12].try_into().ok()?);
+        let max_frames = u32::from_le_bytes(payload[12..16].try_into().ok()?);
+        if payload.len() == 16 {
+            return Some((id, PluginFormat::Vst3Adapter, sr, max_frames, None));
+        }
+        if payload.len() < 21 {
+            return None;
+        }
+        let format = match payload[16] {
+            1 => PluginFormat::Clap,
+            2 => PluginFormat::ClapAdapter,
+            3 => PluginFormat::Vst3Adapter,
+            4 => PluginFormat::DevKit,
+            _ => PluginFormat::Vst3Adapter,
+        };
+        let plen = u32::from_le_bytes(payload[17..21].try_into().ok()?) as usize;
+        let path = if plen > 0 && payload.len() >= 21 + plen {
+            std::str::from_utf8(&payload[21..21 + plen]).ok().map(str::to_string)
+        } else {
+            None
+        };
+        Some((id, format, sr, max_frames, path))
+    }
 }
 
 /// Abstract IPC bridge to an out-of-process VST3 plugin worker.
@@ -577,20 +635,21 @@ impl<R: Read + Send, W: Write + Send> StreamVst3Bridge<R, W> {
             alive: true,
         }
     }
-}
 
-impl<R: Read + Send, W: Write + Send> Vst3BridgeTransport for StreamVst3Bridge<R, W> {
-    fn send_init(
+    pub fn send_init_with_path(
         &mut self,
         descriptor: PluginDescriptor,
         sample_rate: u32,
         max_block_frames: u32,
+        plugin_path: Option<&str>,
     ) -> Result<(), PluginBoundaryError> {
-        let mut payload = Vec::with_capacity(16);
-        payload.extend_from_slice(&descriptor.id.0.to_le_bytes());
-        payload.extend_from_slice(&sample_rate.to_le_bytes());
-        payload.extend_from_slice(&max_block_frames.to_le_bytes());
-        if Vst3IpcCodec::write_frame(&mut self.writer, Vst3IpcOp::Init, &payload).is_err() {
+        if Vst3IpcCodec::write_frame(
+            &mut self.writer,
+            Vst3IpcOp::Init,
+            &Vst3IpcCodec::encode_init_payload(descriptor, sample_rate, max_block_frames, plugin_path),
+        )
+        .is_err()
+        {
             self.alive = false;
             return Err(PluginBoundaryError::OutOfProcessCrashed);
         }
@@ -601,6 +660,26 @@ impl<R: Read + Send, W: Write + Send> Vst3BridgeTransport for StreamVst3Bridge<R
                 Err(PluginBoundaryError::OutOfProcessCrashed)
             }
         }
+    }
+
+    pub fn send_shutdown(&mut self) -> Result<(), PluginBoundaryError> {
+        if !self.alive {
+            return Ok(());
+        }
+        let _ = Vst3IpcCodec::write_frame(&mut self.writer, Vst3IpcOp::Shutdown, &[]);
+        self.alive = false;
+        Ok(())
+    }
+}
+
+impl<R: Read + Send, W: Write + Send> Vst3BridgeTransport for StreamVst3Bridge<R, W> {
+    fn send_init(
+        &mut self,
+        descriptor: PluginDescriptor,
+        sample_rate: u32,
+        max_block_frames: u32,
+    ) -> Result<(), PluginBoundaryError> {
+        self.send_init_with_path(descriptor, sample_rate, max_block_frames, None)
     }
 
     fn send_param(
@@ -802,13 +881,39 @@ impl OutOfProcessVst3Plugin {
         name: impl Into<String>,
         latency_samples: u32,
         specs: Vec<ParameterSpec>,
+        bridge: Box<dyn Vst3BridgeTransport>,
+        sample_rate: u32,
+        max_block_frames: u32,
+    ) -> Result<Self, PluginBoundaryError> {
+        Self::with_format(
+            id,
+            PluginFormat::Vst3Adapter,
+            name,
+            latency_samples,
+            specs,
+            bridge,
+            sample_rate,
+            max_block_frames,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn with_format(
+        id: PluginId,
+        format: PluginFormat,
+        name: impl Into<String>,
+        latency_samples: u32,
+        specs: Vec<ParameterSpec>,
         mut bridge: Box<dyn Vst3BridgeTransport>,
         sample_rate: u32,
         max_block_frames: u32,
     ) -> Result<Self, PluginBoundaryError> {
+        if format.default_in_process() {
+            return Err(PluginBoundaryError::UnsupportedFormat);
+        }
         let descriptor = PluginDescriptor {
             id,
-            format: PluginFormat::Vst3Adapter,
+            format,
             latency_samples,
             in_process: false,
         };
@@ -842,6 +947,16 @@ impl OutOfProcessVst3Plugin {
         }
         self.last_error = None;
         Ok(())
+    }
+
+    /// Access the underlying IPC transport (e.g. for health inspection or test fault injection).
+    pub fn bridge(&self) -> &dyn Vst3BridgeTransport {
+        &*self.bridge
+    }
+
+    /// Mutably access the underlying IPC transport.
+    pub fn bridge_mut(&mut self) -> &mut dyn Vst3BridgeTransport {
+        &mut *self.bridge
     }
 }
 
@@ -913,7 +1028,10 @@ pub struct PluginCatalogEntry {
     pub parameters: Vec<ParameterSpec>,
 }
 
-/// Registry of available CLAP, DevKit, and out-of-process VST3 plugin descriptors.
+/// Alias emphasizing unified out-of-process VST3 and CLAP worker hosting.
+pub type OutOfProcessPlugin = OutOfProcessVst3Plugin;
+
+/// Registry of available CLAP, DevKit, and out-of-process VST3/CLAP plugin descriptors.
 #[derive(Debug, Default, Clone)]
 pub struct PluginRegistry {
     entries: BTreeMap<u64, PluginCatalogEntry>,
@@ -928,7 +1046,7 @@ impl PluginRegistry {
     pub fn register(&mut self, entry: PluginCatalogEntry) -> Result<(), PluginBoundaryError> {
         let valid_mode = match entry.descriptor.format {
             PluginFormat::Clap | PluginFormat::DevKit => entry.descriptor.in_process,
-            PluginFormat::Vst3Adapter => !entry.descriptor.in_process,
+            PluginFormat::Vst3Adapter | PluginFormat::ClapAdapter => !entry.descriptor.in_process,
         };
         if !valid_mode {
             return Err(PluginBoundaryError::UnsupportedFormat);
@@ -963,7 +1081,7 @@ pub struct HostedSlot {
     pub bypassed: bool,
 }
 
-/// Unified host managing in-process CLAP/DevKit blocks and out-of-process VST3 adapters
+/// Unified host managing in-process CLAP/DevKit blocks and out-of-process VST3/CLAP adapters
 /// with lock-free batched parameter smoothing.
 pub struct PluginHost {
     pub sample_rate: u32,
@@ -971,7 +1089,7 @@ pub struct PluginHost {
     pub registry: PluginRegistry,
     slots: Vec<HostedSlot>,
     smoother_bank: ParamSmoothingBank,
-    param_tx: ParamUpdateTx,
+    param_tx: Option<ParamUpdateTx>,
     param_rx: ParamUpdateRx,
 }
 
@@ -984,12 +1102,53 @@ impl PluginHost {
             registry: PluginRegistry::new(),
             slots: Vec::new(),
             smoother_bank: ParamSmoothingBank::with_capacity(64),
-            param_tx,
+            param_tx: Some(param_tx),
             param_rx,
         }
     }
 
-    /// Insert any [`PluginBlock`] (in-process CLAP/DevKit or out-of-process VST3) into the chain.
+    /// Create a [`PluginHost`] whose lock-free [`ParamUpdateTx`] handle is returned separately
+    /// for UI/controller/script threads while the host retains the audio-thread [`ParamUpdateRx`].
+    pub fn with_param_tx(sample_rate: u32, max_block_frames: u32) -> (Self, ParamUpdateTx) {
+        let (param_tx, param_rx) = param_update_channel(256);
+        let host = Self {
+            sample_rate,
+            max_block_frames,
+            registry: PluginRegistry::new(),
+            slots: Vec::new(),
+            smoother_bank: ParamSmoothingBank::with_capacity(64),
+            param_tx: None,
+            param_rx,
+        };
+        (host, param_tx)
+    }
+
+    /// Detach the internal [`ParamUpdateTx`] producer for an external control thread.
+    pub fn take_param_tx(&mut self) -> Option<ParamUpdateTx> {
+        self.param_tx.take()
+    }
+
+    pub fn smoother_bank(&self) -> &ParamSmoothingBank {
+        &self.smoother_bank
+    }
+
+    pub fn smoother_bank_mut(&mut self) -> &mut ParamSmoothingBank {
+        &mut self.smoother_bank
+    }
+
+    pub fn slots(&self) -> &[HostedSlot] {
+        &self.slots
+    }
+
+    pub fn remove_slot(&mut self, slot_idx: usize) -> Option<HostedSlot> {
+        if slot_idx < self.slots.len() {
+            Some(self.slots.remove(slot_idx))
+        } else {
+            None
+        }
+    }
+
+    /// Insert any [`PluginBlock`] (in-process CLAP/DevKit or out-of-process VST3/CLAP) into the chain.
     pub fn insert_block(&mut self, block: Box<dyn PluginBlock>) -> usize {
         let desc = block.descriptor();
         for spec in block.parameter_specs() {
@@ -1034,14 +1193,16 @@ impl PluginHost {
         if !self.slots.iter().any(|s| s.block.descriptor().id == plugin_id) {
             return Err(PluginBoundaryError::NotFound);
         }
-        self.param_tx
-            .try_push(ParamUpdate {
-                plugin_id,
-                param_id,
-                value: ParameterValue(value.0.clamp(0.0, 1.0)),
-                ramp_samples,
-            })
-            .map_err(|_| PluginBoundaryError::InvalidParameter)
+        let Some(tx) = self.param_tx.as_mut() else {
+            return Err(PluginBoundaryError::InvalidParameter);
+        };
+        tx.try_push(ParamUpdate {
+            plugin_id,
+            param_id,
+            value: ParameterValue(value.0.clamp(0.0, 1.0)),
+            ramp_samples,
+        })
+        .map_err(|_| PluginBoundaryError::InvalidParameter)
     }
 
     /// Sum of reported latencies across active non-bypassed slots.
@@ -1074,6 +1235,81 @@ impl PluginHost {
         self.smoother_bank
             .get(plugin_id, param_id)
             .map(ParamSmoother::current)
+    }
+}
+
+/// Per-deck (`0..8`) and master insert plugin rack backed by [`PluginHost`] and [`ParamSmoothingBank`].
+pub struct DeckInsertBank {
+    pub sample_rate: u32,
+    pub max_block_frames: u32,
+    pub decks: [PluginHost; 8],
+    pub master: PluginHost,
+}
+
+impl DeckInsertBank {
+    pub fn new(sample_rate: u32, max_block_frames: u32) -> Self {
+        Self {
+            sample_rate,
+            max_block_frames,
+            decks: std::array::from_fn(|_| PluginHost::new(sample_rate, max_block_frames)),
+            master: PluginHost::new(sample_rate, max_block_frames),
+        }
+    }
+
+    pub fn deck_mut(&mut self, deck: usize) -> Option<&mut PluginHost> {
+        self.decks.get_mut(deck)
+    }
+
+    pub fn deck(&self, deck: usize) -> Option<&PluginHost> {
+        self.decks.get(deck)
+    }
+
+    pub fn insert_deck_block(
+        &mut self,
+        deck: usize,
+        block: Box<dyn PluginBlock>,
+    ) -> Result<usize, PluginBoundaryError> {
+        let host = self.decks.get_mut(deck).ok_or(PluginBoundaryError::NotFound)?;
+        Ok(host.insert_block(block))
+    }
+
+    pub fn queue_deck_parameter(
+        &mut self,
+        deck: usize,
+        plugin_id: PluginId,
+        param_id: ParameterId,
+        value: ParameterValue,
+        ramp_samples: u32,
+    ) -> Result<(), PluginBoundaryError> {
+        let host = self.decks.get_mut(deck).ok_or(PluginBoundaryError::NotFound)?;
+        host.queue_parameter(plugin_id, param_id, value, ramp_samples)
+    }
+
+    pub fn process_deck(&mut self, deck: usize, left: &mut [f32], right: &mut [f32]) -> usize {
+        if let Some(host) = self.decks.get_mut(deck) {
+            host.process_chain(left, right)
+        } else {
+            0
+        }
+    }
+
+    pub fn process_master(&mut self, left: &mut [f32], right: &mut [f32]) -> usize {
+        self.master.process_chain(left, right)
+    }
+
+    pub fn deck_latency_samples(&self, deck: usize) -> u32 {
+        self.decks
+            .get(deck)
+            .map(PluginHost::total_latency_samples)
+            .unwrap_or(0)
+    }
+
+    pub fn max_deck_latency_samples(&self, active_decks: u8) -> u32 {
+        let count = (active_decks as usize).min(8);
+        (0..count)
+            .map(|d| self.decks[d].total_latency_samples())
+            .max()
+            .unwrap_or(0)
     }
 }
 
