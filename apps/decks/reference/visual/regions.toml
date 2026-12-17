@@ -683,11 +683,10 @@ max_diff_share = 0.02
 mask_text = true
 text_pad = 3
 
-# HV-064: Parallel layout, 2 decks (Small deck size), the stacked waveforms above the decks.
-# Measuring region: known_share 1.0 until the gaps are closed (look at the traktor-side-by-side image).
+# HV-064 / DECKS 2.1.0: Parallel layout, stacked waveforms A/B + 233 px mixer above the decks.
 [[region]]
 id = "parallel2-top"
-note = "Parallel: stacked waveforms A/B and the two Small decks"
+note = "Parallel: stacked waveforms A/B and the two Advanced/CUE decks + 233 px Traktor mixer"
 layout = "Parallel"
 size = "3840x2097"
 decks = 2
@@ -701,11 +700,10 @@ tolerance = 8
 max_diff_share = 0.02
 mask_text = true
 text_pad = 3
-known_share = 1.0
 
 [[region]]
 id = "parallel2-full"
-note = "HELD (user, 3 Dec: 'No, skip it'): there is no Traktor capture of Parallel with Full decks, so its Traktor comparison is off the gate list; this stays as the self-regression golden only. Parallel: stacked waveforms A/B and the two Small decks"
+note = "HELD (user, 3 Dec: 'No, skip it'): there is no Traktor capture of Parallel with Full decks, so its Traktor comparison is off the gate list; this stays as the self-regression golden only (233 px Parallel mixer aligned in 2.1.0)."
 layout = "Parallel"
 size = "3840x2097"
 decks = 2

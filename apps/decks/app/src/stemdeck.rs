@@ -1001,7 +1001,7 @@ mod tests {
     /// HV-179 measurement (ignored; run with --ignored --nocapture): what FOUR Stem Decks with key lock cost on ONE core (the circuit breaker's
     /// fallback): the time of each 512-frame callback against its period, over 3000 callbacks (the songs are 6 s long and loop through).
     #[test]
-    #[ignore]
+    #[ignore = "perf-gate: single-core 4-stem CPU budget probe"]
     fn four_stem_decks_with_key_lock_on_one_core_cost() {
         let (song, parts) = song();
         let mut e = Engine::new(SR as f32);
@@ -1315,7 +1315,7 @@ mod tests {
 
     /// Measurement: process memory taken by a silent stem of 7 minutes, built two ways.
     #[test]
-    #[ignore]
+    #[ignore = "perf-gate: RSS memory probe"]
     fn measure_silent_stem_memory() {
         let mb = || crate::sys::process_rss_bytes().unwrap_or(0) as f64 / 1e6;
         let frames = 44100 * 60 * 7;
@@ -1406,7 +1406,7 @@ mod tests {
     /// The audio thread's cost of a stem deck against the song's deck, key lock on and off:
     /// microseconds per 512-frame block (10.7 ms of sound at 48 kHz).
     #[test]
-    #[ignore]
+    #[ignore = "perf-gate: stem deck CPU cost probe"]
     fn stem_deck_cost() {
         let (s, parts) = song();
         for keylock in [false, true] {
@@ -1499,7 +1499,7 @@ mod tests {
     /// the same size as made ones) and the audio deck's stretchers; the process's memory after
     /// each step.
     #[test]
-    #[ignore]
+    #[ignore = "env: requires HARVESTA_FILES"]
     fn four_stem_decks_memory() {
         let files: Vec<String> = std::env::var("HARVESTA_FILES").expect("HARVESTA_FILES").split(';').map(String::from).collect();
         let mb = || crate::sys::process_rss_bytes().unwrap_or(0) as f64 / 1e6;

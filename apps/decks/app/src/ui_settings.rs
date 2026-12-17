@@ -156,21 +156,21 @@ fn paint_check(ui: &Ui, r: Rect, on: bool, text: &str, live: bool, hot: bool) {
 }
 
 /// HV-196: a greyed item says why (one plain reason) and when it comes; the text is shared by the items with one cause.
-pub const WHY_SEND: &str = "Send effects are not part of Harvesta 1.1 and not scheduled for a release yet";
-pub const WHY_NI_MIXER: &str = "Harvesta has no Native Instruments mixer support, so this is always on and not planned";
-pub const WHY_FULLSCREEN: &str = "Harvesta runs at the desktop resolution; changing it is not planned";
-pub const WHY_USAGE: &str = "Harvesta sends no usage data at all, so there is nothing to switch on; not planned";
-pub const WHY_INPUT_DECK: &str = "Per-deck and FX-send inputs are not in Harvesta: use Input Aux for a line input (a deck set to Live Input plays it). Not planned for 1.1";
+pub const WHY_SEND: &str = "Send effects are not scheduled for a release yet";
+pub const WHY_NI_MIXER: &str = "DECKS has no Native Instruments mixer support, so this is always on and not planned";
+pub const WHY_FULLSCREEN: &str = "DECKS runs at the desktop resolution; changing it is not planned";
+pub const WHY_USAGE: &str = "DECKS sends no usage data at all, so there is nothing to switch on; not planned";
+pub const WHY_INPUT_DECK: &str = "Per-deck and FX-send inputs are not planned in this configuration: use Input Aux for a line input";
 pub const WHY_STRIPE_FIT: &str = "The Record fit of the overview stripe is not built and not scheduled for a release yet; Track is always used";
-pub const WHY_REC_LATENCY: &str = "The record delay is not adjustable and not scheduled for a release yet; Harvesta records at the sound card's own latency";
-pub const WHY_LOOPS_SAVE: &str = "The Loop Recorder keeps its loop in memory while Harvesta runs; saving loops and samples to files is not built and not scheduled for a release yet (it needs the Loop Recorder to write files)";
-pub const WHY_REMIX_DIR: &str = "There are no Remix Sets in Harvesta (Remix Decks are not scheduled for a release yet)";
+pub const WHY_REC_LATENCY: &str = "The record delay is not adjustable and not scheduled for a release yet; DECKS records at the sound card's own latency";
+pub const WHY_LOOPS_SAVE: &str = "The Loop Recorder keeps its loop in memory while DECKS runs; saving loops and samples to files is not scheduled for a release yet";
+pub const WHY_REMIX_DIR: &str = "There are no Remix Sets in this bank (Remix Decks are not scheduled for a release yet)";
 pub const WHY_STEMS_DIR: &str = "Choose the folder new stems are kept in. Stems already made stay where they are, and the folder must be outside your music folders";
-pub const WHY_REMIX_TEMPO: &str = "Harvesta has no Remix Decks (not scheduled yet), so this has no effect; not scheduled for a release yet";
+pub const WHY_REMIX_TEMPO: &str = "Remix Decks are not active in this mode, so this has no effect; not scheduled for a release yet";
 /// HV-269: the visible line on the External Sync page (the same facts as the hover text, shown without hovering).
-pub const SYNC_PAGE_NOTE: &str = "Ableton Link and MIDI clock are not part of Harvesta 1.1 and not scheduled for a release yet, so everything on this page stays off.";
-pub const WHY_SYNC: &str = "Ableton Link and MIDI clock are not part of Harvesta 1.1 and not scheduled for a release yet";
-pub const WHY_TIMECODE: &str = "Harvesta has no timecode vinyl or CD control; not planned";
+pub const SYNC_PAGE_NOTE: &str = "External MIDI clock sync is not scheduled for a release yet, so those controls stay off.";
+pub const WHY_SYNC: &str = "External MIDI clock sync is not scheduled for a release yet";
+pub const WHY_TIMECODE: &str = "DECKS has no timecode vinyl or CD control; not planned";
 /// Preferences > Loading > Loading to Deck, Traktor 4.4.1's two gestures (default, alternative).
 pub const LOAD_GESTURES: [&str; 2] = ["Drag-drop / Push (controller default)", "Shift + drag-drop / Double Push (controller alternative)"];
 /// Decks Layout > Overview Stripe lists, Traktor 4.4.1 (capture 12 Nov 2026); the index is the
@@ -3013,7 +3013,7 @@ mod why_tests {
         let reasons = [WHY_SEND, WHY_NI_MIXER, WHY_FULLSCREEN, WHY_USAGE, WHY_INPUT_DECK, SYNC_PAGE_NOTE, WHY_STRIPE_FIT, WHY_REC_LATENCY, WHY_LOOPS_SAVE, WHY_REMIX_DIR, WHY_REMIX_TEMPO, WHY_SYNC, WHY_TIMECODE];
         for w in reasons {
             let l = w.to_lowercase();
-            assert!(l.contains("not planned") || l.contains("not scheduled for a release") || l.contains("not part of harvesta 1.1"), "no release or 'not planned': {w}");
+            assert!(l.contains("not planned") || l.contains("not scheduled for a release"), "no release or 'not planned': {w}");
         }
         for w in [later_version("X"), not_in_harvesta("Remix Decks", "not scheduled for a release yet")] {
             assert!(!w.contains("later version;") && !w.contains("planned for a later"), "{w}");

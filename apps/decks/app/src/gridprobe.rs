@@ -33,7 +33,7 @@ fn wrap(x: f64, p: f64) -> f64 {
 }
 
 #[test]
-#[ignore]
+#[ignore = "env: requires GRIDPROBE_FILES"]
 fn probe() {
     let files = std::env::var("GRIDPROBE_FILES").expect("GRIDPROBE_FILES");
     let nml = String::from_utf8_lossy(&std::fs::read(std::env::var("GRIDPROBE_NML").expect("GRIDPROBE_NML")).unwrap()).to_string();
@@ -98,7 +98,7 @@ fn fold(mut b: f64) -> f64 {
 /// For every stage file that has a Traktor entry: our tempo against Traktor's (the ratio class) and the strength of
 /// the alternatives 3/4 and 2/3 of ours, per beat. GRIDPROBE_DIR (recursive), GRIDPROBE_NML.
 #[test]
-#[ignore]
+#[ignore = "env: requires GRIDPROBE_NML"]
 fn tempo_sweep() {
     let nml = String::from_utf8_lossy(&std::fs::read(std::env::var("GRIDPROBE_NML").expect("GRIDPROBE_NML")).unwrap()).to_string();
     let mut files = Vec::new();
@@ -134,7 +134,7 @@ fn tempo_sweep() {
 
 /// Phase against Traktor's line for every stage file Traktor has, with the flux fold at ours and half a beat on.
 #[test]
-#[ignore]
+#[ignore = "env: requires GRIDPROBE_NML"]
 fn phase_sweep() {
     let nml = String::from_utf8_lossy(&std::fs::read(std::env::var("GRIDPROBE_NML").expect("GRIDPROBE_NML")).unwrap()).to_string();
     let mut files = Vec::new();

@@ -1767,7 +1767,7 @@ mod tests {
     /// The measured files themselves (C:\HvCapture\autogain and autogain2, mini PC):
     /// `cargo test --release auto_gain_on_traktors_test_files -- --ignored`.
     #[test]
-    #[ignore]
+    #[ignore = "env: requires Traktor audio fixture directory"]
     fn auto_gain_on_traktors_test_files() {
         let mut worst = (0.0f32, String::new());
         for (dir, prefix) in [(r"C:\HvCapture\autogain", "AG "), (r"C:\HvCapture\autogain2", "AG2 ")] {

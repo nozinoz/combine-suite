@@ -1,10 +1,19 @@
-//! DECKS v2.0.9 in-process `combine-engine` cutover & live Master Audio Tap (`\\.\pipe\combine-pcm-tap`).
-//!
-//! Wires `EngineGraph`, `MasterBus`, `FlightRecorder`, and `MasterTapProducer` / `MasterTapConsumer`
-//! so DECKS runs on `combine-engine` in-process and streams conditioned stereo `f32` PCM frames
-//! to `\\.\pipe\combine-pcm-tap` (`COMBINE_PCM_TAP_PIPE`) off the audio thread.
+//! DECKS v2.1.0 in-process `combine-engine` cutover:
+//! - `EngineService` / `TcpDoorServer` bridge (`service_door`)
+//! - 8-deck hybrid E-H (`Synth` / `StemRemix` / `LiveInput`) + `DrumFillEngine` (`hybrid_decks`)
+//! - External plugin insert host slot config & directory discovery (`plugin_slots`)
+//! - Live `PerfCapture` + offline WAV export (`perf_export`)
+//! - Hot-reloadable controller macro scripting (`macro_scripts`)
+//! - Live Master Audio Tap (`\\.\pipe\combine-pcm-tap`).
+
+pub mod hybrid_decks;
+pub mod macro_scripts;
+pub mod perf_export;
+pub mod plugin_slots;
+pub mod service_door;
 
 use std::io::Write;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::thread;
@@ -12,6 +21,16 @@ use std::time::{Duration, Instant};
 
 use combine_engine::graph::EngineGraph;
 use combine_engine::master_bus::{master_tap_ring, MasterBus, MasterTapConsumer};
+use combine_engine::service::DoorAction;
+
+pub use hybrid_decks::{
+    EH_DECKS, HybridSlotConfig, SynthOscMode, V2HybridAudio, V2RtShared, deck_kind_label,
+    next_deck_kind,
+};
+pub use macro_scripts::{LocalMacroScriptEngine, MacroScriptRuntime};
+pub use perf_export::PerfCaptureSession;
+pub use plugin_slots::PluginInsertRack;
+pub use service_door::EngineServiceBridge;
 
 pub const DEFAULT_PCM_TAP_PIPE: &str = r"\\.\pipe\combine-pcm-tap";
 
@@ -126,6 +145,71 @@ impl Drop for V2EngineBridge {
     }
 }
 
+/// UI-side runtime coordinator owned by `App` linking `EngineServiceBridge`, E-H configs,
+/// `PluginInsertRack`, `PerfCaptureSession`, and `LocalMacroScriptEngine`.
+pub struct V2AppRuntime {
+    pub shared: Arc<V2RtShared>,
+    pub service: EngineServiceBridge,
+    pub eh_slots: [HybridSlotConfig; EH_DECKS],
+    pub plugins: PluginInsertRack,
+    pub perf: PerfCaptureSession,
+    pub scripts: LocalMacroScriptEngine,
+    pub selected_eh_slot: usize,
+    script_poll_div: u8,
+}
+
+impl V2AppRuntime {
+    pub fn new(shared: Arc<V2RtShared>, master_bpm: f32, sample_rate: u32, scripts_dir: Option<PathBuf>) -> Self {
+        let eh_slots = [
+            HybridSlotConfig { freq_hz: 55.0, osc_mode: SynthOscMode::SubBass, ..HybridSlotConfig::default() },
+            HybridSlotConfig { freq_hz: 110.0, osc_mode: SynthOscMode::Saw, ..HybridSlotConfig::default() },
+            HybridSlotConfig { freq_hz: 220.0, osc_mode: SynthOscMode::Pulse, ..HybridSlotConfig::default() },
+            HybridSlotConfig { freq_hz: 330.0, osc_mode: SynthOscMode::Sine, ..HybridSlotConfig::default() },
+        ];
+        Self {
+            shared,
+            service: EngineServiceBridge::new(master_bpm),
+            eh_slots,
+            plugins: PluginInsertRack::new(sample_rate, crate::engine::MAX_BLOCK as u32),
+            perf: PerfCaptureSession::new(sample_rate, env!("CARGO_PKG_VERSION")),
+            scripts: LocalMacroScriptEngine::new(scripts_dir),
+            selected_eh_slot: 0,
+            script_poll_div: 0,
+        }
+    }
+
+    /// Push UI/E-H/DrumFill/Plugin slot flags into lock-free atomics for the audio thread.
+    pub fn push_rt_controls(&self, eh_bank_enabled: bool, drum_fill_on: bool, drum_fill_density: f32, drum_fill_div: u8) {
+        self.shared.eh_bank_enabled.store(eh_bank_enabled, Ordering::Relaxed);
+        self.shared.drum_fill_on.store(drum_fill_on, Ordering::Relaxed);
+        self.shared
+            .drum_fill_density_bits
+            .store(drum_fill_density.clamp(0.0, 1.0).to_bits(), Ordering::Relaxed);
+        self.shared.drum_fill_div.store(drum_fill_div, Ordering::Relaxed);
+        self.shared.plugin_chain_enabled.store(self.plugins.chain_enabled, Ordering::Relaxed);
+        for (i, slot) in self.eh_slots.iter().enumerate() {
+            self.shared.slots[i].store(*slot);
+        }
+        for i in 0..2 {
+            if let Some(s) = self.plugins.host.get_slot(i) {
+                self.shared.plugin_slot_bypass[i].store(s.bypassed, Ordering::Relaxed);
+            }
+        }
+    }
+
+    /// Poll headless `TcpDoorServer` actions & hot-reloadable `.cscript` files every few UI frames.
+    pub fn step_polls(&mut self) -> (Vec<DoorAction>, usize) {
+        let door_actions = self.service.poll_actions();
+        self.script_poll_div = self.script_poll_div.wrapping_add(1);
+        let reloaded = if self.script_poll_div % 20 == 0 {
+            self.scripts.poll_hot_reload().unwrap_or(0)
+        } else {
+            0
+        };
+        (door_actions, reloaded)
+    }
+}
+
 fn run_pcm_tap_worker(mut rx: MasterTapConsumer, pipe_name: String, stop: Arc<AtomicBool>) {
     let mut bytes = Vec::with_capacity(MAX_CHUNK_FRAMES * 8);
     let mut pipe: Option<std::fs::File> = None;
@@ -227,15 +311,10 @@ mod tests {
         use combine_api::pipe_door::MasterControlCmd;
 
         let mut bridge = V2EngineBridge::new(48_000.0, false);
-        // Drain any pre-existing command if another test ran first.
         while bridge.poll_pipe_door_controls() {}
 
         let prev_gig = crate::pipe_door_server::is_gig_mode();
         crate::pipe_door_server::set_gig_mode(false);
-
-        // Publish a snapshot and trigger queue via DoorMethod::Do on a test hub?
-        // Verify public poll_pipe_door_controls path using pipe_door_server's global queue
-        // by exercising the same JSON-RPC Do flow when piped or directly when none is queued.
         assert!(!bridge.poll_pipe_door_controls());
 
         let cmd = MasterControlCmd {
@@ -291,8 +370,6 @@ mod tests {
         let pipe_name = format!(r"\\.\pipe\combine-pcm-tap-v2-test-{}", std::process::id());
         let mut bridge = V2EngineBridge::with_pipe_name(48_000.0, pipe_name.clone());
 
-        // Push > MAX_STALE_KEEP_FRAMES while no server exists yet; worker should back off cleanly
-        // and drain oversized stale frames instead of spinning or filling the ring indefinitely.
         let mut left = [0.25f32; 512];
         let mut right = [-0.25f32; 512];
         for _ in 0..14 {
@@ -300,7 +377,6 @@ mod tests {
         }
         thread::sleep(Duration::from_millis(60));
 
-        // Now start the inbound pipe server after DECKS already started playing.
         let wname: Vec<u16> = std::ffi::OsStr::new(&pipe_name)
             .encode_wide()
             .chain(Some(0))
@@ -347,7 +423,6 @@ mod tests {
             total
         });
 
-        // Push fresh frames once server is listening.
         let mut fresh_l = [0.1f32; 256];
         let mut fresh_r = [-0.1f32; 256];
         bridge.process_master_block(&mut fresh_l, &mut fresh_r);
@@ -355,5 +430,116 @@ mod tests {
         let received_bytes = reader.join().unwrap();
         assert!(received_bytes >= 256 * 8, "expected >= 2048 bytes, got {received_bytes}");
         drop(bridge);
+    }
+
+    #[test]
+    fn engine_service_tcp_door_roundtrip_queues_actions_for_decks() {
+        use std::io::{BufRead, BufReader, Write as _};
+        use std::net::TcpStream;
+
+        let mut svc = EngineServiceBridge::new(126.0);
+        let addr = svc.start_tcp("127.0.0.1:0", combine_api::console::Scope::Control).unwrap();
+        svc.sync_from_decks(128.0, 8, false, false, [true; 8], [0.8; 8]);
+
+        let mut stream = TcpStream::connect(addr).unwrap();
+        writeln!(stream, r#"{{"jsonrpc":"2.0","id":1,"method":"Hello","params":{{"scope":"control"}}}}"#).unwrap();
+        writeln!(stream, r#"{{"jsonrpc":"2.0","id":2,"method":"Do","params":{{"target":"master_bpm","bpm":132.5}}}}"#).unwrap();
+        writeln!(stream, r#"{{"jsonrpc":"2.0","id":3,"method":"Do","params":{{"target":"play_toggle","deck":4}}}}"#).unwrap();
+        stream.flush().unwrap();
+
+        let mut reader = BufReader::new(stream);
+        let mut line = String::new();
+        for _ in 0..3 {
+            line.clear();
+            let n = reader.read_line(&mut line).unwrap();
+            assert!(n > 0);
+            assert!(line.contains("\"result\""), "unexpected rpc reply: {line}");
+        }
+
+        let actions = svc.poll_actions();
+        assert_eq!(actions.len(), 2);
+        assert!(matches!(actions[0], DoorAction::SetMasterBpm { bpm } if (bpm - 132.5).abs() < 0.01));
+        assert!(matches!(actions[1], DoorAction::PlayToggle { deck: 4 }));
+    }
+
+    #[test]
+    fn eight_deck_hybrid_synth_and_drum_fill_synthesize_audio_and_bypass_cleanly() {
+        let shared = V2RtShared::new();
+        let mut audio = V2HybridAudio::new(48_000.0);
+        let aux = [[0.0f32; 2]; 256];
+        let mut l = [0.0f32; 256];
+        let mut r = [0.0f32; 256];
+
+        // Idle -> exact zero output.
+        audio.process_hybrid_and_fills(&shared, 256, 48_000.0, 128.0, 0.0, &aux, &mut l, &mut r);
+        assert_eq!(l.iter().map(|v| v.abs()).sum::<f32>(), 0.0);
+
+        // Enable Synth on Deck E (slot 0) + Drum Fill buildup.
+        shared.slots[0].store(HybridSlotConfig {
+            kind: combine_engine::deck_dsp::DeckKind::Synth,
+            active: true,
+            gain: 0.5,
+            freq_hz: 110.0,
+            cutoff_norm: 0.8,
+            osc_mode: SynthOscMode::Saw,
+            route: combine_engine::graph::DeckBusRoute::Main,
+        });
+        shared.drum_fill_on.store(true, Ordering::Relaxed);
+        shared.drum_fill_density_bits.store(0.85f32.to_bits(), Ordering::Relaxed);
+        shared.trigger_drum_fill_buildup();
+
+        audio.process_hybrid_and_fills(&shared, 256, 48_000.0, 128.0, 15.0, &aux, &mut l, &mut r);
+        let peak = l.iter().chain(r.iter()).map(|v| v.abs()).fold(0.0f32, f32::max);
+        assert!(peak > 0.01, "expected E-H synth + drum fill audio output, peak={peak}");
+        assert!(shared.buildup_active.load(Ordering::Relaxed));
+    }
+
+    #[test]
+    fn plugin_rack_perf_capture_wav_export_and_macro_script_hot_reload_work() {
+        let dir = std::env::temp_dir().join(format!("decks-v21-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        // 1. Plugin insert rack: queue smoothed gain param & process chain + scan folder.
+        let mut rack = PluginInsertRack::new(48_000, 512);
+        assert_eq!(rack.summaries().len(), 2);
+        assert!(rack.queue_slot_param(0, 0, 0.75));
+        let mut l = [0.25f32; 64];
+        let mut r = [-0.25f32; 64];
+        assert_eq!(rack.host.process_chain(&mut l, &mut r), 1);
+        std::fs::write(dir.join("test-synth.vst3"), b"stub").unwrap();
+        assert_eq!(rack.scan_custom_dir(&dir), 1);
+
+        // 2. PerfCapture live recording + JSON save + deterministic offline WAV export.
+        let mut perf = PerfCaptureSession::new(48_000, "2.1.0");
+        perf.start_recording(48_000, 8, [false; 8], [1.0; 8], 0.5);
+        perf.capture_frame_diff(0.0, 0.0, [true, false, false, false, false, false, false, false], [0.85; 8], 0.6);
+        perf.stop_recording();
+        assert!(!perf.script.events.is_empty());
+        let json_path = dir.join("mix.perf.json");
+        let wav_path = dir.join("mix.wav");
+        perf.save_json(&json_path).unwrap();
+        assert!(json_path.exists());
+        let mut tracks = std::collections::BTreeMap::new();
+        tracks.insert(0u8, (vec![0.1f32; 1024], vec![0.1f32; 1024]));
+        perf.export_offline_wav(&wav_path, 512, tracks).unwrap();
+        let wav = std::fs::read(&wav_path).unwrap();
+        assert!(wav.starts_with(b"RIFF") && wav.len() == 44 + 512 * 4);
+
+        // 3. Hot-reloadable macro script runtime.
+        let script_path = dir.join("live.cscript");
+        std::fs::write(&script_path, "on pad1 -> drum_fill on\non pad1 -> eh_slot 0 on\n").unwrap();
+        let mut vm = LocalMacroScriptEngine::new(Some(dir.clone()));
+        assert_eq!(vm.loaded_scripts().len(), 1);
+        assert_eq!(vm.dispatch_trigger("pad1", 1.0).len(), 2);
+
+        // Modify file mtime/contents -> hot reload detects change.
+        std::thread::sleep(Duration::from_millis(30));
+        std::fs::write(&script_path, "on pad1 -> buildup\non fader -> crossfader 0.5\n").unwrap();
+        assert_eq!(vm.poll_hot_reload().unwrap(), 1);
+        assert_eq!(vm.dispatch_trigger("pad1", 1.0), vec![macro_scripts::ScriptCommand::TriggerBuildup]);
+        assert_eq!(vm.dispatch_trigger("fader", 0.0), vec![macro_scripts::ScriptCommand::SetCrossfader { value: 0.5 }]);
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

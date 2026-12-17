@@ -57,8 +57,26 @@ pub fn apply(a: &mut App, spec: &str) {
                     crate::widgets::set_wave_mode_unsaved(m);
                 }
             }
-            "eh" => a.deck_bank_eh = val != "off",
-            "fill" => a.drum_fill_on = val != "off",
+            "eh" => {
+                let on = val != "off";
+                a.deck_bank_eh = on;
+                if on {
+                    use combine_engine::deck_dsp::DeckKind;
+                    a.v2_runtime.eh_slots[0].kind = DeckKind::Synth;
+                    a.v2_runtime.eh_slots[0].active = true;
+                    a.v2_runtime.eh_slots[1].kind = DeckKind::StemRemix;
+                    a.v2_runtime.eh_slots[1].active = true;
+                    a.v2_runtime.eh_slots[2].kind = DeckKind::LiveInput;
+                    a.v2_runtime.eh_slots[3].kind = DeckKind::Synth;
+                }
+            }
+            "fill" => {
+                a.drum_fill_on = val != "off";
+                if a.drum_fill_on {
+                    a.drum_fill_density = 0.75;
+                    a.v2_runtime.shared.trigger_drum_fill_buildup();
+                }
+            }
             "ceditor" => {
                 // the Controller editor on the Mixtrack Pro FX mapping; `ceditor=learn` opens it in learn mode
                 let i = match a.kb.maps.iter().position(|m| m.name == crate::ui_ceditor::MIXTRACK_NAME) {

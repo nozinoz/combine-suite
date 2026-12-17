@@ -2,7 +2,7 @@
 #![cfg(test)]
 
 #[test]
-#[ignore]
+#[ignore = "env: requires LOADCOST_FILE"]
 fn load_cost() {
     let f = std::env::var("LOADCOST_FILE").expect("LOADCOST_FILE");
     let p = std::path::Path::new(&f);

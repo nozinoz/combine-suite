@@ -591,7 +591,7 @@ mod tests {
 /// writes C:\HvCapture\tsi\harvesta-export.tsi.
 #[cfg(test)]
 #[test]
-#[ignore]
+#[ignore = "artifact-dump: writes C:\\HvCapture\\tsi\\harvesta-export.tsi"]
 fn write_sample_tsi() {
     use crate::keyboard::Kind;
     let at = crate::rig::shift_at();

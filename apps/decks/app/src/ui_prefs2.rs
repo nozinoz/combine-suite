@@ -1383,7 +1383,7 @@ four_decks=0
     /// HARVESTA_RC32_SETTINGS; not in the repo, it holds the person's folders) loads, and saving it
     /// again keeps every line's name and value. Run with --ignored and the variable set.
     #[test]
-    #[ignore]
+    #[ignore = "env: requires HARVESTA_RC32_SETTINGS"]
     fn an_rc32_settings_file_keeps_every_line() {
         let Ok(path) = std::env::var("HARVESTA_RC32_SETTINGS") else { return };
         let old = std::fs::read_to_string(&path).unwrap();

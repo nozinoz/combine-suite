@@ -2104,7 +2104,7 @@ mod tests {
     /// is reused as at a gig), one at a time and then two at once (two decks); the load times'
     /// median, 90th percentile and worst. Files are only read.
     #[test]
-    #[ignore]
+    #[ignore = "env: requires HV_GAIN_NML"]
     fn load_timing() {
         let nml = std::fs::read_to_string(std::env::var("HV_GAIN_NML").expect("HV_GAIN_NML")).unwrap();
         let max: usize = std::env::var("HARVESTA_LOADS").ok().and_then(|v| v.parse().ok()).unwrap_or(200);
@@ -2132,7 +2132,7 @@ mod tests {
 
     /// HARVESTA_FILE: decode time on 1, 2 and 4 threads (best of 5 each).
     #[test]
-    #[ignore]
+    #[ignore = "env: requires HARVESTA_FILE"]
     fn decode_speed() {
         let p = std::path::PathBuf::from(std::env::var("HARVESTA_FILE").expect("HARVESTA_FILE"));
         for threads in [1, 2, 4] {
@@ -2149,7 +2149,7 @@ mod tests {
 
     /// HARVESTA_FILE: what decoding that file costs (the process's working set before and after).
     #[test]
-    #[ignore]
+    #[ignore = "env: requires HARVESTA_FILE"]
     fn decode_memory() {
         let p = std::path::PathBuf::from(std::env::var("HARVESTA_FILE").expect("HARVESTA_FILE"));
         let before = crate::sys::process_rss_bytes().unwrap_or(0) as f64 / 1e6;
@@ -2657,7 +2657,7 @@ mod tests {
     /// `cargo test --release load_time -- --ignored --nocapture`; `HARVESTA_TEST_FILE` names the song
     /// (a ten minute synthetic one otherwise).
     #[test]
-    #[ignore]
+    #[ignore = "perf-gate: cache reuse timing benchmark"]
     fn load_time_full_vs_reused() {
         let dir = scratch("timing");
         let p = match std::env::var("HARVESTA_TEST_FILE") {
@@ -2751,7 +2751,7 @@ mod reanalyse_one_tests {
     /// (a blank waveform, no analysis); the streamed waveform pass makes the whole decode's columns; the whole-song analysis the
     /// background job runs finds what a whole load finds; and the upgraded track has them. Not run by default.
     #[test]
-    #[ignore]
+    #[ignore = "env: requires HV_STREAM_FILE"]
     fn a_long_song_loads_streamed_at_once_and_its_analysis_equals_the_whole_songs() {
         let Ok(p) = std::env::var("HV_STREAM_FILE") else { return };
         let path = Path::new(&p);
@@ -2817,7 +2817,7 @@ mod reanalyse_one_tests {
     /// HV-144(b)/HV-142, with a long song (`HV_STREAM_FILE`): the memory the whole-song analysis job takes (process peak commit
     /// before and after `reanalyse_file`, which saves into the real analysis folder). Not run by default.
     #[test]
-    #[ignore]
+    #[ignore = "env: requires HV_STREAM_FILE"]
     fn the_whole_song_analysis_of_a_long_song_memory_peak() {
         let Ok(p) = std::env::var("HV_STREAM_FILE") else { return };
         let before = crate::sys::process_peak_commit_bytes().unwrap_or(0);
@@ -2832,7 +2832,7 @@ mod reanalyse_one_tests {
     /// found), the tempo, grid and key of the whole decode against those of the same song made mono and decimated by 2. The
     /// shortcut is taken only if every song agrees (bpm to 0.01, grid to 2 ms, the same key). Not run by default.
     #[test]
-    #[ignore]
+    #[ignore = "env: requires HV_SONG_DIR"]
     fn mono_at_half_rate_analysis_identity() {
         let Ok(dir) = std::env::var("HV_SONG_DIR") else { return };
         let mut files = Vec::new();
@@ -2871,7 +2871,7 @@ mod reanalyse_one_tests {
 
     /// Prints the length a long file is given by the container (`probe_seconds`), by the streamed reader and by the whole decode.
     #[test]
-    #[ignore]
+    #[ignore = "env: requires HV_STREAM_FILE"]
     fn long_file_lengths() {
         let Ok(p) = std::env::var("HV_STREAM_FILE") else { return };
         let path = Path::new(&p);

@@ -1633,7 +1633,7 @@ fn a_close_while_minimized_still_runs_the_closing_work() {
 /// HV-085: the rig guide's steps, for the report (reference/handoff/hv085/). Run with
 /// `cargo test --release hv085_render_the_rig_guide -- --ignored`.
 #[test]
-#[ignore]
+#[ignore = "artifact-dump: renders rig guide PNGs to reference/handoff/hv085"]
 fn hv085_render_the_rig_guide() {
     use crate::rig::{Driver, Found, KNOWN};
     let dir = repo_root().join("reference").join("handoff").join("hv085");

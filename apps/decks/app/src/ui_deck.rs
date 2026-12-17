@@ -636,7 +636,7 @@ fn end_warning_lit(warning_secs: u32, playing: bool, remaining: f64, time: f64) 
 /// Minimum heights of the mixer between the decks (the full mixer's height in the Mixer and
 /// Parallel layouts before deck sizes, reference pictures 2 and 31).
 const FULL_MIXER_MIN: f32 = 252.0;
-const PARALLEL_MIXER_MIN: f32 = 190.0;
+const PARALLEL_MIXER_MIN: f32 = 237.0;
 const MIXER4_MIN: f32 = 260.0;
 
 impl App {

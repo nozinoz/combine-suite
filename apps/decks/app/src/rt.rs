@@ -1677,7 +1677,7 @@ pub(crate) mod tests {
     /// HV-227 candidate gate (alone, quiet machine): `cargo test --release --features asio,stems -- --ignored render_while_the_ui_holds_its_engine_speed --test-threads=1`.
     /// 200 callbacks of 512 frames (2.3 s of sound) render in under 2.3 s while the UI holds its lock: the median of 3.
     #[test]
-    #[ignore]
+    #[ignore = "perf-gate: UI lock contention timing gate"]
     fn render_while_the_ui_holds_its_engine_speed_median_of_three_under_2_3_s() {
         let mut secs: Vec<f64> = (0..3)
             .map(|_| {
@@ -2237,7 +2237,7 @@ pub(crate) mod tests {
     /// slowest callbacks, those within 3 s of a load, and the memory. Run it on 4 logical
     /// processors to look like the Yoga: `start /affinity F`.
     #[test]
-    #[ignore]
+    #[ignore = "perf-gate: concurrent deck load latency gate"]
     fn loads_while_four_decks_play_do_not_stall_the_audio_thread() {
         use std::sync::atomic::{AtomicBool, AtomicU64};
         use std::time::{Duration, Instant};

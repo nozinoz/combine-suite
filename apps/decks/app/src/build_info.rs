@@ -105,7 +105,7 @@ mod tests {
     fn the_loop_deck_is_offered_in_every_build_accepted_26_nov() {
         use super::loop_deck_offered_for as o;
         assert!(o("1.1.0-int.2") && o("1.1.0-rc.1") && o("1.1.0-hv156-test.1") && o("0.9.0"), "test builds offer it");
-        assert!(o("1.1.0") && o("1.1.1") && o("1.0.2") && o("2.0.0") && o("2.0.9"), "a release build offers it too (accepted 26 Nov)");
+        assert!(o("1.1.0") && o("1.1.1") && o("1.0.2") && o("2.0.0") && o("2.0.9") && o("2.1.0"), "a release build offers it too (accepted 26 Nov)");
         // the build under test offers it whatever its version
         assert!(super::loop_deck_offered());
     }
@@ -114,7 +114,7 @@ mod tests {
     fn rc_and_zero_versions_are_test_builds_and_1_0_is_not() {
         use super::is_test_version as t;
         assert!(t("0.5.0-rc.58") && t("0.5.0") && t("0.4.7") && t("1.0.0-rc.1"));
-        assert!(!t("1.0.0") && !t("1.0.1") && !t("2.0.0") && !t("2.0.9"));
+        assert!(!t("1.0.0") && !t("1.0.1") && !t("2.0.0") && !t("2.0.9") && !t("2.1.0"));
         assert!(super::line().contains("asio=") && super::line().contains("stems=") && super::line().starts_with("version="));
     }
 

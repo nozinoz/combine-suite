@@ -413,7 +413,7 @@ pub fn lengths() -> std::collections::HashMap<usize, f64> {
 }
 
 #[test]
-#[ignore]
+#[ignore = "env: requires real audio directory"]
 fn beat_sync_on_real_audio() {
     let Some(dir) = audio_dir() else { return };
     let n_pairs: usize = std::env::var("HARVESTA_PAIRS").ok().and_then(|v| v.parse().ok()).unwrap_or(24);

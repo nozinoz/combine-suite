@@ -669,7 +669,7 @@ mod tests {
     /// The real power plans, read only: run by hand with `cargo test power::tests::real -- --ignored`.
     /// It never switches a plan.
     #[test]
-    #[ignore]
+    #[ignore = "hardware: reads live Windows powercfg plans"]
     fn real_backend_reads_plans() {
         let mut r = Real;
         let a = r.active().expect("active plan");

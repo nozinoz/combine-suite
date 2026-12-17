@@ -939,7 +939,7 @@ mod tests {
     /// HV-227 candidate gate (alone, quiet machine): `cargo test --release --features asio,stems -- --ignored saving_on_the_worker_thread_queues_a_42_mb_loop_speed --test-threads=1`.
     /// Queueing a 42 MB loop does not wait for the disk: the median of 3 is under 250 ms.
     #[test]
-    #[ignore]
+    #[ignore = "perf-gate: 42 MB loop save median-of-3 under 250ms"]
     fn saving_on_the_worker_thread_queues_a_42_mb_loop_speed_median_of_three_under_250_ms() {
         let mut ms: Vec<u128> = (0..3)
             .map(|k| {

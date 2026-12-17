@@ -119,7 +119,7 @@ impl App {
         for (i, &d) in decks.iter().enumerate() {
             let row = Rect::from_min_size(pos2(inner.left(), r.top() + 1.0 + i as f32 * (h + 1.0)), vec2(inner.width(), h));
             ui.painter().rect_filled(row, CornerRadius::ZERO, grey(24));
-            label(ui, pos2(row.left() + 5.0, row.center().y - 5.5), Align2::LEFT_CENTER, deck_name(d), 15.0 / 0.693, grey(200));
+            label(ui, pos2(row.left() + 5.0, row.center().y - 3.5), Align2::LEFT_CENTER, deck_name(d), 15.0 / 0.693, grey(160));
             let wr = Rect::from_min_max(pos2(row.left() + 28.0, row.top()), row.max);
             let opts = self.wave_opts(d, self.size_of(d), &eng.decks[d], time, eng.master_beats_for(d));
             let dz = self.prefs.default_zoom;
@@ -269,12 +269,22 @@ impl App {
         if right_tray_w >= 54.0 {
             let bw = right_tray_w.min(84.0);
             let bx = m.right() + 24.0;
-            let fill_r = Rect::from_min_size(pos2(bx, r.top() + 8.0), vec2(bw, 24.0));
+            let fill_w = ((bw - 2.0) * 0.56).floor();
+            let bld_w = bw - fill_w - 2.0;
+            let fill_r = Rect::from_min_size(pos2(bx, r.top() + 8.0), vec2(fill_w, 24.0));
             if flat(ui, fill_r, "hud_drum_fill", "FILL", self.drum_fill_on, FX_ORANGE)
-                .on_hover_text("Beat-locked Drum Fill trigger (UI prep)")
+                .on_hover_text("Beat-locked Drum Fill trigger")
                 .clicked()
             {
                 self.drum_fill_on = !self.drum_fill_on;
+            }
+            let bld_active = self.v2_runtime.shared.buildup_active.load(std::sync::atomic::Ordering::Relaxed);
+            let bld_r = Rect::from_min_size(pos2(fill_r.right() + 2.0, r.top() + 8.0), vec2(bld_w, 24.0));
+            if flat(ui, bld_r, "hud_drum_bld", "BLD", bld_active, KILL_RED)
+                .on_hover_text("Arm / cancel phrase-locked Drum Fill buildup sweep + drop crash")
+                .clicked()
+            {
+                self.v2_runtime.shared.trigger_drum_fill_buildup();
             }
             let divs = ["1/4", "1/8", "1/16", "1/32"];
             let div_r = Rect::from_min_size(pos2(bx, r.top() + 35.0), vec2(bw, 18.0));
@@ -292,9 +302,9 @@ impl App {
                 }
             }
             ui.painter().rect_filled(dens_r, CornerRadius::from(1.0), grey(34));
-            let fill_w = dens_r.width() * self.drum_fill_density.clamp(0.0, 1.0);
+            let fill_px = dens_r.width() * self.drum_fill_density.clamp(0.0, 1.0);
             ui.painter().rect_filled(
-                Rect::from_min_size(dens_r.min, vec2(fill_w, dens_r.height())),
+                Rect::from_min_size(dens_r.min, vec2(fill_px, dens_r.height())),
                 CornerRadius::from(1.0),
                 if self.drum_fill_on { FX_ORANGE } else { grey(90) },
             );
@@ -343,7 +353,7 @@ impl App {
             }
             ui.separator();
             ui.add_enabled_ui(false, |ui| ui.selectable_label(routing == fx::FxRouting::Send, "Send")).inner.on_disabled_hover_text(
-                "Send needs an external mixer with a multi-channel sound card (Mixing Mode: External); not part of Harvesta 1.1 and not scheduled for a release yet",
+                "Send needs an external mixer with a multi-channel sound card (Mixing Mode: External); not scheduled for a release yet",
             );
             for r in [fx::FxRouting::Insert, fx::FxRouting::PostFader] {
                 let tip = if r == fx::FxRouting::Insert { "Before the channel filter" } else { "After the channel fader: still heard with the fader down" };
@@ -805,7 +815,13 @@ impl App {
         // them, inside the 3 px black frame of its window
         ui.painter().rect_filled(ui.max_rect(), CornerRadius::ZERO, Color32::BLACK);
         let g = DECKS_GAP;
-        let r = ui.max_rect().shrink2(vec2(WINDOW_EDGE - g, 0.0));
+        let full_r = ui.max_rect().shrink2(vec2(WINDOW_EDGE - g, 0.0));
+        let eh_h = if self.deck_bank_eh && full_r.height() >= 220.0 { 68.0 } else { 0.0 };
+        let r = Rect::from_min_size(full_r.min, vec2(full_r.width(), (full_r.height() - eh_h).max(60.0)));
+        if eh_h > 0.0 {
+            let eh_r = Rect::from_min_size(pos2(full_r.left() + g, r.bottom()), vec2(full_r.width() - 2.0 * g, eh_h - g));
+            self.eh_hybrid_bar(ui, eh_r, eng);
+        }
         if !self.layout.has_mixer() || self.mixer_shown(eng).no_channels() {
             // no mixer: the decks side by side across the window, one (Preparation, picture 32)
             // or two (Browser, Essential, picture 27); also a mixer layout whose Mixer Layout has
@@ -907,6 +923,112 @@ impl App {
                 }
             }
         }
+    }
+
+    /// DECKS v2.1.0 8-Deck Hybrid Bank (E-H Synth / StemRemix / LiveInput) + Plugin Inserts + PerfCapture + Macro Script bar.
+    fn eh_hybrid_bar(&mut self, ui: &mut Ui, r: Rect, eng: &mut Engine) {
+        use crate::v2_engine_bridge::{EH_DECKS, MacroScriptRuntime, SynthOscMode, deck_kind_label, next_deck_kind};
+
+        ui.painter().rect_filled(r, CornerRadius::from(2.0), grey(22));
+        ui.painter().rect_stroke(r, CornerRadius::from(2.0), Stroke::new(1.0, grey(52)), egui::StrokeKind::Inside);
+
+        let side_w = 270.0_f32.min((r.width() * 0.30).floor());
+        let slots_w = (r.width() - side_w - 8.0).max(200.0);
+        let card_w = ((slots_w - 15.0) / EH_DECKS as f32).floor();
+        let names = ["DECK E", "DECK F", "DECK G", "DECK H"];
+
+        for idx in 0..EH_DECKS {
+            let cr = Rect::from_min_size(
+                pos2(r.left() + 4.0 + idx as f32 * (card_w + 4.0), r.top() + 3.0),
+                vec2(card_w, r.height() - 6.0),
+            );
+            let slot = &mut self.v2_runtime.eh_slots[idx];
+            ui.painter().rect_filled(cr, CornerRadius::from(2.0), grey(30));
+            ui.painter().rect_stroke(
+                cr,
+                CornerRadius::from(2.0),
+                Stroke::new(1.0, if slot.active { DECK_BLUE } else { grey(58) }),
+                egui::StrokeKind::Inside,
+            );
+            label(ui, pos2(cr.left() + 6.0, cr.top() + 10.0), Align2::LEFT_CENTER, names[idx], 9.5, Color32::WHITE);
+            let kind_r = Rect::from_min_size(pos2(cr.left() + 52.0, cr.top() + 3.0), vec2(52.0, 15.0));
+            if flat(ui, kind_r, &format!("eh_kind_{idx}"), deck_kind_label(slot.kind), slot.active, Color32::from_rgb(0x00, 0x54, 0xD8)).clicked() {
+                slot.kind = next_deck_kind(slot.kind);
+            }
+            let play_r = Rect::from_min_size(pos2(cr.right() - 48.0, cr.top() + 3.0), vec2(44.0, 15.0));
+            if flat(ui, play_r, &format!("eh_play_{idx}"), if slot.active { "LIVE" } else { "MUTE" }, slot.active, FX_ORANGE).clicked() {
+                slot.active = !slot.active;
+            }
+            let osc_r = Rect::from_min_size(pos2(cr.left() + 6.0, cr.top() + 23.0), vec2(48.0, 16.0));
+            if flat(ui, osc_r, &format!("eh_osc_{idx}"), slot.osc_mode.label(), slot.active, grey(85)).clicked() {
+                slot.osc_mode = SynthOscMode::from_u8(slot.osc_mode as u8 + 1);
+            }
+            let freq_r = Rect::from_min_size(pos2(osc_r.right() + 6.0, cr.top() + 23.0), vec2((cr.width() - 66.0).max(40.0), 16.0));
+            ui.painter().rect_filled(freq_r, CornerRadius::from(1.0), grey(18));
+            let frac = ((slot.freq_hz - 40.0) / 400.0).clamp(0.0, 1.0);
+            ui.painter().rect_filled(
+                Rect::from_min_size(freq_r.min, vec2(freq_r.width() * frac, freq_r.height())),
+                CornerRadius::from(1.0),
+                if slot.active { DECK_BLUE } else { grey(70) },
+            );
+            let fresp = ui.interact(freq_r, ui.scope_id().with(("eh_freq", idx)), egui::Sense::click_and_drag());
+            if fresp.clicked() || fresp.dragged() {
+                if let Some(pp) = fresp.interact_pointer_pos() {
+                    let t = ((pp.x - freq_r.left()) / freq_r.width().max(1.0)).clamp(0.0, 1.0);
+                    slot.freq_hz = 40.0 + t * 400.0;
+                }
+            }
+            label(
+                ui,
+                pos2(cr.left() + 6.0, cr.bottom() - 8.0),
+                Align2::LEFT_CENTER,
+                format!("{:.0} Hz  G {:.0}%", slot.freq_hz, slot.gain * 100.0),
+                8.5,
+                grey(190),
+            );
+        }
+
+        // Right control strip: Plugin Inserts, PerfCapture, Macro Scripts, Door TCP status.
+        let sr = Rect::from_min_size(pos2(r.right() - side_w - 2.0, r.top() + 3.0), vec2(side_w, r.height() - 6.0));
+        ui.painter().rect_filled(sr, CornerRadius::from(2.0), grey(26));
+        let plug_r = Rect::from_min_size(pos2(sr.left() + 4.0, sr.top() + 4.0), vec2(78.0, 18.0));
+        if flat(ui, plug_r, "v2_plugin_chain", "INSERTS", self.v2_runtime.plugins.chain_enabled, DECK_BLUE).clicked() {
+            self.v2_runtime.plugins.chain_enabled = !self.v2_runtime.plugins.chain_enabled;
+        }
+        let perf_r = Rect::from_min_size(pos2(plug_r.right() + 4.0, sr.top() + 4.0), vec2(84.0, 18.0));
+        if flat(ui, perf_r, "v2_perf_rec", if self.v2_runtime.perf.recording { "REC MIX" } else { "PERF CAP" }, self.v2_runtime.perf.recording, KILL_RED).clicked() {
+            if self.v2_runtime.perf.recording {
+                self.v2_runtime.perf.stop_recording();
+                self.message = format!("Captured {} performance events.", self.v2_runtime.perf.script.events.len());
+            } else {
+                self.v2_runtime.perf.start_recording(eng.out_sr as u32, 8, [false; 8], [1.0; 8], eng.master_vol);
+            }
+        }
+        let mac_r = Rect::from_min_size(pos2(perf_r.right() + 4.0, sr.top() + 4.0), vec2((sr.right() - perf_r.right() - 8.0).max(40.0), 18.0));
+        let sc_cnt = self.v2_runtime.scripts.loaded_scripts().len();
+        if flat(ui, mac_r, "v2_macro_reload", &format!("MACRO ({sc_cnt})"), sc_cnt > 0, FX_PATTERN_GREEN).clicked() {
+            let dir = crate::library::data_dir().join("scripts");
+            let n = self.v2_runtime.scripts.reload_dir(&dir).unwrap_or(0);
+            for cmd in self.v2_runtime.scripts.dispatch_trigger("eh_macro", 1.0) {
+                self.apply_script_command(cmd, eng);
+            }
+            self.message = format!("Loaded {n} macro script(s) from scripts/.");
+        }
+        let svc_txt = match self.v2_runtime.service.tcp_addr() {
+            Some(a) => format!("DOOR TCP {a}"),
+            None => format!("DOOR LOCAL | {} SLOTS", self.v2_runtime.plugins.summaries().len()),
+        };
+        label(ui, pos2(sr.left() + 6.0, sr.top() + 33.0), Align2::LEFT_CENTER, svc_txt, 8.5, grey(185));
+        let peak = f32::from_bits(self.v2_runtime.shared.hybrid_peak_bits.load(std::sync::atomic::Ordering::Relaxed));
+        let rolls = self.v2_runtime.shared.roll_hits_triggered.load(std::sync::atomic::Ordering::Relaxed);
+        label(
+            ui,
+            pos2(sr.left() + 6.0, sr.bottom() - 9.0),
+            Align2::LEFT_CENTER,
+            format!("E-H PK {:.2}  ROLLS {}  EV {}", peak, rolls, self.v2_runtime.perf.script.events.len()),
+            8.5,
+            grey(165),
+        );
     }
 
     /// Deck Header Warnings (Preferences > Global Settings): shown in the deck's header for a

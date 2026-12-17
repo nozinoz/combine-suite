@@ -1679,7 +1679,7 @@ mod tests {
     /// HV-227 candidate gate (alone, quiet machine): `cargo test --release --features asio,stems -- --ignored each_item_is_timed_speed --test-threads=1`.
     /// The probes run beside the callback window (1.6-2.4 s in all), the fast items take under 0.5 s, and the slow item reads "1.x s".
     #[test]
-    #[ignore]
+    #[ignore = "perf-gate: pre-gig workflow latency gate"]
     fn each_item_is_timed_speed_median_of_three_within_the_window() {
         let mut all: Vec<f64> = Vec::new();
         for _ in 0..3 {

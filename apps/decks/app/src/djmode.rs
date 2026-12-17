@@ -2828,7 +2828,7 @@ mod tests {
     /// The real backend, read only: `cargo test djmode::tests::real -- --ignored`. It changes
     /// nothing (no write, no close, no request).
     #[test]
-    #[ignore]
+    #[ignore = "hardware: reads live Windows Focus Assist / notifications"]
     fn real_backend_reads() {
         let mut r = Real;
         let a = r.active_scheme().expect("active plan");

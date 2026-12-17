@@ -204,7 +204,7 @@ fn norm(v: Vec<f32>) -> Vec<f32> {
 }
 
 #[test]
-#[ignore]
+#[ignore = "env: requires local benchmark track directory"]
 fn exp_combinations() {
     let win: usize = std::env::var("HARVESTA_WIN").ok().and_then(|v| v.parse().ok()).unwrap_or(64);
     let cs = load_cached(win);
@@ -225,7 +225,7 @@ fn exp_combinations() {
 }
 
 #[test]
-#[ignore]
+#[ignore = "env: requires local benchmark track directory"]
 fn exp_onset_functions() {
     let win: usize = std::env::var("HARVESTA_WIN").ok().and_then(|v| v.parse().ok()).unwrap_or(64);
     let t0 = std::time::Instant::now();

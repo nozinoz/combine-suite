@@ -1,0 +1,472 @@
+//! Zero-allocation 8-deck hybrid (`E-H` `Synth` / `StemRemix` / `LiveInput`) + `DrumFillEngine` + `PluginHost` audio runtime.
+
+use std::f32::consts::TAU;
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicU8, Ordering};
+use std::sync::Arc;
+
+use combine_engine::deck_dsp::DeckKind;
+use combine_engine::drum_fill::{BuildupState, DrumFillEngine, RollDivision};
+use combine_engine::graph::{DeckBusRoute, EngineGraph, MAX_DECKS};
+use combine_engine::plugin_runtime::PluginHost;
+
+use crate::engine::MAX_BLOCK;
+
+/// Number of extra hybrid decks (`E`, `F`, `G`, `H`, mapped to `EngineGraph` slots `4..8`).
+pub const EH_DECKS: usize = 4;
+
+/// Synth voice waveform for hybrid E-H `DeckKind::Synth` slots.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum SynthOscMode {
+    Sine = 0,
+    Saw = 1,
+    Pulse = 2,
+    SubBass = 3,
+}
+
+impl SynthOscMode {
+    pub fn from_u8(v: u8) -> Self {
+        match v % 4 {
+            0 => Self::Sine,
+            1 => Self::Saw,
+            2 => Self::Pulse,
+            _ => Self::SubBass,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Sine => "SINE",
+            Self::Saw => "SAW",
+            Self::Pulse => "PULSE",
+            Self::SubBass => "SUB",
+        }
+    }
+}
+
+/// UI-side configuration for one hybrid E-H deck (`E..H`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct HybridSlotConfig {
+    pub kind: DeckKind,
+    pub active: bool,
+    pub gain: f32,
+    pub freq_hz: f32,
+    pub cutoff_norm: f32,
+    pub osc_mode: SynthOscMode,
+    pub route: DeckBusRoute,
+}
+
+impl Default for HybridSlotConfig {
+    fn default() -> Self {
+        Self {
+            kind: DeckKind::Synth,
+            active: false,
+            gain: 0.35,
+            freq_hz: 110.0,
+            cutoff_norm: 0.72,
+            osc_mode: SynthOscMode::Saw,
+            route: DeckBusRoute::Main,
+        }
+    }
+}
+
+/// Atomic state for one E-H hybrid slot shared lock-free between UI and audio thread.
+pub struct AtomicHybridSlot {
+    pub kind: AtomicU8,
+    pub active: AtomicBool,
+    pub gain_bits: AtomicU32,
+    pub freq_bits: AtomicU32,
+    pub cutoff_bits: AtomicU32,
+    pub osc_mode: AtomicU8,
+    pub route: AtomicU8,
+}
+
+impl AtomicHybridSlot {
+    fn new(default_freq: f32) -> Self {
+        let cfg = HybridSlotConfig {
+            freq_hz: default_freq,
+            ..HybridSlotConfig::default()
+        };
+        Self {
+            kind: AtomicU8::new(deck_kind_to_u8(cfg.kind)),
+            active: AtomicBool::new(cfg.active),
+            gain_bits: AtomicU32::new(cfg.gain.to_bits()),
+            freq_bits: AtomicU32::new(cfg.freq_hz.to_bits()),
+            cutoff_bits: AtomicU32::new(cfg.cutoff_norm.to_bits()),
+            osc_mode: AtomicU8::new(cfg.osc_mode as u8),
+            route: AtomicU8::new(route_to_u8(cfg.route)),
+        }
+    }
+
+    pub fn store(&self, cfg: HybridSlotConfig) {
+        self.kind.store(deck_kind_to_u8(cfg.kind), Ordering::Relaxed);
+        self.active.store(cfg.active, Ordering::Relaxed);
+        self.gain_bits.store(cfg.gain.clamp(0.0, 1.5).to_bits(), Ordering::Relaxed);
+        self.freq_bits.store(cfg.freq_hz.clamp(27.5, 1760.0).to_bits(), Ordering::Relaxed);
+        self.cutoff_bits.store(cfg.cutoff_norm.clamp(0.05, 1.0).to_bits(), Ordering::Relaxed);
+        self.osc_mode.store(cfg.osc_mode as u8, Ordering::Relaxed);
+        self.route.store(route_to_u8(cfg.route), Ordering::Relaxed);
+    }
+
+    pub fn load(&self) -> HybridSlotConfig {
+        HybridSlotConfig {
+            kind: deck_kind_from_u8(self.kind.load(Ordering::Relaxed)),
+            active: self.active.load(Ordering::Relaxed),
+            gain: f32::from_bits(self.gain_bits.load(Ordering::Relaxed)).clamp(0.0, 1.5),
+            freq_hz: f32::from_bits(self.freq_bits.load(Ordering::Relaxed)).clamp(27.5, 1760.0),
+            cutoff_norm: f32::from_bits(self.cutoff_bits.load(Ordering::Relaxed)).clamp(0.05, 1.0),
+            osc_mode: SynthOscMode::from_u8(self.osc_mode.load(Ordering::Relaxed)),
+            route: route_from_u8(self.route.load(Ordering::Relaxed)),
+        }
+    }
+}
+
+/// Lock-free atomic hub connecting `App` UI/script/door controls to `Engine` audio rendering.
+pub struct V2RtShared {
+    pub drum_fill_on: AtomicBool,
+    pub drum_fill_density_bits: AtomicU32,
+    pub drum_fill_div: AtomicU8,
+    pub drum_fill_buildup_seq: AtomicU64,
+    pub eh_bank_enabled: AtomicBool,
+    pub plugin_chain_enabled: AtomicBool,
+    pub plugin_slot_bypass: [AtomicBool; 2],
+    pub slots: [AtomicHybridSlot; EH_DECKS],
+    // Telemetry updated on audio thread, read lock-free by UI.
+    pub buildup_active: AtomicBool,
+    pub roll_hits_triggered: AtomicU64,
+    pub crashes_triggered: AtomicU64,
+    pub hybrid_peak_bits: AtomicU32,
+}
+
+impl V2RtShared {
+    pub fn new() -> Arc<Self> {
+        Arc::new(Self {
+            drum_fill_on: AtomicBool::new(false),
+            drum_fill_density_bits: AtomicU32::new(0.5f32.to_bits()),
+            drum_fill_div: AtomicU8::new(2),
+            drum_fill_buildup_seq: AtomicU64::new(0),
+            eh_bank_enabled: AtomicBool::new(false),
+            plugin_chain_enabled: AtomicBool::new(false),
+            plugin_slot_bypass: [AtomicBool::new(false), AtomicBool::new(false)],
+            slots: [
+                AtomicHybridSlot::new(55.0),
+                AtomicHybridSlot::new(110.0),
+                AtomicHybridSlot::new(220.0),
+                AtomicHybridSlot::new(330.0),
+            ],
+            buildup_active: AtomicBool::new(false),
+            roll_hits_triggered: AtomicU64::new(0),
+            crashes_triggered: AtomicU64::new(0),
+            hybrid_peak_bits: AtomicU32::new(0.0f32.to_bits()),
+        })
+    }
+
+    pub fn trigger_drum_fill_buildup(&self) {
+        self.drum_fill_buildup_seq.fetch_add(1, Ordering::Relaxed);
+    }
+}
+
+/// Pre-allocated audio-thread DSP state for E-H hybrid decks, `DrumFillEngine`, and `PluginHost`.
+///
+/// Every scratch buffer has fixed size `MAX_BLOCK` so steady-state `process_block` never allocates.
+pub struct V2HybridAudio {
+    pub graph: EngineGraph,
+    pub drum_fill: DrumFillEngine,
+    pub plugin_host: PluginHost,
+    synth_phase: [f32; EH_DECKS],
+    synth_lp: [f32; EH_DECKS],
+    last_buildup_seq: u64,
+    deck_l: Vec<Vec<f32>>,
+    deck_r: Vec<Vec<f32>>,
+    master_l: Vec<f32>,
+    master_r: Vec<f32>,
+    cue_l: Vec<f32>,
+    cue_r: Vec<f32>,
+    aux_l: Vec<f32>,
+    aux_r: Vec<f32>,
+    pub out_l: Vec<f32>,
+    pub out_r: Vec<f32>,
+    work_l: Vec<f32>,
+    work_r: Vec<f32>,
+    pub block_active: bool,
+}
+
+impl V2HybridAudio {
+    pub fn new(sample_rate: f32) -> Self {
+        let mut graph = EngineGraph::with_active_decks(sample_rate, 8);
+        for d in 4..MAX_DECKS {
+            let _ = graph.set_deck_kind(d, DeckKind::Synth);
+            let _ = graph.set_deck_route(d, DeckBusRoute::Main);
+        }
+        Self {
+            graph,
+            drum_fill: DrumFillEngine::new(sample_rate, 124.0),
+            plugin_host: super::plugin_slots::build_default_insert_host(sample_rate.max(8_000.0) as u32, MAX_BLOCK as u32),
+            synth_phase: [0.0; EH_DECKS],
+            synth_lp: [0.0; EH_DECKS],
+            last_buildup_seq: 0,
+            deck_l: vec![vec![0.0; MAX_BLOCK]; MAX_DECKS],
+            deck_r: vec![vec![0.0; MAX_BLOCK]; MAX_DECKS],
+            master_l: vec![0.0; MAX_BLOCK],
+            master_r: vec![0.0; MAX_BLOCK],
+            cue_l: vec![0.0; MAX_BLOCK],
+            cue_r: vec![0.0; MAX_BLOCK],
+            aux_l: vec![0.0; MAX_BLOCK],
+            aux_r: vec![0.0; MAX_BLOCK],
+            out_l: vec![0.0; MAX_BLOCK],
+            out_r: vec![0.0; MAX_BLOCK],
+            work_l: vec![0.0; MAX_BLOCK],
+            work_r: vec![0.0; MAX_BLOCK],
+            block_active: false,
+        }
+    }
+
+    /// Pre-render active E-H slots and `DrumFillEngine` into `self.out_l` / `self.out_r` zero-alloc.
+    pub fn prepare_block(
+        &mut self,
+        shared: &V2RtShared,
+        frames: usize,
+        sr: f32,
+        master_bpm: f64,
+        beat0: f64,
+        aux_in: &[[f32; 2]],
+    ) {
+        let frames = frames.min(MAX_BLOCK);
+        self.out_l[..frames].fill(0.0);
+        self.out_r[..frames].fill(0.0);
+        let fill_on = shared.drum_fill_on.load(Ordering::Relaxed);
+        let any_slot = (0..EH_DECKS).any(|i| shared.slots[i].active.load(Ordering::Relaxed));
+        let buildup = matches!(self.drum_fill.buildup, BuildupState::Active { .. });
+        let plugin_on = shared.plugin_chain_enabled.load(Ordering::Relaxed);
+        self.block_active = any_slot || fill_on || buildup || plugin_on || shared.drum_fill_buildup_seq.load(Ordering::Relaxed) != self.last_buildup_seq;
+        if !self.block_active {
+            return;
+        }
+        let mut wl = std::mem::take(&mut self.work_l);
+        let mut wr = std::mem::take(&mut self.work_r);
+        wl[..frames].fill(0.0);
+        wr[..frames].fill(0.0);
+        self.process_hybrid_and_fills(shared, frames, sr, master_bpm, beat0, aux_in, &mut wl[..frames], &mut wr[..frames]);
+        self.out_l[..frames].copy_from_slice(&wl[..frames]);
+        self.out_r[..frames].copy_from_slice(&wr[..frames]);
+        self.work_l = wl;
+        self.work_r = wr;
+    }
+
+    /// Render active E-H hybrid slots + `DrumFillEngine` + optional `PluginHost` chain zero-alloc
+    /// into interleaved `[f32; 2]` `mix_out` slices (`frames <= MAX_BLOCK`).
+    #[allow(clippy::too_many_arguments)]
+    pub fn process_hybrid_and_fills(
+        &mut self,
+        shared: &V2RtShared,
+        frames: usize,
+        sr: f32,
+        master_bpm: f64,
+        beat0: f64,
+        aux_in: &[[f32; 2]],
+        mix_l: &mut [f32],
+        mix_r: &mut [f32],
+    ) {
+        let frames = frames.min(MAX_BLOCK).min(mix_l.len()).min(mix_r.len());
+        if frames == 0 {
+            return;
+        }
+
+        // Check buildup button toggle sequence from UI/script.
+        let seq = shared.drum_fill_buildup_seq.load(Ordering::Relaxed);
+        if seq != self.last_buildup_seq {
+            self.last_buildup_seq = seq;
+            self.drum_fill.toggle_buildup(beat0);
+        }
+
+        let fill_on = shared.drum_fill_on.load(Ordering::Relaxed);
+        let fill_density = f32::from_bits(shared.drum_fill_density_bits.load(Ordering::Relaxed)).clamp(0.0, 1.0);
+        let any_slot = (0..EH_DECKS).any(|i| shared.slots[i].active.load(Ordering::Relaxed));
+        let plugin_on = shared.plugin_chain_enabled.load(Ordering::Relaxed);
+
+        if !any_slot && !fill_on && !matches!(self.drum_fill.buildup, BuildupState::Active { .. }) && !plugin_on {
+            shared.hybrid_peak_bits.store(0.0f32.to_bits(), Ordering::Relaxed);
+            return;
+        }
+
+        if any_slot {
+            // Generate signals for E..H (slots 4..8) without heap allocations.
+            for idx in 0..EH_DECKS {
+                let d = 4 + idx;
+                let cfg = shared.slots[idx].load();
+                let _ = self.graph.set_deck_kind(d, cfg.kind);
+                let _ = self.graph.set_deck_route(d, cfg.route);
+                if !cfg.active {
+                    self.deck_l[d][..frames].fill(0.0);
+                    self.deck_r[d][..frames].fill(0.0);
+                    continue;
+                }
+                match cfg.kind {
+                    DeckKind::Synth => {
+                        let dt = cfg.freq_hz / sr.max(8_000.0);
+                        let alpha = cfg.cutoff_norm.clamp(0.04, 1.0);
+                        let g = cfg.gain;
+                        for n in 0..frames {
+                            let p = self.synth_phase[idx];
+                            let raw = match cfg.osc_mode {
+                                SynthOscMode::Sine => (p * TAU).sin(),
+                                SynthOscMode::Saw => 2.0 * p - 1.0,
+                                SynthOscMode::Pulse => if p < 0.5 { 0.85 } else { -0.85 },
+                                SynthOscMode::SubBass => (p * TAU).sin() * 0.75 + (p * TAU * 0.5).sin() * 0.35,
+                            };
+                            self.synth_lp[idx] += alpha * (raw - self.synth_lp[idx]);
+                            let out = self.synth_lp[idx] * g;
+                            self.deck_l[d][n] = out;
+                            self.deck_r[d][n] = out;
+                            self.synth_phase[idx] = (p + dt).fract();
+                        }
+                    }
+                    DeckKind::LiveInput => {
+                        for n in 0..frames {
+                            let s = aux_in.get(n).copied().unwrap_or([0.0; 2]);
+                            self.deck_l[d][n] = s[0] * cfg.gain;
+                            self.deck_r[d][n] = s[1] * cfg.gain;
+                        }
+                    }
+                    DeckKind::StemRemix => {
+                        // Harmonic stem-pulse remix voice synced to master beat clock.
+                        let _bps = master_bpm.max(40.0) / 60.0;
+                        let step_phase = (beat0 * 2.0).fract() as f32;
+                        let env = (1.0 - step_phase).powf(2.0);
+                        let dt = cfg.freq_hz / sr.max(8_000.0);
+                        for n in 0..frames {
+                            let p = self.synth_phase[idx];
+                            let tone = ((p * TAU).sin() * 0.7 + (p * TAU * 1.5).sin() * 0.3) * env * cfg.gain;
+                            self.deck_l[d][n] = tone;
+                            self.deck_r[d][n] = tone;
+                            self.synth_phase[idx] = (p + dt).fract();
+                        }
+                    }
+                    DeckKind::Track => {
+                        self.deck_l[d][..frames].fill(0.0);
+                        self.deck_r[d][..frames].fill(0.0);
+                    }
+                }
+            }
+
+            // Route slots 4..8 through EngineGraph's 8-deck mixer without touching A-D buffers (`0..4` zeroed).
+            for d in 0..4 {
+                self.deck_l[d][..frames].fill(0.0);
+                self.deck_r[d][..frames].fill(0.0);
+                let _ = self.graph.set_deck_route(d, DeckBusRoute::Muted);
+            }
+            let [d0l, d1l, d2l, d3l, d4l, d5l, d6l, d7l] = self.deck_l.as_mut_slice() else { unreachable!() };
+            let [d0r, d1r, d2r, d3r, d4r, d5r, d6r, d7r] = self.deck_r.as_mut_slice() else { unreachable!() };
+            let mut l_slices: [&mut [f32]; MAX_DECKS] = [
+                &mut d0l[..frames], &mut d1l[..frames], &mut d2l[..frames], &mut d3l[..frames],
+                &mut d4l[..frames], &mut d5l[..frames], &mut d6l[..frames], &mut d7l[..frames],
+            ];
+            let mut r_slices: [&mut [f32]; MAX_DECKS] = [
+                &mut d0r[..frames], &mut d1r[..frames], &mut d2r[..frames], &mut d3r[..frames],
+                &mut d4r[..frames], &mut d5r[..frames], &mut d6r[..frames], &mut d7r[..frames],
+            ];
+            self.graph.process_multi_deck_block(
+                &mut l_slices,
+                &mut r_slices,
+                &mut self.master_l[..frames],
+                &mut self.master_r[..frames],
+                &mut self.cue_l[..frames],
+                &mut self.cue_r[..frames],
+                Some(&mut self.aux_l[..frames]),
+                Some(&mut self.aux_r[..frames]),
+                0,
+                10_000_000,
+            );
+
+            let mut peak = 0.0f32;
+            for n in 0..frames {
+                let l = self.master_l[n] + self.aux_l[n];
+                let r = self.master_r[n] + self.aux_r[n];
+                mix_l[n] += l;
+                mix_r[n] += r;
+                peak = peak.max(l.abs().max(r.abs()));
+            }
+            shared.hybrid_peak_bits.store(peak.to_bits(), Ordering::Relaxed);
+        }
+
+        // Beat-locked DrumFillEngine over master mix.
+        self.drum_fill.grid.bpm = (master_bpm as f32).clamp(40.0, 220.0);
+        self.drum_fill.grid.sample_rate = sr.max(8_000.0);
+        self.drum_fill.fill_density = if fill_on { fill_density.max(0.25) } else { 0.0 };
+        let _div_hint = match shared.drum_fill_div.load(Ordering::Relaxed) {
+            0 => RollDivision::Quarter,
+            1 => RollDivision::Eighth,
+            2 => RollDivision::Sixteenth,
+            _ => RollDivision::ThirtySecond,
+        };
+        let _ = self.drum_fill.process_block(&mut mix_l[..frames], &mut mix_r[..frames], None, beat0);
+        shared.buildup_active.store(
+            matches!(self.drum_fill.buildup, BuildupState::Active { .. }),
+            Ordering::Relaxed,
+        );
+        shared.roll_hits_triggered.store(self.drum_fill.roll_hits_triggered, Ordering::Relaxed);
+        shared.crashes_triggered.store(self.drum_fill.crashes_triggered, Ordering::Relaxed);
+
+        // Optional PluginHost insert chain on master mix.
+        if plugin_on {
+            for idx in 0..2 {
+                let _ = self.plugin_host.set_bypass(idx, shared.plugin_slot_bypass[idx].load(Ordering::Relaxed));
+            }
+            self.plugin_host.process_chain(&mut mix_l[..frames], &mut mix_r[..frames]);
+        }
+    }
+}
+
+fn deck_kind_to_u8(k: DeckKind) -> u8 {
+    match k {
+        DeckKind::Track => 0,
+        DeckKind::LiveInput => 1,
+        DeckKind::StemRemix => 2,
+        DeckKind::Synth => 3,
+    }
+}
+
+pub fn deck_kind_from_u8(v: u8) -> DeckKind {
+    match v {
+        0 => DeckKind::Track,
+        1 => DeckKind::LiveInput,
+        2 => DeckKind::StemRemix,
+        _ => DeckKind::Synth,
+    }
+}
+
+pub fn deck_kind_label(k: DeckKind) -> &'static str {
+    match k {
+        DeckKind::Track => "TRACK",
+        DeckKind::LiveInput => "LIVE",
+        DeckKind::StemRemix => "STEM",
+        DeckKind::Synth => "SYNTH",
+    }
+}
+
+pub fn next_deck_kind(k: DeckKind) -> DeckKind {
+    match k {
+        DeckKind::Synth => DeckKind::StemRemix,
+        DeckKind::StemRemix => DeckKind::LiveInput,
+        DeckKind::LiveInput => DeckKind::Track,
+        DeckKind::Track => DeckKind::Synth,
+    }
+}
+
+fn route_to_u8(r: DeckBusRoute) -> u8 {
+    match r {
+        DeckBusRoute::Main => 0,
+        DeckBusRoute::Aux(_) => 1,
+        DeckBusRoute::Muted => 2,
+        DeckBusRoute::CueOnly => 3,
+    }
+}
+
+fn route_from_u8(v: u8) -> DeckBusRoute {
+    match v {
+        1 => DeckBusRoute::Aux(0),
+        2 => DeckBusRoute::Muted,
+        3 => DeckBusRoute::CueOnly,
+        _ => DeckBusRoute::Main,
+    }
+}

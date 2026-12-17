@@ -219,7 +219,7 @@ mod tests {
     /// where the per-track table goes. Reference = the key the file's own tag says (read only,
     /// nothing written). Run: cargo test --release keydetect::tests::key_bench -- --ignored --nocapture
     #[test]
-    #[ignore]
+    #[ignore = "env: requires KEYBENCH_DIR"]
     fn key_bench() {
         let dir = std::env::var("KEYBENCH_DIR").expect("KEYBENCH_DIR");
         let mut files = Vec::new();
@@ -300,7 +300,7 @@ mod tests {
     /// `KEYBENCH_NML`), as it is and with Traktor's fold. Run: cargo test --release
     /// keydetect::tests::tempo_bench -- --ignored --nocapture
     #[test]
-    #[ignore]
+    #[ignore = "env: requires KEYBENCH_NML"]
     fn tempo_bench() {
         let nml = nml_refs(&std::env::var("KEYBENCH_NML").expect("KEYBENCH_NML"));
         let dir = std::env::var("KEYBENCH_DIR").expect("KEYBENCH_DIR");

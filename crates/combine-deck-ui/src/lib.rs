@@ -889,6 +889,426 @@ pub fn draw_hotcue_pad_bar(
     action
 }
 
+/// Reference RMS level considered full waveform brightness.
+pub const WAVE_LEVEL_REF: f32 = 0.30;
+
+/// Vertical gain factor applied to clamped `[-1, 1]` peak envelopes in zoomed waveforms.
+pub const WAVE_GAIN: f32 = 0.92;
+
+/// Waveform colour palettes shared across DECKS and Combine Crate, including 3-Band CDJ mode.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DeckWaveColorMode {
+    Spectrum,
+    Ultraviolet,
+    Infrared,
+    XRay,
+    Monochrome,
+    ThreeBand,
+}
+
+impl From<WaveColorMode> for DeckWaveColorMode {
+    fn from(m: WaveColorMode) -> Self {
+        match m {
+            WaveColorMode::Spectrum => Self::Spectrum,
+            WaveColorMode::Ultraviolet => Self::Ultraviolet,
+            WaveColorMode::Infrared => Self::Infrared,
+            WaveColorMode::XRay => Self::XRay,
+            WaveColorMode::Monochrome => Self::Monochrome,
+        }
+    }
+}
+
+/// CDJ-style 3-Band waveform colour (`#0054D8` lows, `#B46400` mids, `#F2E8D0` highs on black).
+pub fn three_band_color(lo: f32, mid: f32, hi: f32) -> Color32 {
+    const LOW: [f32; 3] = [0x00 as f32, 0x54 as f32, 0xD8 as f32];
+    const MID: [f32; 3] = [0xB4 as f32, 0x64 as f32, 0x00 as f32];
+    const HIGH: [f32; 3] = [0xF2 as f32, 0xE8 as f32, 0xD0 as f32];
+    let (a, b, c) = (lo.max(0.0), mid.max(0.0), (hi * 3.4).max(0.0));
+    let m = a.max(b).max(c);
+    if !(m > 1e-4) {
+        return Color32::BLACK;
+    }
+    let (wa, wb, wc) = (a / m, b / m, c / m);
+    let wsum = (wa + wb + wc).max(1e-6);
+    let ch = |i: usize| ((wa * LOW[i] + wb * MID[i] + wc * HIGH[i]) / wsum).round().clamp(0.0, 255.0) as u8;
+    Color32::from_rgb(ch(0), ch(1), ch(2))
+}
+
+/// Compute waveform RGB colour for a given [`DeckWaveColorMode`] and low/mid/high band energy.
+pub fn color_for_deck_mode(mode: DeckWaveColorMode, lo: f32, mid: f32, hi: f32) -> Color32 {
+    let rgb = |m: WaveColorMode| {
+        let [r, g, b] = color_for_mode(m, lo, mid, hi);
+        Color32::from_rgb(r, g, b)
+    };
+    match mode {
+        DeckWaveColorMode::ThreeBand => three_band_color(lo, mid, hi),
+        DeckWaveColorMode::Spectrum => rgb(WaveColorMode::Spectrum),
+        DeckWaveColorMode::Ultraviolet => rgb(WaveColorMode::Ultraviolet),
+        DeckWaveColorMode::Infrared => rgb(WaveColorMode::Infrared),
+        DeckWaveColorMode::XRay => rgb(WaveColorMode::XRay),
+        DeckWaveColorMode::Monochrome => rgb(WaveColorMode::Monochrome),
+    }
+}
+
+/// Brightness multiplier `0.55 ..= 1.0` from RMS amplitude against [`WAVE_LEVEL_REF`].
+#[inline]
+pub fn wave_level_brightness(rms: f32) -> f32 {
+    0.55 + 0.45 * (rms / WAVE_LEVEL_REF).clamp(0.0, 1.0)
+}
+
+/// Aggregated band energy, sample extremes, and RMS amplitude for one physical waveform column.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct WaveColumnSample {
+    pub lo: f32,
+    pub mid: f32,
+    pub hi: f32,
+    pub max: f32,
+    pub min: f32,
+    pub rms: f32,
+}
+
+/// Combine waveform bins `b0..=b1` into extremes of samples and RMS averages of frequency bands.
+pub fn aggregate_wave_column(wave: &[[f32; 6]], b0: usize, b1: usize) -> WaveColumnSample {
+    if wave.is_empty() {
+        return WaveColumnSample {
+            lo: 0.0,
+            mid: 0.0,
+            hi: 0.0,
+            max: 0.0,
+            min: 0.0,
+            rms: 0.0,
+        };
+    }
+    let last = wave.len() - 1;
+    let b1 = b1.min(last);
+    let b0 = b0.min(b1);
+    let (mut lo, mut mid, mut hi, mut rms) = (0.0f32, 0.0f32, 0.0f32, 0.0f32);
+    let (mut mx, mut mn) = (f32::MIN, f32::MAX);
+    let n = (b1 - b0 + 1) as f32;
+    for c in &wave[b0..=b1] {
+        lo += c[0] * c[0];
+        mid += c[1] * c[1];
+        hi += c[2] * c[2];
+        mx = mx.max(c[3]);
+        mn = mn.min(c[4]);
+        rms += c[5] * c[5];
+    }
+    WaveColumnSample {
+        lo: (lo / n).sqrt(),
+        mid: (mid / n).sqrt(),
+        hi: (hi / n).sqrt(),
+        max: mx,
+        min: mn,
+        rms: (rms / n).sqrt(),
+    }
+}
+
+#[inline]
+fn scale_rgb(c: Color32, f: f32) -> [u8; 3] {
+    let m = |v: u8| (v as f32 * f).round().clamp(0.0, 255.0) as u8;
+    [m(c.r()), m(c.g()), m(c.b())]
+}
+
+#[inline]
+fn snap_px(v: f32, ppp: f32) -> f32 {
+    (v * ppp).round() / ppp
+}
+
+/// Core -> RMS -> Edge RGBA stops for depth-shaded waveform columns using a custom colouriser.
+pub fn depth_color_stops_with(
+    s: WaveColumnSample,
+    color_fn: impl Fn(f32, f32, f32) -> Color32,
+) -> [[u8; 4]; 3] {
+    let b = wave_level_brightness(s.rms);
+    let core = color_fn(s.lo * 1.6, s.mid, s.hi * 0.6);
+    let own = color_fn(s.lo, s.mid, s.hi);
+    let edge = color_fn(s.lo * 0.45, s.mid * 1.1, s.hi * 1.9);
+    let with = |c: Color32, f: f32, a: u8| {
+        let [r, g, bl] = scale_rgb(c, f);
+        [r, g, bl, a]
+    };
+    [with(core, b * 1.25, 255), with(own, b * 0.9, 255), with(edge, b * 0.45, 224)]
+}
+
+/// Core -> RMS -> Edge RGBA stops using a built-in [`DeckWaveColorMode`].
+pub fn depth_color_stops(s: WaveColumnSample, mode: DeckWaveColorMode) -> [[u8; 4]; 3] {
+    depth_color_stops_with(s, |lo, mid, hi| color_for_deck_mode(mode, lo, mid, hi))
+}
+
+fn push_vertical_gradient_rect(
+    mesh: &mut Mesh,
+    x0: f32,
+    x1: f32,
+    y0: f32,
+    y1: f32,
+    c0: [u8; 4],
+    c1: [u8; 4],
+) {
+    if y1 - y0 <= 0.0 {
+        return;
+    }
+    let to_col = |c: [u8; 4]| Color32::from_rgba_unmultiplied(c[0], c[1], c[2], c[3]);
+    let i = mesh.vertices.len() as u32;
+    for (x, y, col) in [(x0, y0, c0), (x1, y0, c0), (x1, y1, c1), (x0, y1, c1)] {
+        mesh.vertices.push(egui::epaint::Vertex {
+            pos: pos2(x, y),
+            uv: egui::epaint::WHITE_UV,
+            color: to_col(col),
+        });
+    }
+    mesh.indices.extend([i, i + 1, i + 2, i, i + 2, i + 3]);
+}
+
+/// Append one physical-pixel zoomed waveform column (two-tone crisp or depth-gradient shaded) into `mesh`.
+#[allow(clippy::too_many_arguments)]
+pub fn draw_wave_column_with(
+    mesh: &mut Mesh,
+    x: f32,
+    col_w: f32,
+    cy: f32,
+    hh: f32,
+    s: WaveColumnSample,
+    ppp: f32,
+    fitted_depth: bool,
+    color_fn: impl Fn(f32, f32, f32) -> Color32,
+) {
+    let raw_top = cy - s.max.clamp(-1.0, 1.0) * hh * WAVE_GAIN;
+    let raw_bot = cy - s.min.clamp(-1.0, 1.0) * hh * WAVE_GAIN;
+    let (lo_y, hi_y) = (raw_top.min(raw_bot), raw_top.max(raw_bot));
+    let (span_t, span_b) = if hi_y - lo_y < 1.0 {
+        (cy - 0.5, cy + 0.5)
+    } else {
+        (lo_y, hi_y)
+    };
+    let top = snap_px(span_t, ppp);
+    let bottom = snap_px(span_b, ppp).max(top + 1.0 / ppp);
+
+    if fitted_depth {
+        let [c0, c1, c2] = depth_color_stops_with(s, &color_fn);
+        let rh = (s.rms * hh).max(0.0);
+        let mix = |a: [u8; 4], b: [u8; 4], t: f32| -> [u8; 4] {
+            let t = t.clamp(0.0, 1.0);
+            std::array::from_fn(|k| (a[k] as f32 + (b[k] as f32 - a[k] as f32) * t).round() as u8)
+        };
+        let at = |d: f32, reach: f32| -> [u8; 4] {
+            if rh >= reach || d <= rh {
+                mix(c0, c1, if rh > 0.0 { d / rh } else { 1.0 })
+            } else {
+                mix(c1, c2, (d - rh) / (reach - rh).max(1e-3))
+            }
+        };
+        for (outer, sign) in [(top, -1.0f32), (bottom, 1.0)] {
+            let reach = (outer - cy).abs();
+            if reach <= 0.0 {
+                continue;
+            }
+            let inner = if (top <= cy) == (bottom >= cy) {
+                0.0
+            } else {
+                (if sign < 0.0 { bottom } else { top } - cy)
+                    .abs()
+                    .min(reach)
+            };
+            let knee = rh.clamp(inner, reach);
+            for (d0, d1) in [(inner, knee), (knee, reach)] {
+                if d1 - d0 <= 0.0 {
+                    continue;
+                }
+                let (y0, y1) = (cy + sign * d0, cy + sign * d1);
+                let (ya, yb, ca, cb) = if y0 <= y1 {
+                    (y0, y1, at(d0, reach), at(d1, reach))
+                } else {
+                    (y1, y0, at(d1, reach), at(d0, reach))
+                };
+                push_vertical_gradient_rect(mesh, x, x + col_w, ya.max(top), yb.min(bottom), ca, cb);
+            }
+        }
+        return;
+    }
+
+    let col = color_fn(s.lo, s.mid, s.hi);
+    let b = wave_level_brightness(s.rms);
+    let [r, g, bl] = scale_rgb(col, b * 0.7);
+    mesh.add_colored_rect(
+        Rect::from_min_max(pos2(x, top), pos2(x + col_w, bottom)),
+        Color32::from_rgba_unmultiplied(r, g, bl, 224),
+    );
+    let rh = s.rms * hh;
+    let (c0, c1) = (
+        snap_px((cy - rh).max(top), ppp),
+        snap_px((cy + rh).min(bottom), ppp),
+    );
+    if c1 - c0 >= 1.0 / ppp {
+        let [r, g, bl] = scale_rgb(col, b * 1.15);
+        mesh.add_colored_rect(
+            Rect::from_min_max(pos2(x, c0), pos2(x + col_w, c1)),
+            Color32::from_rgb(r, g, bl),
+        );
+    }
+}
+
+/// Convenience wrapper for [`draw_wave_column_with`] using a [`DeckWaveColorMode`].
+#[allow(clippy::too_many_arguments)]
+pub fn draw_wave_column(
+    mesh: &mut Mesh,
+    x: f32,
+    col_w: f32,
+    cy: f32,
+    hh: f32,
+    s: WaveColumnSample,
+    ppp: f32,
+    fitted_depth: bool,
+    mode: DeckWaveColorMode,
+) {
+    draw_wave_column_with(mesh, x, col_w, cy, hh, s, ppp, fitted_depth, |lo, mid, hi| {
+        color_for_deck_mode(mode, lo, mid, hi)
+    });
+}
+
+/// Trim in/out and fade-in/fade-out markers rendered inside Crate's Super-Editor or preview waveforms.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TrimRange {
+    pub in_s: f64,
+    pub out_s: f64,
+    pub fade_in_s: Option<f64>,
+    pub fade_out_s: Option<f64>,
+}
+
+/// Shade trimmed regions outside `trim.in_s..trim.out_s` and draw In/Out bracket markers + fade ramps.
+pub fn draw_trim_markers(
+    painter: &Painter,
+    rect: Rect,
+    trim: TrimRange,
+    start_s: f64,
+    span_s: f64,
+) {
+    let span_s = span_s.max(0.001);
+    let shade = Color32::from_black_alpha(150);
+    let bracket_col = Color32::from_rgb(0xFF, 0xB8, 0x38);
+    let fade_col = Color32::from_rgba_unmultiplied(0xFF, 0xB8, 0x38, 175);
+
+    let x_in = time_to_x(trim.in_s, start_s, span_s, rect.left(), rect.width());
+    let x_out = time_to_x(trim.out_s, start_s, span_s, rect.left(), rect.width());
+
+    if x_in > rect.left() {
+        let xr = x_in.min(rect.right());
+        painter.rect_filled(Rect::from_min_max(rect.min, pos2(xr, rect.bottom())), 0.0, shade);
+    }
+    if x_out < rect.right() {
+        let xl = x_out.max(rect.left());
+        painter.rect_filled(Rect::from_min_max(pos2(xl, rect.top()), rect.max), 0.0, shade);
+    }
+    if x_in >= rect.left() - 6.0 && x_in <= rect.right() + 6.0 {
+        painter.line_segment([pos2(x_in, rect.top()), pos2(x_in, rect.bottom())], Stroke::new(1.5, bracket_col));
+        painter.line_segment([pos2(x_in, rect.top() + 1.0), pos2(x_in + 6.0, rect.top() + 1.0)], Stroke::new(2.0, bracket_col));
+        painter.line_segment([pos2(x_in, rect.bottom() - 1.0), pos2(x_in + 6.0, rect.bottom() - 1.0)], Stroke::new(2.0, bracket_col));
+        if let Some(fi) = trim.fade_in_s.filter(|&f| f > 0.0) {
+            let xf = time_to_x(trim.in_s + fi, start_s, span_s, rect.left(), rect.width()).clamp(rect.left(), rect.right());
+            painter.line_segment([pos2(x_in, rect.bottom()), pos2(xf, rect.top())], Stroke::new(1.2, fade_col));
+        }
+    }
+    if x_out >= rect.left() - 6.0 && x_out <= rect.right() + 6.0 {
+        painter.line_segment([pos2(x_out, rect.top()), pos2(x_out, rect.bottom())], Stroke::new(1.5, bracket_col));
+        painter.line_segment([pos2(x_out - 6.0, rect.top() + 1.0), pos2(x_out, rect.top() + 1.0)], Stroke::new(2.0, bracket_col));
+        painter.line_segment([pos2(x_out - 6.0, rect.bottom() - 1.0), pos2(x_out, rect.bottom() - 1.0)], Stroke::new(2.0, bracket_col));
+        if let Some(fo) = trim.fade_out_s.filter(|&f| f > 0.0) {
+            let xf = time_to_x(trim.out_s - fo, start_s, span_s, rect.left(), rect.width()).clamp(rect.left(), rect.right());
+            painter.line_segment([pos2(xf, rect.top()), pos2(x_out, rect.bottom())], Stroke::new(1.2, fade_col));
+        }
+    }
+}
+
+/// Draw a stored cue or loop marker (vertical bar, optional loop top rail, and pentagon flag).
+#[allow(clippy::too_many_arguments)]
+pub fn draw_stored_cue_marker(
+    painter: &Painter,
+    rect: Rect,
+    x: f32,
+    loop_end_x: Option<f32>,
+    label: &str,
+    color: Color32,
+    text_color: Color32,
+) {
+    if x < rect.left() - 20.0 || x > rect.right() + 20.0 {
+        return;
+    }
+    painter.line_segment([pos2(x, rect.top()), pos2(x, rect.bottom())], Stroke::new(1.0, color));
+    if let Some(x1) = loop_end_x {
+        painter.line_segment(
+            [pos2(x, rect.top() + 1.0), pos2(x1, rect.top() + 1.0)],
+            Stroke::new(2.0, color),
+        );
+    }
+    let width = if label.is_empty() { 10.0 } else { 16.0 };
+    draw_cue_flag(painter, x, rect.top() + 1.0, width, 12.0, color, label, text_color);
+}
+
+/// Draw the white floating Cue marker + top down-triangle and optional green Flux playhead.
+pub fn draw_floating_cue_and_flux(
+    painter: &Painter,
+    rect: Rect,
+    cue_x: f32,
+    flux_x: Option<f32>,
+    flux_color: Color32,
+) {
+    if cue_x >= rect.left() - 6.0 && cue_x <= rect.right() + 6.0 {
+        painter.line_segment([pos2(cue_x, rect.top()), pos2(cue_x, rect.bottom())], Stroke::new(1.0, Color32::WHITE));
+        draw_triangle(painter, cue_x, rect.top() + 1.0, 9.0, 7.0, false, Color32::WHITE);
+    }
+    if let Some(fx) = flux_x {
+        painter.line_segment([pos2(fx, rect.top()), pos2(fx, rect.bottom())], Stroke::new(1.0, flux_color));
+    }
+}
+
+/// Draw an overview/zoom loop span with shaded active body and bottom up-pointing triangles.
+pub fn draw_loop_span_overlay(
+    painter: &Painter,
+    rect: Rect,
+    x0: f32,
+    x1: f32,
+    active: bool,
+    loop_color: Color32,
+    tri_size: f32,
+) {
+    let x1 = x1.max(x0 + 2.0);
+    if active {
+        painter.rect_filled(
+            Rect::from_min_max(pos2(x0, rect.top()), pos2(x1, rect.bottom())),
+            0.0,
+            Color32::from_rgba_unmultiplied(0xbd, 0xf1, 0x64, 60),
+        );
+    }
+    let lc = if active { loop_color } else { loop_color.gamma_multiply(0.6) };
+    for xx in [x0, x1] {
+        painter.line_segment([pos2(xx, rect.top()), pos2(xx, rect.bottom())], Stroke::new(1.0, lc));
+        draw_triangle(painter, xx, rect.bottom(), tri_size, tri_size, true, lc);
+    }
+}
+
+/// Draw played-region dimming left of `played_x` and optional additive Track End Warning flash.
+pub fn draw_played_and_end_warning_overlay(
+    painter: &Painter,
+    rect: Rect,
+    played_x: f32,
+    warn_active: bool,
+    force_full_warn: bool,
+    warn_color: Color32,
+) {
+    painter.rect_filled(
+        Rect::from_min_max(rect.min, pos2(played_x, rect.bottom())),
+        0.0,
+        Color32::from_black_alpha(175),
+    );
+    if warn_active {
+        let xw = if force_full_warn { rect.right() } else { played_x };
+        painter.rect_filled(
+            Rect::from_min_max(rect.min, pos2(xw, rect.bottom())),
+            0.0,
+            warn_color,
+        );
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1286,6 +1706,59 @@ mod tests {
                     },
                 );
             }
+        });
+        out.textures_delta.clear();
+    }
+
+    #[test]
+    fn three_band_colors_match_cdj_bands_and_silence() {
+        assert_eq!(three_band_color(0.0, 0.0, 0.0), Color32::BLACK);
+        assert_eq!(three_band_color(1.0, 0.0, 0.0), Color32::from_rgb(0x00, 0x54, 0xD8));
+        assert_eq!(three_band_color(0.0, 1.0, 0.0), Color32::from_rgb(0xB4, 0x64, 0x00));
+        assert_eq!(three_band_color(0.0, 0.0, 1.0), Color32::from_rgb(0xF2, 0xE8, 0xD0));
+        assert_eq!(
+            color_for_deck_mode(DeckWaveColorMode::ThreeBand, 1.0, 0.0, 0.0),
+            Color32::from_rgb(0x00, 0x54, 0xD8)
+        );
+    }
+
+    #[test]
+    fn wave_column_aggregation_depth_stops_and_overlays_render_cleanly() {
+        let wave = synthetic_wave(16);
+        let col = aggregate_wave_column(&wave, 0, 7);
+        assert!(col.max > 0.0 && col.min < 0.0 && col.rms > 0.0);
+        let stops = depth_color_stops(col, DeckWaveColorMode::ThreeBand);
+        assert_eq!(stops[0][3], 255);
+        assert_eq!(stops[2][3], 224);
+
+        let mut mesh_crisp = Mesh::default();
+        draw_wave_column(&mut mesh_crisp, 10.0, 1.0, 50.0, 40.0, col, 1.0, false, DeckWaveColorMode::ThreeBand);
+        assert!(!mesh_crisp.vertices.is_empty());
+
+        let mut mesh_depth = Mesh::default();
+        draw_wave_column(&mut mesh_depth, 10.0, 1.0, 50.0, 40.0, col, 1.0, true, DeckWaveColorMode::ThreeBand);
+        assert!(!mesh_depth.vertices.is_empty());
+
+        let ctx = egui::Context::default();
+        let mut out = ctx.run_ui(RawInput::default(), |ui| {
+            let (rect, _) = ui.allocate_exact_size(vec2(320.0, 80.0), Sense::hover());
+            let painter = ui.painter();
+            draw_trim_markers(
+                painter,
+                rect,
+                TrimRange {
+                    in_s: 0.4,
+                    out_s: 2.6,
+                    fade_in_s: Some(0.25),
+                    fade_out_s: Some(0.25),
+                },
+                0.0,
+                3.0,
+            );
+            draw_stored_cue_marker(painter, rect, rect.left() + 40.0, Some(rect.left() + 90.0), "1", DECK_LOOP_GREEN, Color32::BLACK);
+            draw_floating_cue_and_flux(painter, rect, rect.left() + 20.0, Some(rect.left() + 60.0), DECK_LOOP_GREEN);
+            draw_loop_span_overlay(painter, rect, rect.left() + 40.0, rect.left() + 90.0, true, DECK_LOOP_GREEN, 8.0);
+            draw_played_and_end_warning_overlay(painter, rect, rect.center().x, true, false, Color32::from_rgba_unmultiplied(150, 0, 0, 0));
         });
         out.textures_delta.clear();
     }

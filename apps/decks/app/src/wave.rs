@@ -2,7 +2,12 @@
 //! coloured like the original's "Spectrum" colour mode, with the beatgrid, cue points, loops,
 //! the Flux playhead and the Track End Warning (manual 2442-2487, 6918-6970).
 
-use combine_deck_ui::{DECK_PLAYHEAD, ZoomAction, draw_cue_flag, draw_playhead_needle, draw_triangle, draw_zoom_controls};
+use combine_deck_ui::{
+    DECK_PLAYHEAD, WaveColumnSample, ZoomAction, aggregate_wave_column, depth_color_stops_with,
+    draw_cue_flag, draw_floating_cue_and_flux, draw_loop_span_overlay, draw_playhead_needle,
+    draw_played_and_end_warning_overlay, draw_stored_cue_marker, draw_triangle,
+    draw_wave_column_with, draw_zoom_controls, wave_level_brightness,
+};
 use eframe::egui::{self, Align2, Color32, CornerRadius, Rect, Sense, Stroke, Ui, pos2, vec2};
 
 use crate::engine::Deck;
@@ -478,29 +483,13 @@ pub fn draw_waveform_with(ui: &mut Ui, r: Rect, d: usize, deck: &mut Deck, o: &W
     // stored cue points: a line in the type colour and, for hotcues, a numbered pentagon flag
     for c in &deck.cues {
         let x = fx(c.pos);
-        if x < r.left() - 20.0 || x > r.right() + 20.0 {
-            continue;
-        }
         let col = cue_color(c.kind);
-        p.line_segment([pos2(x, r.top()), pos2(x, r.bottom())], Stroke::new(1.0, col));
-        if c.kind == CueType::Loop && c.len > 0.0 {
-            let x1 = fx(c.pos + c.len);
-            p.line_segment([pos2(x, r.top() + 1.0), pos2(x1, r.top() + 1.0)], Stroke::new(2.0, col));
-        }
+        let loop_end = (c.kind == CueType::Loop && c.len > 0.0).then(|| fx(c.pos + c.len));
         let txt = c.hotcue.map(|h| format!("{}", h + 1)).unwrap_or_default();
-        draw_cue_flag(&p, x, r.top() + 1.0, if txt.is_empty() { 10.0 } else { 16.0 }, 12.0, col, &txt, FLAG_TEXT);
+        draw_stored_cue_marker(&p, r, x, loop_end, &txt, col, FLAG_TEXT);
     }
-    // Floating Cue Point: a white line with a white triangle at the top (manual 2520-2521)
-    let cx = fx(deck.cue);
-    if cx >= r.left() - 6.0 && cx <= r.right() + 6.0 {
-        p.line_segment([pos2(cx, r.top()), pos2(cx, r.bottom())], Stroke::new(1.0, Color32::WHITE));
-        draw_triangle(&p, cx, r.top() + 1.0, 9.0, 7.0, false, Color32::WHITE);
-    }
-    // the Flux timeline: a green playhead (manual 2302)
-    if let Some(f) = deck.flux_pos {
-        let x = fx(f);
-        p.line_segment([pos2(x, r.top()), pos2(x, r.bottom())], Stroke::new(1.0, GREEN));
-    }
+    // Floating Cue Point (white line + top triangle) and Flux playhead (green line)
+    draw_floating_cue_and_flux(&p, r, fx(deck.cue), deck.flux_pos.map(&fx), GREEN);
     // playhead with top pentagon cap
     draw_playhead_needle(&p, r, px, PLAYHEAD, None);
     // zoom controls (manual 2468-2471), delegated to shared combine_deck_ui::draw_zoom_controls
@@ -618,17 +607,15 @@ pub fn draw_overview(ui: &mut Ui, r: Rect, d: usize, deck: &mut Deck, o: &WaveOp
     let frames = t.frames as f64;
     let fx = |f: f64| r.left() + (f / frames) as f32 * r.width();
     let x = fx(deck.pos).round();
-    // what has been played is dark (#0b0b0b behind it, the colours at about a third)
-    p.rect_filled(Rect::from_min_max(r.min, pos2(x, r.bottom())), CornerRadius::ZERO, Color32::from_black_alpha(175));
-    // Track End Warning: the played part of the stripe flashes red (manual 2482, 6953-6956).
-    // HV-073, measured on Traktor 4.4.1 (rc.33): only the part left of the playhead, red raised by
-    // about 150 with green and blue unchanged (an additive red: alpha 0 in egui's premultiplied
-    // blending adds the colour)
-    if o.warn {
-        // screenshot runs with --end-flash show the moment at the very end of the track: the whole stripe has been played
-        let xw = if crate::ui_deck::SHOT_FORCE_WARN.load(std::sync::atomic::Ordering::Relaxed) { r.right() } else { x };
-        p.rect_filled(Rect::from_min_max(r.min, pos2(xw, r.bottom())), CornerRadius::ZERO, WARN_RED);
-    }
+    // what has been played is dark (#0b0b0b behind it, the colours at about a third) and Track End Warning
+    draw_played_and_end_warning_overlay(
+        &p,
+        r,
+        x,
+        o.warn,
+        crate::ui_deck::SHOT_FORCE_WARN.load(std::sync::atomic::Ordering::Relaxed),
+        WARN_RED,
+    );
     // minute markers (Wavedisplay.ShowMinuteMarkers = 1)
     if o.minute_markers {
         let mins = (t.seconds() / 60.0).floor() as usize;
@@ -639,15 +626,7 @@ pub fn draw_overview(ui: &mut Ui, r: Rect, d: usize, deck: &mut Deck, o: &WaveOp
         }
     }
     if deck.loop_out > deck.loop_in {
-        let (x0, x1) = (fx(deck.loop_in), fx(deck.loop_out).max(fx(deck.loop_in) + 2.0));
-        if deck.loop_on {
-            p.rect_filled(Rect::from_min_max(pos2(x0, r.top()), pos2(x1, r.bottom())), CornerRadius::ZERO, Color32::from_rgba_unmultiplied(0xbd, 0xf1, 0x64, 60));
-        }
-        let lc = if deck.loop_on { LOOP_GREEN } else { LOOP_GREEN.gamma_multiply(0.6) };
-        for xx in [x0, x1] {
-            p.line_segment([pos2(xx, r.top()), pos2(xx, r.bottom())], Stroke::new(1.0, lc));
-            draw_triangle(&p, xx, r.bottom(), 8.0, 8.0, true, lc);
-        }
+        draw_loop_span_overlay(&p, r, fx(deck.loop_in), fx(deck.loop_out), deck.loop_on, LOOP_GREEN, 8.0);
     }
     if o.stripe_grid < 2 {
         let (w, h) = if o.stripe_grid == 1 { (4.0, 3.0) } else { (7.0, 6.0) };
@@ -694,42 +673,15 @@ fn column_bins(k: i64, fpp: f64, frames: usize, bins: usize) -> Option<(usize, u
 
 /// Height scale: a full-scale sample reaches 92 % of the half height, so the drawing follows the
 /// audio's real level (quiet passages look quiet, loud ones loud).
-const WAVE_GAIN: f32 = 0.92;
+/// Height of the waveform peak within the row. Notice the 0.92 gain matches `combine_deck_ui::WAVE_GAIN`.
+const WAVE_GAIN: f32 = combine_deck_ui::WAVE_GAIN;
 
 /// Aggregated waveform data for one screen column.
-pub struct Col {
-    pub lo: f32,
-    pub mid: f32,
-    pub hi: f32,
-    pub max: f32,
-    pub min: f32,
-    pub rms: f32,
-}
+pub type Col = WaveColumnSample;
 
 /// Combine waveform columns b0..=b1: extremes of the samples, energy averages of the bands.
 pub fn column(wave: &[[f32; 6]], b0: usize, b1: usize) -> Col {
-    let last = wave.len().saturating_sub(1);
-    let b1 = b1.min(last);
-    let b0 = b0.min(b1);
-    let (mut lo, mut mid, mut hi, mut rms) = (0.0f32, 0.0f32, 0.0f32, 0.0f32);
-    let (mut mx, mut mn) = (f32::MIN, f32::MAX);
-    let n = (b1 - b0 + 1) as f32;
-    for c in &wave[b0..=b1] {
-        lo += c[0] * c[0];
-        mid += c[1] * c[1];
-        hi += c[2] * c[2];
-        mx = mx.max(c[3]);
-        mn = mn.min(c[4]);
-        rms += c[5] * c[5];
-    }
-    Col { lo: (lo / n).sqrt(), mid: (mid / n).sqrt(), hi: (hi / n).sqrt(), max: mx, min: mn, rms: (rms / n).sqrt() }
-}
-
-fn span(cy: f32, hh: f32, s: &Col) -> (f32, f32) {
-    let top = cy - s.max.clamp(-1.0, 1.0) * hh * WAVE_GAIN;
-    let bottom = cy - s.min.clamp(-1.0, 1.0) * hh * WAVE_GAIN;
-    let (top, bottom) = (top.min(bottom), top.max(bottom));
-    if bottom - top < 1.0 { (cy - 0.5, cy + 0.5) } else { (top, bottom) }
+    aggregate_wave_column(wave, b0, b1)
 }
 
 /// Snap a coordinate (points) to the physical pixel grid.
@@ -742,119 +694,47 @@ pub fn phys_columns(width: f32, ppp: f32) -> usize {
     ((width * ppp).round() as usize).max(1)
 }
 
-/// The column RMS that counts as "full level" for the brightness (a loud, dense mix reaches
-/// about this). The reference is fixed, not the track's own peak: the same sound looks the same
-/// on every track, and no pass over the whole track is needed per frame.
-pub const WAVE_LEVEL_REF: f32 = 0.30;
-
-/// Brightness factor 0.55 ..= 1.0 for a column of this RMS: quiet passages are dimmer, loud ones
-/// full colour (HV-070).
+/// Brightness factor 0.55 ..= 1.0 for a column of this RMS (HV-070), shared via `combine_deck_ui`.
 pub fn level_brightness(rms: f32) -> f32 {
-    0.55 + 0.45 * (rms / WAVE_LEVEL_REF).clamp(0.0, 1.0)
+    wave_level_brightness(rms)
 }
 
-/// An opaque colour scaled channel-wise (above 1 brightens, saturating).
-fn scale_rgb(c: Color32, f: f32) -> [u8; 3] {
-    let m = |v: u8| (v as f32 * f).round().clamp(0.0, 255.0) as u8;
-    [m(c.r()), m(c.g()), m(c.b())]
-}
-
-/// One physical-pixel column at `xx` (already on the pixel grid): an almost opaque envelope over
-/// the whole sample range in a dim shade, and a full-alpha brighter core at the RMS level.
+/// One physical-pixel column at `xx` (already on the pixel grid), delegated to `combine_deck_ui`.
 fn draw_column(mesh: &mut egui::Mesh, xx: f32, cy: f32, hh: f32, s: &Col, ppp: f32) {
-    if wave_look() == WaveLook::Fitted {
-        return draw_column_depth(mesh, xx, cy, hh, s, ppp);
-    }
-    let col = zoom_colour(s.lo, s.mid, s.hi);
-    let b = level_brightness(s.rms);
-    let (top, bottom) = span(cy, hh, s);
-    let top = snap(top, ppp);
-    let bottom = snap(bottom, ppp).max(top + 1.0 / ppp);
     let w = if crate::frameprof::detail_light() { 2.0 } else { 1.0 } / ppp;
-    let [r, g, bl] = scale_rgb(col, b * 0.7);
-    mesh.add_colored_rect(Rect::from_min_max(pos2(xx, top), pos2(xx + w, bottom)), Color32::from_rgba_unmultiplied(r, g, bl, 224));
-    // brighter core around the average level, kept inside the envelope
-    let rh = s.rms * hh;
-    let (c0, c1) = (snap((cy - rh).max(top), ppp), snap((cy + rh).min(bottom), ppp));
-    if c1 - c0 >= 1.0 / ppp {
-        let [r, g, bl] = scale_rgb(col, b * 1.15);
-        mesh.add_colored_rect(Rect::from_min_max(pos2(xx, c0), pos2(xx + w, c1)), Color32::from_rgb(r, g, bl));
-    }
+    draw_wave_column_with(
+        mesh,
+        xx,
+        w,
+        cy,
+        hh,
+        *s,
+        ppp,
+        wave_look() == WaveLook::Fitted,
+        zoom_colour,
+    );
 }
 
-/// The colour stops of a column from its centre to its edge (rc.33, HV-077 "colour depth": Traktor
-/// shades each column from a bass-led core to treble-led fringes; Harvesta drew two flat tones):
-/// the centre leans to the bass and is brightest, the average level is the column's own colour,
-/// the edge leans to the treble and is dimmer. The shape (top and bottom) does not change.
+/// The colour stops of a column from its centre to its edge (`combine_deck_ui::depth_color_stops_with`).
 pub fn depth_stops(s: &Col) -> [[u8; 4]; 3] {
-    let b = level_brightness(s.rms);
-    let core = zoom_colour(s.lo * 1.6, s.mid, s.hi * 0.6);
-    let own = zoom_colour(s.lo, s.mid, s.hi);
-    let edge = zoom_colour(s.lo * 0.45, s.mid * 1.1, s.hi * 1.9);
-    let with = |c: Color32, f: f32, a: u8| {
-        let [r, g, bl] = scale_rgb(c, f);
-        [r, g, bl, a]
-    };
-    [with(core, b * 1.25, 255), with(own, b * 0.9, 255), with(edge, b * 0.45, 224)]
-}
-
-/// A quad from `y0` (colour `c0`) to `y1` (colour `c1`), the colours blended down the column.
-fn gradient_rect(mesh: &mut egui::Mesh, x0: f32, x1: f32, y0: f32, y1: f32, c0: [u8; 4], c1: [u8; 4]) {
-    if y1 - y0 <= 0.0 {
-        return;
-    }
-    let c = |c: [u8; 4]| Color32::from_rgba_unmultiplied(c[0], c[1], c[2], c[3]);
-    let i = mesh.vertices.len() as u32;
-    for (x, y, col) in [(x0, y0, c0), (x1, y0, c0), (x1, y1, c1), (x0, y1, c1)] {
-        mesh.vertices.push(egui::epaint::Vertex { pos: pos2(x, y), uv: egui::epaint::WHITE_UV, color: c(col) });
-    }
-    mesh.indices.extend([i, i + 1, i + 2, i, i + 2, i + 3]);
-}
-
-/// The fitted look's column: the same span as `draw_column`, shaded centre to edge by
-/// `depth_stops` (the centre stop at the middle line, the own colour at the RMS level, the edge
-/// stop at the envelope), both halves.
-fn draw_column_depth(mesh: &mut egui::Mesh, xx: f32, cy: f32, hh: f32, s: &Col, ppp: f32) {
-    let (top, bottom) = span(cy, hh, s);
-    let top = snap(top, ppp);
-    let bottom = snap(bottom, ppp).max(top + 1.0 / ppp);
-    let w = if crate::frameprof::detail_light() { 2.0 } else { 1.0 } / ppp;
-    let [c0, c1, c2] = depth_stops(s);
-    let rh = (s.rms * hh).max(0.0);
-    let mix = |a: [u8; 4], b: [u8; 4], t: f32| -> [u8; 4] {
-        let t = t.clamp(0.0, 1.0);
-        std::array::from_fn(|k| (a[k] as f32 + (b[k] as f32 - a[k] as f32) * t).round() as u8)
-    };
-    // the stop at a distance d from the middle line, on a side whose envelope reaches `reach`
-    let at = |d: f32, reach: f32| -> [u8; 4] {
-        if rh >= reach || d <= rh {
-            mix(c0, c1, if rh > 0.0 { d / rh } else { 1.0 })
-        } else {
-            mix(c1, c2, (d - rh) / (reach - rh).max(1e-3))
-        }
-    };
-    for (outer, sign) in [(top, -1.0f32), (bottom, 1.0)] {
-        let reach = (outer - cy).abs();
-        if reach <= 0.0 {
-            continue;
-        }
-        // the middle line (or the envelope's inner end when the span does not cross it) to the RMS level, then to the edge
-        let inner = if (top <= cy) == (bottom >= cy) { 0.0 } else { (if sign < 0.0 { bottom } else { top } - cy).abs().min(reach) };
-        let knee = rh.clamp(inner, reach);
-        for (d0, d1) in [(inner, knee), (knee, reach)] {
-            if d1 - d0 <= 0.0 {
-                continue;
-            }
-            let (y0, y1) = (cy + sign * d0, cy + sign * d1);
-            let (ya, yb, ca, cb) = if y0 <= y1 { (y0, y1, at(d0, reach), at(d1, reach)) } else { (y1, y0, at(d1, reach), at(d0, reach)) };
-            gradient_rect(mesh, xx, xx + w, ya.max(top), yb.min(bottom), ca, cb);
-        }
-    }
+    depth_color_stops_with(*s, zoom_colour)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use combine_deck_ui::WAVE_LEVEL_REF;
+
+    fn span(cy: f32, hh: f32, s: &Col) -> (f32, f32) {
+        let top = cy - s.max.clamp(-1.0, 1.0) * hh * WAVE_GAIN;
+        let bottom = cy - s.min.clamp(-1.0, 1.0) * hh * WAVE_GAIN;
+        let (top, bottom) = (top.min(bottom), top.max(bottom));
+        if bottom - top < 1.0 { (cy - 0.5, cy + 0.5) } else { (top, bottom) }
+    }
+
+    fn draw_column_depth(mesh: &mut egui::Mesh, xx: f32, cy: f32, hh: f32, s: &Col, ppp: f32) {
+        draw_wave_column_with(mesh, xx, 1.0 / ppp, cy, hh, *s, ppp, true, zoom_colour);
+    }
 
     /// Draws deck A's waveform for a few frames with the mouse at `at`, pressed and released;
     /// returns the zoom after.

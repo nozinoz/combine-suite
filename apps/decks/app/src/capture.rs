@@ -216,7 +216,7 @@ mod tests {
 
     /// The generated signals read back with the levels they were made with.
     #[test]
-    #[ignore]
+    #[ignore = "env: reads C:\\HvCapture\\cap1114\\sig WAV fixtures"]
     fn capture_signals_read_back() {
         let dir = std::path::Path::new(r"C:\HvCapture\cap1114\sig");
         let (x, sr) = read_wav(&dir.join("limiter.wav")).unwrap();
@@ -233,7 +233,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore]
+    #[ignore = "artifact-dump: writes C:\\HvCapture\\cap1114\\capture-keys.tsi"]
     fn capture_keys_write_tsi() {
         let e = crate::tsi_export::export(&capture_mapping()).unwrap();
         let dir = std::path::Path::new(r"C:\HvCapture\cap1114");

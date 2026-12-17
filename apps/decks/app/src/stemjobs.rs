@@ -1033,7 +1033,7 @@ mod tests {
     /// the stems feature): queued, paused while "a deck plays", then done, with its start, end
     /// and exit code logged. HARVESTA_STOP=1 stops it instead and checks nothing is left.
     #[test]
-    #[ignore]
+    #[ignore = "env: requires HARVESTA_FILE + ORT model"]
     fn a_separation_child_runs_pauses_and_finishes() {
         let file = PathBuf::from(std::env::var("HARVESTA_FILE").expect("HARVESTA_FILE"));
         assert!(std::env::var_os("HARVESTA_STEMS_EXE").is_some(), "HARVESTA_STEMS_EXE");

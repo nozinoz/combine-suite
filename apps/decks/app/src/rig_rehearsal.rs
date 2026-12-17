@@ -3,7 +3,7 @@
 //! `cargo test --release rig_rehearsal -- --ignored --nocapture`.
 
 #[test]
-#[ignore]
+#[ignore = "perf-gate: rig rehearsal wall-clock timing probe"]
 fn rig_rehearsal_times_each_step() {
     use crate::visual_tests::{render_with, RenderSpec};
     let spec = RenderSpec { layout: "Mixer".into(), size: [1000, 760], decks: None, deck_size: None, external: false, no_mixer: false, empty_decks: true, adv_page: None, load: None, load_pos_ms: None };

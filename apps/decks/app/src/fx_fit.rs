@@ -467,7 +467,7 @@ mod tests {
 
     /// Run the harness on a capture folder (`HV_FXFIT_DIR`) and print the table.
     #[test]
-    #[ignore]
+    #[ignore = "env: requires HV_FXFIT_DIR audio fixtures"]
     fn fxfit_report() {
         let Ok(dir) = std::env::var("HV_FXFIT_DIR") else {
             println!("set HV_FXFIT_DIR to a capture folder (see reference/fx-measure/FITTING.md)");
@@ -485,7 +485,7 @@ mod tests {
     /// Reverb / Reverb T3 against the 8 Nov octave-band targets (reference/fx-measure/targets_8nov.csv),
     /// old comb tank vs the FDN. Needs the 8 Nov test file (HV_FXFIT_SIG, default the mini PC copy).
     #[test]
-    #[ignore]
+    #[ignore = "env: requires HV_FXFIT_SIG WAV fixture"]
     fn fdn_fit_report() {
         let sig = std::env::var("HV_FXFIT_SIG").unwrap_or("C:/HvCapture/cap1114/sig/fxtest120.wav".into());
         let Ok(w) = read_wav(Path::new(&sig)) else { println!("no test file {sig}"); return };
@@ -536,7 +536,7 @@ mod tests {
 
     /// Coordinate-descent fit of the FDN's shaping to the 8 Nov targets (HV_FDN_KIND=reverb|reverbt3).
     #[test]
-    #[ignore]
+    #[ignore = "env: requires HV_FXFIT_SIG WAV fixture"]
     fn fdn_fit_run() {
         use crate::fx::{FdnTune, FDN_OVERRIDE};
         let sig = std::env::var("HV_FXFIT_SIG").unwrap_or("C:/HvCapture/cap1114/sig/fxtest120.wav".into());
@@ -649,7 +649,7 @@ mod tests {
     /// Phaser: old 6-pole vs the Traktor-style one, best LFO phase per pass (the captures did not
     /// control it), against the 8 Nov octave bands.
     #[test]
-    #[ignore]
+    #[ignore = "env: requires HV_FXFIT_SIG WAV fixture"]
     fn phaser_fit_report() {
         let sig = std::env::var("HV_FXFIT_SIG").unwrap_or("C:/HvCapture/cap1114/sig/fxtest120.wav".into());
         let Ok(w) = read_wav(Path::new(&sig)) else { println!("no test file {sig}"); return };
@@ -692,7 +692,7 @@ mod tests {
     /// Bouncer on the 1 kHz tone (switched on at 12.5 s): tone level 14-20 s against the 8 Nov
     /// values, old vs Traktor-style filter and TRANS law.
     #[test]
-    #[ignore]
+    #[ignore = "env: requires HV_FXFIT_SIG WAV fixture"]
     fn bouncer_fit_report() {
         let sig = std::env::var("HV_FXFIT_SIG").unwrap_or("C:/HvCapture/cap1114/sig/fxtest120.wav".into());
         let Ok(w) = read_wav(Path::new(&sig)) else { println!("no test file {sig}"); return };

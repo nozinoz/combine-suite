@@ -895,7 +895,7 @@ mod tests {
     /// child; HARVESTA_COMPACT=1: the finished stems go into the store compact). Prints when each
     /// level started, and how far HT-Demucs kept ahead of the playhead.
     #[test]
-    #[ignore]
+    #[ignore = "env: requires HARVESTA_FILE and ORT stems model"]
     fn live_stems_on_a_real_song() {
         let file = PathBuf::from(std::env::var("HARVESTA_FILE").expect("HARVESTA_FILE"));
         let t = Arc::new(crate::track::load_file_quiet(&file, "t".into(), String::new()).expect("load"));

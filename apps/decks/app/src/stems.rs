@@ -2464,7 +2464,7 @@ mod tests {
     /// against the song, and 30 s of each stem from 60 s on as WAVs in HARVESTA_STEMS_OUT.
     #[cfg(feature = "stems")]
     #[test]
-    #[ignore]
+    #[ignore = "env: requires HARVESTA_FILE"]
     fn stems_spike() {
         let file = std::path::PathBuf::from(std::env::var("HARVESTA_FILE").expect("HARVESTA_FILE"));
         let models = std::env::var_os("HARVESTA_MODELS").map(std::path::PathBuf::from).unwrap_or_else(|| crate::library::data_dir().join("models"));
@@ -3365,7 +3365,7 @@ mod tests {
     /// and the new way (one at a time, 16-bit). HARVESTA_STEMDIR=<entry> HARVESTA_STEMMODE=old|new, one per process.
     #[cfg(all(feature = "stems", windows))]
     #[test]
-    #[ignore]
+    #[ignore = "env: requires HARVESTA_STEMDIR"]
     fn measure_stem_read_memory() {
         let dir = std::path::PathBuf::from(std::env::var("HARVESTA_STEMDIR").expect("HARVESTA_STEMDIR"));
         let mode = std::env::var("HARVESTA_STEMMODE").unwrap_or_else(|_| "new".into());
@@ -3406,7 +3406,7 @@ mod tests {
 
     /// HV-227 candidate gate (alone, quiet machine): `cargo test --release --features asio,stems -- --ignored the_pacer_full_pace_does_not_sleep --test-threads=1`.
     #[test]
-    #[ignore]
+    #[ignore = "perf-gate: median-of-3 under 60ms timing gate"]
     fn the_pacer_full_pace_does_not_sleep_median_of_three_under_60_ms() {
         let slow = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let p = Pacer::new(slow);
@@ -3798,7 +3798,7 @@ mod profile_tests {
     /// the 4 s limit, 0.77 s alone): it is taken once on the built candidate at the gate, alone, the median of 3 runs:
     /// `cargo test --release --features asio,stems -- --ignored forty_seconds_at_48_khz_resample_speed --test-threads=1`.
     #[test]
-    #[ignore]
+    #[ignore = "perf-gate: median-of-3 under 4s resample speed gate"]
     fn forty_seconds_at_48_khz_resample_speed_median_of_three_under_4_s() {
         let x = forty_seconds_of_48_khz();
         let mut secs: Vec<f64> = (0..3)
@@ -3814,7 +3814,7 @@ mod profile_tests {
     }
 
     #[test]
-    #[ignore]
+    #[ignore = "env: requires 40s benchmark WAV fixtures"]
     fn profile_resample_and_flac_write() {
         for name in ["music40_48k.wav", "tone40_48k.wav"] {
             let p = std::path::Path::new("C:/HvCapture/bench/warm").join(name);

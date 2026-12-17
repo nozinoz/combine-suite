@@ -214,7 +214,7 @@ fn fmt(s: &Option<Stat>) -> String {
 /// Print the broadband peak and the low-band (< 150 Hz) level of a stretch of one track as two rows of
 /// characters, one per 4 ms, with the grid lines marked: HARVESTA_IDX, HARVESTA_FROM (ms), HARVESTA_LEN (ms).
 #[test]
-#[ignore]
+#[ignore = "env: requires HARVESTA_AUDIO_DIR"]
 fn inspect_track() {
     let Some(dir) = audio_dir() else { return };
     let idx: usize = std::env::var("HARVESTA_IDX").ok().and_then(|v| v.parse().ok()).unwrap_or(0);
@@ -261,7 +261,7 @@ fn inspect_track() {
 
 /// Print the first 150 ms of a file (peak per millisecond) from the gapless and the raw decode.
 #[test]
-#[ignore]
+#[ignore = "env: requires HARVESTA_AUDIO_DIR"]
 fn inspect_start() {
     let Some(dir) = audio_dir() else { return };
     let items = manifest(&dir);
@@ -300,7 +300,7 @@ pub fn first_sound_ms(data: &[f32], sr: u32) -> f64 {
 
 /// First sound of every file, in the gapless and the raw decode, next to Traktor's first marker.
 #[test]
-#[ignore]
+#[ignore = "env: requires HARVESTA_AUDIO_DIR"]
 fn measure_starts() {
     let Some(dir) = audio_dir() else { return };
     let items = manifest(&dir);
@@ -358,7 +358,7 @@ fn grid_header(p: &str) -> String {
 /// Measurements 1 and 2: Harvesta's autogrid against Traktor's, and both against the audio, once
 /// with the gapless decode the app used before (G) and once with the Traktor timeline (T).
 #[test]
-#[ignore]
+#[ignore = "env: requires HARVESTA_AUDIO_DIR"]
 fn measure_grids() {
     use crate::track::Timeline;
     let Some(dir) = audio_dir() else { eprintln!("HARVESTA_AUDIO not set"); return };
@@ -388,7 +388,7 @@ fn measure_grids() {
 /// local maxima (the 16 highest, "bpm:score"), with Traktor's tempo (the user's Traktor 3.11.1
 /// analysed with BPM Range Automatic, Browser.BPMRange.Mode 9). Read-only on the audio copy.
 #[test]
-#[ignore]
+#[ignore = "env: requires HARVESTA_AUDIO_DIR"]
 fn dump_tempo_peaks() {
     use crate::track::Timeline;
     let Some(dir) = audio_dir() else { eprintln!("HARVESTA_AUDIO not set"); return };
@@ -420,7 +420,7 @@ fn dump_tempo_peaks() {
 /// Traktor's tempo (the user's Traktor 3.11.1, Automatic). Read-only on the audio copy; writes
 /// bpm_automatic.csv and prints the agreement (same tempo within 2 %, and within 0.02 BPM).
 #[test]
-#[ignore]
+#[ignore = "env: requires HARVESTA_AUDIO_DIR + Traktor NML"]
 fn automatic_against_traktor() {
     automatic_against_traktor_run();
 }
@@ -463,7 +463,7 @@ fn automatic_against_traktor_run() {
 /// dBFS over the first HARVESTA_SECS seconds (default 25). For comparing a loopback recording of
 /// another player with the file itself. Read only.
 #[test]
-#[ignore]
+#[ignore = "env: requires HARVESTA_FILE"]
 fn file_level_per_second() {
     let Some(f) = std::env::var_os("HARVESTA_FILE") else { return };
     let secs: usize = std::env::var("HARVESTA_SECS").ok().and_then(|v| v.parse().ok()).unwrap_or(25);

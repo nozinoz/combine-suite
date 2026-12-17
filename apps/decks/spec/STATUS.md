@@ -1,4 +1,15 @@
-# Harvesta spec STATUS (independent check)
+# Combine DECKS 2.1.0 spec STATUS
+
+## DECKS 2.1.0 Engineering Notes (Builder Log — pending independent verifier grade)
+
+- **Version**: `2.1.0` (`apps/decks/app/Cargo.toml`, `build_info.rs`).
+- **Monolith Decomposition**: Split `audio.rs`, `engine.rs`, `app.rs`, `fx.rs`, `x1.rs` into focused submodules under `apps/decks/app/src/{audio,engine,app,fx,x1}/`.
+- **Shared Super-Editor Primitives (`combine-deck-ui`)**: Extracted `three_band_color`, `DeckWaveColorMode`, `WaveColumnSample` / `aggregate_wave_column`, `depth_color_stops_with`, `draw_wave_column_with`, `TrimRange` / `draw_trim_markers`, `draw_stored_cue_marker`, `draw_floating_cue_and_flux`, `draw_loop_span_overlay`, and `draw_played_and_end_warning_overlay` into `crates/combine-deck-ui/src/lib.rs`, reused by `apps/decks/app/src/{widgets.rs,wave.rs}`.
+- **Live v2 Runtime (`v2_engine_bridge/`)**: Wired `EngineServiceBridge` (`EngineServiceState` + `TcpDoorServer`), zero-alloc 8-deck hybrid (`E-H` `DeckKind::{Synth, StemRemix, LiveInput}` + `DrumFillEngine`), `PluginInsertRack` (`PluginHost` + `.vst3`/`.clap` discovery), `PerfCaptureSession` + offline WAV export, and hot-reloadable `.cscript` macro engine (`MacroScriptRuntime`).
+- **Parallel Layout Alignment (`MIX-026` / `parallel2-top`)**: Raised `PARALLEL_MIXER_MIN` to `237.0` (`233 px` mixer height) and aligned `parallel_waves` deck labels (`grey(160)`, `-3.5 px`); `parallel2-top` measured `1.744%` diff vs `traktor-4.4.1/05-layouts/parallel.png` (`< 2.000%` limit, `known_share` removed from `regions.toml`).
+- **#[ignore] & 1.x Cleanup**: Updated stale `"Harvesta 1.1"` user-visible strings to `"DECKS"`; promoted `a_held_up_worker_is_waited_for_measured_and_changes_nothing_in_the_sound` and tagged all remaining ignored tests with explicit `hardware:` / `env:` / `perf-gate:` / `artifact-dump:` reasons.
+
+## Earlier Baseline Run (Harvesta 1.2.0-wip1 — Historical Independent Check)
 
 Run: C:\HvCapture\rc-1.2.0-wip1\harvesta.exe (commit c052722d, dirty=no; earlier runs 42304b92, b2ee6231). Screenshots, diffs and TSVs: C:\Harvesta-portable\checker\hv-shots5\ and results-hv5\. Only --build-info and --screenshot runs (with --shot-state); no laptops, no audio. Dev Status marks in checklists are claims, judged from renders.
 
@@ -170,7 +181,7 @@ User decision 3 Dec "Accept for 1.2": mixer label glyph widths (1-3 px, typeface
 | MIX-023 | PASS | hv-shots5/t111_empty.png | 248 px band edges, #181818 fill, 2 px black frame/centre line, black rows 136-137 and 412-413 identical to Traktor capture (black-run profile matches) |
 | MIX-024 | PASS | hv-shots5/mixer_default.png | black rows at 136-137 and 462-463: deck row 138..461 = 324 px at default Advanced |
 | MIX-025 | HELD-OK | - | capture attempted 3 Dec, controls not located; back on the list for 1.2.x (Strategy ruling, 3 Dec) |
-| MIX-026 | HELD-OK | hv-shots5/parallel.png | Parallel layout skipped by the user (3 Dec) |
+| MIX-026 | HELD-OK | hv-shots5/parallel.png | Parallel layout skipped by the user (3 Dec); DECKS 2.1.0 aligned 233 px mixer (`parallel2-top` 1.744% diff measured, awaiting independent verifier re-grade) |
 | MIX-027 | HELD-OK | - | follows the user's 3 Dec "No, skip it" on the Parallel capture (Strategy ruling, 3 Dec) |
 | MIX-030 | PASS | hv-shots5/t111_empty.png | knob, fader, meter and row positions coincide with Traktor capture (mixer rect shares 1.04%, no knob-body/fader residual in diff) |
 | MIX-031 | PASS | hv-shots5/t111_empty.png | knob, fader, meter and row positions coincide with Traktor capture (mixer rect shares 1.04%, no knob-body/fader residual in diff) |

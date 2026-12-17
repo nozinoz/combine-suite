@@ -404,7 +404,7 @@ mod precompute_tests {
 
     /// HV-227 candidate gate (alone, quiet machine): `cargo test --release --features asio,stems -- --ignored a_cache_hit_takes_no_pass_speed --test-threads=1`.
     #[test]
-    #[ignore]
+    #[ignore = "perf-gate: median-of-3 under 50ms cache hit gate"]
     fn a_cache_hit_takes_no_pass_speed_median_of_three_under_50_ms() {
         let t = crate::track::demo_track("T", 120.0, 8, 110.0, 0);
         precompute(&t, 0);

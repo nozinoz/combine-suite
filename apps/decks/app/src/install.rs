@@ -1848,7 +1848,7 @@ mod tests {
 
     /// Makes a task of the user's own for a moment (`cargo test -- --ignored`).
     #[test]
-    #[ignore]
+    #[ignore = "hardware: spawns real Windows scheduled task probe"]
     fn a_task_is_waited_for_and_its_result_read() {
         use std::os::windows::process::CommandExt;
         let task = format!(r"\HarvestaTest\exit7-{}", std::process::id());

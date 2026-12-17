@@ -461,7 +461,7 @@ fn the_counter_sees_allocations_made_inside_the_stretcher() {
 /// `cargo test cost_of_one_deck -- --ignored` on a quiet machine (and see `--keylock-bench`, the
 /// soak and the Yoga run). The relative check below stays in the suite.
 #[test]
-#[ignore]
+#[ignore = "perf-gate: 20s CPU cost benchmark"]
 fn cost_of_one_deck_with_key_lock() {
     let secs = 20.0;
     let run = |keylock: bool, tempo: f32| {
@@ -552,7 +552,7 @@ fn a_key_lock_deck_costs_a_bounded_multiple_of_a_plain_deck() {
 /// HV-013(a): what the whole engine costs per block in External mode with decks A and B playing
 /// (key lock on) and decks C and D loaded but stopped, against C and D empty.
 #[test]
-#[ignore]
+#[ignore = "perf-gate: idle CPU cost benchmark"]
 fn cost_of_stopped_decks() {
     let run = |cd_loaded: bool, fx_on: bool, cd_keylock: bool| {
         let mut e = Engine::new(OUT_SR as f32);
@@ -694,7 +694,7 @@ fn a_64_beat_loop_presses_recalls_moves_and_saves() {
 /// master decodes over full scale: float keeps it unclipped) at the file's own rate into HARVESTA_STRETCH_OUT (default ...\out\harvesta). No gain, limiter or effects:
 /// the deck's raw output. Prints the key lock's cost per 512-frame block.
 #[test]
-#[ignore]
+#[ignore = "env: requires HARVESTA_STRETCH_SRC audio fixtures"]
 fn render_stretch_eval() {
     let src = std::path::PathBuf::from(std::env::var("HARVESTA_STRETCH_SRC").unwrap_or_else(|_| r"C:\HvCapture\eval\stretch\src".into()));
     let out = std::path::PathBuf::from(std::env::var("HARVESTA_STRETCH_OUT").unwrap_or_else(|_| r"C:\HvCapture\eval\stretch\out\harvesta".into()));

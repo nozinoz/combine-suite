@@ -868,7 +868,7 @@ mod tests {
 
     /// What an IDLE Loop Deck (four empty loops) costs a callback, against no Loop Deck at all (ignored; --ignored --nocapture).
     #[test]
-    #[ignore]
+    #[ignore = "perf-gate: 20k-block idle render benchmark"]
     fn an_idle_loop_deck_costs_next_to_nothing() {
         use crate::engine::Engine;
         let sr = 48000.0f32;

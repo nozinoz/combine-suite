@@ -1172,18 +1172,7 @@ impl WaveMode {
 
 /// CDJ-style 3-Band waveform colour (`V2-057`): `#0054D8` lows, `#B46400` mids, `#F2E8D0` highs on black.
 pub fn three_band_color(lo: f32, mid: f32, hi: f32) -> Color32 {
-    const LOW: [f32; 3] = [0x00 as f32, 0x54 as f32, 0xD8 as f32];
-    const MID: [f32; 3] = [0xB4 as f32, 0x64 as f32, 0x00 as f32];
-    const HIGH: [f32; 3] = [0xF2 as f32, 0xE8 as f32, 0xD0 as f32];
-    let (a, b, c) = (lo.max(0.0), mid.max(0.0), (hi * 3.4).max(0.0));
-    let m = a.max(b).max(c);
-    if !(m > 1e-4) {
-        return Color32::BLACK;
-    }
-    let (wa, wb, wc) = (a / m, b / m, c / m);
-    let wsum = (wa + wb + wc).max(1e-6);
-    let ch = |i: usize| ((wa * LOW[i] + wb * MID[i] + wc * HIGH[i]) / wsum).round().clamp(0.0, 255.0) as u8;
-    Color32::from_rgb(ch(0), ch(1), ch(2))
+    combine_deck_ui::three_band_color(lo, mid, hi)
 }
 
 static WAVE_MODE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(u8::MAX);
