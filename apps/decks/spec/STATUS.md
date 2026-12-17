@@ -1,6 +1,14 @@
-# Combine DECKS 2.1.0 spec STATUS
+# Combine DECKS 2.1.1 spec STATUS
 
-## DECKS 2.1.0 Engineering Notes (Builder Log — pending independent verifier grade)
+## DECKS 2.1.1 Independent Verification (`commit=8794633`, `dirty=no`, `auditor-3`)
+
+- **Binary & Packaging**: `apps/decks/runs/decks-v2.1.1-win64.zip` (SHA-256 `3990D0C1A566EECA8D6CA841C5AF9B67B08B64682308AB77C8CDD6AAA5C2D47C`, `24,270,379` bytes; `decks.exe` + MinGW runtime DLLs only, zero forbidden ONNX/ASIO SDK files); `decks.exe --build-info` -> `version=2.1.1 asio=on stems=on test_build=no commit=8794633 dirty=no`.
+- **Release Test Suite (`--features asio,stems --offline -- --test-threads=4`)**: `1564 passed, 0 failed, 75 ignored` + `tests/headless_service_process.rs` `1 passed, 0 failed` (`--headless-service`, `--attach-door`, TCP JSON-RPC `Do`/`Ask`, `V2HybridAudio`, `PerfCaptureSession`).
+- **Traktor Visual Parity Gate (`visual_regions_match_their_references`)**: `31 pass, 12 known failures, 0 baselines written, 0 fail` — including `parallel2-top` at `1.744%` (`< 2.000%` limit) and `small4-transport-BD` at `1.018%`.
+- **Layer 3 UI/UX Harness & Hardware Gate**: `ui-ux-harness.ps1 -Component decks` `7/7` PASS (`decks-mixer-2deck`, `decks-mixer-4deck`, `decks-preferences`, `decks-parallel`, `decks-controller-editor`, `decks-vinyl`, `decks-geometry`, `1280x990`); `yoga-hardware-gate.ps1` `decks-keylock-bench-smoke` PASS (`callback mean 0.6 %, 99.9 % 0.6 %, worst 0.06 ms = 1 %`).
+- **Independent `--shot-state` Captures Inspected (`8794633`)**: `decks-parallel-233.png` (`MIX-026` upgraded to `PASS`), `decks-mixer-111.png`, `decks-mixer-000.png`, `decks-ceditor-learn.png`, `decks-vinyl-mixer4.png`, `decks-eh-fill.png` (`DECKS E-H` + `FILL BLD`).
+
+## DECKS 2.1.0 Engineering Notes (verified in 2.1.1 audit at `8794633`)
 
 - **Version**: `2.1.0` (`apps/decks/app/Cargo.toml`, `build_info.rs`).
 - **Monolith Decomposition**: Split `audio.rs`, `engine.rs`, `app.rs`, `fx.rs`, `x1.rs` into focused submodules under `apps/decks/app/src/{audio,engine,app,fx,x1}/`.
@@ -27,13 +35,13 @@ User decision 3 Dec "Accept for 1.2": mixer label glyph widths (1-3 px, typeface
 | DjPowerMode | 10 | 0 | 0 | 0 | 0 |
 | DriverLinks | 13 | 0 | 0 | 0 | 0 |
 | LayoutManager | 20 | 0 | 0 | 0 | 0 |
-| Mixer | 107 | 0 | 13 | 8 | 0 |
+| Mixer | 108 | 0 | 12 | 8 | 0 |
 | RecognitionStatus | 14 | 0 | 0 | 0 | 0 |
 | Rig | 18 | 0 | 0 | 0 | 0 |
 | RigHeader | 9 | 0 | 0 | 0 | 0 |
 | RigHeaderParts | 10 | 0 | 0 | 0 | 0 |
 | VinylMixer | 38 | 0 | 1 | 0 | 0 |
-| **All** | **288** | **0** | **14** | **8** | **0** |
+| **All** | **289** | **0** | **13** | **8** | **0** |
 
 ## ControllerEditor
 
@@ -181,7 +189,7 @@ User decision 3 Dec "Accept for 1.2": mixer label glyph widths (1-3 px, typeface
 | MIX-023 | PASS | hv-shots5/t111_empty.png | 248 px band edges, #181818 fill, 2 px black frame/centre line, black rows 136-137 and 412-413 identical to Traktor capture (black-run profile matches) |
 | MIX-024 | PASS | hv-shots5/mixer_default.png | black rows at 136-137 and 462-463: deck row 138..461 = 324 px at default Advanced |
 | MIX-025 | HELD-OK | - | capture attempted 3 Dec, controls not located; back on the list for 1.2.x (Strategy ruling, 3 Dec) |
-| MIX-026 | HELD-OK | hv-shots5/parallel.png | Parallel layout skipped by the user (3 Dec); DECKS 2.1.0 aligned 233 px mixer (`parallel2-top` 1.744% diff measured, awaiting independent verifier re-grade) |
+| MIX-026 | PASS | decks-parallel-233.png (commit 8794633) | Independent audit PASS: `decks-parallel-233.png` shows 233 px Traktor mixer (no PAN/cue) between stacked A/B waves and decks; `visual_regions_match_their_references` measured `parallel2-top` `1.744%` diff vs `traktor-4.4.1/05-layouts/parallel.png` (`< 2.000%` limit) |
 | MIX-027 | HELD-OK | - | follows the user's 3 Dec "No, skip it" on the Parallel capture (Strategy ruling, 3 Dec) |
 | MIX-030 | PASS | hv-shots5/t111_empty.png | knob, fader, meter and row positions coincide with Traktor capture (mixer rect shares 1.04%, no knob-body/fader residual in diff) |
 | MIX-031 | PASS | hv-shots5/t111_empty.png | knob, fader, meter and row positions coincide with Traktor capture (mixer rect shares 1.04%, no knob-body/fader residual in diff) |
