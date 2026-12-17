@@ -2266,6 +2266,133 @@ impl App {
                 DoorAction::SetActiveDecks { count } => {
                     self.deck_bank_eh = count > 4;
                 }
+                DoorAction::SetDeckKind { deck, kind } => {
+                    if deck < NDECKS {
+                        eng.decks[deck].live = matches!(kind, combine_engine::deck_dsp::DeckKind::LiveInput);
+                        eng.decks[deck].stems_off = !matches!(kind, combine_engine::deck_dsp::DeckKind::StemRemix);
+                    } else if deck < 8 {
+                        self.v2_runtime.eh_slots[deck - 4].kind = kind;
+                    }
+                }
+                DoorAction::SetDeckRoute { deck, route } => {
+                    if (4..8).contains(&deck) {
+                        self.v2_runtime.eh_slots[deck - 4].route = route;
+                    }
+                }
+                DoorAction::SetDeckEq { deck, low, mid, high } => {
+                    if deck < NDECKS {
+                        eng.decks[deck].eq = [
+                            (high * 0.5).clamp(0.0, 1.0),
+                            (mid * 0.5).clamp(0.0, 1.0),
+                            (low * 0.5).clamp(0.0, 1.0),
+                        ];
+                    }
+                }
+                DoorAction::SetDeckFilter { deck, value } => {
+                    if deck < NDECKS {
+                        eng.decks[deck].filter = value.clamp(0.0, 1.0);
+                    }
+                }
+                DoorAction::SetDeckGain { deck, value } => {
+                    if deck < NDECKS {
+                        eng.decks[deck].gain = (value * 0.5).clamp(0.0, 1.0);
+                    } else if deck < 8 {
+                        self.v2_runtime.eh_slots[deck - 4].gain = value.clamp(0.0, 1.5);
+                    }
+                }
+                DoorAction::SetStemMute { deck, stem, muted } => {
+                    if deck < NDECKS && (stem as usize) < 4 {
+                        eng.decks[deck].stem[stem as usize].mute = muted;
+                    }
+                }
+                DoorAction::DrumFill {
+                    density,
+                    toggle_buildup,
+                    cancel_buildup,
+                    trigger_crash,
+                } => {
+                    if let Some(d) = density {
+                        self.drum_fill_density = d.clamp(0.0, 1.0);
+                        self.drum_fill_on = self.drum_fill_density > 0.0;
+                    }
+                    if toggle_buildup && !cancel_buildup {
+                        self.v2_runtime.shared.trigger_drum_fill_buildup();
+                    }
+                    if cancel_buildup {
+                        self.v2_runtime
+                            .shared
+                            .buildup_active
+                            .store(false, std::sync::atomic::Ordering::Relaxed);
+                    }
+                    if trigger_crash {
+                        self.v2_runtime
+                            .shared
+                            .crashes_triggered
+                            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    }
+                }
+                DoorAction::SynthNote { deck, note, velocity, on } => {
+                    let slot_idx = if deck >= 4 && deck < 8 { Some(deck - 4) } else { None };
+                    if let Some(idx) = slot_idx {
+                        let slot = &mut self.v2_runtime.eh_slots[idx];
+                        slot.kind = combine_engine::deck_dsp::DeckKind::Synth;
+                        slot.active = on;
+                        slot.freq_hz = (440.0 * 2.0f32.powf((note as f32 - 69.0) / 12.0)).clamp(27.5, 1760.0);
+                        if on {
+                            slot.gain = (velocity.clamp(0.0, 1.0) * 0.85).clamp(0.05, 1.5);
+                        }
+                    }
+                }
+                DoorAction::SynthPatch {
+                    deck,
+                    waveform,
+                    cutoff,
+                    fm_amount: _,
+                } => {
+                    if (4..8).contains(&deck) {
+                        use crate::v2_engine_bridge::SynthOscMode;
+                        use combine_engine::deck_dsp::SynthWaveform;
+                        let slot = &mut self.v2_runtime.eh_slots[deck - 4];
+                        slot.osc_mode = match waveform {
+                            SynthWaveform::Sine => SynthOscMode::Sine,
+                            SynthWaveform::Saw => SynthOscMode::Saw,
+                            SynthWaveform::Square => SynthOscMode::Pulse,
+                            SynthWaveform::Triangle => SynthOscMode::SubBass,
+                        };
+                        slot.cutoff_norm = cutoff.clamp(0.05, 1.0);
+                    }
+                }
+                DoorAction::PerfCaptureControl {
+                    start,
+                    stop,
+                    clear,
+                    session_id: _,
+                } => {
+                    if clear {
+                        self.v2_runtime.perf.stop_recording();
+                        self.v2_runtime.perf.script.events.clear();
+                    } else if stop {
+                        self.v2_runtime.perf.stop_recording();
+                    } else if start {
+                        self.v2_runtime
+                            .perf
+                            .start_recording(eng.out_sr as u32, active_decks, playing, faders, eng.master_vol);
+                    }
+                }
+                DoorAction::PluginParam {
+                    deck: _,
+                    plugin_id,
+                    param_id,
+                    value,
+                    ramp_samples,
+                } => {
+                    let _ = self.v2_runtime.plugins.host.queue_parameter(
+                        combine_api::plugin_host::PluginId(plugin_id),
+                        combine_api::plugin_host::ParameterId(param_id),
+                        combine_api::plugin_host::ParameterValue(value),
+                        ramp_samples,
+                    );
+                }
             }
         }
         if self.v2_runtime.perf.recording {
