@@ -1,4 +1,15 @@
-# Combine DECKS 2.1.1 spec STATUS
+# Combine DECKS 2.1.4 spec STATUS
+
+## Independent Verification Addendum (`auditor-4`, `commit=cdb9fa9`, `dirty=no`)
+
+- **Binary & Build Info**: `decks.exe --build-info` -> `version=2.1.4 asio=on stems=on test_build=no commit=cdb9fa9 dirty=no` (verified in `ui-ux-harness` step `5359`); packaged `apps/decks/runs/decks-v2.1.4-win64.zip` (`23.20 MB`, kept by cleanup prune).
+- **Release Test Suite (`--features asio,stems --offline`)**: `1568 passed; 0 failed; 75 ignored` (including `visual_regions_match_their_references ... ok`, step `5337` prior to `headless_service_process.rs` version-string bump from `2.1.1` to `2.1.4`); after updating `tests/headless_service_process.rs` (step `5347`), `decks_headless_service_process_handles_tcp_rpc_and_exits_cleanly` passed `1 passed; 0 failed` (step `5348`).
+- **Yoga Hardware Gate (`tools/yoga-hardware-gate.ps1 -Run100kMeasure`, step `5348`)**: `PASS` (`failures=0`) for `decks-keylock-cli-args`, `decks-keylock-bench-smoke` (`callback mean 0.5 %, 99.9 % 0.5 %, worst 0.06 ms = 1 %`); **hardware note**: `yoga-ssh-reachability` `UNREACHABLE` (`192.168.0.218:22` offline / TCP connect timed out after `3s`), so live Yoga laptop ASIO/controller hardware checks remain deferred until Yoga is online.
+- **Layer 3 UI/UX Harness (`ux-gate-cdb9fa9/summary.json`, step `5359`)**: `decks` `8/8` PASS (`decks-mixer-2deck`, `decks-mixer-4deck`, `decks-preferences`, `decks-parallel`, `decks-controller-editor`, `decks-vinyl`, `decks-stem-deck`, `decks-geometry`, all `1280x990` >= `1100x700`); full-suite harness `44` checks, `failures=0` (note: `link-sync-view` used `headless-check` fallback because `combine-link v0.3.2` lacks `--screenshot`).
+- **Inspected `cdb9fa9` Renders (`read_file`)**:
+  - `decks-mixer-2deck.png` (`1280x990`): `PASS` — `DECKS v2.1.4` header, `E-H`/`FILL`, FX 1 & 2, 2-deck spectral waveforms (`Demo Groove 1/2`), 8 hotcues, 2-channel center mixer (`120.00`, `AUTO`, `MASTER`), and bottom track browser render cleanly with zero clipping, overlap, or stale `Harvesta` text.
+  - `decks-parallel.png` (`1280x990`): `PASS` — `Parallel` layout with 4 stacked full-width waveforms (`A–D`), 4-deck transport/mixer block, and browser aligned cleanly.
+  - `decks-stem-deck.png` (`1280x990`): `PASS` — Deck A & B `STEM` modes active with unified 4-stem lane palette (`DRUMS` amber, `BASS` red, `OTHER` violet, `VOCALS` green), `ACA` / `INST` toggles (`Deck B` showing `ACA` green isolation with `V` active and `D/B/O` dimmed), and clean per-lane controls inside the waveform viewport.
 
 ## DECKS 2.1.1 Independent Verification (`commit=8794633`, `dirty=no`, `auditor-3`)
 

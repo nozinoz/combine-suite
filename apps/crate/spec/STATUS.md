@@ -1,4 +1,19 @@
-# Combine Crate v0.5.1 -- Spec Verification Ledger (`apps/crate/spec/STATUS.md`)
+# Combine Crate v0.5.3 -- Spec Verification Ledger (`apps/crate/spec/STATUS.md`)
+
+## Independent Verification Addendum (`auditor-4`, `commit=d745d57`, `dirty=no`, suite UX gate at `cdb9fa9`)
+
+- **Binary & Build Info**: `crate.exe --build-info` -> `crate version=0.5.3 commit=d745d57 dirty=no` (verified in `yoga-hardware-gate` step `5348` and `ui-ux-harness` step `5359`).
+- **Yoga Hardware Gate & 100k Benchmarks (`tools/yoga-hardware-gate.ps1 -Run100kMeasure`, step `5348`)**: `PASS` (`failures=0`) for `crate-100k-indexed-sort` (`combine_library` 100k indexed sort `<20ms`), `crate-100k-q7b-target` (`CRATE_MEASURE_100K=1` Q-7b `<100ms` minus-query), `crate-scratch-export-ui` (`bytes=328545`), `crate-scratch-export-write` (`export_write::tests`), and `crate-library-untouched` (`C:\CrateLibrary` mtime unchanged `2026-12-17T10:34:12.4793208Z`); **hardware note**: `yoga-ssh-reachability` `UNREACHABLE` (`192.168.0.218:22` offline / TCP connect timed out after `3s`). Note: full `-p crate` release unit test suite was not re-run in the `5337–5359` steps (last full `440 passed` unit run recorded below at `8794633`).
+- **Layer 3 UI/UX Harness (`ux-gate-cdb9fa9/summary.json`, step `5359`)**: `crate` `15/15` PASS (`14` PNGs at `1440x800` + `crate-geometry` >= `1000x650`); full-suite harness `44` checks, `failures=0` (note: `link-sync-view` used `headless-check` fallback because `combine-link v0.3.2` lacks `--screenshot`).
+- **Inspected `d745d57` / `cdb9fa9` Renders (`read_file`)**:
+  - `crate-home.png` (`1440x800`): `PASS` — `LIBRARY ONLINE` scratch path, status pills (`Tracks: 0`, `Inbox: +0`, `Gigs: 0`, `Soulseek: Nozzi`, `Devices: This laptop only`), 3 onboarding cards (`STEP 1–3`), and `Open Library` / `Open DECKS` actions render cleanly.
+  - `crate-library.png` (`1440x800`): `PASS` — `Tracks / Recordings / Sounds` pills, library sidebar, `Search the library 0 of 0`, `List Columns Covers Grouped`, `Hunt All Unmatched`, and track table headers render cleanly in empty scratch state.
+  - `crate-getmusic.png` (`1440x800`): `PASS` — Soulseek search bar, `Filter`, `Flat / By Folder`, `Soulseek: Disconnected` reconnect banner, `WANT LIST · 2`, `DEVICES · 0`, and `STREAMING` panel render with clean spacing and zero overlap.
+  - `crate-editor.png` (`1440x800`): `PASS` — Floating Editor modal over Library (`Sample track 03`, `124.00 BPM`, `8A`), waveform + beatgrid (`bar 33–36`), `Stems / Spectrum / Spectral` toggle, 8 cue slots, and `Gain & EQ` 10-band fader bank + meter render cleanly (bottom of faders clips cleanly at scrollable modal border).
+  - `crate-editor-stems.png` (`1440x800`): `PASS` — `Stems` tab shows `● Engine: Ready (BS-Roformer)`, `Music 4 Stems (BS-Roformer)`, `Separate 4 stems`, `De-bleed DSP` presets + `Vocals tune` knobs, and `Clean up` / `Rebuild` / `Vocal` / `Check` / `Versions` control rows with zero overlap or truncation.
+  - `crate-mashup.png` (`1440x800`): `PASS` — `Mashup` project (`124.00 BPM`, `8A`, `Sample track 12: +0.8% tempo, key matches`), `Volume` tool with unified stem lane palette (`Vocals` green, `Drums` red, `Bass` gold, `Other` purple), interactive 6-point volume curve on `chorus` (`-9 dB` / `0 dB`), hatched `muted` Drums lane, right clip/curve inspector, and bottom transport bar (minor: top `TRACKS` pills truncate long track titles cleanly with ellipsis).
+
+## Historical Baseline (`commit=8794633`, `dirty=no`, `auditor-3`)
 
 Audited against finalized `main` commit **`8794633`** (`dirty=no`, `apps/crate` **0.5.1**; `crate.exe --build-info` -> `crate version=0.5.1 commit=8794633 dirty=no`) by independent verifier `auditor-3` per `AGENTS.md` Section 4 and `.agents/skills/crate-verify/SKILL.md`:
 - All release suites, `tools/yoga-hardware-gate.ps1 -Run100kMeasure` (`CRATE_MEASURE_100K=1`), `tools/ui-ux-harness.ps1 -Component all`, `tools/suite-integration-test.ps1`, and scratch-copy `CRATE_SHOT_*` renders were executed and inspected directly at `8794633`.
