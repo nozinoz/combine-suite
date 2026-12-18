@@ -60,7 +60,9 @@ fn main() {
     println!("cargo:rustc-link-lib=dylib=user32");
     println!("cargo:rustc-link-search={}", out_dir.display());
     println!("cargo:rustc-link-lib=static=asio");
-    if !is_msvc {
+    println!("cargo:rerun-if-env-changed=CXXSTDLIB");
+    let skip_cxxstdlib = env::var_os("CXXSTDLIB").is_some_and(|v| v.is_empty());
+    if !is_msvc && !skip_cxxstdlib {
         println!("cargo:rustc-link-lib=stdc++");
     }
     println!("cargo:rustc-cfg=asio");

@@ -24,9 +24,10 @@ fn decks_headless_service_process_handles_tcp_rpc_and_exits_cleanly() {
         .expect("run decks --build-info");
     assert!(build_out.status.success(), "--build-info failed");
     let bi = String::from_utf8_lossy(&build_out.stdout);
+    let expected_ver = concat!("version=", env!("CARGO_PKG_VERSION"));
     assert!(
-        bi.contains("version=2.1.1"),
-        "expected version=2.1.1 in --build-info, got: {bi}"
+        bi.contains(expected_ver),
+        "expected {expected_ver} in --build-info, got: {bi}"
     );
 
     let mut child = Command::new(exe)

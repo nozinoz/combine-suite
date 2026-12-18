@@ -175,7 +175,15 @@ pub fn apply(a: &mut App, spec: &str) {
                             a.message = a.mx.lm_status.clone();
                         }
                     }
-                    _ => {}
+                    "stem" => {
+                // Synthetic 4-stem demo on Deck A (expanded) + Deck B (collapsed ACA/INST/DBOV strip)
+                a.prefs.stem_flavor[0] = true;
+                a.prefs.stem_flavor[1] = true;
+                a.dui.stem_ctl_hidden[0] = val == "folded";
+                a.dui.stem_ctl_hidden[1] = true;
+                queue(if val == "aca" { "stem-demo:aca" } else { "stem-demo" }.into());
+            }
+            _ => {}
                 }
             }
             "tbl" => match val {
@@ -199,6 +207,14 @@ pub fn apply(a: &mut App, spec: &str) {
                     }
                 }
             },
+            "stem" => {
+                // Synthetic 4-stem demo on Deck A (expanded) + Deck B (collapsed ACA/INST/DBOV strip)
+                a.prefs.stem_flavor[0] = true;
+                a.prefs.stem_flavor[1] = true;
+                a.dui.stem_ctl_hidden[0] = val == "folded";
+                a.dui.stem_ctl_hidden[1] = true;
+                queue(if val == "aca" { "stem-demo:aca" } else { "stem-demo" }.into());
+            }
             _ => {}
         }
     }
@@ -425,6 +441,41 @@ pub fn tick(eng: &mut crate::engine::Engine) {
     // the Vinyl panel resets its dials when the layout is entered (a frame after the first tick), so its tokens are re-applied every frame
     todo.extend(VMX_KEEP.lock().unwrap_or_else(|e| e.into_inner()).iter().cloned());
     for t in todo {
+        if t == "stem-demo" || t == "stem-demo:aca" {
+            use crate::stemdeck::{StemAudio, StemSet, default_labels};
+            let labels = default_labels();
+            for (d_idx, deck) in eng.decks.iter_mut().take(2).enumerate() {
+                if deck.stems.is_none() {
+                    let sr = deck.track.as_ref().map_or(48_000, |tr| tr.sr);
+                    let frames = deck.track.as_ref().map_or(sr as usize * 120, |tr| tr.frames);
+                    let len = frames.min(sr as usize * 120).max(4096);
+                    let make_stem = |k: usize| {
+                        let mut x = vec![0.0f32; len * 2];
+                        let stride = (sr as usize / (4 + k * 2)).max(64);
+                        for (i, s) in x.chunks_exact_mut(2).enumerate() {
+                            let env = if (i % stride) < stride / 3 { 0.85 } else { 0.22 };
+                            let v = env * (((i as f32) * 0.03 * (k as f32 + 1.0)).sin());
+                            s[0] = v;
+                            s[1] = v;
+                        }
+                        let st = StemAudio::new(sr, &x).labelled(&labels[k]);
+                        st.refresh_env(0, len);
+                        std::sync::Arc::new(st)
+                    };
+                    let parts = [make_stem(0), make_stem(1), make_stem(2), make_stem(3)];
+                    deck.stems = Some(std::sync::Arc::new(StemSet { parts, mastering: None }));
+                }
+                deck.stems_off = false;
+                if d_idx == 1 || t == "stem-demo:aca" {
+                    // Showcase ACA isolation (Vocals unmuted, D/B/O muted) on Deck B or when stem=aca
+                    deck.stem[0].mute = true;
+                    deck.stem[1].mute = true;
+                    deck.stem[2].mute = true;
+                    deck.stem[3].mute = false;
+                }
+            }
+            continue;
+        }
         if t == "empty-decks" {
             for d in eng.decks.iter_mut() {
                 d.eject();

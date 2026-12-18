@@ -235,7 +235,8 @@ try {
                 @{ name = "decks-preferences";       file = "decks-preferences.png";       args = "--prefs 0 --shot-state expand --screenshot" },
                 @{ name = "decks-parallel";          file = "decks-parallel.png";          args = "--layout Parallel --decks 4 --screenshot" },
                 @{ name = "decks-controller-editor"; file = "decks-controller-editor.png"; args = "--prefs 22 --shot-state ceditor --screenshot" },
-                @{ name = "decks-vinyl";             file = "decks-vinyl.png";             args = "--layout Vinyl --decks 2 --shot-state skin=mixer --screenshot" }
+                @{ name = "decks-vinyl";             file = "decks-vinyl.png";             args = "--layout Vinyl --decks 2 --shot-state skin=mixer --screenshot" },
+                @{ name = "decks-stem-deck";         file = "decks-stem-deck.png";         args = "--decks 2 --shot-state stem --screenshot" }
             )
             $decksPngs = [System.Collections.Generic.List[object]]::new()
             foreach ($s in $dshots) {
