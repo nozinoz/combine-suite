@@ -1399,8 +1399,21 @@ impl CrateApp {
                 tree_ui(ui, &self.tree, None, self.selected, &mut picked);
                 // LIB-017..019: other computers' libraries are not reachable yet; drawn as the board has them, dimmed, doing nothing
                 ui.add_space(6.0);
-                ui.label(RichText::new("OTHER DEVICES").size(11.0).extra_letter_spacing(0.4).color(theme::GREY));
                 let sample = self.shot.is_some() && crate::board_sample::on();
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("OTHER DEVICES").size(11.0).extra_letter_spacing(0.4).color(theme::GREY));
+                    if self.shot.is_none() {
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if ui
+                                .add(egui::Button::new(RichText::new("CDJ\u{2026}").size(10.0).color(theme::GREY)).frame(false))
+                                .on_hover_text("Inspect CDJ dbserver metadata over Pro DJ Link")
+                                .clicked()
+                            {
+                                self.remote_browse.open_cdj_inspector(None);
+                            }
+                        });
+                    }
+                });
                 if sample {
                     for (name, count, online) in [("Mini PC", Some("4,020"), true), ("Carbon", Some("2,870"), true), ("Gig laptop", None, false)] {
                         let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 26.0), egui::Sense::hover());

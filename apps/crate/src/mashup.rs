@@ -1347,6 +1347,331 @@ pub fn render_title(p: &Project) -> String {
     }
 }
 
+// ---- Combine Assist Smart Set & Mashup Curve Preset JSON Import -------------------------------------------------------------------------------------------
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct AssistCurvePoint {
+    pub bar: f32,
+    pub deck_a_bass: f32,
+    pub deck_b_bass: f32,
+    pub deck_a_vocal: f32,
+    pub deck_b_vocal: f32,
+    pub crossfader: f32,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct AssistMashupPreset {
+    pub preset_id: String,
+    pub name: String,
+    pub transition_bars: u32,
+    pub bass_swap_bar: f32,
+    pub vocal_duck_db: f32,
+    pub hpf_sweep_hz: f32,
+    pub curve_points: Vec<AssistCurvePoint>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct AssistSmartSetTrack {
+    pub slot: usize,
+    pub id: i64,
+    pub title: String,
+    pub artist: String,
+    pub bpm: Option<f64>,
+    pub key: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct AssistSmartSetDraft {
+    pub title: String,
+    pub gig_order: Vec<AssistSmartSetTrack>,
+    pub presets: Vec<AssistMashupPreset>,
+}
+
+fn parse_assist_curve_preset_val(v: &crate::soulseek::JsonVal) -> Option<AssistMashupPreset> {
+    let o = v.as_obj()?;
+    let pts_arr = o.get("curve_points").and_then(|x| x.as_arr())?;
+    let mut curve_points = Vec::with_capacity(pts_arr.len());
+    for p in pts_arr {
+        let Some(po) = p.as_obj() else { continue };
+        curve_points.push(AssistCurvePoint {
+            bar: po.get("bar").and_then(|x| x.as_f64()).unwrap_or(0.0) as f32,
+            deck_a_bass: po.get("deck_a_bass").and_then(|x| x.as_f64()).unwrap_or(1.0) as f32,
+            deck_b_bass: po.get("deck_b_bass").and_then(|x| x.as_f64()).unwrap_or(1.0) as f32,
+            deck_a_vocal: po.get("deck_a_vocal").and_then(|x| x.as_f64()).unwrap_or(1.0) as f32,
+            deck_b_vocal: po.get("deck_b_vocal").and_then(|x| x.as_f64()).unwrap_or(1.0) as f32,
+            crossfader: po.get("crossfader").and_then(|x| x.as_f64()).unwrap_or(0.0) as f32,
+        });
+    }
+    if curve_points.is_empty() {
+        return None;
+    }
+    Some(AssistMashupPreset {
+        preset_id: o
+            .get("preset_id")
+            .and_then(|x| x.as_str())
+            .unwrap_or("assist-preset")
+            .to_string(),
+        name: o
+            .get("name")
+            .and_then(|x| x.as_str())
+            .unwrap_or("Assist Mashup Curve")
+            .to_string(),
+        transition_bars: o
+            .get("transition_bars")
+            .and_then(|x| x.as_u64())
+            .unwrap_or(8)
+            .max(1) as u32,
+        bass_swap_bar: o.get("bass_swap_bar").and_then(|x| x.as_f64()).unwrap_or(4.0) as f32,
+        vocal_duck_db: o.get("vocal_duck_db").and_then(|x| x.as_f64()).unwrap_or(0.0) as f32,
+        hpf_sweep_hz: o.get("hpf_sweep_hz").and_then(|x| x.as_f64()).unwrap_or(180.0) as f32,
+        curve_points,
+    })
+}
+
+fn parse_smart_set_draft_obj(
+    draft_obj: &std::collections::HashMap<String, crate::soulseek::JsonVal>,
+) -> AssistSmartSetDraft {
+    let mut out = AssistSmartSetDraft {
+        title: draft_obj
+            .get("title")
+            .and_then(|v| v.as_str())
+            .unwrap_or("Assist Smart Set")
+            .to_string(),
+        ..Default::default()
+    };
+
+    if let Some(payload) = draft_obj.get("payload").and_then(|v| v.as_obj()) {
+        // Format A: generate_smart_set_mashup_draft payload (`gig_order` + `mashup_presets`)
+        if let Some(arr) = payload.get("gig_order").and_then(|v| v.as_arr()) {
+            for (idx, item) in arr.iter().enumerate() {
+                let Some(o) = item.as_obj() else { continue };
+                out.gig_order.push(AssistSmartSetTrack {
+                    slot: o.get("slot").and_then(|v| v.as_u64()).unwrap_or((idx + 1) as u64) as usize,
+                    id: o.get("id").and_then(|v| v.as_i64()).unwrap_or(0),
+                    title: o.get("title").and_then(|v| v.as_str()).unwrap_or("").to_string(),
+                    artist: o.get("artist").and_then(|v| v.as_str()).unwrap_or("").to_string(),
+                    bpm: o.get("bpm").and_then(|v| v.as_f64()).filter(|b| *b > 0.0),
+                    key: o.get("key").and_then(|v| v.as_str()).unwrap_or("").to_string(),
+                });
+            }
+        }
+        // Format B: demo_draft_bundle / SmartSetPlan payload (`tracks` + `transitions`)
+        if out.gig_order.is_empty() {
+            if let Some(arr) = payload.get("tracks").and_then(|v| v.as_arr()) {
+                for (idx, entry) in arr.iter().enumerate() {
+                    let Some(eo) = entry.as_obj() else { continue };
+                    let track_obj = eo.get("track").and_then(|v| v.as_obj()).unwrap_or(eo);
+                    out.gig_order.push(AssistSmartSetTrack {
+                        slot: eo.get("slot").and_then(|v| v.as_u64()).unwrap_or((idx + 1) as u64) as usize,
+                        id: track_obj.get("id").and_then(|v| v.as_i64()).unwrap_or(0),
+                        title: track_obj.get("title").and_then(|v| v.as_str()).unwrap_or("").to_string(),
+                        artist: track_obj.get("artist").and_then(|v| v.as_str()).unwrap_or("").to_string(),
+                        bpm: track_obj.get("bpm").and_then(|v| v.as_f64()).filter(|b| *b > 0.0),
+                        key: track_obj
+                            .get("key_text")
+                            .or_else(|| track_obj.get("key"))
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("")
+                            .to_string(),
+                    });
+                }
+            }
+        }
+        if let Some(arr) = payload.get("mashup_presets").and_then(|v| v.as_arr()) {
+            for item in arr {
+                if let Some(p) = parse_assist_curve_preset_val(item) {
+                    out.presets.push(p);
+                }
+            }
+        }
+        if out.presets.is_empty() {
+            if let Some(arr) = payload.get("transitions").and_then(|v| v.as_arr()) {
+                for tr in arr {
+                    if let Some(preset_val) = tr.as_obj().and_then(|o| o.get("mashup_preset")) {
+                        if let Some(p) = parse_assist_curve_preset_val(preset_val) {
+                            out.presets.push(p);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Fallback: extract gig_order / synthetic curve presets from `operations` or `accepted_operations`
+    let ops_arr = draft_obj
+        .get("operations")
+        .or_else(|| draft_obj.get("accepted_operations"))
+        .and_then(|v| v.as_arr());
+    if let Some(ops) = ops_arr {
+        for op in ops {
+            let Some(oo) = op.as_obj() else { continue };
+            let action = oo.get("action").and_then(|v| v.as_str()).unwrap_or("");
+            let after = oo.get("after").and_then(|v| v.as_obj());
+            if action == "propose_gig_order_slot" && out.gig_order.is_empty() {
+                if let Some(ao) = after {
+                    let label = oo.get("track_label").and_then(|v| v.as_str()).unwrap_or("");
+                    let (artist, title) = label
+                        .split_once(" - ")
+                        .map(|(a, t)| (a.trim().to_string(), t.trim().to_string()))
+                        .unwrap_or_else(|| (String::new(), label.trim().to_string()));
+                    out.gig_order.push(AssistSmartSetTrack {
+                        slot: ao.get("gig_order").and_then(|v| v.as_u64()).unwrap_or((out.gig_order.len() + 1) as u64) as usize,
+                        id: oo.get("target_id").and_then(|v| v.as_i64()).unwrap_or(0),
+                        title,
+                        artist,
+                        bpm: ao.get("bpm").and_then(|v| v.as_f64()).filter(|b| *b > 0.0),
+                        key: ao.get("key").and_then(|v| v.as_str()).unwrap_or("").to_string(),
+                    });
+                }
+            } else if action == "propose_mashup_curve_preset" && out.presets.is_empty() {
+                if let Some(ao) = after {
+                    let t_bars = ao.get("transition_bars").and_then(|v| v.as_u64()).unwrap_or(8).max(1) as u32;
+                    let swap_bar = ao.get("bass_swap_bar").and_then(|v| v.as_f64()).unwrap_or(t_bars as f64 * 0.5) as f32;
+                    let vocal_duck_db = ao.get("vocal_duck_db").and_then(|v| v.as_f64()).unwrap_or(0.0) as f32;
+                    let hpf_sweep_hz = ao.get("hpf_sweep_hz").and_then(|v| v.as_f64()).unwrap_or(180.0) as f32;
+                    let name = ao
+                        .get("mashup_preset")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("Assist Curve Preset")
+                        .to_string();
+                    let duck_lin = if vocal_duck_db < -6.0 { 0.20 } else if vocal_duck_db < -1.0 { 0.65 } else { 0.90 };
+                    out.presets.push(AssistMashupPreset {
+                        preset_id: oo.get("op_id").and_then(|v| v.as_str()).unwrap_or("assist-op").to_string(),
+                        name,
+                        transition_bars: t_bars,
+                        bass_swap_bar: swap_bar,
+                        vocal_duck_db,
+                        hpf_sweep_hz,
+                        curve_points: vec![
+                            AssistCurvePoint { bar: 0.0, deck_a_bass: 1.0, deck_b_bass: 0.0, deck_a_vocal: 1.0, deck_b_vocal: 0.15, crossfader: -1.0 },
+                            AssistCurvePoint { bar: swap_bar * 0.5, deck_a_bass: 0.90, deck_b_bass: 0.15, deck_a_vocal: duck_lin, deck_b_vocal: 0.45, crossfader: -0.45 },
+                            AssistCurvePoint { bar: swap_bar, deck_a_bass: 0.10, deck_b_bass: 0.95, deck_a_vocal: duck_lin * 0.4, deck_b_vocal: 0.90, crossfader: 0.0 },
+                            AssistCurvePoint { bar: t_bars as f32, deck_a_bass: 0.0, deck_b_bass: 1.0, deck_a_vocal: 0.0, deck_b_vocal: 1.0, crossfader: 1.0 },
+                        ],
+                    });
+                }
+            }
+        }
+    }
+
+    out.gig_order.sort_by_key(|t| t.slot);
+    out
+}
+
+/// Parse Combine Assist JSON output (`combine.assist.bundle.v1`, `combine.assist.draft.v1` for
+/// `DraftPipelineKind::SmartSetMashupPlanner`, `combine.assist.accepted.v1`, standalone `SmartSetPlan`,
+/// or standalone `build_mashup_curve_preset` JSON).
+pub fn parse_assist_smart_set_json(json_str: &str) -> Result<AssistSmartSetDraft, String> {
+    let val = crate::soulseek::JsonVal::parse(json_str)
+        .map_err(|e| format!("Invalid Combine Assist JSON: {e}"))?;
+    let obj = val
+        .as_obj()
+        .ok_or_else(|| "Expected JSON object in Combine Assist draft".to_string())?;
+
+    // 1. Standalone MashupCurvePreset JSON (`build_mashup_curve_preset` output)
+    if let Some(preset) = parse_assist_curve_preset_val(&val) {
+        return Ok(AssistSmartSetDraft {
+            title: preset.name.clone(),
+            gig_order: Vec::new(),
+            presets: vec![preset],
+        });
+    }
+
+    // 2. Full bundle (`combine.assist.bundle.v1`) or accepted bundle (`combine.assist.accepted.v1`)
+    let draft_list = obj
+        .get("drafts")
+        .or_else(|| obj.get("accepted_drafts"))
+        .and_then(|v| v.as_arr());
+    if let Some(arr) = draft_list {
+        for d in arr {
+            let Some(do_) = d.as_obj() else { continue };
+            let pipe = do_.get("pipeline").and_then(|v| v.as_str()).unwrap_or("");
+            if pipe == "smart_set_mashup_planner" || pipe == "SmartSetMashupPlanner" {
+                return Ok(parse_smart_set_draft_obj(do_));
+            }
+        }
+        return Err("No smart_set_mashup_planner draft found in Combine Assist bundle".to_string());
+    }
+
+    // 3. Single ReviewableDiffDraft
+    if obj.get("payload").is_some() || obj.get("operations").is_some() || obj.get("accepted_operations").is_some() {
+        let draft = parse_smart_set_draft_obj(obj);
+        if !draft.gig_order.is_empty() || !draft.presets.is_empty() {
+            return Ok(draft);
+        }
+    }
+
+    // 4. Standalone SmartSetPlan JSON (`tracks` + `transitions`)
+    if obj.get("tracks").is_some() || obj.get("transitions").is_some() {
+        let mut synthetic = std::collections::HashMap::new();
+        synthetic.insert("payload".to_string(), val.clone());
+        let draft = parse_smart_set_draft_obj(&synthetic);
+        if !draft.gig_order.is_empty() || !draft.presets.is_empty() {
+            return Ok(draft);
+        }
+    }
+
+    Err("JSON does not contain a Smart Set or Mashup curve preset".to_string())
+}
+
+fn gain_to_curve_db(linear: f32) -> f64 {
+    if !linear.is_finite() || linear <= 0.06 {
+        -24.0
+    } else {
+        let db = 20.0 * (linear as f64).log10();
+        ((db.clamp(-24.0, 6.0) * 10.0).round()) / 10.0
+    }
+}
+
+/// Apply an imported [`AssistMashupPreset`] onto matching `Bass` and `Vocals` clips of `Project`.
+/// Returns the number of clips whose volume curve was updated.
+pub fn apply_assist_curve_preset(
+    p: &mut Project,
+    preset: &AssistMashupPreset,
+    transition_start_bar: Option<f64>,
+) -> usize {
+    if preset.curve_points.is_empty() {
+        return 0;
+    }
+    let t_bars = preset.transition_bars.max(1) as f64;
+    let mut updated = 0usize;
+
+    for clip in &mut p.clips {
+        let is_deck_b = clip.track >= 1;
+        let selector: Option<fn(&AssistCurvePoint) -> f32> = match (clip.stem, is_deck_b) {
+            (Stem::Bass, false) => Some(|pt| pt.deck_a_bass),
+            (Stem::Bass, true) => Some(|pt| pt.deck_b_bass),
+            (Stem::Vocals, false) => Some(|pt| pt.deck_a_vocal),
+            (Stem::Vocals, true) => Some(|pt| pt.deck_b_vocal),
+            _ => None,
+        };
+        let Some(pick_gain) = selector else { continue };
+
+        let mut pts: Vec<(f64, f64)> = Vec::with_capacity(preset.curve_points.len());
+        for pt in &preset.curve_points {
+            let frac = match transition_start_bar {
+                Some(start_bar) => ((start_bar + pt.bar as f64 - clip.pos) / clip.len.max(1e-6)).clamp(0.0, 1.0),
+                None => (pt.bar as f64 / t_bars).clamp(0.0, 1.0),
+            };
+            let db = gain_to_curve_db(pick_gain(pt)) - clip.level_db;
+            if let Some(last) = pts.last_mut() {
+                if (last.0 - frac).abs() < 1e-4 {
+                    last.1 = db;
+                    continue;
+                }
+            }
+            pts.push((frac, db));
+        }
+        pts.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+        clip.points = pts;
+        updated += 1;
+    }
+    if p.name.trim().is_empty() || p.name == "Untitled mashup" {
+        p.name = preset.name.clone();
+    }
+    updated
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1787,5 +2112,88 @@ mod tests {
         assert_eq!(good.severity, ClashSeverity::Clean, "{good:?}");
         assert_eq!(bad.severity, ClashSeverity::Clash, "{bad:?}");
         assert!(good.score > bad.score + 30);
+    }
+
+    #[test]
+    fn assist_smart_set_bundle_and_curve_preset_import_roundtrip() {
+        // Exact bundle schema from apps/assist/src/drafts.rs (`SmartSetMashupPlanner`)
+        let bundle_json = r#"{
+            "schema": "combine.assist.bundle.v1",
+            "db_path": "preview://SQLITE_OPEN_READ_ONLY",
+            "read_only_enforced": true,
+            "drafts": [
+                {
+                    "schema": "combine.assist.draft.v1",
+                    "draft_id": "draft-smart-set-mashup-01b",
+                    "pipeline": "smart_set_mashup_planner",
+                    "title": "Smart Set & Mashup Planner (8A, 120-126 BPM)",
+                    "read_only_verified": true,
+                    "summary": "2 Gig Order tracks",
+                    "operations": [],
+                    "payload": {
+                        "gig_order": [
+                            { "slot": 1, "id": 10, "title": "Opening Groove", "artist": "Artist A", "bpm": 122.0, "key": "8A" },
+                            { "slot": 2, "id": 11, "title": "Peak Driver", "artist": "Artist B", "bpm": 124.0, "key": "9A" }
+                        ],
+                        "mashup_presets": [
+                            {
+                                "preset_id": "mashup-10-11",
+                                "name": "Vocal Duck & Bass Swap (Artist A -> Artist B)",
+                                "transition_bars": 16,
+                                "bass_swap_bar": 8.0,
+                                "vocal_duck_db": -9.0,
+                                "hpf_sweep_hz": 320.0,
+                                "curve_points": [
+                                    { "bar": 0.0, "deck_a_bass": 1.0, "deck_b_bass": 0.0, "deck_a_vocal": 1.0, "deck_b_vocal": 0.15, "crossfader": -1.0 },
+                                    { "bar": 4.0, "deck_a_bass": 0.9, "deck_b_bass": 0.15, "deck_a_vocal": 0.65, "deck_b_vocal": 0.35, "crossfader": -0.45 },
+                                    { "bar": 8.0, "deck_a_bass": 0.1, "deck_b_bass": 0.95, "deck_a_vocal": 0.2, "deck_b_vocal": 0.9, "crossfader": 0.0 },
+                                    { "bar": 16.0, "deck_a_bass": 0.0, "deck_b_bass": 1.0, "deck_a_vocal": 0.0, "deck_b_vocal": 1.0, "crossfader": 1.0 }
+                                ]
+                            }
+                        ]
+                    }
+                }
+            ]
+        }"#;
+
+        let parsed = parse_assist_smart_set_json(bundle_json).expect("parse Assist bundle");
+        assert_eq!(parsed.gig_order.len(), 2);
+        assert_eq!(parsed.gig_order[0].title, "Opening Groove");
+        assert_eq!(parsed.gig_order[1].key, "9A");
+        assert_eq!(parsed.presets.len(), 1);
+        assert_eq!(parsed.presets[0].transition_bars, 16);
+        assert_eq!(parsed.presets[0].curve_points.len(), 4);
+
+        let mut p = Project::new();
+        p.add_track(MTrack { uid: [1; 16], title: "Opening Groove".into(), path: String::new(), bpm: 122.0, key: "8A".into(), first_beat: 0.0 });
+        p.add_track(MTrack { uid: [2; 16], title: "Peak Driver".into(), path: String::new(), bpm: 124.0, key: "9A".into(), first_beat: 0.0 });
+        p.add_whole_clips(0, 40.0, 0.0);
+        p.add_whole_clips(1, 40.0, 0.0);
+
+        let updated = apply_assist_curve_preset(&mut p, &parsed.presets[0], None);
+        assert_eq!(updated, 4); // Deck A Bass + Vocals, Deck B Bass + Vocals
+        let deck_a_bass = p.clips.iter().find(|c| c.track == 0 && c.stem == Stem::Bass).unwrap();
+        let deck_b_bass = p.clips.iter().find(|c| c.track == 1 && c.stem == Stem::Bass).unwrap();
+        assert!(deck_a_bass.db_at(0.0) > -0.5);
+        assert!(deck_a_bass.db_at(1.0) <= -23.0);
+        assert!(deck_b_bass.db_at(0.0) <= -23.0);
+        assert!(deck_b_bass.db_at(1.0) > -0.5);
+
+        // Standalone build_mashup_curve_preset JSON format
+        let preset_only = r#"{
+            "preset_id": "mashup-1-2",
+            "name": "8-Bar Low Swap (A -> B)",
+            "transition_bars": 8,
+            "bass_swap_bar": 4.0,
+            "vocal_duck_db": 0.0,
+            "hpf_sweep_hz": 180.0,
+            "curve_points": [
+                { "bar": 0.0, "deck_a_bass": 1.0, "deck_b_bass": 0.0, "deck_a_vocal": 1.0, "deck_b_vocal": 0.15, "crossfader": -1.0 },
+                { "bar": 8.0, "deck_a_bass": 0.0, "deck_b_bass": 1.0, "deck_a_vocal": 0.0, "deck_b_vocal": 1.0, "crossfader": 1.0 }
+            ]
+        }"#;
+        let standalone = parse_assist_smart_set_json(preset_only).expect("parse standalone MashupCurvePreset");
+        assert_eq!(standalone.presets.len(), 1);
+        assert_eq!(standalone.presets[0].preset_id, "mashup-1-2");
     }
 }
