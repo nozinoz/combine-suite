@@ -1,6 +1,15 @@
-# Combine Crate v0.5.3 -- Spec Verification Ledger (`apps/crate/spec/STATUS.md`)
+# Combine Crate v0.5.4 -- Spec Verification Ledger (`apps/crate/spec/STATUS.md`)
 
-## Independent Verification Addendum (`auditor-4`, `commit=d745d57`, `dirty=no`, suite UX gate at `cdb9fa9`)
+## Independent Verification Addendum (`auditor-4`, `commit=57d7c18`, `dirty=no`)
+
+- **Binary & Build Info**: `crate.exe --build-info` -> `crate version=0.5.4 commit=57d7c18 dirty=no` (verified in `ui-ux-harness` step `5486`).
+- **Unit Test Suite (`cargo test -p crate`, step `5481`)**: `445 passed; 0 failed; 5 ignored` (`33.80s`; companion `combine-console` suite `35 passed; 0 failed; 0 ignored`).
+- **Layer 3 UI/UX Harness (`steps\5486\output.txt`, `ux-gate-final`)**: `ui-ux-harness.ps1 -Component crate` `15/15` `PASS` (`crate-home` through `crate-export-gig` + `crate-geometry`, `failures=0`), followed by `-Component console` `5/5` `PASS` (`ux-gate-final/summary.json`, `failures=0`, which holds the final `console` run JSON).
+- **Inspected `57d7c18` & `8c45644` Renders (`read_file`)**:
+  - `ux-gate-final/crate-editor.png`: `PASS` — `Gain & EQ` tab in the floating Editor modal fits all 10 EQ faders (`31`, `62`, `125`, `250`, `500`, `1k`, `2k`, `4k`, `8k`, `16k` with `+12`..`-12` ticks), the `GAIN` fader, and the `+4`..`-20 dB` LED peak meter cleanly above the modal's bottom border (`132px` modal fit) with zero clipping or overlap.
+  - `ux-gate-8c45644/crate-mashup.png` (and `ux-gate-final/crate-mashup.png`): `PASS` — Top `TRACKS` header pills now display full distinguishing titles `Sample track 03` and `Sample track 12` without ellipsis truncation; timeline stem lanes, 6-point `chorus` volume curve, right clip inspector, and transport controls render cleanly.
+
+## Prior Addendum (`auditor-4`, `commit=d745d57`, `dirty=no`, suite UX gate at `cdb9fa9`)
 
 - **Binary & Build Info**: `crate.exe --build-info` -> `crate version=0.5.3 commit=d745d57 dirty=no` (verified in `yoga-hardware-gate` step `5348` and `ui-ux-harness` step `5359`).
 - **Yoga Hardware Gate & 100k Benchmarks (`tools/yoga-hardware-gate.ps1 -Run100kMeasure`, step `5348`)**: `PASS` (`failures=0`) for `crate-100k-indexed-sort` (`combine_library` 100k indexed sort `<20ms`), `crate-100k-q7b-target` (`CRATE_MEASURE_100K=1` Q-7b `<100ms` minus-query), `crate-scratch-export-ui` (`bytes=328545`), `crate-scratch-export-write` (`export_write::tests`), and `crate-library-untouched` (`C:\CrateLibrary` mtime unchanged `2026-12-17T10:34:12.4793208Z`); **hardware note**: `yoga-ssh-reachability` `UNREACHABLE` (`192.168.0.218:22` offline / TCP connect timed out after `3s`). Note: full `-p crate` release unit test suite was not re-run in the `5337–5359` steps (last full `440 passed` unit run recorded below at `8794633`).
