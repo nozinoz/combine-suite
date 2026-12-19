@@ -272,7 +272,16 @@ impl CrateApp {
         // the waveform starts loading when the window opens on a song, and is dropped when it closes on another
         if self.editor_wave.as_ref().map_or(true, |l| l.uid != uid) {
             // test renders only: CRATE_SHOT_EDITOR_WAVE=1 gives the Editor a finished waveform (a 6 minute synthetic kick pattern) so the tools are drawn live
-            self.editor_wave = if self.shot.is_some() && !shot_empty && (std::env::var_os("CRATE_SHOT_EDITOR_WAVE").is_some() || std::env::var_os("CRATE_SHOT_EDITOR_SPECTRAL").is_some() || std::env::var_os("CRATE_SHOT_EDITOR_TAB").is_some() || std::env::var_os("CRATE_SHOT_TAGDLG").is_some() || std::env::var_os("CRATE_SHOT_EDITOR_AUDIO").is_some()) {
+            self.editor_wave = if self.shot.is_some()
+                && !shot_empty
+                && (std::env::var_os("CRATE_SHOT_EDITOR_WAVE").is_some()
+                    || std::env::var_os("CRATE_SHOT_EDITOR_SPECTRAL").is_some()
+                    || std::env::var_os("CRATE_SHOT_EDITOR_TAB").is_some()
+                    || std::env::var_os("CRATE_SHOT_TAGDLG").is_some()
+                    || std::env::var_os("CRATE_SHOT_EDITOR_AUDIO").is_some()
+                    || std::env::var_os("CRATE_SHOT_EDITOR_TIP").is_some()
+                    || std::env::var_os("CRATE_SHOT_HOVER").is_some())
+            {
                 Some(WaveLoad::synthetic(uid))
             } else {
                 r.path.clone().filter(|p| !p.is_empty() && !shot_empty).map(|p| WaveLoad::start(uid, p))

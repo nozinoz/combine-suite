@@ -296,3 +296,14 @@ fn empty_home_and_recordings_render_compact_onboarding_and_empty_card() {
     drop(app);
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[test]
+fn decks_and_legacy_harvesta_process_names_are_recognized() {
+    use super::super::is_decks_or_legacy_process_name;
+    assert!(is_decks_or_legacy_process_name("decks.exe"));
+    assert!(is_decks_or_legacy_process_name("DECKS.EXE"));
+    assert!(is_decks_or_legacy_process_name("harvesta_pro.exe"));
+    assert!(is_decks_or_legacy_process_name("Harvesta.exe"));
+    assert!(!is_decks_or_legacy_process_name("crate.exe"));
+    assert!(!is_decks_or_legacy_process_name("notepad.exe"));
+}

@@ -6,7 +6,7 @@
 //! `minus` `plus` `set=<bpm>` `tap` `half` `double` `third` `left` `right` `left-lot` `right-lot` `drag` `drag=<ms>`
 //! `downbeat` `marker` `marker=<bpm>` `reanalyse` `lock`
 //! `pad=<1..8>` `cue-add` `cue-snap` `cue-delete` `cue-rename=<name>` `cue-type=<cue|fadein|fadeout|loop>` `cue-colour=<0..5>` `cue-drag=<ms>`
-//! `loop-in` `loop-out` `loop-save` `trim-start` `trim-end` `gain=<db>` `autogain` `zoom=<4|8|16|32|64>` `zoom-in` `zoom-out`.
+//! `loop-in` `loop-out` `loop-save` `trim-start` `trim-end` `trim-clear` `gain=<db>` `autogain` `zoom=<4|8|16|32|64>` `zoom-in` `zoom-out`.
 
 use super::editor_view::{Beats, ZOOMS};
 use super::CrateApp;
@@ -18,14 +18,23 @@ use std::path::Path;
 
 impl CrateApp {
     pub(super) fn editor_after_shot(&mut self) {
-        static DONE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
         let Ok(ops) = std::env::var("CRATE_SHOT_EDITOR_AFTER") else { return };
-        if self.editor.is_none() || DONE.swap(true, std::sync::atomic::Ordering::Relaxed) {
+        if self.editor.is_none() || self.ed.after_shot_done {
             return;
         }
+        self.ed.after_shot_done = true;
         let (Some(uid), Ok(l)) = (self.editor, &self.library) else { return };
         let h = l.handle.clone();
         let db = l.dir.join(crate::library::DB_NAME);
+        if self.ed.head_ms <= 0.0 {
+            if let Some(ms) = std::env::var("CRATE_SHOT_EDITOR_HEAD")
+                .ok()
+                .and_then(|v| v.parse::<f64>().ok())
+                .or_else(|| std::env::var_os("CRATE_SHOT_EDITOR_SAMPLE").map(|_| 66_400.0))
+            {
+                self.ed.head_ms = ms;
+            }
+        }
         apply_after_ops(&h, &db, uid, &ops, &mut self.ed);
         self.panel_cues = h.get_cues(uid).ok().map(|c| (uid, c));
         self.editor_grid = h.get_grid(uid).ok().map(|g| (uid, g));
@@ -54,6 +63,12 @@ pub(super) fn apply_after_ops(
         if op == "pad" || op.starts_with("pad=") {
             if let Some(n) = op.strip_prefix("pad=").and_then(|v| v.parse::<i64>().ok()) {
                 ed.pad = (n - 1).clamp(0, 7);
+                let cues = cue_edit::read(db, uid, sr);
+                if let Some(c) = cues.iter().find(|c| c.slot == Some(ed.pad)) {
+                    head_ms = c.pos_ms.max(0.0);
+                    ed.head_ms = head_ms;
+                    ed.after_head_set = true;
+                }
             }
             continue;
         }
@@ -174,6 +189,10 @@ pub(super) fn apply_after_ops(
             let _ = ed_store::write(h, uid, Set::Trim(ex.trim.0, Some(head_ms + 120_000.0)));
             continue;
         }
+        if op == "trim-clear" {
+            let _ = ed_store::write(h, uid, Set::Trim(None, None));
+            continue;
+        }
         if op == "autogain" {
             let _ = ed_store::write(h, uid, Set::Gain(Some(-3.2)));
             ed.gain_buf = "-3.2".to_string();
@@ -288,6 +307,12 @@ mod tests {
         assert_eq!(ed.cues.len(), 1);
         assert_eq!(ed.cues[0].name, "Drop");
         assert_eq!(ed.cues[0].kind, "fadeout");
+
+        // Pad jump & trim-clear
+        apply_after_ops(&lib.handle, &db, uid, "pad=2,trim-clear", &mut ed);
+        assert!((ed.head_ms - 66_400.0).abs() < 1.0);
+        assert!(ed.after_head_set);
+        assert_eq!(ed.extras.trim, (None, None));
 
         lib.close();
         let _ = std::fs::remove_dir_all(&dir);

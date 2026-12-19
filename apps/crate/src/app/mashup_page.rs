@@ -125,6 +125,37 @@ thread_local! {
     static STATE: RefCell<Option<Mashup>> = const { RefCell::new(None) };
 }
 
+/// Returns `(title, uid, bpm, key)` of the first track in the active Mashup project (if any), for Library inspector compatibility badges.
+pub(super) fn active_seed() -> Option<(String, [u8; 16], f64, String)> {
+    STATE.with(|s| {
+        s.borrow()
+            .as_ref()
+            .and_then(|m| m.p.tracks.first())
+            .map(|t| (t.title.clone(), t.uid, t.bpm, t.key.clone()))
+    })
+}
+
+/// Shared color-coded compatibility badge pill (`Clean` green, `Caution` amber, `Clash` red).
+pub(super) fn compat_badge_ui(ui: &mut egui::Ui, compat: &mashup::StemCompatibility, prefix: Option<&str>) {
+    let (fill, stroke, text_col) = match compat.severity {
+        mashup::ClashSeverity::Clean => (theme::OK_FILL, theme::OK_LINE, theme::OK_TEXT),
+        mashup::ClashSeverity::Caution => (theme::WARN_FILL, theme::WARN_LINE, theme::WARN_TEXT),
+        mashup::ClashSeverity::Clash => (theme::DANGER_FILL, theme::DANGER_LINE, Color32::from_rgb(0xF2, 0x8B, 0x82)),
+    };
+    let label = match prefix {
+        Some(p) => format!("{} \u{00B7} {p}", compat.badge),
+        None => compat.badge.clone(),
+    };
+    egui::Frame::new()
+        .fill(fill)
+        .stroke(egui::Stroke::new(1.0, stroke))
+        .corner_radius(11.0)
+        .inner_margin(egui::Margin::symmetric(8, 2))
+        .show(ui, |ui| {
+            ui.label(RichText::new(label).size(11.0).color(text_col)).on_hover_text(&compat.detail);
+        });
+}
+
 impl Mashup {
     fn new() -> Mashup {
         Mashup {
@@ -721,6 +752,9 @@ impl CrateApp {
                     egui::Frame::new().fill(theme::OK_FILL).stroke(egui::Stroke::new(1.0, theme::OK_LINE)).corner_radius(11.0).inner_margin(egui::Margin::symmetric(9, 2)).show(ui, |ui| {
                         ui.label(RichText::new(note).size(12.0).color(theme::OK_TEXT));
                     });
+                    if let Some(compat) = mashup::score_project_compatibility(&m.p, &m.audio) {
+                        compat_badge_ui(ui, &compat, None);
+                    }
                 }
                 // MSH-009/010: the line is drawn only when it fits after the pills (at 1440 it would overprint them)
                 let full = "Sources untouched \u{00B7} the result is a new file in Crate's folder";
@@ -1738,6 +1772,36 @@ impl CrateApp {
                     ui.add_space(8.0);
                     super::empty_state::empty_box(ui, "Click a block on the timeline to see its details");
                 }
+                if let Some(compat) = mashup::score_project_compatibility(&m.p, &m.audio) {
+                    ui.add_space(8.0);
+                    egui::Frame::new()
+                        .fill(theme::BOARD_PANEL)
+                        .stroke(egui::Stroke::new(1.0, theme::BOARD_LINE))
+                        .corner_radius(10.0)
+                        .inner_margin(10.0)
+                        .show(ui, |ui| {
+                            ui.set_width(ui.available_width());
+                            ui.horizontal(|ui| {
+                                ui.label(RichText::new("STEM COMPATIBILITY").size(10.5).color(theme::GREY));
+                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                    compat_badge_ui(ui, &compat, None);
+                                });
+                            });
+                            ui.add_space(4.0);
+                            ui.label(
+                                RichText::new(format!(
+                                    "Harmonic {}% \u{00B7} Vocal/Bass {}% \u{00B7} Tempo {}%",
+                                    compat.harmonic_score, compat.spectral_score, compat.tempo_score
+                                ))
+                                .size(11.5)
+                                .color(theme::TEXT_2),
+                            );
+                            if let Some(h) = &compat.hint {
+                                ui.add_space(2.0);
+                                ui.add(egui::Label::new(RichText::new(h.as_str()).size(11.0).color(theme::WARN_TEXT)).wrap());
+                            }
+                        });
+                }
                 if let Some(r) = &m.rendered {
                     ui.add_space(8.0);
                     let ok = r.error.is_none();
@@ -1821,8 +1885,13 @@ impl CrateApp {
             egui::ScrollArea::vertical().max_height(320.0).show(ui, |ui| {
                 if !suggested.is_empty() {
                     ui.label(RichText::new("HARMONIC & TEMPO MATCHES").size(10.5).color(theme::ACCENT));
+                    let seed_ref = m.p.tracks.first().map(|s| (s.bpm, s.key.as_str()));
                     for (pct, r) in &suggested {
-                        let line = format!("{pct}%  \u{00B7}  {}  \u{00B7}  {}  \u{00B7}  {:.0} BPM  {}", r.title.as_deref().unwrap_or(""), r.artist.as_deref().unwrap_or(""), r.bpm.unwrap_or(0.0), crate::keys::show(r.key.as_deref().unwrap_or("")));
+                        let compat_tag = seed_ref
+                            .and_then(|(sb, sk)| mashup::score_metadata_compatibility(sb, sk, &[], r.bpm.unwrap_or(0.0), r.key.as_deref().unwrap_or(""), &[]))
+                            .map(|c| format!(" [{}]", c.badge))
+                            .unwrap_or_default();
+                        let line = format!("{pct}%{compat_tag}  \u{00B7}  {}  \u{00B7}  {}  \u{00B7}  {:.0} BPM  {}", r.title.as_deref().unwrap_or(""), r.artist.as_deref().unwrap_or(""), r.bpm.unwrap_or(0.0), crate::keys::show(r.key.as_deref().unwrap_or("")));
                         if ui.add(egui::Button::new(RichText::new(line).size(12.5).color(theme::TEXT)).fill(Color32::TRANSPARENT).min_size(vec2(ui.available_width(), 26.0))).clicked() {
                             pick = Some(r.clone());
                         }
@@ -1830,8 +1899,13 @@ impl CrateApp {
                     ui.add_space(6.0);
                     ui.label(RichText::new("ALL LIBRARY TRACKS").size(10.5).color(theme::GREY));
                 }
+                let seed_ref = m.p.tracks.first().map(|s| (s.bpm, s.key.as_str()));
                 for r in &pk.rows {
-                    let line = format!("{}  \u{00B7}  {}  \u{00B7}  {:.0} BPM  {}", r.title.as_deref().unwrap_or(""), r.artist.as_deref().unwrap_or(""), r.bpm.unwrap_or(0.0), crate::keys::show(r.key.as_deref().unwrap_or("")));
+                    let compat_tag = seed_ref
+                        .and_then(|(sb, sk)| mashup::score_metadata_compatibility(sb, sk, &[], r.bpm.unwrap_or(0.0), r.key.as_deref().unwrap_or(""), &[]))
+                        .map(|c| format!("  [{}]", c.badge))
+                        .unwrap_or_default();
+                    let line = format!("{}  \u{00B7}  {}  \u{00B7}  {:.0} BPM  {}{}", r.title.as_deref().unwrap_or(""), r.artist.as_deref().unwrap_or(""), r.bpm.unwrap_or(0.0), crate::keys::show(r.key.as_deref().unwrap_or("")), compat_tag);
                     if ui.add(egui::Button::new(RichText::new(line).size(12.5)).fill(Color32::TRANSPARENT).min_size(vec2(ui.available_width(), 26.0))).clicked() {
                         pick = Some(r.clone());
                     }
@@ -2157,6 +2231,7 @@ mod tests {
             stems: [empty.clone(), std::sync::Arc::new(drums), empty.clone(), empty],
             first_beat: 0.0,
             env: [Vec::new(), Vec::new(), Vec::new(), Vec::new()],
+            profile: mashup::StemProfile::default(),
         };
         let audio = vec![Some(au)];
 
@@ -2180,5 +2255,33 @@ mod tests {
         assert!(st.collapsed.contains(&0));
         st.collapsed.remove(&0);
         assert!(!st.collapsed.contains(&0));
+    }
+
+    #[test]
+    fn mashup_sample_renders_compatibility_badge_in_strip_and_inspector() {
+        let dir = std::env::temp_dir().join(format!("crate-mashup-compat-ui-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let ctx = egui::Context::default();
+        let mut app = CrateApp::with_ctx(&ctx, dir.clone(), None);
+        STATE.with(|s| *s.borrow_mut() = Some(Mashup::sample()));
+
+        let mut input = egui::RawInput::default();
+        input.screen_rect = Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1440.0, 800.0)));
+        let mut out = ctx.run_ui(input, |ui| {
+            app.mashup_ui(ui);
+        });
+        out.textures_delta.clear();
+        let mut texts = Vec::new();
+        for cs in &out.shapes {
+            if let egui::epaint::Shape::Text(t) = &cs.shape {
+                texts.push(t.galley.text().to_string());
+            }
+        }
+        assert!(texts.iter().any(|t| t == "STEM COMPATIBILITY"), "missing inspector compatibility header: {texts:?}");
+        assert!(texts.iter().any(|t| t.contains("% Clean") || t.contains("% Caution") || t.contains("% Clash")), "missing compatibility badge: {texts:?}");
+
+        STATE.with(|s| *s.borrow_mut() = None);
+        drop(app);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

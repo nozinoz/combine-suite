@@ -75,47 +75,64 @@ pub struct GhostCue {
     pub accepted: bool,
 }
 
-fn snap_to_phrase_beat(ms: f64, beat_ms: Option<f64>, first_beat_ms: f64, secs_ms: f64) -> f64 {
-    let clamped = ms.clamp(0.0, secs_ms);
-    let Some(b) = beat_ms.filter(|x| *x > 50.0 && *x < 5000.0) else {
-        return clamped;
-    };
-    let phrase_ms = b * 16.0; // 4-bar snap for phrase transitions
-    let steps = ((clamped - first_beat_ms) / phrase_ms).round();
-    (first_beat_ms + steps * phrase_ms).clamp(0.0, secs_ms)
+fn map_phrase_kind(k: crate::analysis::PhraseKind) -> SectionKind {
+    match k {
+        crate::analysis::PhraseKind::Intro => SectionKind::Intro,
+        crate::analysis::PhraseKind::Build => SectionKind::Build,
+        crate::analysis::PhraseKind::Drop => SectionKind::Drop,
+        crate::analysis::PhraseKind::Breakdown => SectionKind::Breakdown,
+        crate::analysis::PhraseKind::Outro => SectionKind::Outro,
+    }
 }
 
-/// Converts 6-band overview bins (`[[f32; 6]]`) into 90 normalized energy bars and runs `detect_sections_and_ghost_cues`.
+fn markers_to_sections_and_ghosts(
+    markers: Vec<crate::analysis::PhraseMarker>,
+    insert_verse: bool,
+) -> (Vec<PhraseSection>, Vec<GhostCue>) {
+    let mut sections: Vec<PhraseSection> = Vec::with_capacity(markers.len() + 1);
+    for m in markers {
+        if insert_verse && m.kind == crate::analysis::PhraseKind::Build && m.end_ms - m.start_ms > 6000.0 {
+            let mid = (m.start_ms + m.end_ms) * 0.5;
+            sections.push(PhraseSection { kind: SectionKind::Verse, start_ms: m.start_ms, end_ms: mid });
+            sections.push(PhraseSection { kind: SectionKind::Build, start_ms: mid, end_ms: m.end_ms });
+        } else {
+            sections.push(PhraseSection { kind: map_phrase_kind(m.kind), start_ms: m.start_ms, end_ms: m.end_ms });
+        }
+    }
+    let ghosts = sections
+        .iter()
+        .map(|s| GhostCue {
+            name: s.kind.label().to_string(),
+            kind: s.kind,
+            pos_ms: s.start_ms,
+            accepted: false,
+        })
+        .collect();
+    (sections, ghosts)
+}
+
+/// Converts 6-band overview bins (`[[f32; 6]]`) into phrase sections (`NB-012`) and ghost markers (`NB-014`)
+/// backed by `crate::analysis::detect_phrases`.
 pub fn detect_sections_from_wave(
     wave: &[[f32; 6]],
     secs_ms: f64,
     beat_ms: Option<f64>,
     first_beat_ms: f64,
 ) -> (Vec<PhraseSection>, Vec<GhostCue>) {
-    if wave.is_empty() || secs_ms <= 1000.0 {
+    if wave.is_empty() || secs_ms <= 2000.0 {
         return (Vec::new(), Vec::new());
     }
-    let bins = 90usize.min(wave.len());
-    let mut energies = Vec::with_capacity(bins);
-    let mut peak = 1e-6f32;
-    for b in 0..bins {
-        let a = b * wave.len() / bins;
-        let z = ((b + 1) * wave.len() / bins).max(a + 1).min(wave.len());
-        let avg = wave[a..z]
-            .iter()
-            .map(|c| c[3].abs().max(c[0].abs() + c[1].abs() + c[2].abs()))
-            .sum::<f32>()
-            / (z - a) as f32;
-        if avg > peak {
-            peak = avg;
-        }
-        energies.push(avg);
-    }
-    let bars: Vec<u8> = energies
-        .into_iter()
-        .map(|e| ((e / peak) * 255.0).clamp(0.0, 255.0) as u8)
-        .collect();
-    detect_sections_and_ghost_cues(&bars, secs_ms, beat_ms, first_beat_ms)
+    let bpm = beat_ms.filter(|b| *b > 50.0 && *b < 5000.0).map(|b| 60_000.0 / b);
+    let markers = crate::analysis::detect_phrases(wave, secs_ms, bpm, Some(first_beat_ms));
+    let early_n = (wave.len() as f64 * 0.25).ceil() as usize;
+    let mid_n = (wave.len() as f64 * 0.50).ceil() as usize;
+    let early_e: f32 = wave[..early_n.max(1)].iter().map(|c| c[5].abs()).sum::<f32>() / early_n.max(1) as f32;
+    let mid_e: f32 = wave[early_n.min(wave.len() - 1)..mid_n.max(early_n + 1).min(wave.len())]
+        .iter()
+        .map(|c| c[5].abs())
+        .sum::<f32>()
+        / (mid_n.saturating_sub(early_n)).max(1) as f32;
+    markers_to_sections_and_ghosts(markers, early_e < mid_e)
 }
 
 /// Derives contiguous chronological phrase sections (`NB-012`) and candidate ghost markers (`NB-014`)
@@ -126,114 +143,18 @@ pub fn detect_sections_and_ghost_cues(
     beat_ms: Option<f64>,
     first_beat_ms: f64,
 ) -> (Vec<PhraseSection>, Vec<GhostCue>) {
-    if secs_ms <= 1000.0 || bars.is_empty() {
+    if secs_ms <= 2000.0 || bars.is_empty() {
         return (Vec::new(), Vec::new());
     }
+    let bpm = beat_ms.filter(|b| *b > 50.0 && *b < 5000.0).map(|b| 60_000.0 / b);
+    let markers = crate::analysis::detect_phrases_from_bars(bars, secs_ms, bpm, Some(first_beat_ms));
     let n = bars.len();
     let avg_region = |from_frac: f64, to_frac: f64| -> f64 {
         let a = ((from_frac * n as f64).floor() as usize).min(n - 1);
         let b = ((to_frac * n as f64).ceil() as usize).clamp(a + 1, n);
-        let sum: u64 = bars[a..b].iter().map(|&v| v as u64).sum();
-        sum as f64 / (b - a) as f64
+        bars[a..b].iter().map(|&v| v as u64).sum::<u64>() as f64 / (b - a) as f64
     };
-
-    // Find peak energy window around first half and second half for Drop placement.
-    let mid = n / 2;
-    let peak_bar = |lo: usize, hi: usize| -> usize {
-        if lo >= hi || hi > n {
-            return lo.min(n - 1);
-        }
-        bars[lo..hi]
-            .iter()
-            .enumerate()
-            .max_by_key(|(_, v)| *v)
-            .map(|(idx, _)| lo + idx)
-            .unwrap_or(lo)
-    };
-    let bar_to_ms = |idx: usize| (idx as f64 / n as f64) * secs_ms;
-
-    let mut cut_intro = bar_to_ms((n as f64 * 0.14) as usize);
-    let p1 = peak_bar((n as f64 * 0.22) as usize, (mid + n / 8).min(n));
-    let mut cut_build1 = (bar_to_ms(p1) - secs_ms * 0.08).max(cut_intro + secs_ms * 0.05);
-    let mut cut_drop1 = bar_to_ms(p1).max(cut_build1 + secs_ms * 0.06);
-
-    // Look for lowest energy dip between drop1 and outro for Breakdown.
-    let brk_lo = ((cut_drop1 / secs_ms * n as f64).ceil() as usize + 2).min(n - 1);
-    let brk_hi = (n as f64 * 0.78) as usize;
-    let brk_idx = if brk_lo < brk_hi {
-        bars[brk_lo..brk_hi]
-            .iter()
-            .enumerate()
-            .min_by_key(|(_, v)| *v)
-            .map(|(i, _)| brk_lo + i)
-            .unwrap_or(brk_lo)
-    } else {
-        brk_lo
-    };
-    let mut cut_brk = bar_to_ms(brk_idx).clamp(cut_drop1 + secs_ms * 0.08, secs_ms * 0.74);
-    let mut cut_outro = bar_to_ms((n as f64 * 0.86) as usize).max(cut_brk + secs_ms * 0.10);
-
-    // Snap cuts to 4-bar boundaries cleanly while preserving chronological order.
-    cut_intro = snap_to_phrase_beat(cut_intro, beat_ms, first_beat_ms, secs_ms);
-    cut_build1 = snap_to_phrase_beat(cut_build1, beat_ms, first_beat_ms, secs_ms).max(cut_intro + 2000.0);
-    cut_drop1 = snap_to_phrase_beat(cut_drop1, beat_ms, first_beat_ms, secs_ms).max(cut_build1 + 2000.0);
-    cut_brk = snap_to_phrase_beat(cut_brk, beat_ms, first_beat_ms, secs_ms).max(cut_drop1 + 2000.0);
-    cut_outro = snap_to_phrase_beat(cut_outro, beat_ms, first_beat_ms, secs_ms).clamp(cut_brk + 2000.0, secs_ms);
-
-    let early_is_quiet = avg_region(0.0, 0.15) < avg_region(0.25, 0.50);
-    let second_kind = if early_is_quiet {
-        SectionKind::Verse
-    } else {
-        SectionKind::Build
-    };
-
-    let sections = vec![
-        PhraseSection {
-            kind: SectionKind::Intro,
-            start_ms: 0.0,
-            end_ms: cut_intro.min(secs_ms),
-        },
-        PhraseSection {
-            kind: second_kind,
-            start_ms: cut_intro.min(secs_ms),
-            end_ms: cut_build1.min(secs_ms),
-        },
-        PhraseSection {
-            kind: SectionKind::Build,
-            start_ms: cut_build1.min(secs_ms),
-            end_ms: cut_drop1.min(secs_ms),
-        },
-        PhraseSection {
-            kind: SectionKind::Drop,
-            start_ms: cut_drop1.min(secs_ms),
-            end_ms: cut_brk.min(secs_ms),
-        },
-        PhraseSection {
-            kind: SectionKind::Breakdown,
-            start_ms: cut_brk.min(secs_ms),
-            end_ms: cut_outro.min(secs_ms),
-        },
-        PhraseSection {
-            kind: SectionKind::Outro,
-            start_ms: cut_outro.min(secs_ms),
-            end_ms: secs_ms,
-        },
-    ]
-    .into_iter()
-    .filter(|s| s.end_ms > s.start_ms + 500.0)
-    .collect::<Vec<_>>();
-
-    let ghosts = sections
-        .iter()
-        .map(|s| GhostCue {
-            name: s.kind.label().to_string(),
-            kind: s.kind,
-            pos_ms: s.start_ms,
-            accepted: false,
-        })
-        .collect();
-
-    (sections, ghosts)
+    markers_to_sections_and_ghosts(markers, avg_region(0.0, 0.15) < avg_region(0.25, 0.50))
 }
 
 /// Returns unused hot cue slots in `0..8`, never modifying or replacing existing user cues (`NB-014`).

@@ -539,6 +539,79 @@ impl CrateApp {
             let found = file_found(&mut self.files, r.uid, path);
             kv(ui, "File", if found { RichText::new("found, unchanged").size(12.0).color(theme::OK_TEXT) } else { RichText::new("File missing").size(12.0).color(Color32::from_rgb(0xF2, 0x8B, 0x82)) });
         }
+        // Detected phrase structure markers (Intro, Build, Drop, Breakdown, Outro) + Mashup compatibility badge
+        let show_inspector_extras = self.shot.is_none() || std::env::var_os("CRATE_SHOT_COMPAT").is_some();
+        if show_inspector_extras {
+            let phrases: Vec<crate::analysis::PhraseMarker> = if let Ok(l) = &self.library {
+                let ph_id = egui::Id::unique(("panel-phrases", uid));
+                ui.ctx().data_mut(|d| {
+                    if let Some(cached) = d.get_temp::<Vec<crate::analysis::PhraseMarker>>(ph_id) {
+                        cached
+                    } else {
+                        let loaded = crate::analysis::phrases_of(&l.dir.join(crate::library::DB_NAME), uid);
+                        d.insert_temp(ph_id, loaded.clone());
+                        loaded
+                    }
+                })
+            } else {
+                Vec::new()
+            };
+            if !phrases.is_empty() {
+                ui.add_space(4.0);
+                ui.horizontal_wrapped(|ui| {
+                    ui.allocate_ui_with_layout(egui::vec2(110.0, 18.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                        ui.label(RichText::new("Phrases").size(12.0).color(theme::GREY));
+                    });
+                    ui.spacing_mut().item_spacing.x = 4.0;
+                    for ph in &phrases {
+                        let rgb = ph.kind.cue_colour();
+                        let col = Color32::from_rgb((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8);
+                        egui::Frame::new()
+                            .fill(col.gamma_multiply(0.16))
+                            .stroke(egui::Stroke::new(1.0, col.gamma_multiply(0.65)))
+                            .corner_radius(4.0)
+                            .inner_margin(egui::Margin::symmetric(5, 1))
+                            .show(ui, |ui| {
+                                ui.label(RichText::new(ph.kind.short_label()).size(10.0).color(col))
+                                    .on_hover_text(format!("{} ({})", ph.kind.label(), clock(ph.start_ms / 1000.0)));
+                            });
+                    }
+                });
+            }
+            if let (Some(bpm), Some(key)) = (r.bpm.filter(|b| *b > 0.0), r.key.as_deref().filter(|k| !k.trim().is_empty())) {
+                let mut ref_target: Option<(String, f64, String, Vec<u8>)> = super::mashup_page::active_seed()
+                    .filter(|(_, suid, _, _)| *suid != uid)
+                    .map(|(title, _, sb, sk)| (title, sb, sk, Vec::new()));
+                if ref_target.is_none() {
+                    if let Some(pu) = self.pre.uid.filter(|pu| *pu != uid) {
+                        if let Some(pr) = self.table.rows.iter().find(|row| row.uid == pu) {
+                            if let (Some(pb), Some(pk)) = (pr.bpm.filter(|b| *b > 0.0), pr.key.as_deref()) {
+                                ref_target = Some((pr.title.clone().unwrap_or_else(|| "Playing".into()), pb, pk.to_string(), Vec::new()));
+                            }
+                        }
+                    }
+                }
+                if ref_target.is_none() {
+                    if let Ok(l) = &self.library {
+                        let rows = crate::related::cached_rows(&l.handle);
+                        if let Some(best) = crate::related::suggest(&rows, &uid, bpm, key, 1).into_iter().next() {
+                            ref_target = Some((best.title, best.bpm, best.key, Vec::new()));
+                        }
+                    }
+                }
+                if let Some((ref_title, ref_bpm, ref_key, ref_bars)) = ref_target {
+                    if let Some(compat) = crate::mashup::score_metadata_compatibility(bpm, key, bars_slice, ref_bpm, &ref_key, &ref_bars) {
+                        ui.add_space(4.0);
+                        ui.horizontal(|ui| {
+                            ui.allocate_ui_with_layout(egui::vec2(110.0, 20.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                                ui.label(RichText::new("Compatibility").size(12.0).color(theme::GREY));
+                            });
+                            super::mashup_page::compat_badge_ui(ui, &compat, Some(&ref_title));
+                        });
+                    }
+                }
+            }
+        }
     }
 
     /// The collapsed panel (a 40 px strip): the expand button and the vertical label.
@@ -668,6 +741,78 @@ mod tests {
 
         assert!((app.panel_glide.shown - 64.0).abs() < 0.01, "side panel playhead jumped to 64s, got {}", app.panel_glide.shown);
         assert!((app.ed.head_ms - 64_000.0).abs() < 1.0, "editor head jumped to 64000ms, got {}", app.ed.head_ms);
+        drop(app);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn library_inspector_renders_phrase_badges_and_compatibility_badge() {
+        let dir = std::env::temp_dir().join(format!("crate-panel-compat-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let ctx = egui::Context::default();
+        let mut app = CrateApp::with_ctx(&ctx, dir.clone(), None);
+        let h = app.library.as_ref().ok().expect("library").handle.clone();
+        let run = h.begin_import(combine_library::Role::Prep, "t", "synthetic").unwrap();
+        let p1 = dir.join("track1.wav").display().to_string();
+        let p2 = dir.join("track2.wav").display().to_string();
+        h.import_records(
+            combine_library::Role::Prep,
+            run,
+            vec![
+                combine_library::api::ImportRecord {
+                    title: "Seed Track".into(),
+                    artist: "Artist A".into(),
+                    bpm: Some(124.0),
+                    key: "8A".into(),
+                    path: p1.clone(),
+                    length_s: Some(240.0),
+                    ..Default::default()
+                },
+                combine_library::api::ImportRecord {
+                    title: "Partner Track".into(),
+                    artist: "Artist B".into(),
+                    bpm: Some(124.0),
+                    key: "9A".into(),
+                    path: p2.clone(),
+                    length_s: Some(240.0),
+                    ..Default::default()
+                },
+            ],
+        )
+        .unwrap();
+        let uid1 = h.find_by_path(&p1).unwrap().expect("in1");
+        h.run_write(combine_library::Role::Background, move |b| {
+            let rev = b.next_rev()?;
+            let tx = b.tx();
+            let id1: i64 = tx.query_row("SELECT id FROM record WHERE uid = ?1", [&uid1[..]], |r| r.get(0)).unwrap();
+            tx.execute(
+                "INSERT INTO analysis(record, kind, algorithm, source, result, edited, locked, made_at, rev) VALUES (?1, 'phrases', 'harvesta-analysis-1', 'computed', 'Intro@0-30000:0.90;Build@30000-60000:0.85;Drop@60000-120000:0.92;Breakdown@120000-180000:0.80;Outro@180000-240000:0.75', 0, 0, 1000, ?2)",
+                rusqlite::params![id1, rev],
+            ).unwrap();
+            Ok(combine_library::Progress::Done)
+        }).unwrap();
+        crate::related::forget();
+        app.table.reload_keep(&crate::table::LibrarySource(h));
+        app.sel_row = Some(uid1);
+
+        let mut input = egui::RawInput::default();
+        input.screen_rect = Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(340.0, 900.0)));
+        let mut out = ctx.run_ui(input, |ui| {
+            egui::Panel::right("panel").exact_size(340.0).show(ui, |ui| {
+                app.track_panel_ui(ui);
+            });
+        });
+        out.textures_delta.clear();
+        let mut texts = Vec::new();
+        for cs in &out.shapes {
+            if let egui::epaint::Shape::Text(t) = &cs.shape {
+                texts.push(t.galley.text().to_string());
+            }
+        }
+        assert!(texts.iter().any(|t| t == "Phrases"), "missing Phrases row: {texts:?}");
+        assert!(texts.iter().any(|t| t == "DRP"), "missing Drop phrase badge: {texts:?}");
+        assert!(texts.iter().any(|t| t == "Compatibility"), "missing Compatibility row: {texts:?}");
+        assert!(texts.iter().any(|t| t.contains("% Clean") && t.contains("Partner Track")), "missing compatibility badge: {texts:?}");
         drop(app);
         let _ = std::fs::remove_dir_all(&dir);
     }

@@ -87,6 +87,9 @@ pub struct EdState {
     pub sections_uid: Option<[u8; 16]>,
     pub sections: Vec<crate::phrase_cues::PhraseSection>,
     pub ghost_cues: Vec<crate::phrase_cues::GhostCue>,
+    /// Tracks one-shot `CRATE_SHOT_EDITOR_AFTER` application per `EdState` instance.
+    pub after_shot_done: bool,
+    pub after_head_set: bool,
     #[cfg(test)]
     pub last_zoom_rect: egui::Rect,
 }
@@ -147,6 +150,8 @@ impl Default for EdState {
             sections_uid: None,
             sections: Vec::new(),
             ghost_cues: Vec::new(),
+            after_shot_done: false,
+            after_head_set: false,
             #[cfg(test)]
             last_zoom_rect: egui::Rect::NOTHING,
         }
@@ -737,7 +742,7 @@ impl CrateApp {
             self.ed.spectral = true;
         }
         // test renders only: CRATE_SHOT_EDITOR_HEAD=<ms> puts the playhead there once (EDT-026: the loop region in the window)
-        if self.shot.is_some() {
+        if self.shot.is_some() && !self.ed.after_head_set {
             static HEAD_ONCE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
             if let Some(ms) = std::env::var("CRATE_SHOT_EDITOR_HEAD").ok().and_then(|v| v.parse::<f64>().ok()).or_else(|| std::env::var_os("CRATE_SHOT_EDITOR_SAMPLE").map(|_| 66400.0)) {
                 if !HEAD_ONCE.swap(true, std::sync::atomic::Ordering::Relaxed) {
