@@ -2560,7 +2560,7 @@ if self.shot.is_some() && std::env::var_os("CRATE_SHOT_EDITOR_AUDIO").is_some() 
                     self.ed.extras.eq_bands = eq;
                     self.ed_store(uid, Set::GainEq(v, eq));
                 }
-                if tool_btn(ui, if geq_busy { "Rendering\u{2026}" } else { "Apply Gain & EQ to Copy\u{2026}" }, false, !geq_busy && has_file, 152.0).clicked() {
+                if tool_btn(ui, if geq_busy { "Rendering\u{2026}" } else { "Apply Gain & EQ to Copy\u{2026}" }, false, !geq_busy && has_file, 174.0).clicked() {
                     if let Some(row) = row_opt {
                         let src_path = std::path::PathBuf::from(row.path.clone().unwrap_or_default());
                         let edited_dir = self.dir.join("Edited");
@@ -2625,7 +2625,7 @@ if self.shot.is_some() && std::env::var_os("CRATE_SHOT_EDITOR_AUDIO").is_some() 
             }
         }
 
-        ui.add_space(6.0);
+        ui.add_space(4.0);
 
         if let Some(msg) = &self.ed.gain_eq_msg {
             ui.label(RichText::new(msg).size(10.5).color(theme::OK_TEXT));
@@ -2656,9 +2656,9 @@ if self.shot.is_some() && std::env::var_os("CRATE_SHOT_EDITOR_AUDIO").is_some() 
             .fill(theme::BOARD_PANEL)
             .stroke(egui::Stroke::new(1.0, theme::BOARD_LINE))
             .corner_radius(6.0)
-            .inner_margin(egui::Margin::symmetric(14, 8))
+            .inner_margin(egui::Margin::symmetric(12, 6))
             .show(ui, |ui| {
-                let bank_h = 184.0;
+                let bank_h = 132.0;
                 let avail_w = ui.available_width();
                 let (bank_rect, _) = ui.allocate_exact_size(egui::vec2(avail_w, bank_h), egui::Sense::hover());
 
@@ -2667,10 +2667,10 @@ if self.shot.is_some() && std::env::var_os("CRATE_SHOT_EDITOR_AUDIO").is_some() 
                 let n_faders = 11usize; // 10 EQ + 1 GAIN
                 let col_w = ((bank_rect.width() - meter_w - divider_gap - 8.0) / n_faders as f32).max(38.0);
 
-                let top_led_y = bank_rect.top() + 7.0;
-                let track_top = bank_rect.top() + 22.0;
-                let track_bot = bank_rect.bottom() - 20.0;
-                let label_y = bank_rect.bottom() - 7.0;
+                let top_led_y = bank_rect.top() + 5.0;
+                let track_top = bank_rect.top() + 14.0;
+                let track_bot = bank_rect.bottom() - 16.0;
+                let label_y = bank_rect.bottom() - 6.0;
 
                 // 1. 10 EQ Faders + divider + GAIN Fader
                 let mut x = bank_rect.left() + 4.0;

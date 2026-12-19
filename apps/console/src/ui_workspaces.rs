@@ -241,6 +241,9 @@ pub fn render_show_control(
                         col,
                     );
                 }
+                let px = cue_rect.left() + playhead_frac * cue_rect.width();
+                ui.painter()
+                    .vline(px, cue_rect.y_range(), Stroke::new(1.5, GOLD));
                 for (idx, cue) in ctrl.project.cues.iter().enumerate() {
                     let frac = (cue.frame as f32 / max_frames).clamp(0.0, 1.0);
                     let x = cue_rect.left() + frac * cue_rect.width();
@@ -251,12 +254,12 @@ pub fn render_show_control(
                         CueKind::Action { .. } => STEM_PURPLE,
                     };
                     let y_off = if idx % 2 == 0 {
-                        cue_rect.bottom() - 20.0
+                        cue_rect.bottom() - 18.0
                     } else {
                         cue_rect.top() + 18.0
                     };
-                    let short_name: String = if cue.name.chars().count() > 14 {
-                        format!("{}\u{2026}", cue.name.chars().take(13).collect::<String>())
+                    let short_name: String = if cue.name.chars().count() > 24 {
+                        format!("{}\u{2026}", cue.name.chars().take(23).collect::<String>())
                     } else {
                         cue.name.clone()
                     };
@@ -265,20 +268,24 @@ pub fn render_show_control(
                             .rect
                             .width()
                     });
-                    let pill_w = (text_w + 12.0).clamp(52.0, 108.0);
+                    let pill_w = (text_w + 12.0).clamp(54.0, 148.0);
                     let pill_r = Rect::from_min_size(
                         Pos2::new(
-                            (x + 2.0).clamp(cue_rect.left() + 2.0, (cue_rect.right() - pill_w - 2.0).max(cue_rect.left() + 2.0)),
+                            (x + 6.0).clamp(cue_rect.left() + 4.0, (cue_rect.right() - pill_w - 4.0).max(cue_rect.left() + 4.0)),
                             y_off,
                         ),
-                        Vec2::new(pill_w, 15.0),
+                        Vec2::new(pill_w, 14.5),
                     );
-                    ui.painter().rect_filled(pill_r, 2.5, PANEL_RAISE);
-                    ui.painter().rect_filled(pill_r, 2.5, col.gamma_multiply(0.18));
+                    let solid_bg = Color32::from_rgb(
+                        (18u16 + (col.r() as u16) / 6).min(255) as u8,
+                        (22u16 + (col.g() as u16) / 6).min(255) as u8,
+                        (30u16 + (col.b() as u16) / 6).min(255) as u8,
+                    );
+                    ui.painter().rect_filled(pill_r, 2.5, solid_bg);
                     ui.painter().rect_stroke(
                         pill_r,
                         2.5,
-                        Stroke::new(1.0, col.gamma_multiply(0.75)),
+                        Stroke::new(1.0, col.gamma_multiply(0.8)),
                         StrokeKind::Inside,
                     );
                     ui.painter().text(
@@ -289,9 +296,12 @@ pub fn render_show_control(
                         col,
                     );
                 }
-                let px = cue_rect.left() + playhead_frac * cue_rect.width();
-                ui.painter()
-                    .vline(px, cue_rect.y_range(), Stroke::new(1.5, GOLD));
+                // Draw subtle playhead notch above cues so playhead time stays visible without cutting through labels
+                ui.painter().rect_filled(
+                    Rect::from_center_size(Pos2::new(px, cue_rect.top() + 3.0), Vec2::new(5.0, 6.0)),
+                    1.0,
+                    GOLD,
+                );
 
                 // 3. CONSOLE AUTOMATION LANES
                 ui.add_space(6.0);
