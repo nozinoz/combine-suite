@@ -1,5 +1,6 @@
 //! Native Soulseek TCP protocol client (`server.slsknet.org:2242`), credential persistence
-//! (`%LOCALAPPDATA%\Combine\soulseek.json`), persistent want list (`wantlist.json`),
+//! via Windows Credential Manager (`Combine:Soulseek:*`) and Win32 DPAPI (with automatic one-time
+//! migration from legacy `%LOCALAPPDATA%\Combine\soulseek.json`), persistent want list (`wantlist.json`),
 //! inline RFC 1321 MD5 auth, inline RFC 1950/1951 zlib inflation, and peer transfer downloads
 //! directly into Crate's Inbox folder (via `.part` staging so partial files never appear as arrivals).
 
@@ -73,11 +74,21 @@ pub fn wantlist_path() -> PathBuf {
     combine_data_dir().join("wantlist.json")
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Credentials {
     pub username: String,
     pub password: String,
     pub auto_connect: bool,
+}
+
+impl std::fmt::Debug for Credentials {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Credentials")
+            .field("username", &self.username)
+            .field("password", &"[REDACTED]")
+            .field("auto_connect", &self.auto_connect)
+            .finish()
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -145,6 +156,123 @@ mod wincred {
         ) -> i32;
         fn CredDeleteW(target_name: *const u16, ty: u32, flags: u32) -> i32;
         fn CredFree(buffer: *mut c_void);
+    }
+
+    const CRYPTPROTECT_UI_FORBIDDEN: u32 = 0x1;
+
+    #[repr(C)]
+    struct CryptDataBlob {
+        cb_data: u32,
+        pb_data: *mut u8,
+    }
+
+    #[link(name = "crypt32")]
+    unsafe extern "system" {
+        fn CryptProtectData(
+            data_in: *const CryptDataBlob,
+            data_descr: *const u16,
+            optional_entropy: *const CryptDataBlob,
+            reserved: *mut c_void,
+            prompt_struct: *mut c_void,
+            flags: u32,
+            data_out: *mut CryptDataBlob,
+        ) -> i32;
+        fn CryptUnprotectData(
+            data_in: *const CryptDataBlob,
+            data_descr: *mut *mut u16,
+            optional_entropy: *const CryptDataBlob,
+            reserved: *mut c_void,
+            prompt_struct: *mut c_void,
+            flags: u32,
+            data_out: *mut CryptDataBlob,
+        ) -> i32;
+    }
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn LocalFree(hmem: *mut c_void) -> *mut c_void;
+    }
+
+    pub fn dpapi_encrypt(plain: &[u8]) -> Result<String, String> {
+        let mut raw = plain.to_vec();
+        let in_blob = CryptDataBlob {
+            cb_data: raw.len() as u32,
+            pb_data: if raw.is_empty() { std::ptr::null_mut() } else { raw.as_mut_ptr() },
+        };
+        let mut out_blob = CryptDataBlob {
+            cb_data: 0,
+            pb_data: std::ptr::null_mut(),
+        };
+        let ok = unsafe {
+            CryptProtectData(
+                &in_blob,
+                std::ptr::null(),
+                std::ptr::null(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                CRYPTPROTECT_UI_FORBIDDEN,
+                &mut out_blob,
+            )
+        };
+        if ok == 0 || out_blob.pb_data.is_null() {
+            return Err(format!("DPAPI protect failed ({})", std::io::Error::last_os_error()));
+        }
+        let bytes = unsafe { std::slice::from_raw_parts(out_blob.pb_data, out_blob.cb_data as usize) };
+        let mut hex = String::with_capacity(bytes.len() * 2);
+        for b in bytes {
+            use std::fmt::Write;
+            let _ = write!(&mut hex, "{b:02x}");
+        }
+        unsafe {
+            LocalFree(out_blob.pb_data.cast());
+        }
+        Ok(hex)
+    }
+
+    pub fn dpapi_decrypt(hex: &str) -> Result<String, String> {
+        let hex = hex.trim();
+        if hex.len() % 2 != 0 {
+            return Err("Invalid DPAPI blob length".into());
+        }
+        let mut cipher = Vec::with_capacity(hex.len() / 2);
+        for i in (0..hex.len()).step_by(2) {
+            let b = u8::from_str_radix(&hex[i..i + 2], 16)
+                .map_err(|_| "Invalid DPAPI hex encoding".to_string())?;
+            cipher.push(b);
+        }
+        let mut in_blob = CryptDataBlob {
+            cb_data: cipher.len() as u32,
+            pb_data: if cipher.is_empty() { std::ptr::null_mut() } else { cipher.as_mut_ptr() },
+        };
+        let mut out_blob = CryptDataBlob {
+            cb_data: 0,
+            pb_data: std::ptr::null_mut(),
+        };
+        let ok = unsafe {
+            CryptUnprotectData(
+                &mut in_blob,
+                std::ptr::null_mut(),
+                std::ptr::null(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                CRYPTPROTECT_UI_FORBIDDEN,
+                &mut out_blob,
+            )
+        };
+        if ok == 0 {
+            return Err(format!("DPAPI unprotect failed ({})", std::io::Error::last_os_error()));
+        }
+        let plain = if out_blob.pb_data.is_null() || out_blob.cb_data == 0 {
+            String::new()
+        } else {
+            let bytes = unsafe { std::slice::from_raw_parts(out_blob.pb_data, out_blob.cb_data as usize) };
+            let s = String::from_utf8_lossy(bytes).into_owned();
+            unsafe {
+                LocalFree(out_blob.pb_data.cast());
+            }
+            s
+        };
+        Ok(plain)
     }
 
     fn to_wide(s: &str) -> Vec<u16> {
@@ -281,21 +409,47 @@ mod wincred {
     }
 }
 
+#[cfg(windows)]
+fn save_credentials_with_prefix(prefix: &str, creds: &Credentials, legacy_path: &Path) -> Result<(), String> {
+    let user = creds.username.trim();
+    if user.is_empty() {
+        return Err("Username cannot be empty".into());
+    }
+    let target = format!("{prefix}{user}");
+    for (existing_target, _) in wincred::enumerate_prefixed(prefix) {
+        if existing_target != target {
+            wincred::delete_target(&existing_target);
+        }
+    }
+    wincred::write_target(&target, creds)?;
+    if legacy_path.exists() {
+        let _ = fs::remove_file(legacy_path);
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+fn load_or_migrate_credentials_with(prefix: &str, legacy_path: &Path) -> Option<Credentials> {
+    if let Some((_, creds)) = wincred::enumerate_prefixed(prefix).into_iter().next() {
+        if legacy_path.exists() {
+            let _ = fs::remove_file(legacy_path);
+        }
+        return Some(creds);
+    }
+    // Automatic one-time migration from legacy plaintext JSON to Windows Credential Manager.
+    if let Some(creds) = load_credentials_from(legacy_path) {
+        if save_credentials_with_prefix(prefix, &creds, legacy_path).is_ok() {
+            let _ = fs::remove_file(legacy_path);
+        }
+        return Some(creds);
+    }
+    None
+}
+
 pub fn load_credentials() -> Option<Credentials> {
     #[cfg(windows)]
     {
-        if let Some((_, creds)) = wincred::enumerate_prefixed(WINCRED_PREFIX).into_iter().next() {
-            return Some(creds);
-        }
-        // One-time migration from legacy plaintext JSON to Windows Credential Manager.
-        let legacy_path = credentials_path();
-        if let Some(creds) = load_credentials_from(&legacy_path) {
-            if save_credentials(&creds).is_ok() {
-                let _ = fs::remove_file(&legacy_path);
-            }
-            return Some(creds);
-        }
-        return None;
+        return load_or_migrate_credentials_with(WINCRED_PREFIX, &credentials_path());
     }
     #[cfg(not(windows))]
     load_credentials_from(&credentials_path())
@@ -306,6 +460,13 @@ pub fn load_credentials_from(path: &Path) -> Option<Credentials> {
     let val = JsonVal::parse(&raw).ok()?;
     let obj = val.as_obj()?;
     let username = obj.get("username")?.as_str()?.trim().to_string();
+    #[cfg(windows)]
+    let password = if let Some(dpapi) = obj.get("password_dpapi").and_then(|v| v.as_str()) {
+        wincred::dpapi_decrypt(dpapi).ok()?
+    } else {
+        obj.get("password")?.as_str()?.to_string()
+    };
+    #[cfg(not(windows))]
     let password = obj.get("password")?.as_str()?.to_string();
     let auto_connect = obj
         .get("auto_connect")
@@ -324,22 +485,7 @@ pub fn load_credentials_from(path: &Path) -> Option<Credentials> {
 pub fn save_credentials(creds: &Credentials) -> Result<(), String> {
     #[cfg(windows)]
     {
-        let user = creds.username.trim();
-        if user.is_empty() {
-            return Err("Username cannot be empty".into());
-        }
-        let target = format!("{WINCRED_PREFIX}{user}");
-        for (existing_target, _) in wincred::enumerate_prefixed(WINCRED_PREFIX) {
-            if existing_target != target {
-                wincred::delete_target(&existing_target);
-            }
-        }
-        wincred::write_target(&target, creds)?;
-        let legacy = credentials_path();
-        if legacy.exists() {
-            let _ = fs::remove_file(&legacy);
-        }
-        return Ok(());
+        return save_credentials_with_prefix(WINCRED_PREFIX, creds, &credentials_path());
     }
     #[cfg(not(windows))]
     save_credentials_to(&credentials_path(), creds)
@@ -350,6 +496,17 @@ pub fn save_credentials_to(path: &Path, creds: &Credentials) -> Result<(), Strin
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).map_err(|e| format!("Could not create config dir: {e}"))?;
     }
+    #[cfg(windows)]
+    let json = {
+        let encrypted = wincred::dpapi_encrypt(creds.password.as_bytes())?;
+        format!(
+            "{{\n  \"username\": {},\n  \"password_dpapi\": {},\n  \"auto_connect\": {}\n}}\n",
+            json_escape(&creds.username),
+            json_escape(&encrypted),
+            creds.auto_connect
+        )
+    };
+    #[cfg(not(windows))]
     let json = format!(
         "{{\n  \"username\": {},\n  \"password\": {},\n  \"auto_connect\": {}\n}}\n",
         json_escape(&creds.username),
@@ -3180,5 +3337,60 @@ mod tests {
             assert_eq!(g.transfers[0].status, TransferStatus::Requested);
             assert_eq!(g.transfers[1].status, TransferStatus::Paused);
         }
+    }
+
+    #[test]
+    fn credentials_debug_redacts_password() {
+        let creds = Credentials {
+            username: "dj_debug".into(),
+            password: "UltraSecretPassword123!".into(),
+            auto_connect: true,
+        };
+        let dbg = format!("{creds:?}");
+        assert!(dbg.contains("dj_debug"));
+        assert!(dbg.contains("[REDACTED]"));
+        assert!(!dbg.contains("UltraSecretPassword123!"));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn save_credentials_to_encrypts_with_dpapi_and_migrates_legacy_json_to_wincred() {
+        let dir = std::env::temp_dir().join(format!("crate-slsk-dpapi-mig-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+
+        // 1. Verify save_credentials_to never writes plaintext password on Windows
+        let enc_path = dir.join("vault.json");
+        let creds = Credentials {
+            username: "dj_vault".into(),
+            password: "MySuperSecretPass!99".into(),
+            auto_connect: true,
+        };
+        save_credentials_to(&enc_path, &creds).unwrap();
+        let raw_json = fs::read_to_string(&enc_path).unwrap();
+        assert!(!raw_json.contains("MySuperSecretPass!99"), "plaintext password leaked in JSON: {raw_json}");
+        assert!(!raw_json.contains("\"password\":"), "plaintext password key present in JSON: {raw_json}");
+        assert!(raw_json.contains("\"password_dpapi\":"), "expected DPAPI field in JSON: {raw_json}");
+        assert_eq!(load_credentials_from(&enc_path).unwrap(), creds);
+
+        // 2. Verify automatic one-time migration from legacy plaintext JSON to Windows Credential Manager
+        let legacy_path = dir.join("soulseek.json");
+        fs::write(
+            &legacy_path,
+            "{\n  \"username\": \"legacy_user\",\n  \"password\": \"LegacyPlainSecret!\",\n  \"auto_connect\": false\n}\n",
+        )
+        .unwrap();
+        let test_prefix = format!("Combine:SoulseekMigTest:{}:", std::process::id());
+        let migrated = load_or_migrate_credentials_with(&test_prefix, &legacy_path).expect("migrated creds");
+        assert_eq!(migrated.username, "legacy_user");
+        assert_eq!(migrated.password, "LegacyPlainSecret!");
+        assert!(!migrated.auto_connect);
+        assert!(!legacy_path.exists(), "legacy plaintext soulseek.json must be deleted after migration");
+        let target = format!("{test_prefix}legacy_user");
+        assert_eq!(wincred::read_target(&target).unwrap(), migrated);
+
+        // Cleanup test WinCred target
+        wincred::delete_target(&target);
+        let _ = fs::remove_dir_all(&dir);
     }
 }

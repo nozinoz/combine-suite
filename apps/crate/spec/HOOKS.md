@@ -16,7 +16,7 @@ All hooks work only with `crate.exe --screenshot <png>` (1440x800) on a throwawa
 ## Chrome and states
 | Variable | Shows |
 |---|---|
-| `CRATE_SHOT_LIVE=1` | the red "Harvesta live" pill |
+| `CRATE_SHOT_LIVE=1` | the red "DECKS live" pill |
 | `CRATE_SHOT_LASTIMPORT=1` (alias `CRATE_SHOT_FOOTER=1`) | the sample import (3,311 of 3,311, 14 unverified, backup 27 Nov 13:02) in the footer and on Home |
 | `CRATE_SHOT_LIBFACTS=1` | Home Library card with 14 unverified / 3 missing |
 | `CRATE_SHOT_INBOX=1` | Inbox arrivals filled |
@@ -116,7 +116,7 @@ All hooks work only with `crate.exe --screenshot <png>` (1440x800) on a throwawa
 ## Chrome and states
 | Variable | Shows |
 |---|---|
-| `CRATE_SHOT_LIVE=1` | the red "Harvesta live" pill |
+| `CRATE_SHOT_LIVE=1` | the red "DECKS live" pill |
 | `CRATE_SHOT_LASTIMPORT=1` (alias `CRATE_SHOT_FOOTER=1`) | the sample import (3,311 of 3,311, 14 unverified, backup 27 Nov 13:02) in the footer and on Home |
 | `CRATE_SHOT_LIBFACTS=1` | Home Library card with 14 unverified / 3 missing |
 | `CRATE_SHOT_INBOX=1` | Inbox arrivals filled |
@@ -279,7 +279,7 @@ Hook states now on the board's slots (checker 2): `CRATE_SHOT_GIG_SLOTRENAME=1` 
 | Get music with the menu closed so every cell shows (GET-015..018) | add `CRATE_SHOT_GM_MENU=0` to the fixture hook |
 | GET-020/024 click behaviour | test `get_020_024_a_row_click_opens_its_menu_and_an_item_click_closes_it` (src/app/get_music_fixture.rs; the page calls the same `step`) |
 | GET-006 footer (the board's import line and backup) and GET-041 "Want list Â· 7" | the Get music fixture shows both |
-| GET-002 the red "Harvesta live Â· heavy jobs paused" pill | `CRATE_SHOT_LIVE=1` on any page (the shell, not DEV4) |
+| GET-002 the red "DECKS live Â· heavy jobs paused" pill | `CRATE_SHOT_LIVE=1` on any page (the shell, not DEV4) |
 ## base-nc-DEV1 coverage (DEV1, 3 Dec): every row, hook or test
 | Rows | Hook or test |
 |---|---|
@@ -402,7 +402,8 @@ Base: `CRATE_SHOT_BOARD=1 CRATE_SHOT_EDITOR=1 CRATE_SHOT_EDITOR_SAMPLE=1 CRATE_S
 | Pre-listen footer bar states without opening an audio device | `CRATE_SHOT_PRELISTEN_STATE=playing` / `paused` / `error` / `locked` |
 | Editor `"Open in Audacity"` tooltip rendered at top-level `Order::Tooltip` (`EDT-006`) | `CRATE_SHOT_EDITOR=1 CRATE_SHOT_EDITOR_TIP=1` or `CRATE_SHOT_HOVER=audacity` / `EDT-006` |
 | Panel collapse tooltips (`GET-037`, `GCF-038`, `GIG-035`, `IMP-057`, `IS5-031`, `IS6-024`, `IS7-023`, `MSH-044`) | `CRATE_SHOT_HOVER=collapse` or `CRATE_SHOT_HOVER=<ROW_ID>` |
-| Editor after-state extensions (`EDT-OP-008`, `011`, `014..021`, `024..027`, `029`) | `CRATE_SHOT_EDITOR_AFTER=<ops>` supporting `drag[=<ms>]`, `reanalyse`, `pad=<1..8>`, `cue-add`, `cue-snap`, `cue-delete`, `cue-rename=<name>`, `cue-type=<cue\|fadein\|fadeout\|loop>`, `cue-colour=<0..5>`, `cue-drag=<ms>`, `loop-in`, `loop-out`, `loop-save`, `trim-start`, `trim-end`, `gain=<db>`, `autogain`, `zoom=<4\|8\|16\|32\|64>`, `zoom-in`, `zoom-out` |
+| Editor after-state extensions (`EDT-OP-008`, `011`, `014..021`, `024..027`, `029`) | `CRATE_SHOT_EDITOR_AFTER=<ops>` supporting `drag[=<ms>]`, `reanalyse`, `pad=<1..8>` (selects slot & jumps playhead to cue), `cue-add`, `cue-snap`, `cue-delete`, `cue-rename=<name>`, `cue-type=<cue\|fadein\|fadeout\|loop>`, `cue-colour=<0..5>`, `cue-drag=<ms>`, `loop-in`, `loop-out`, `loop-save`, `trim-start`, `trim-end`, `trim-clear`, `gain=<db>`, `autogain`, `zoom=<4\|8\|16\|32\|64>`, `zoom-in`, `zoom-out` (tested by `app::editor_after::tests::editor_after_ops_cover_grid_drag_cues_loops_trim_gain_and_zoom` and `app::gigs_page::editor_ops_tests::*`) |
 | Library batch metadata & art hunt progress banner + review/apply modal | `CRATE_SHOT_LOOKUP_BATCH=1` (seeds offline matched + ambiguous + art sample entries) |
 | Export page with `Where::LanDevice` selected, discovered peers (`YOGA`, `Studio-PC`), and right-panel LAN summary + `"Send to YOGA"` action | `CRATE_SHOT_EXPORT_LAN=1` |
+| Library inspector phrase markers (`Intro`, `Build`, `Drop`, `Breakdown`, `Outro`) and Mashup Vocal/Bass compatibility badge | `CRATE_SHOT_COMPAT=1` (tested by `analysis::tests::*`, `mashup::tests::*`, `app::mashup_page::tests::*`, `app::track_panel::tests::*`) |
 

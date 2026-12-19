@@ -599,6 +599,305 @@ fn to_rate(d: Vec<f32>, sr: u32) -> Vec<f32> {
     o
 }
 
+/// Spectral and harmonic profile of a track's Vocal and Bass stems (computed once off-thread on load).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct StemProfile {
+    pub vocal_chroma: Option<[f64; 12]>,
+    pub bass_chroma: Option<[f64; 12]>,
+    /// 4-band normalized RMS energy `[sub <120Hz, low-mid 120..450Hz, vocal-mid 450..3500Hz, air >3500Hz]`.
+    pub vocal_bands: [f32; 4],
+    pub bass_bands: [f32; 4],
+    pub vocal_rms: f32,
+    pub bass_rms: f32,
+}
+
+fn stem_rms(d: &[f32]) -> f32 {
+    if d.is_empty() {
+        return 0.0;
+    }
+    let step = (d.len() / 16_384).max(1);
+    let mut sq = 0.0f64;
+    let mut count = 0usize;
+    for &s in d.iter().step_by(step) {
+        sq += (s as f64) * (s as f64);
+        count += 1;
+    }
+    (sq / count.max(1) as f64).sqrt() as f32
+}
+
+/// Computes Vocal and Bass spectral + chromagram profiles for a set of `[Vocals, Drums, Bass, Other]` stem buffers at `SR`.
+pub fn compute_stem_profile(stems: &[std::sync::Arc<Vec<f32>>; 4]) -> StemProfile {
+    let vocals = &stems[Stem::Vocals.idx()];
+    let bass = &stems[Stem::Bass.idx()];
+    StemProfile {
+        vocal_chroma: crate::analysis::chromagram(vocals, SR),
+        bass_chroma: crate::analysis::chromagram(bass, SR),
+        vocal_bands: crate::analysis::band_energies(vocals, SR),
+        bass_bands: crate::analysis::band_energies(bass, SR),
+        vocal_rms: stem_rms(vocals),
+        bass_rms: stem_rms(bass),
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ClashSeverity {
+    Clean,
+    Caution,
+    Clash,
+}
+
+impl ClashSeverity {
+    pub const fn label(self) -> &'static str {
+        match self {
+            ClashSeverity::Clean => "Clean",
+            ClashSeverity::Caution => "Caution",
+            ClashSeverity::Clash => "Clash",
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct StemCompatibility {
+    pub score: u8,
+    pub harmonic_score: u8,
+    pub spectral_score: u8,
+    pub tempo_score: u8,
+    pub severity: ClashSeverity,
+    pub badge: String,
+    pub detail: String,
+    pub hint: Option<String>,
+}
+
+fn build_compatibility(
+    harmonic_01: f64,
+    spectral_01: f64,
+    tempo_01: f64,
+    primary_issue: Option<&str>,
+    hint: Option<String>,
+) -> StemCompatibility {
+    let harmonic_score = (harmonic_01.clamp(0.0, 1.0) * 100.0).round() as u8;
+    let spectral_score = (spectral_01.clamp(0.0, 1.0) * 100.0).round() as u8;
+    let tempo_score = (tempo_01.clamp(0.0, 1.0) * 100.0).round() as u8;
+    let overall = (0.42 * harmonic_01 + 0.36 * spectral_01 + 0.22 * tempo_01).clamp(0.0, 1.0);
+    let score = (overall * 100.0).round() as u8;
+    let severity = if score >= 76 && harmonic_score >= 60 && spectral_score >= 58 {
+        ClashSeverity::Clean
+    } else if score >= 52 {
+        ClashSeverity::Caution
+    } else {
+        ClashSeverity::Clash
+    };
+    let badge = match (severity, primary_issue) {
+        (ClashSeverity::Clean, _) => format!("{score}% {}", severity.label()),
+        (_, Some(issue)) => format!("{score}% {issue}"),
+        (ClashSeverity::Caution | ClashSeverity::Clash, None) => format!("{score}% {}", severity.label()),
+    };
+    let detail = format!(
+        "Harmonic {harmonic_score}% · Vocal/Bass spectral {spectral_score}% · Tempo {tempo_score}%{}",
+        hint.as_deref().map(|h| format!(" — {h}")).unwrap_or_default()
+    );
+    StemCompatibility {
+        score,
+        harmonic_score,
+        spectral_score,
+        tempo_score,
+        severity,
+        badge,
+        detail,
+        hint,
+    }
+}
+
+fn camelot_harmony_01(key_a: &str, key_b: &str) -> Option<f64> {
+    let ((ap, am), (bp, bm)) = (crate::keys::parse(key_a)?, crate::keys::parse(key_b)?);
+    let (an, bn) = (crate::keys::camelot(ap, am) as i32, crate::keys::camelot(bp, bm) as i32);
+    let d = (an - bn).rem_euclid(12);
+    let d = d.min(12 - d);
+    Some(match (d, am == bm) {
+        (0, true) => 1.0,
+        (0, false) => 0.90,
+        (1, true) => 0.85,
+        (2, true) => 0.55,
+        (1, false) => 0.40,
+        (3..=4, _) => 0.28,
+        _ => 0.12,
+    })
+}
+
+fn tempo_fit_01(bpm_a: f64, bpm_b: f64) -> f64 {
+    if bpm_a <= 0.0 || bpm_b <= 0.0 {
+        return 0.5;
+    }
+    let ratio_fit = |r: f64| {
+        let d = (r - 1.0).abs();
+        if d <= 0.005 {
+            1.0
+        } else {
+            (1.0 - (d - 0.005) / 0.085).clamp(0.0, 1.0)
+        }
+    };
+    ratio_fit(bpm_b / bpm_a)
+        .max(0.9 * ratio_fit(bpm_b / (bpm_a * 2.0)))
+        .max(0.9 * ratio_fit(bpm_b / (bpm_a / 2.0)))
+}
+
+fn overlap_bars(proj: &Project, track_a: usize, stem_a: Stem, track_b: usize, stem_b: Stem) -> f64 {
+    if !proj.audible(track_a, stem_a) || !proj.audible(track_b, stem_b) {
+        return 0.0;
+    }
+    let mut sum = 0.0f64;
+    for ca in proj.clips.iter().filter(|c| c.track == track_a && c.stem == stem_a) {
+        for cb in proj.clips.iter().filter(|c| c.track == track_b && c.stem == stem_b) {
+            let lo = ca.pos.max(cb.pos);
+            let hi = ca.end().min(cb.end());
+            if hi > lo {
+                sum += hi - lo;
+            }
+        }
+    }
+    sum
+}
+
+fn mean_clip_pitch_st(proj: &Project, track: usize, stem: Stem) -> i32 {
+    let mut sum = 0.0f32;
+    let mut w = 0.0f32;
+    for c in proj.clips.iter().filter(|c| c.track == track && c.stem == stem) {
+        let weight = c.len.max(1.0) as f32;
+        sum += c.pitch_st * weight;
+        w += weight;
+    }
+    if w > 0.0 { (sum / w).round() as i32 } else { 0 }
+}
+
+/// Scores cross-stem Vocal/Bass spectral + harmonic clash compatibility between `track_a` and `track_b`
+/// in a Mashup project (accounting for clip overlaps, mute/solo state, and per-clip pitch shifts).
+pub fn score_stem_compatibility(
+    proj: &Project,
+    audio: &[Option<TrackAudio>],
+    track_a: usize,
+    track_b: usize,
+) -> Option<StemCompatibility> {
+    let ta = proj.tracks.get(track_a)?;
+    let tb = proj.tracks.get(track_b)?;
+    let tempo_01 = tempo_fit_01(ta.bpm, tb.bpm);
+    let key_base = camelot_harmony_01(&ta.key, &tb.key).unwrap_or(0.65);
+
+    let prof_a = audio.get(track_a).and_then(|o| o.as_ref()).map(|a| &a.profile);
+    let prof_b = audio.get(track_b).and_then(|o| o.as_ref()).map(|a| &a.profile);
+
+    let v_a_b_ov = overlap_bars(proj, track_a, Stem::Vocals, track_b, Stem::Bass);
+    let v_b_a_ov = overlap_bars(proj, track_b, Stem::Vocals, track_a, Stem::Bass);
+    let dual_bass_ov = overlap_bars(proj, track_a, Stem::Bass, track_b, Stem::Bass);
+    let dual_vocal_ov = overlap_bars(proj, track_a, Stem::Vocals, track_b, Stem::Vocals);
+
+    let Some((pa, pb)) = prof_a.zip(prof_b) else {
+        return score_metadata_compatibility(ta.bpm, &ta.key, &[], tb.bpm, &tb.key, &[]);
+    };
+
+    let check_vb = |v_prof: &StemProfile, v_track: usize, b_prof: &StemProfile, b_track: usize, ov: f64| -> (f64, f64, bool) {
+        let shift_v = mean_clip_pitch_st(proj, v_track, Stem::Vocals);
+        let shift_b = mean_clip_pitch_st(proj, b_track, Stem::Bass);
+        // TrackAudio stems are already shifted by `key_shift(track.key, proj.key)` unless pitch_st overrides it
+        let net_shift = shift_v - shift_b;
+        let harm = match (&v_prof.vocal_chroma, &b_prof.bass_chroma) {
+            (Some(vc), Some(bc)) => {
+                let (cons, clash) = crate::analysis::harmonic_clash(vc, bc, net_shift);
+                (0.55 * cons + 0.45 * key_base - 0.65 * clash).clamp(0.0, 1.0)
+            }
+            _ => key_base,
+        };
+        // Spectral masking: cross-band power overlap in low-mid (150..450 Hz) and vocal-presence (450..3500 Hz)
+        let low_mid_overlap = (v_prof.vocal_bands[1] * b_prof.bass_bands[1]) as f64
+            + 0.8 * (v_prof.vocal_bands[2] * b_prof.bass_bands[2]) as f64;
+        let ov_factor = if ov > 0.0 || proj.clips.is_empty() { 1.0 } else { 0.45 };
+        let spec = (1.0 - (low_mid_overlap * 1.9 * ov_factor)).clamp(0.15, 1.0);
+        (harm, spec, harm < 0.48)
+    };
+
+    let (h1, s1, c1) = check_vb(pa, track_a, pb, track_b, v_a_b_ov);
+    let (h2, s2, c2) = check_vb(pb, track_b, pa, track_a, v_b_a_ov);
+
+    let (harm_01, mut spec_01, harm_clash) = if v_a_b_ov > 0.0 && v_b_a_ov <= 0.0 {
+        (h1, s1, c1)
+    } else if v_b_a_ov > 0.0 && v_a_b_ov <= 0.0 {
+        (h2, s2, c2)
+    } else {
+        (h1.min(h2), s1.min(s2), c1 || c2)
+    };
+
+    let mut issue: Option<&str> = None;
+    let mut hint: Option<String> = None;
+    if dual_bass_ov > 1.0 && pa.bass_rms > 0.02 && pb.bass_rms > 0.02 {
+        spec_01 = (spec_01 - 0.28).clamp(0.08, 1.0);
+        issue = Some("Dual Bass");
+        hint = Some("Mute one Bass lane where basslines overlap".into());
+    }
+    if dual_vocal_ov > 1.0 && pa.vocal_rms > 0.02 && pb.vocal_rms > 0.02 {
+        spec_01 = (spec_01 - 0.22).clamp(0.08, 1.0);
+        if issue.is_none() {
+            issue = Some("Dual Vocal");
+            hint = Some("Trim or duck overlapping Vocals clips".into());
+        }
+    }
+    if harm_clash {
+        issue = Some("Vocal/Bass clash");
+        hint = Some("Adjust clip pitch (+/-1..2 st) or key match".into());
+    } else if spec_01 < 0.58 && issue.is_none() {
+        issue = Some("Mid overlap");
+        hint = Some("Trim low-mid clash or duck Bass lane -2 dB".into());
+    }
+    Some(build_compatibility(harm_01, spec_01, tempo_01, issue, hint))
+}
+
+/// Scores overall compatibility across the active Mashup project (comparing track 0 against the first active partner, or worst pair).
+pub fn score_project_compatibility(proj: &Project, audio: &[Option<TrackAudio>]) -> Option<StemCompatibility> {
+    if proj.tracks.len() < 2 {
+        return None;
+    }
+    let mut worst: Option<StemCompatibility> = None;
+    for b in 1..proj.tracks.len() {
+        if let Some(c) = score_stem_compatibility(proj, audio, 0, b) {
+            if worst.as_ref().is_none_or(|w| c.score < w.score) {
+                worst = Some(c);
+            }
+        }
+    }
+    worst
+}
+
+/// Metadata + overview energy fallback compatibility scoring for Library inspector & Mashup track picker.
+pub fn score_metadata_compatibility(
+    bpm_a: f64,
+    key_a: &str,
+    bars_a: &[u8],
+    bpm_b: f64,
+    key_b: &str,
+    bars_b: &[u8],
+) -> Option<StemCompatibility> {
+    if bpm_a <= 0.0 && bpm_b <= 0.0 && key_a.trim().is_empty() && key_b.trim().is_empty() {
+        return None;
+    }
+    let tempo_01 = tempo_fit_01(bpm_a, bpm_b);
+    let harm_01 = camelot_harmony_01(key_a, key_b).unwrap_or(0.60);
+    // Estimate headroom/masking risk from overview dynamic contrast when bars are available
+    let spec_01 = if !bars_a.is_empty() && !bars_b.is_empty() {
+        let avg = |b: &[u8]| b.iter().map(|&v| v as f64).sum::<f64>() / (b.len() as f64 * 255.0);
+        let density = (avg(bars_a) + avg(bars_b)) * 0.5;
+        (1.0 - (density - 0.45).max(0.0) * 0.65).clamp(0.45, 0.96)
+    } else {
+        // Without stems/bars, spectral risk tracks harmonic compatibility + tempo stretch
+        (0.65 + 0.30 * harm_01).clamp(0.45, 0.95)
+    };
+    let (issue, hint) = if harm_01 < 0.45 {
+        (Some("Key clash"), Some(format!("Keys {} vs {} clash harmonically", crate::keys::show(key_a), crate::keys::show(key_b))))
+    } else if tempo_01 < 0.55 {
+        (Some("Tempo gap"), Some(format!("Large BPM delta ({bpm_a:.0} vs {bpm_b:.0})")))
+    } else {
+        (None, None)
+    };
+    Some(build_compatibility(harm_01, spec_01, tempo_01, issue, hint))
+}
+
 /// One track's stems, retimed to the project: stereo interleaved at SR, in the order of Stem::ALL, with where its first beat is now.
 #[derive(Clone)]
 pub struct TrackAudio {
@@ -607,6 +906,8 @@ pub struct TrackAudio {
     pub first_beat: f64,
     /// the loudness of each stem for drawing: the peak of every ENV_FRAMES frames
     pub env: [Vec<f32>; 4],
+    /// precomputed Vocal/Bass harmonic + spectral profile
+    pub profile: StemProfile,
 }
 
 pub const ENV_FRAMES: usize = 1024;
@@ -627,7 +928,9 @@ pub fn retime_track(t: &MTrack, p: &Project, parts: [Vec<f32>; 4], sr: u32) -> T
     let [a, b, c, d]: [Vec<f32>; 4] = outs.try_into().unwrap_or_default();
     // the file's stems come in the store's order; the caller passes them already in Stem::ALL order
     let env = [&a, &b, &c, &d].map(|x| envelope(x));
-    TrackAudio { stems: [a, b, c, d].map(std::sync::Arc::new), first_beat: t.first_beat / speed, env }
+    let stems = [a, b, c, d].map(std::sync::Arc::new);
+    let profile = compute_stem_profile(&stems);
+    TrackAudio { stems, first_beat: t.first_beat / speed, env, profile }
 }
 
 pub fn load_stems(entry: &Path) -> Result<([Vec<f32>; 4], u32), String> {
@@ -1062,7 +1365,9 @@ mod tests {
     fn flat(d: Vec<f32>, first_beat: f64) -> TrackAudio {
         let a = std::sync::Arc::new(d);
         let env = [envelope(&a), envelope(&a), envelope(&a), envelope(&a)];
-        TrackAudio { stems: [a.clone(), a.clone(), a.clone(), a], first_beat, env }
+        let stems = [a.clone(), a.clone(), a.clone(), a];
+        let profile = compute_stem_profile(&stems);
+        TrackAudio { stems, first_beat, env, profile }
     }
 
     #[test]
@@ -1422,5 +1727,65 @@ mod tests {
         assert_eq!(Stem::Bass.rgb(), [0xE3, 0xB8, 0x4A]);
         assert_eq!(Stem::Vocals.rgb(), [0x5C, 0xC9, 0x8A]);
         assert_eq!(Stem::Other.rgb(), [0xB9, 0x8C, 0xF5]);
+    }
+
+    #[test]
+    fn vocal_bass_compatibility_penalizes_semitone_harmonic_and_low_mid_spectral_clash() {
+        let mk_audio = |vocal_freq: f64, bass_freq: f64| -> TrackAudio {
+            let empty = std::sync::Arc::new(Vec::new());
+            let v = std::sync::Arc::new(sine(vocal_freq, 1.5));
+            let b = std::sync::Arc::new(sine(bass_freq, 1.5));
+            let stems = [v, empty.clone(), b, empty];
+            let env = stems.each_ref().map(|s| envelope(s));
+            let profile = compute_stem_profile(&stems);
+            TrackAudio { stems, first_beat: 0.0, env, profile }
+        };
+        let mk_clip = |track: usize, stem: Stem, pos: f64, len: f64| Clip {
+            track,
+            stem,
+            src_bar: 0.0,
+            len,
+            pos,
+            loops: 1,
+            copy: false,
+            label: String::new(),
+            level_db: 0.0,
+            points: Vec::new(),
+            pitch_st: 0.0,
+            formant_preserve: false,
+            rate_override: None,
+        };
+
+        // Clean pairing: Track 0 Vocals (A5 = 880 Hz) + Track 1 Bass (A2 = 110 Hz), same key 8A, 124 BPM
+        let mut p_clean = Project::new();
+        p_clean.add_track(MTrack { uid: [1; 16], title: "A".into(), path: String::new(), bpm: 124.0, key: "8A".into(), first_beat: 0.0 });
+        p_clean.add_track(MTrack { uid: [2; 16], title: "B".into(), path: String::new(), bpm: 124.0, key: "8A".into(), first_beat: 0.0 });
+        p_clean.clips.push(mk_clip(0, Stem::Vocals, 0.0, 16.0));
+        p_clean.clips.push(mk_clip(1, Stem::Bass, 0.0, 16.0));
+        let au_clean = vec![Some(mk_audio(880.0, 110.0)), Some(mk_audio(880.0, 110.0))];
+        let clean = score_project_compatibility(&p_clean, &au_clean).unwrap();
+        assert_eq!(clean.severity, ClashSeverity::Clean, "{clean:?}");
+        assert!(clean.score >= 76, "{clean:?}");
+
+        // Clash pairing: Track 0 Vocals (Bb5 = 932.33 Hz) over Track 1 Bass (A2 = 110 Hz / 220 Hz) + clash key 3B
+        let mut p_clash = Project::new();
+        p_clash.add_track(MTrack { uid: [1; 16], title: "A".into(), path: String::new(), bpm: 124.0, key: "8A".into(), first_beat: 0.0 });
+        p_clash.add_track(MTrack { uid: [2; 16], title: "B".into(), path: String::new(), bpm: 124.0, key: "3B".into(), first_beat: 0.0 });
+        p_clash.clips.push(mk_clip(0, Stem::Vocals, 0.0, 16.0));
+        p_clash.clips.push(mk_clip(1, Stem::Bass, 0.0, 16.0));
+        let au_clash = vec![Some(mk_audio(932.33, 110.0)), Some(mk_audio(240.0, 220.0))];
+        let clash = score_project_compatibility(&p_clash, &au_clash).unwrap();
+        assert_ne!(clash.severity, ClashSeverity::Clean, "{clash:?}");
+        assert!(clash.score < clean.score - 20, "clash {} vs clean {}", clash.score, clean.score);
+        assert!(clash.hint.is_some());
+    }
+
+    #[test]
+    fn metadata_compatibility_scores_camelot_tempo_and_energy_contour() {
+        let good = score_metadata_compatibility(124.0, "8A", &[100; 90], 124.0, "9A", &[100; 90]).unwrap();
+        let bad = score_metadata_compatibility(124.0, "8A", &[240; 90], 138.0, "3B", &[240; 90]).unwrap();
+        assert_eq!(good.severity, ClashSeverity::Clean, "{good:?}");
+        assert_eq!(bad.severity, ClashSeverity::Clash, "{bad:?}");
+        assert!(good.score > bad.score + 30);
     }
 }

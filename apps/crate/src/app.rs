@@ -1205,13 +1205,13 @@ impl CrateApp {
                 self.pre.gig_lock.store(perf, std::sync::atomic::Ordering::Relaxed);
             }
         }
-        // CRATE_SHOT_LIVE shows the "Harvesta live" pill in a screenshot; in the app it shows only while Harvesta really is live
+        // CRATE_SHOT_LIVE shows the "DECKS live" pill in a screenshot; in the app it shows only while DECKS (or legacy Harvesta) really is live
         let live = perf || std::env::var_os("CRATE_SHOT_LIVE").is_some();
         let pause_while_decks = live && crate::prefs_store::Prefs::load(&self.dir).on("while_playing", true);
         crate::soulseek::client().sync_decks_playback_pause(pause_while_decks);
         ui.ctx().data_mut(|d| d.insert_temp(egui::Id::unique("decks-live"), perf));
         if let Some(a) = &self.analysis {
-            // heavy jobs pause while Harvesta plays; the Preferences switch "While Harvesta is playing" is on by default
+            // heavy jobs pause while DECKS plays; the Preferences switch "While DECKS is playing" is on by default
             a.paused.store(pause_while_decks, std::sync::atomic::Ordering::Relaxed);
         }
         let lib_dir = self.dir.display().to_string();
@@ -2721,12 +2721,22 @@ impl CrateApp {
     }
 }
 
+/// Backwards-compatible process-name check for DECKS and legacy Harvesta binaries.
+#[allow(dead_code)]
+pub(super) fn is_decks_or_legacy_process_name(name: &str) -> bool {
+    let lo = name.trim().to_ascii_lowercase();
+    lo == "decks.exe" || lo == "harvesta_pro.exe" || lo == "harvesta.exe"
+        || lo.starts_with("decks-") && lo.ends_with(".exe")
+        || lo.starts_with("harvesta-") && lo.ends_with(".exe")
+}
+
 pub(super) fn launch_decks() {
     let candidates: Vec<std::path::PathBuf> = [
         std::env::var_os("LOCALAPPDATA").map(|d| std::path::PathBuf::from(d).join("Combine").join("bin").join("decks").join("decks.exe")),
         std::env::var_os("LOCALAPPDATA").map(|d| std::path::PathBuf::from(d).join("Combine").join("apps").join("decks").join("decks.exe")),
         std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.join("decks.exe"))),
         Some(std::path::PathBuf::from("apps/decks/app/target/release/decks.exe")),
+        mashup_page::decks_exe(),
         Some(std::path::PathBuf::from("decks.exe")),
     ]
     .into_iter()
