@@ -826,15 +826,15 @@ fn tsi_midi_device(b: &[u8], notes: &mut Vec<String>) -> Option<TsiMidiDevice> {
 /// One assignment of the file as a Controller Manager row, or the reason it cannot be one.
 fn tsi_assign(cmd: u32, typ: u32, f: &[u32], comment: String, midi_name: &str, enc: EncMode, known: bool) -> Result<Assign, String> {
     let field = |i: usize| f.get(i).copied().unwrap_or(0);
-    let src = MidiSrc::parse(midi_name).ok_or_else(|| format!("the MIDI message \"{midi_name}\" is not a note, CC or pitch bend Harvesta reads"))?;
+    let src = MidiSrc::parse(midi_name).ok_or_else(|| format!("the MIDI message \"{midi_name}\" is not a note, CC or pitch bend DECKS reads"))?;
     let (mode, value) = (field(2), tsi_value_to(field(11)));
     // HV-081 step 5: the slot commands drive a stem deck's stems too, but how a .tsi numbers
     // "Deck A > Slot 1" is not known yet (no Traktor file with one has been read)
     if SLOT_CMDS.contains(&cmd) {
-        return Err(format!("a stem/slot command (assignment {}): Traktor's slot numbering in a .tsi is not verified yet; map it to Harvesta's Stem Deck > Submix > Stem 1-4 commands by hand", field(3)));
+        return Err(format!("a stem/slot command (assignment {}): Traktor's slot numbering in a .tsi is not verified yet; map it to DECKS's Stem Deck > Submix > Stem 1-4 commands by hand", field(3)));
     }
     let Some(ctl) = tsi_ctl(cmd, mode, value) else {
-        return Err(if known { "Harvesta has no such command".into() } else { "not in Traktor's command table".into() });
+        return Err(if known { "DECKS has no such command".into() } else { "not in Traktor's command table".into() });
     };
     if typ != 1 && ctl.out_only() {
         return Err("Traktor only has it as an Out command (a readout)".into());
@@ -847,7 +847,7 @@ fn tsi_assign(cmd: u32, typ: u32, f: &[u32], comment: String, midi_name: &str, e
             continue;
         }
         if !TSI_MODIFIERS.contains(&id) {
-            return Err(format!("it only applies while command {id} is {}; Harvesta's conditions are the modifiers", field(v)));
+            return Err(format!("it only applies while command {id} is {}; DECKS's conditions are the modifiers", field(v)));
         }
         cond[k] = Some(((id - 2548) as u8, field(v).min(7) as u8));
     }

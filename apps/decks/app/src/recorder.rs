@@ -151,7 +151,7 @@ pub fn inside_music<'a>(dir: &Path, music: &'a [PathBuf]) -> Option<&'a PathBuf>
 pub fn refusal(dir: &Path, music: &[PathBuf]) -> Option<String> {
     inside_music(dir, music).map(|m| {
         format!(
-            "Recordings can't go in {}: it is inside your music folder {}, which Harvesta never changes. Choose another folder in Preferences > Mix Recorder > Directory (for example {}).",
+            "Recordings can't go in {}: it is inside your music folder {}, which DECKS never changes. Choose another folder in Preferences > Mix Recorder > Directory (for example {}).",
             dir.to_string_lossy(),
             m.to_string_lossy(),
             default_folder().to_string_lossy()

@@ -230,7 +230,7 @@ fn sixteen_loops_through_a_six_percent_master_change_follow_and_four_loops_keep_
 /// 4 stretched loops (the limit): their p99 is REPORTED against a named ceiling, not asserted (see STRETCHED_4_P99_CEILING_MS).
 /// Three runs; the MEDIAN of each number is judged, all are printed ("GATE ... sorted:").
 #[test]
-#[ignore = "speed gate: wall time, run alone in a quiet window by the tester (median of 3); the structure is tested by sixteen_loops_through_a_six_percent_master_change_follow_and_four_loops_keep_their_pitch"]
+#[ignore = "perf-gate: median-of-3 speed gate, run alone in a quiet window (structure tested by sixteen_loops_through_a_six_percent_master_change_follow_and_four_loops_keep_their_pitch)"]
 fn sixteen_loops_through_a_six_percent_master_change_fit_the_budget() {
     let _stall = crate::workpool::STALL_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let (mut means, mut p99s, mut peaks, mut p6) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());

@@ -1296,7 +1296,7 @@ impl Mapping {
     // ---- mapping file
 
     pub fn to_text(&self) -> String {
-        let mut s = String::from("# Harvesta keyboard mapping\n");
+        let mut s = String::from("# DECKS keyboard mapping\n");
         s += &format!("name={}\ncomment={}\n", one_line(&self.name), one_line(&self.comment));
         s += &format!("target={}\n", self.device_target.map(|d| ["A", "B", "C", "D"][d.min(3)]).unwrap_or("Focus"));
         // HV-286: the deck assignment, only when it is not the default (a file without it reads as the default)

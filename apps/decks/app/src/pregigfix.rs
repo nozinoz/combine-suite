@@ -153,7 +153,7 @@ pub fn mapping_items(found: &[crate::rig::Found], midi_ins: &[String], mapped_po
         v.push(Item::fixable(
             &format!("Controller mapping ({name})"),
             format!("It is plugged in, but nothing maps its controls ({port})."),
-            "Use its ready-made mapping (Help > Set Up Harvesta, Controllers).",
+            "Use its ready-made mapping (Help > Set Up DECKS, Controllers).",
             Fixable::Mapping { controller: f.known.name.to_string(), port: port.clone() },
         ));
     }
@@ -280,7 +280,7 @@ mod tests {
         assert_eq!(before.key(), own().key());
         let after = apply(&before, &plans, &facts(&c, &[]));
         assert_eq!((after.driver.as_str(), after.device.as_deref()), ("ASIO", Some("Xone:DB2 USB ASIO driver")));
-        assert_eq!(after.mixing, MixingMode::External, "the mixer's card is played as an external mixer, as in Set Up Harvesta");
+        assert_eq!(after.mixing, MixingMode::External, "the mixer's card is played as an external mixer, as in Set Up DECKS");
         assert_eq!((after.rate, after.buffer), (crate::outputs::DB2_RATE, crate::outputs::DB2_BUFFER));
         // undo is the snapshot from before
         assert_eq!(before.key(), own().key());
@@ -355,7 +355,7 @@ mod tests {
         let items = crate::pregig::power_items(Some(&power), false);
         assert!(items.iter().any(|i| i.level == Level::Fix), "the power items do flag problems");
         for i in &items {
-            assert!(i.fixable.is_none(), "{}: a Windows setting is never changed by Harvesta", i.title);
+            assert!(i.fixable.is_none(), "{}: a Windows setting is never changed by DECKS", i.title);
         }
         for i in [crate::pregig::db2_device_item(None, None, &[]), crate::pregig::x1_item("X", "A+C", None, None), crate::pregig::cpus_item(None), crate::pregig::awake_item(None)] {
             assert!(i.fixable.is_none(), "{}", i.title);

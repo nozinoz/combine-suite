@@ -54,7 +54,7 @@ impl ErrorCode {
             ErrorCode::Other => "stream error",
             ErrorCode::AsioReset => "the ASIO driver asked for a reset",
             ErrorCode::AsioResync => "the ASIO driver lost sync and asked for a restart",
-            ErrorCode::RateChanged => "the sample rate was changed outside Harvesta",
+            ErrorCode::RateChanged => "the sample rate was changed outside DECKS",
         }
     }
 }
@@ -674,7 +674,7 @@ impl<B: Backend + 'static> Supervisor<B> {
             self.set_status(false, text.clone(), String::new(), name.to_string(), Some(format!("{text}.")));
             self.reason = Some(reason);
         }
-        let banner = if self.stuck.is_empty() { text } else { format!("{text}. The driver has not let go of the old stream yet; if this lasts, restart Harvesta.") };
+        let banner = if self.stuck.is_empty() { text } else { format!("{text}. The driver has not let go of the old stream yet; if this lasts, restart DECKS.") };
         self.set_banner(Some(banner));
     }
 
@@ -943,7 +943,7 @@ impl<B: Backend + 'static> Supervisor<B> {
             return Err("the sound card in use is not the mixer".into());
         }
         if !self.backend.reset_device_possible(&name) {
-            return Err("the mixer reset is not set up on this computer (run Harvesta's Setup again)".into());
+            return Err("the mixer reset is not set up on this computer (run DECKS's Setup again)".into());
         }
         if self.reset_pending.is_some() {
             return Err("a reset of the mixer is already under way".into());
@@ -1059,7 +1059,7 @@ impl<B: Backend + 'static> Supervisor<B> {
         if want != self.awake {
             self.awake = want;
             match self.backend.keep_awake(want) {
-                Ok(()) if want => crate::health::event("keep_awake", "on: the screen and the computer stay on while Harvesta plays"),
+                Ok(()) if want => crate::health::event("keep_awake", "on: the screen and the computer stay on while DECKS plays"),
                 Ok(()) => crate::health::event("keep_awake", "off: Windows may turn the screen off again"),
                 Err(e) => crate::health::event("keep_awake_failed", &format!("{}: {e}", if want { "on" } else { "off" })),
             }

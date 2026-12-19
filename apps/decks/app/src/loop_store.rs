@@ -407,7 +407,7 @@ fn manifest_text(id: &str, name: &str, created_ms: u64, l: &NewLoop, key: Option
     j.set("kind", Json::Str(KIND.into()));
     j.set("format_version", Json::Str(format!("{FORMAT_MAJOR}.{FORMAT_MINOR}")));
     j.set("min_reader", Json::Str(format!("{FORMAT_MAJOR}.0")));
-    j.set("written_by", Json::Str(format!("Harvesta {}", crate::version())));
+    j.set("written_by", Json::Str(format!("DECKS {}", crate::version())));
     j.set("id", Json::Str(id.into()));
     j.set("content_version", Json::Str("1".into()));
     j.set("name", Json::Str(name.chars().take(80).collect()));
@@ -455,8 +455,8 @@ fn read_info(path: &Path, folder: &str) -> LoopInfo {
         Some(Json::Num(v)) => Some(*v),
         _ => None,
     };
-    if s("kind").as_deref() != Some(KIND) {
-        return fail(info, "not a Harvesta loop file".into());
+    if !matches!(s("kind").as_deref(), Some(KIND) | Some("decks.loop")) {
+        return fail(info, "not a DECKS loop file".into());
     }
     let major: u32 = s("format_version").and_then(|v| v.split('.').next().and_then(|m| m.parse().ok())).unwrap_or(0);
     let min_reader: u32 = s("min_reader").and_then(|v| v.split('.').next().and_then(|m| m.parse().ok())).unwrap_or(major);
@@ -464,7 +464,7 @@ fn read_info(path: &Path, folder: &str) -> LoopInfo {
         return fail(info, "loop.json has no format version".into());
     }
     if major > FORMAT_MAJOR || min_reader > FORMAT_MAJOR {
-        return fail(info, "made by a newer Harvesta than this one reads".into());
+        return fail(info, "made by a newer DECKS than this one reads".into());
     }
     info.name = s("name").unwrap_or_else(|| folder.to_string());
     info.created_ms = n("created_ms").unwrap_or(0.0) as u64;
@@ -811,7 +811,7 @@ mod tests {
         assert_eq!(back.info.name, l[1].name);
         // the files are where P8 says and carry the common header
         let m = fs::read_to_string(d.join(&a).join(MANIFEST)).unwrap();
-        for k in ["\"kind\": \"harvesta.loop\"", "\"format_version\": \"1.0\"", "\"min_reader\": \"1.0\"", "\"written_by\": \"Harvesta ", "\"content_version\""] {
+        for k in ["\"kind\": \"harvesta.loop\"", "\"format_version\": \"1.0\"", "\"min_reader\": \"1.0\"", "\"written_by\": \"DECKS ", "\"content_version\""] {
             assert!(m.contains(k), "{k} in {m}");
         }
         assert!(d.join(&a).join(AUDIO).is_file());
@@ -895,7 +895,7 @@ mod tests {
         let l = s.list();
         assert_eq!(l.len(), 5);
         let why = |id: &str| l.iter().find(|i| i.id == id).unwrap().error.clone().unwrap_or_default();
-        assert!(why("0000000000001-000").contains("newer Harvesta"), "{}", why("0000000000001-000"));
+        assert!(why("0000000000001-000").contains("newer DECKS"), "{}", why("0000000000001-000"));
         assert!(why("0000000000002-000").contains("damaged"));
         assert!(why("0000000000003-000").contains("loop.json"));
         assert!(why("0000000000004-000").contains("audio file is missing"));

@@ -105,7 +105,7 @@ pub fn refusal(from: &Path, to: &Path, music: &[PathBuf], free_bytes: Option<u64
         return Some("The new folder can't contain the current loops folder.".into());
     }
     if let Some(m) = crate::recorder::inside_music(to, music) {
-        return Some(format!("Loops can't go in {}: it is inside your music folder {}, which Harvesta never changes. Choose another folder.", to.display(), m.display()));
+        return Some(format!("Loops can't go in {}: it is inside your music folder {}, which DECKS never changes. Choose another folder.", to.display(), m.display()));
     }
     // a target that already exists must hold only loop folders (and unfinished temp folders of an earlier move), nothing else
     if let Ok(rd) = fs::read_dir(to) {

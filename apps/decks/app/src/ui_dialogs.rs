@@ -464,7 +464,7 @@ impl App {
 
     /// Export: the file to write is chosen first, then the categories.
     pub fn settings_export_start(&mut self) {
-        let Some(dest) = rfd::FileDialog::new().set_title("Export Preferences").set_file_name("Harvesta settings.txt").save_file() else { return };
+        let Some(dest) = rfd::FileDialog::new().set_title("Export Preferences").set_file_name("DECKS settings.txt").save_file() else { return };
         if let Some(dir) = dest.parent() {
             if let Err(m) = self.write_folder_ok(dir) {
                 self.message = m;
@@ -637,7 +637,7 @@ impl App {
         let (mut ok, mut no) = (false, false);
         dlg("Bring in your Traktor set-up").show(ctx, |ui| {
             ui.set_width(430.0);
-            ui.label(format!("Harvesta found your Traktor set-up in {}. Nothing there is changed; Harvesta only reads it.", d.setup.folder.to_string_lossy()));
+            ui.label(format!("DECKS found your Traktor set-up in {}. Nothing there is changed; DECKS only reads it.", d.setup.folder.to_string_lossy()));
             ui.add_space(6.0);
             let lines = d.setup.lines();
             if d.setup.collection.is_some() {
@@ -1254,9 +1254,9 @@ impl App {
     fn crash_window(&mut self, ctx: &egui::Context) {
         let Some(report) = self.crash_notice.clone() else { return };
         let mut keep = true;
-        dlg("Harvesta closed unexpectedly").show(ctx, |ui| {
+        dlg("DECKS closed unexpectedly").show(ctx, |ui| {
             ui.set_width(380.0);
-            ui.label("Harvesta closed unexpectedly last time; a report was saved.");
+            ui.label("DECKS closed unexpectedly last time; a report was saved.");
             ui.label(RichText::new(report.display().to_string()).small().color(TEXT_DIM));
             ui.label(RichText::new("Nothing is sent anywhere. Bring the report back on a USB stick so the problem can be found.").small().color(TEXT_DIM));
             ui.add_space(6.0);
@@ -1320,7 +1320,7 @@ impl App {
             ui.set_width(420.0);
             ui.label(format!("Deck {} is a Stem Deck, and \"{title}\" has no stems yet.", crate::app::deck_name(d)));
             if !crate::stems::can_separate() {
-                ui.label(RichText::new("The stems models are not in Harvesta's data folder: stems cannot be made here.").color(TEXT_DIM));
+                ui.label(RichText::new("The stems models are not in DECKS's data folder: stems cannot be made here.").color(TEXT_DIM));
             } else {
                 ui.label(RichText::new("Generate Stems makes them now, while the decks play; they load on the deck when they are ready.").color(TEXT_DIM));
             }
@@ -1712,7 +1712,7 @@ impl App {
             }
             FileReq::ImportCollection => {
                 let dir = coll::backup_dir();
-                let mut fd = rfd::FileDialog::new().set_title("Import another Collection").add_filter("Harvesta backup or Traktor Collection", &["txt", "nml"]);
+                let mut fd = rfd::FileDialog::new().set_title("Import another Collection").add_filter("DECKS backup or Traktor Collection", &["txt", "nml"]);
                 if dir.is_dir() {
                     fd = fd.set_directory(dir);
                 }

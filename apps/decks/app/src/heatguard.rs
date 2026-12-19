@@ -798,9 +798,9 @@ pub fn gauge(ui: &mut eframe::egui::Ui) {
             None => ui.label(RichText::new("Nothing is reduced.").color(Color32::from_gray(150))),
         };
         if let Some(why) = &s.temp_note {
-            ui.label(RichText::new(format!("Temperature not trusted: {why}. Harvesta watches the clock and the battery.")).small().color(Color32::from_gray(140)));
+            ui.label(RichText::new(format!("Temperature not trusted: {why}. DECKS watches the clock and the battery.")).small().color(Color32::from_gray(140)));
         } else if !s.has_temperature {
-            ui.label(RichText::new("This computer does not report a temperature: Harvesta watches the clock and the battery.").small().color(Color32::from_gray(140)));
+            ui.label(RichText::new("This computer does not report a temperature: DECKS watches the clock and the battery.").small().color(Color32::from_gray(140)));
         }
     });
 }
@@ -814,7 +814,7 @@ pub const RANGE_RESTORE_C: (f64, f64) = (40.0, 102.0);
 pub const RANGE_BAND_SECS: (f64, f64) = (30.0, 3600.0);
 
 /// What the guard does, in plain words (the line over its rows).
-pub const PREFS_ABOUT: &str = "When the processor is hot, held back, or the battery is low, Harvesta switches off optional work, one thing at a time: waveform detail, animation, background analysis, background stem separation. Audio and a deck's own stems are never reduced. It comes back when conditions recover.";
+pub const PREFS_ABOUT: &str = "When the processor is hot, held back, or the battery is low, DECKS switches off optional work, one thing at a time: waveform detail, animation, background analysis, background stem separation. Audio and a deck's own stems are never reduced. It comes back when conditions recover.";
 
 /// The limits, in Preferences > Global Settings (one block, one call there). HV-265: drawn like the pages around it (a panel with
 /// rows and sliders with value boxes); the limits, their ranges and the stored `Thresholds` are unchanged.

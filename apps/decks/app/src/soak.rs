@@ -120,7 +120,7 @@ impl Soak {
         let (minutes, cut) = capped_minutes(minutes);
         if cut {
             let msg = format!("a soak is never longer than {MAX_SOAK_MINUTES:.0} minutes (the user's rule of 17 Nov 2026): it runs for {MAX_SOAK_MINUTES:.0}");
-            eprintln!("Harvesta: {msg}");
+            eprintln!("DECKS: {msg}");
             crate::health::event("soak_capped", &msg);
         }
         Soak {

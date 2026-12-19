@@ -381,7 +381,7 @@ impl App {
         }
         if crate::prefs_tidy::panel(ui, "Usage Data Tracking", false) {
             row(ui, "", |ui| {
-                ui.label(RichText::new("Harvesta collects no usage data.").color(grey(170)));
+                ui.label(RichText::new("DECKS collects no usage data.").color(grey(170)));
             });
             row(ui, "", |ui| {
                 tk_radio(ui, false, "Yes, enable usage data tracking", 230.0, false).on_hover_text(WHY_USAGE);
@@ -393,7 +393,7 @@ impl App {
         }
         if crate::prefs_tidy::panel(ui, "Power", false) {
             row(ui, "", |ui| {
-                let tip = "While the sound plays, the Windows power plan named \"DJ USB audio\" (USB and PCI Express power saving off, no sleep) is made active; when it stops, or Harvesta closes, your own plan is put back. Nothing changes if that plan does not exist.";
+                let tip = "While the sound plays, the Windows power plan named \"DJ USB audio\" (USB and PCI Express power saving off, no sleep) is made active; when it stops, or DECKS closes, your own plan is put back. Nothing changes if that plan does not exist.";
                 if tk_check(ui, &mut self.prefs.power_plan, "Switch to the DJ power plan while playing", 290.0).on_hover_text(tip).changed() {
                     *changed = true;
                 }
@@ -414,7 +414,7 @@ impl App {
                 let p = &mut self.prefs;
                 let tips = [
                     ("Remind me to install", "A reminder offers Install and restart, or Later (until the next start). It shows only while no deck plays."),
-                    ("Install at next start", "The new version is put in place when Harvesta is next started."),
+                    ("Install at next start", "The new version is put in place when DECKS is next started."),
                 ];
                 if let Some(i) = tk_radios(ui, &tips, p.update_install as usize, 130.0, true) {
                     p.update_install = i == 1;
@@ -448,11 +448,11 @@ impl App {
             ui.add(egui::Label::new(RichText::new(t).color(grey(170))).wrap());
         };
         if crate::prefs_tidy::panel(ui, "DJ Power Mode", false) {
-            row(ui, "", |ui| note(ui, "The laptop enters the following selected mode when the Harvesta application starts and ends when the application closes. You can customise your DJ Power Mode profile here."));
+            row(ui, "", |ui| note(ui, "The laptop enters the following selected mode when DECKS starts and ends when the application closes. You can customise your DJ Power Mode profile here."));
             // rc.40: soak and screenshot runs never apply it (a screenshot run also shows its own
             // starting settings, not the saved ticks)
             if self.shot_path.is_some() || self.soak.is_some() {
-                row(ui, "", |ui| note(ui, "Not applied in this test run (soak or screenshot): the ticks below apply when Harvesta runs normally. A screenshot run shows its own starting settings, not your saved ones."));
+                row(ui, "", |ui| note(ui, "Not applied in this test run (soak or screenshot): the ticks below apply when DECKS runs normally. A screenshot run shows its own starting settings, not your saved ones."));
             }
             row(ui, "Presets", |ui| {
                 let d = &mut self.prefs.dj;
@@ -503,12 +503,12 @@ impl App {
             });
             row(ui, "Keep open", |ui| {
                 let r = ui.add(egui::TextEdit::singleline(&mut self.prefs.dj.keep).hint_text("e.g. obs64.exe, chrome").desired_width(245.0 * scale()));
-                *changed |= r.on_hover_text("Programs Close other apps never closes (exe names, comma-separated). Windows, security software and Harvesta are never touched anyway.").changed();
+                *changed |= r.on_hover_text("Programs Close other apps never closes (exe names, comma-separated). Windows, security software and DECKS are never touched anyway.").changed();
             });
             row(ui, "", |ui| {
                 let d = &mut self.prefs.dj;
-                *changed |= tk_check(ui, &mut d.idle_close, "Close Harvesta when idle for", 200.0)
-                    .on_hover_text("With no deck playing, nothing recording and no input for this long, a 60-second countdown with Cancel shows, then Harvesta closes the normal way (everything saved, DJ power mode ended). Never while a deck plays or records.")
+                *changed |= tk_check(ui, &mut d.idle_close, "Close DECKS when idle for", 200.0)
+                    .on_hover_text("With no deck playing, nothing recording and no input for this long, a 60-second countdown with Cancel shows, then DECKS closes the normal way (everything saved, DJ power mode ended). Never while a deck plays or records.")
                     .changed();
                 *changed |= ui.add(egui::DragValue::new(&mut d.idle_minutes).range(1..=1440).speed(1.0)).changed();
                 ui.label(RichText::new("min").color(grey(186)));
@@ -588,7 +588,7 @@ impl App {
                     }
                 }
             });
-            if ui.button("Open folder").on_hover_text("Shows the folder with the saved loops (Harvesta's own files; no music file is in it)").clicked() {
+            if ui.button("Open folder").on_hover_text("Shows the folder with the saved loops (DECKS's own files; no music file is in it)").clicked() {
                 let _ = std::fs::create_dir_all(&dir);
                 let _ = std::process::Command::new("explorer").arg(&dir).spawn();
             }
@@ -645,7 +645,7 @@ impl App {
                     *changed = true;
                 }
             });
-            hint(ui, "External mixing only. The deck mix is Harvesta's decks before the loop: it never records the loop's own return, but it does not include what the mixer adds (its EQ and fader moves, a microphone, other sources). The mixer input records those too, with the loop's return taken out; it works only while that return can be found and cancelled.");
+            hint(ui, "External mixing only. The deck mix is DECKS's decks before the loop: it never records the loop's own return, but it does not include what the mixer adds (its EQ and fader moves, a microphone, other sources). The mixer input records those too, with the loop's return taken out; it works only while that return can be found and cancelled.");
         }
     }
 
@@ -989,9 +989,9 @@ impl Cat {
             Cat::Layout => "The Layout Manager's layouts, the Decks Layout page and the global section.",
             Cat::Paths => "Recordings, Sample Dir, Music Folders and the iTunes XML file (File Management).",
             Cat::Favorites => "The Favorites of the Browser.",
-            Cat::Broadcasting => "Harvesta does not broadcast.",
+            Cat::Broadcasting => "DECKS does not broadcast.",
             Cat::Audio => "The sound card, driver, output routing and headphone device (Audio Setup).",
-            Cat::MidiClock => "Harvesta has no MIDI clock.",
+            Cat::MidiClock => "DECKS has no MIDI clock.",
             Cat::Effects => "Effects: FX Unit routing and mode, the pre-selection, Mixer FX.",
             Cat::Other => "All other preferences: Global Settings, Mixer, Transport, Loading, Browser, Analyze Options ...",
         }
@@ -1053,7 +1053,7 @@ fn whole_file(file: &str) -> bool {
     file != SETTINGS_FILE && file != BROWSER_FILE
 }
 
-const BUNDLE_HEAD: &str = "Harvesta settings export 1";
+const BUNDLE_HEAD: &str = "DECKS settings export 1";
 const FILE_MARK: &str = "@@file ";
 
 /// An export: the chosen categories of the data files (`files` = name and text), as one text.

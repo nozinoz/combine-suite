@@ -316,7 +316,7 @@ mod close_reason_tests {
         // the reason is process-wide: another test may have noted one already, and then it stays
         let before = super::close_reason();
         super::note_close("File > Exit");
-        super::note_close("a close request Harvesta did not ask for");
+        super::note_close("a close request DECKS did not ask for");
         assert_eq!(super::close_reason(), before.or(Some("File > Exit".to_string())));
     }
 

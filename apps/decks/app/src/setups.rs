@@ -8,7 +8,8 @@ use crate::app::Layout;
 use crate::keyboard::Mapping;
 use crate::ui_vinyl::Look;
 
-pub const HEADER: &str = "# Harvesta personal setup v1";
+pub const HEADER: &str = "# DECKS personal setup v1";
+const LEGACY_HEADER: &str = "# Harvesta personal setup v1";
 const MAPPING_MARK: &str = "mapping:";
 const EXT: &str = "setup";
 
@@ -111,7 +112,7 @@ impl Setup {
     /// Reads a setup; None for anything that is not one (another file, a mode this version does not know, a name that is not a clean one).
     pub fn parse(text: &str) -> Option<Setup> {
         let mut lines = text.lines();
-        if lines.next()?.trim() != HEADER {
+        if !matches!(lines.next()?.trim(), HEADER | LEGACY_HEADER) {
             return None;
         }
         let (mut name, mut mode, mut decks, mut skin) = (None, None, None, Skin::default());

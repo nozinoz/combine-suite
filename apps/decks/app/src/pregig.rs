@@ -341,9 +341,9 @@ pub fn db2_driver(v: Option<&str>) -> (Level, String) {
     match v {
         None => (Level::Fix, "No driver version (is the mixer's driver installed?). Install its Windows driver 2.9.91 from the maker's site.".into()),
         Some(v) => match version_cmp(v, DB2_DRIVER_GOOD) {
-            Ordering::Less => (Level::Fix, format!("Driver {v} is older than {DB2_DRIVER_GOOD}, the one Harvesta is tested with. Install the maker's driver 2.9.91.")),
-            Ordering::Equal => (Level::Pass, format!("Driver {v}, the one Harvesta is tested with.")),
-            Ordering::Greater => (Level::Note, format!("Driver {v} is newer than {DB2_DRIVER_GOOD}, the one Harvesta is tested with. Play a test mix before the set.")),
+            Ordering::Less => (Level::Fix, format!("Driver {v} is older than {DB2_DRIVER_GOOD}, the one DECKS is tested with. Install the maker's driver 2.9.91.")),
+            Ordering::Equal => (Level::Pass, format!("Driver {v}, the one DECKS is tested with.")),
+            Ordering::Greater => (Level::Note, format!("Driver {v} is newer than {DB2_DRIVER_GOOD}, the one DECKS is tested with. Play a test mix before the set.")),
         },
     }
 }
@@ -352,8 +352,8 @@ pub fn db2_driver(v: Option<&str>) -> (Level, String) {
 pub fn x1_driver(v: Option<&str>) -> (Level, String) {
     match v {
         None => (Level::Fix, "No driver version (is the controller's driver installed?). Install it with the maker's installer (Native Access).".into()),
-        Some(v) if version_cmp(v, X1_DRIVER_GOOD) == Ordering::Equal => (Level::Pass, format!("Driver {v}, the one Harvesta is tested with.")),
-        Some(v) => (Level::Note, format!("Driver {v}; Harvesta is tested with {X1_DRIVER_GOOD}. Check that both units drive their decks before the set.")),
+        Some(v) if version_cmp(v, X1_DRIVER_GOOD) == Ordering::Equal => (Level::Pass, format!("Driver {v}, the one DECKS is tested with.")),
+        Some(v) => (Level::Note, format!("Driver {v}; DECKS is tested with {X1_DRIVER_GOOD}. Check that both units drive their decks before the set.")),
     }
 }
 
@@ -405,7 +405,7 @@ pub fn stream_item(f: &StreamFacts) -> Item {
         return item(Level::Fix, T, format!("Not running: {why}."), "Switch the mixer on, check its USB cable (straight into the laptop), and choose it in Preferences > Audio Setup.");
     }
     if !crate::db2::is_db2(&f.device) {
-        return item(Level::Fix, T, format!("Harvesta plays on {}, not the mixer.", f.device), "Choose the mixer (ASIO) as the Audio Device in Preferences > Audio Setup.").with_fix(Fixable::MixerCard);
+        return item(Level::Fix, T, format!("DECKS plays on {}, not the mixer.", f.device), "Choose the mixer (ASIO) as the Audio Device in Preferences > Audio Setup.").with_fix(Fixable::MixerCard);
     }
     if !f.host.eq_ignore_ascii_case(crate::audio::ASIO) {
         return item(Level::Fix, T, format!("The mixer plays through {}, not its ASIO driver.", f.host), "Choose ASIO as the Audio Driver in Preferences > Audio Setup, then the mixer.").with_fix(Fixable::MixerCard);
@@ -418,7 +418,7 @@ pub fn stream_item(f: &StreamFacts) -> Item {
     }
     let want = if f.want_buffer > 0 { f.want_buffer } else { GIG_BUFFER };
     if f.buffer != want {
-        return item(Level::Fix, T, format!("Its buffer is {} frames, not {want}.", f.buffer), format!("Set the buffer to {want} in the mixer's ASIO control panel (Preferences > Audio Setup > Settings), then restart Harvesta.")).with_fix(Fixable::Buffer(want));
+        return item(Level::Fix, T, format!("Its buffer is {} frames, not {want}.", f.buffer), format!("Set the buffer to {want} in the mixer's ASIO control panel (Preferences > Audio Setup > Settings), then restart DECKS.")).with_fix(Fixable::Buffer(want));
     }
     let first = f.first_callback.as_deref().and_then(|d| d.split(": ").nth(1)).map(|s| format!("; first callback {}", s.split(", at Unix").next().unwrap_or(s))).unwrap_or_default();
     pass(T, format!("Playing over ASIO at 48 kHz, {} frames ({:.1} ms), {} outputs{first}.", f.buffer, f.buffer as f64 * 1000.0 / RATE as f64, f.channels))
@@ -428,9 +428,9 @@ pub fn stream_item(f: &StreamFacts) -> Item {
 pub fn cpus_item(line: Option<&str>) -> Item {
     const T: &str = "Audio processors";
     match line {
-        None => item(Level::Note, T, "This run's health log has no audio_cpus line.", "Restart Harvesta normally (not a screenshot or test run)."),
+        None => item(Level::Note, T, "This run's health log has no audio_cpus line.", "Restart DECKS normally (not a screenshot or test run)."),
         Some(l) if l.contains("runs on processors") => pass(T, format!("The {}", l.trim_start_matches("the "))),
-        Some(l) => item(Level::Fix, T, format!("The {}", l.trim_start_matches("the ")), "Restart Harvesta without HARVESTA_AUDIO_CPU0=1 (that setting is for soak comparisons only)."),
+        Some(l) => item(Level::Fix, T, format!("The {}", l.trim_start_matches("the ")), "Restart DECKS without HARVESTA_AUDIO_CPU0=1 (that setting is for soak comparisons only)."),
     }
 }
 
@@ -448,7 +448,7 @@ pub fn thread_item(line: Option<&str>) -> Item {
     if missing.is_empty() {
         pass(T, "Pro Audio priority (MMCSS), power throttling off, on its chosen processors.")
     } else {
-        item(Level::Fix, T, format!("Windows did not give the audio thread {}.", missing.join(", ")), "Restart Harvesta. If it repeats, send the health log to Dev.")
+        item(Level::Fix, T, format!("Windows did not give the audio thread {}.", missing.join(", ")), "Restart DECKS. If it repeats, send the health log to Dev.")
     }
 }
 
@@ -456,8 +456,8 @@ pub fn thread_item(line: Option<&str>) -> Item {
 pub fn awake_item(last: Option<&Event>) -> Item {
     const T: &str = "Keep-awake";
     match last {
-        Some(e) if e.kind == "keep_awake" && e.detail.starts_with("on") => pass(T, "Held: the screen and the computer stay on while Harvesta plays (powercfg /requests lists Harvesta)."),
-        Some(e) if e.kind == "keep_awake_failed" => item(Level::Fix, T, format!("Windows refused the request ({}).", e.detail), "Restart Harvesta. Until then, set Screen and Sleep to Never in Settings > System > Power & battery."),
+        Some(e) if e.kind == "keep_awake" && e.detail.starts_with("on") => pass(T, "Held: the screen and the computer stay on while DECKS plays (powercfg /requests lists DECKS)."),
+        Some(e) if e.kind == "keep_awake_failed" => item(Level::Fix, T, format!("Windows refused the request ({}).", e.detail), "Restart DECKS. Until then, set Screen and Sleep to Never in Settings > System > Power & battery."),
         _ => item(Level::Fix, T, "Not held: no sound card is playing.", "Get the sound card playing first; the request is held while it plays."),
     }
 }
@@ -507,9 +507,9 @@ pub fn power_items(p: Option<&Power>, awake: bool) -> Vec<Item> {
     v.push(if timers.is_empty() {
         pass("Sleep and screen", format!("Never ({src})."))
     } else if awake {
-        item(Level::Note, "Sleep and screen", format!("{} ({src}); Harvesta's keep-awake request holds them off while it plays.", timers.join(", ")), "")
+        item(Level::Note, "Sleep and screen", format!("{} ({src}); DECKS's keep-awake request holds them off while it plays.", timers.join(", ")), "")
     } else {
-        item(Level::Fix, "Sleep and screen", format!("{} ({src}), and Harvesta's keep-awake request is not held now.", timers.join(", ")), "Start the sound (the request is held while it plays), or set them to Never in Settings > System > Power & battery.")
+        item(Level::Fix, "Sleep and screen", format!("{} ({src}), and DECKS's keep-awake request is not held now.", timers.join(", ")), "Start the sound (the request is held while it plays), or set them to Never in Settings > System > Power & battery.")
     });
     v.push(match p.lid {
         Some(0) => pass("Lid", format!("Closing the lid does nothing ({src}).")),
@@ -606,7 +606,7 @@ pub const ANALYSIS_VERSION_SEEN: u32 = 3;
 /// compared (a different Analyze range only re-analyses that one load). An analysis of an older version still
 /// counts as analysed (HV-012: it is used as it is; the count of older ones is `track::older_analysis_count`).
 pub fn cache_valid(text: &str, path: &str, size: u64, secs: u64, nanos: u32) -> bool {
-    if !text.starts_with("#HARVESTA-ANALYSIS 1\n") || text.lines().last() != Some("#END") {
+    if (!text.starts_with("#DECKS-ANALYSIS 1\n") && !text.starts_with("#HARVESTA-ANALYSIS 1\n")) || text.lines().last() != Some("#END") {
         return false;
     }
     let get = |k: &str| text.lines().find_map(|l| l.strip_prefix(k).and_then(|r| r.strip_prefix('=')));
@@ -719,7 +719,7 @@ pub fn rig_stream_item(f: &StreamFacts, rig: &RigExpect) -> Item {
         return item(Level::Fix, &t, format!("Not running: {why}."), "Plug the sound card in, then choose it in Preferences > Audio Setup (or Help > Set Up This Rig).");
     }
     if !rig.card.is_empty() && f.device != rig.card {
-        return item(Level::Fix, &t, format!("Harvesta plays on {}, not on this rig's {}.", f.device, rig.card), format!("Choose {} in Preferences > Audio Setup, or switch to the rig that uses {}.", rig.card, f.device)).with_fix(Fixable::RigCard(rig.card.clone()));
+        return item(Level::Fix, &t, format!("DECKS plays on {}, not on this rig's {}.", f.device, rig.card), format!("Choose {} in Preferences > Audio Setup, or switch to the rig that uses {}.", rig.card, f.device)).with_fix(Fixable::RigCard(rig.card.clone()));
     }
     if f.first_callback_ms == 0 || !f.moving {
         return item(Level::Fix, &t, format!("{} is open but does not call back: no sound would come out.", f.device), "Unplug the sound card, plug it in again, and check its driver (Help > Set Up This Rig, step 1).");
@@ -838,7 +838,7 @@ fn vc_item(v: VcRuntime) -> Option<Item> {
     Some(if ok(v.system) {
         pass(T, format!("Windows' runtime is {}", s(v.system)))
     } else if ok(v.own) {
-        item(Level::Note, T, format!("Windows' runtime is {}, older than the stems need; Harvesta uses its own copy ({}) in the models folder", s(v.system), s(v.own)), "")
+        item(Level::Note, T, format!("Windows' runtime is {}, older than the stems need; DECKS uses its own copy ({}) in the models folder", s(v.system), s(v.own)), "")
     } else {
         item(
             Level::Fix,
@@ -980,7 +980,7 @@ pub fn dj_item(st: &crate::djmode::Status) -> Item {
     if st.test_run || st.test_run_ticks > 0 {
         let n = st.test_run_ticks;
         // rc.41 (Harvesta-test, rc.40): a screenshot run has fixed settings with nothing ticked
-        let ticks = if n == 0 { "no feature is ticked in this run's settings (a screenshot run uses fixed settings, not yours)".to_string() } else { format!("{n} feature{} ticked: they apply when Harvesta runs normally", if n == 1 { "" } else { "s" }) };
+        let ticks = if n == 0 { "no feature is ticked in this run's settings (a screenshot run uses fixed settings, not yours)".to_string() } else { format!("{n} feature{} ticked: they apply when DECKS runs normally", if n == 1 { "" } else { "s" }) };
         return pass(T, format!("Not applied in a soak or test run ({ticks})."));
     }
     if !st.on() {
@@ -1345,7 +1345,7 @@ mod tests {
         assert_eq!(i.level, Level::Fix);
         assert_eq!(i.detail, "Windows did not give the audio thread the Pro Audio priority (MMCSS), its chosen processors.");
         assert_eq!(thread_item(None).level, Level::Fix);
-        let on = Event { t: 0, kind: "keep_awake".into(), detail: "on: the screen and the computer stay on while Harvesta plays".into() };
+        let on = Event { t: 0, kind: "keep_awake".into(), detail: "on: the screen and the computer stay on while DECKS plays".into() };
         let off = Event { kind: "keep_awake".into(), detail: "off: Windows may turn the screen off again".into(), ..on.clone() };
         let failed = Event { kind: "keep_awake_failed".into(), detail: "on: PowerCreateRequest failed (error 5)".into(), ..on.clone() };
         assert_eq!(awake_item(Some(&on)).level, Level::Pass);
@@ -1374,7 +1374,7 @@ mod tests {
         let found = Power { overlay_guid: Some("00000000-0000-0000-0000-000000000000".into()), screen_s: Some(300), sleep_s: Some(900), ..gig.clone() };
         assert_eq!(levels(&found, true), [Level::Note, Level::Pass, Level::Pass, Level::Note, Level::Pass]);
         assert_eq!(levels(&found, false)[3], Level::Fix);
-        assert_eq!(power_items(Some(&found), true)[3].detail, "sleep after 15 min, screen off after 5 min (plugged in); Harvesta's keep-awake request holds them off while it plays.");
+        assert_eq!(power_items(Some(&found), true)[3].detail, "sleep after 15 min, screen off after 5 min (plugged in); DECKS's keep-awake request holds them off while it plays.");
         let bad = Power { overlay_guid: Some(crate::devprobe::OVERLAY_SAVER.into()), on_ac: false, usb_suspend: Some(1), lid: Some(1), ..gig.clone() };
         assert_eq!(levels(&bad, true), [Level::Fix, Level::Fix, Level::Fix, Level::Pass, Level::Fix]);
         assert!(power_items(Some(&bad), true)[4].detail.contains("would sleep the laptop (on battery)"));
@@ -1413,7 +1413,7 @@ mod tests {
 
     #[test]
     fn the_analysis_cache_and_disk_and_the_list() {
-        let text = |path: &str, version: u32, end: &str| format!("#HARVESTA-ANALYSIS 1\npath={path}\nversion={version}\nsize=1234\nmtime=99.5\nrate=44100\nframes=10\nrange=0,0\nbpm=0\ngrid=0\nkey=\n{end}");
+        let text = |path: &str, version: u32, end: &str| format!("#DECKS-ANALYSIS 1\npath={path}\nversion={version}\nsize=1234\nmtime=99.5\nrate=44100\nframes=10\nrange=0,0\nbpm=0\ngrid=0\nkey=\n{end}");
         assert!(cache_valid(&text("C:\\m\\a.mp3", ANALYSIS_VERSION_SEEN, "#END\n"), "C:\\m\\a.mp3", 1234, 99, 5));
         assert!(!cache_valid(&text("C:\\m\\a.mp3", ANALYSIS_VERSION_SEEN, ""), "C:\\m\\a.mp3", 1234, 99, 5), "half written");
         assert!(!cache_valid(&text("C:\\m\\a.mp3", ANALYSIS_VERSION_SEEN + 1, "#END\n"), "C:\\m\\a.mp3", 1234, 99, 5), "another version");
@@ -1500,7 +1500,7 @@ mod tests {
                 let m = std::fs::metadata(p).unwrap();
                 let t = m.modified().unwrap().duration_since(std::time::UNIX_EPOCH).unwrap();
                 let s = p.to_string_lossy();
-                let text = format!("#HARVESTA-ANALYSIS 1\npath={s}\nversion={ANALYSIS_VERSION_SEEN}\nsize={}\nmtime={}.{}\n#END\n", m.len(), t.as_secs(), t.subsec_nanos());
+                let text = format!("#DECKS-ANALYSIS 1\npath={s}\nversion={ANALYSIS_VERSION_SEEN}\nsize={}\nmtime={}.{}\n#END\n", m.len(), t.as_secs(), t.subsec_nanos());
                 std::fs::write(cache.join(format!("{}.analysis", crate::library::hash_str(&s))), text).unwrap();
             }
         }

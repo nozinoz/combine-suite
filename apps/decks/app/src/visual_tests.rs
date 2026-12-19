@@ -1175,6 +1175,82 @@ mod tests {
         println!("visual regions: {passes} pass, {known} known failures, {accepted} baselines written, {} fail", failures.len());
         assert!(failures.is_empty(), "visual regression:\n  {}", failures.join("\n  "));
     }
+
+    #[test]
+    fn shotstate_vmx_039_vinyl_mixer_set10_matches_golden() {
+        struct ResetGuard;
+        impl Drop for ResetGuard {
+            fn drop(&mut self) {
+                crate::shotstate::reset_for_test();
+            }
+        }
+        let _g = ResetGuard;
+        let four = app_shot("vmx-039-shotstate-4.png", "Vinyl", [1920, 1080], |app| {
+            crate::shotstate::reset_for_test();
+            crate::shotstate::apply(app, "skin=mixer4,vmx=set10");
+            assert_eq!(app.prefs.decks, 4);
+            assert!(app.vinyl.mixer && app.vinyl.four && app.vinyl.full);
+        });
+        let (w, h) = ((637.0f32 * 0.73).round() as u32, (1395.0f32 * 0.73).round() as u32);
+        let crop4 = image::imageops::crop_imm(&four, 960 - w / 2, (53 + 1080) / 2 - h / 2, w, h).to_image();
+        let golden = load_png(&golden_file("vinyl-mixer-panel-4")).expect("vinyl-mixer-panel-4 golden");
+        assert_eq!(golden.dimensions(), crop4.dimensions());
+        let (c, _diff) = compare(&golden, &crop4, 12, &no_mask(w, h));
+        assert!(
+            c.differing * 1000 <= c.compared,
+            "VMX-039 shot-state skin=mixer4,vmx=set10 differs from golden: {} / {} px",
+            c.differing,
+            c.compared
+        );
+
+        let two = app_shot("vmx-039-shotstate-2.png", "Vinyl", [1920, 1080], |app| {
+            crate::shotstate::reset_for_test();
+            crate::shotstate::apply(app, "skin=mixer,vmx=set10");
+            assert!(app.vinyl.mixer && !app.vinyl.four && app.vinyl.full);
+        });
+        let crop2 = image::imageops::crop_imm(&two, 960 - w / 2, (53 + 1080) / 2 - h / 2, w, h).to_image();
+        assert!(
+            crop2.pixels().filter(|p| p[0] > 40 || p[1] > 40 || p[2] > 40).count() > 5000,
+            "2-deck Vinyl rotary mixer panel should draw populated controls under skin=mixer,vmx=set10"
+        );
+    }
+
+    #[test]
+    fn shotstate_secondary_screens_render_cleanly() {
+        struct ResetGuard;
+        impl Drop for ResetGuard {
+            fn drop(&mut self) {
+                crate::shotstate::reset_for_test();
+            }
+        }
+        let _g = ResetGuard;
+        let run_prefs = |name: &str, page: usize, state: &'static str| -> RgbaImage {
+            let img = app_shot(name, "Mixer", [1920, 1080], move |app| {
+                crate::shotstate::reset_for_test();
+                app.show_settings = true;
+                app.settings_page = page;
+                crate::shotstate::apply(app, state);
+            });
+            assert!(img.pixels().any(|p| p[0] > 40 || p[1] > 40 || p[2] > 40), "{name} should render content");
+            img
+        };
+
+        let ticks_110 = run_prefs("sprint-close-ticks-110.png", 10, "ticks=110");
+        let ticks_000 = run_prefs("sprint-close-ticks-000.png", 10, "ticks=000");
+        assert_ne!(ticks_110.as_raw(), ticks_000.as_raw(), "ticks=110 and ticks=000 should produce distinct Mixer Layout renders");
+
+        let _ = run_prefs("sprint-close-lay-skin.png", 19, "rig,board,lay=skin-open");
+        let _ = run_prefs("sprint-close-x1-both.png", 22, "x1=both,dka=picker");
+        let _ = run_prefs("sprint-close-x1-one.png", 22, "x1=one,midi=unrecognised,drv=confirm");
+        let _ = run_prefs("sprint-close-x1-nodrv.png", 22, "x1=nodriver");
+        let _ = run_prefs("sprint-close-global-expand.png", 12, "expand");
+
+        let _ = app_shot("sprint-close-first-run-7.png", "Mixer", [1920, 1080], |app| {
+            crate::shotstate::reset_for_test();
+            crate::shotstate::apply(app, "first-run=7");
+            assert!(app.rig.open && app.rig.step == 7, "first-run=7 should open the guided setup dialog at step 7");
+        });
+    }
 }
 
 /// HV-065, end to end: the real browser drawn headless; every keyboard or encoder move of the
@@ -1370,7 +1446,7 @@ fn a_new_recording_shows_in_audio_recordings_without_refresh() {
 }
 
 #[test]
-#[ignore = "HV-077 working-session render: needs a track file (HV077_TRACK, HV077_POS in seconds)"]
+#[ignore = "env: HV-077 working-session render requires HV077_TRACK and HV077_POS"]
 fn hv077_render_a_real_track_on_deck_a() {
     // the same track and position as a Traktor 4.4.1 capture, for side-by-side looks at the
     // waveform; writes target/hv077/<layout>.png
@@ -1403,7 +1479,7 @@ fn hv077_render_a_real_track_on_deck_a() {
 }
 
 #[test]
-#[ignore = "HV-077: scores the tracks in HV077_DIR for colour range and dynamics, to pick the side-by-side track"]
+#[ignore = "env: HV-077 color/dynamics scoring requires HV077_DIR"]
 fn hv077_score_tracks_for_colour_range() {
     // per quarter-second column (loud enough to show): the share of low and high band energy,
     // which sets the colour. Colour range = how far those shares spread over the track (p90 - p10
@@ -1438,7 +1514,7 @@ fn hv077_score_tracks_for_colour_range() {
 }
 
 #[test]
-#[ignore = "HV-077: writes the waveform bands of HV077_TRACK between HV077_FROM and HV077_TO seconds to HV077_CSV"]
+#[ignore = "env: HV-077 waveform band export requires HV077_TRACK and HV077_CSV"]
 fn hv077_dump_bands() {
     // one row per waveform bin: time (s), low, mid, high band RMS, sample max and min, full RMS
     let track = std::env::var("HV077_TRACK").expect("HV077_TRACK");
@@ -1457,7 +1533,7 @@ fn hv077_dump_bands() {
 }
 
 #[test]
-#[ignore = "gain.autogain: Traktor's analysed gain (HV_GAIN_NML, a copy) against Harvesta's level measures of the same files, to HV_GAIN_CSV"]
+#[ignore = "env: gain.autogain comparison requires HV_GAIN_NML and HV_GAIN_CSV"]
 fn autogain_compare_with_traktor() {
     // per analysed track: Traktor's gain (PERCEIVED_DB, else ANALYZED_DB), Harvesta's auto gain
     // today, the plain RMS (dBFS), a K-weighted loudness (BS.1770 pre-filter and RLB, ungated,
@@ -1514,7 +1590,7 @@ fn autogain_compare_with_traktor() {
 }
 
 #[test]
-#[ignore = "HV-078: renders every Preferences page to reference/visual/hv078/ for the side-by-side look (HV078_OUT = another folder)"]
+#[ignore = "artifact-dump: HV-078 renders every Preferences page to reference/visual/hv078/ (or HV078_OUT)"]
 fn hv078_render_the_preferences_pages() {
     let dir = std::env::var_os("HV078_OUT").map(PathBuf::from).unwrap_or_else(|| repo_root().join("reference").join("visual").join("hv078"));
     std::fs::create_dir_all(&dir).unwrap();
@@ -1765,7 +1841,7 @@ fn the_test_commands_load_a_file_and_run_a_script() {
 }
 
 #[test]
-#[ignore = "HV-077: dumps the stripe of HV077_TRACK (peak height, weighted band means per 1/150 s column) to app/target/hv077/stripe.csv"]
+#[ignore = "artifact-dump: HV-077 stripe CSV export to app/target/hv077/stripe.csv requires HV077_TRACK"]
 fn hv077_dump_stripe() {
     let track = std::env::var("HV077_TRACK").expect("HV077_TRACK");
     let t = crate::track::load_file_quiet(Path::new(&track), "track".into(), String::new()).expect("load");

@@ -51,7 +51,7 @@ pub fn request_text(songs: usize, total_secs: f64, compact: bool) -> String {
 /// The question of the confirm dialog for a list request.
 pub fn request_question(songs: usize, total_secs: f64, compact: bool) -> String {
     format!(
-        "Make stems for {}? This takes about {} on this computer (the processor is busy while it runs) and uses disk space in Harvesta's own folder; the songs are not touched.",
+        "Make stems for {}? This takes about {} on this computer (the processor is busy while it runs) and uses disk space in DECKS's own folder; the songs are not touched.",
         request_text(songs, total_secs, compact),
         time_words(total_secs * SECONDS_PER_SONG_SECOND)
     )

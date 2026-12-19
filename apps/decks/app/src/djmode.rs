@@ -146,24 +146,24 @@ impl Feature {
             Feature::CloseApps => "Close other apps",
             Feature::CpuMin => "Processor minimum 100%",
             Feature::Bluetooth => "Bluetooth off",
-            Feature::HighPriority => "Harvesta at high priority",
+            Feature::HighPriority => "DECKS at high priority",
             Feature::PauseLenovo => "Pause Lenovo apps and services (Lenovo laptops only)",
         }
     }
     pub fn tip(self) -> &'static str {
         match self {
-            Feature::NoSleep => "While Harvesta runs, Windows neither sleeps nor turns the screen off (a request that ends with Harvesta; no setting is changed).",
-            Feature::BestPlan => "Sets these in your active power plan (on the charger and on battery): PCI Express link state power management off, maximum processor state 100%, processor energy performance preference 0 (maximum performance), turn off hard disk after: never, wireless adapter power saving: maximum performance. No other plan is used. The old values are put back when Harvesta closes (or at the next start after a crash). A value your laptop does not have, or that Windows refuses, is skipped and said.",
-            Feature::UsbPower => "Sets these in your active power plan (on the charger only; the battery side is never changed): USB selective suspend disabled, USB 3 link power management off. The old values are put back when Harvesta closes (or at the next start after a crash). A value your laptop does not have, or that Windows refuses, is skipped and said.",
-            Feature::Lid => "The active power plan's lid-close action is set to Do nothing (on the charger only; the battery side is never changed); the old value is put back when Harvesta closes. Windows may refuse it without administrator rights: then it is skipped.",
-            Feature::Notifications => "Windows' notification banners (toasts) are turned off for your account (HKCU, NOC_GLOBAL_SETTING_TOASTS_ENABLED = 0); the old value is put back when Harvesta closes. Windows may only take it up after it next reads the setting; Do not disturb in Quick Settings is the sure way.",
+            Feature::NoSleep => "While DECKS runs, Windows neither sleeps nor turns the screen off (a request that ends with DECKS; no setting is changed).",
+            Feature::BestPlan => "Sets these in your active power plan (on the charger and on battery): PCI Express link state power management off, maximum processor state 100%, processor energy performance preference 0 (maximum performance), turn off hard disk after: never, wireless adapter power saving: maximum performance. No other plan is used. The old values are put back when DECKS closes (or at the next start after a crash). A value your laptop does not have, or that Windows refuses, is skipped and said.",
+            Feature::UsbPower => "Sets these in your active power plan (on the charger only; the battery side is never changed): USB selective suspend disabled, USB 3 link power management off. The old values are put back when DECKS closes (or at the next start after a crash). A value your laptop does not have, or that Windows refuses, is skipped and said.",
+            Feature::Lid => "The active power plan's lid-close action is set to Do nothing (on the charger only; the battery side is never changed); the old value is put back when DECKS closes. Windows may refuse it without administrator rights: then it is skipped.",
+            Feature::Notifications => "Windows' notification banners (toasts) are turned off for your account (HKCU, NOC_GLOBAL_SETTING_TOASTS_ENABLED = 0); the old value is put back when DECKS closes. Windows may only take it up after it next reads the setting; Do not disturb in Quick Settings is the sure way.",
             Feature::Battery => "A clear warning shows over the decks while the charger is unplugged. No setting is changed.",
-            Feature::Airplane => "Not available yet in Harvesta (Windows offers no simple way for an app to switch the radios): turn on Airplane mode in Windows' Quick Settings. Nothing is changed.",
-            Feature::PauseUpdate => "Pausing Windows Update needs administrator rights, so Harvesta skips it: pause updates in Settings > Windows Update. Nothing is changed.",
+            Feature::Airplane => "Not available yet in DECKS (Windows offers no simple way for an app to switch the radios): turn on Airplane mode in Windows' Quick Settings. Nothing is changed.",
+            Feature::PauseUpdate => "Pausing Windows Update needs administrator rights, so DECKS skips it: pause updates in Settings > Windows Update. Nothing is changed.",
             Feature::CloseApps => "Shows a list of the other open apps first; only after you confirm are they asked to close, politely, the way their own close button does (an app with unsaved work asks you). Nothing is ever force-closed; Windows, security software and the apps in the keep list are never touched.",
-            Feature::CpuMin => "The active power plan's minimum processor state is set to 100% (on the charger and on battery); the old values are put back when Harvesta closes. Windows may refuse it without administrator rights: then it is skipped.",
-            Feature::Bluetooth => "Not available yet in Harvesta (Windows offers no simple way for an app to switch the radios): turn Bluetooth off in Windows' Quick Settings. Nothing is changed.",
-            Feature::HighPriority => "Harvesta's process runs at high priority while it is open (it ends with Harvesta; no setting is changed).",
+            Feature::CpuMin => "The active power plan's minimum processor state is set to 100% (on the charger and on battery); the old values are put back when DECKS closes. Windows may refuse it without administrator rights: then it is skipped.",
+            Feature::Bluetooth => "Not available yet in DECKS (Windows offers no simple way for an app to switch the radios): turn Bluetooth off in Windows' Quick Settings. Nothing is changed.",
+            Feature::HighPriority => "DECKS's process runs at high priority while it is open (it ends with DECKS; no setting is changed).",
             Feature::PauseLenovo => "Only on a Lenovo laptop: Lenovo's background apps are suspended, its running services stopped and its scheduled tasks switched off while DJ power mode is on, and every one of them is put back as it was when it ends, at Windows shutdown and after a crash (at the next start). Nothing is uninstalled, permanently disabled or reconfigured. Pausing a service needs administrator rights: the ones Windows refuses are skipped and listed.",
         }
     }
@@ -337,6 +337,7 @@ pub fn never_touch(exe_path: &str, windir: &str) -> bool {
         || name.starts_with("msmpeng")
         || name.starts_with("mpdefender")
         || name.contains("defender")
+        || name.starts_with("decks")
         || name.starts_with("decks")
         || name.starts_with("harvesta")
         || lower.contains("\\windows defender\\")
@@ -590,7 +591,7 @@ impl Journal {
         self.power.is_empty() && self.toasts.is_none() && self.lenovo.is_empty()
     }
     pub fn text(&self) -> String {
-        let mut s = String::from("# Harvesta DJ power mode: the Windows settings to put back\n");
+        let mut s = String::from("# DECKS DJ power mode: the Windows settings to put back\n");
         if let Some(c) = &self.computer {
             s += &format!("computer={c}\n");
         }
@@ -951,7 +952,7 @@ impl<B: Backend> DjMode<B> {
             Feature::NoSleep => match self.backend.keep_awake(true) {
                 Ok(()) => {
                     self.applied[f.index()] = true;
-                    Outcome::Set("Windows is asked to stay awake with the screen on while Harvesta runs".into())
+                    Outcome::Set("Windows is asked to stay awake with the screen on while DECKS runs".into())
                 }
                 Err(e) => Outcome::Skipped(format!("Windows refused the request: {e}")),
             },
@@ -964,7 +965,7 @@ impl<B: Backend> DjMode<B> {
                     Ok(()) => {
                         self.old_priority = Some(old);
                         self.applied[f.index()] = true;
-                        Outcome::Set("Harvesta runs at high priority".into())
+                        Outcome::Set("DECKS runs at high priority".into())
                     }
                     Err(e) => Outcome::Skipped(format!("Windows refused it: {e}")),
                 }
@@ -1000,7 +1001,7 @@ impl<B: Backend> DjMode<B> {
             Feature::HighPriority => {
                 let old = self.old_priority.take().unwrap_or(0x20);
                 let _ = self.backend.set_priority(old);
-                crate::health::event("dj_mode", &format!("Harvesta at high priority: back to class 0x{old:x}"));
+                crate::health::event("dj_mode", &format!("DECKS at high priority: back to class 0x{old:x}"));
             }
             Feature::Notifications => {
                 self.put_back_toasts("dj_mode");

@@ -358,7 +358,7 @@ fn agent() -> ureq::Agent {
     ureq::Agent::config_builder()
         .tls_config(TlsConfig::builder().provider(TlsProvider::NativeTls).build())
         .timeout_connect(Some(Duration::from_secs(15)))
-        .user_agent(format!("Harvesta/{}", crate::version()))
+        .user_agent(format!("DECKS/{}", crate::version()))
         .build()
         .into()
 }
@@ -656,10 +656,10 @@ pub fn swap(cur: &Path, new: &Path) -> Result<(), String> {
     if let Err(e) = std::fs::remove_file(&old) {
         if old.exists() {
             // the exe an earlier update moved aside is itself still running: another copy is open
-            return Err(format!("another copy of Harvesta is open (it runs from {}): close it and try again ({})", old.display(), plain_io(&e)));
+            return Err(format!("another copy of DECKS is open (it runs from {}): close it and try again ({})", old.display(), plain_io(&e)));
         }
     }
-    std::fs::rename(cur, &old).map_err(|e| format!("could not move the running version aside ({}). Close any other copy of Harvesta and try again", plain_io(&e)))?;
+    std::fs::rename(cur, &old).map_err(|e| format!("could not move the running version aside ({}). Close any other copy of DECKS and try again", plain_io(&e)))?;
     if let Err(e) = std::fs::copy(new, cur) {
         let _ = std::fs::remove_file(cur);
         let _ = std::fs::rename(&old, cur);
@@ -709,7 +709,7 @@ fn install_inner() -> Result<String, String> {
     // a second copy of Harvesta would keep the swap file in use (HV-028): say so up front
     let others = running_elsewhere();
     if !others.is_empty() {
-        return Err(format!("another copy of Harvesta is open ({} other window{}): close {} and try again", others.len(), if others.len() == 1 { "" } else { "s" }, if others.len() == 1 { "it" } else { "them" }));
+        return Err(format!("another copy of DECKS is open ({} other window{}): close {} and try again", others.len(), if others.len() == 1 { "" } else { "s" }, if others.len() == 1 { "it" } else { "them" }));
     }
     // HV-119: keep this version for Preferences > Updates > Go back (never stops the update)
     crate::rollback::keep_current();
@@ -910,7 +910,7 @@ mod tests {
         std::fs::write(dir.join("harvesta.old.exe"), "running").unwrap();
         let held = std::fs::OpenOptions::new().read(true).share_mode(1).open(dir.join("harvesta.old.exe")).unwrap();
         let err = swap(&cur, &new).unwrap_err();
-        assert!(err.contains("another copy of Harvesta is open") && err.contains("close it and try again"), "{err}");
+        assert!(err.contains("another copy of DECKS is open") && err.contains("close it and try again"), "{err}");
         assert_eq!(std::fs::read_to_string(&cur).unwrap(), "cur", "nothing was changed");
         drop(held);
         swap(&cur, &new).unwrap();

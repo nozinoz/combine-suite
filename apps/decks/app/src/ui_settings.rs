@@ -1435,7 +1435,7 @@ impl App {
             if crate::prefs_tidy::panel(ui, "Graphics", true) {
                 let names: Vec<&str> = gone.iter().map(|b| crate::gpu::label(b)).collect();
                 row(ui, "", |ui| {
-                    ui.label(format!("{} did not draw a first frame on this computer and is turned off; Harvesta uses another. To try it again, delete gpu_bad.txt in Harvesta's data folder.", names.join(", ")));
+                    ui.label(format!("{} did not draw a first frame on this computer and is turned off; DECKS uses another. To try it again, delete gpu_bad.txt in DECKS's data folder.", names.join(", ")));
                 });
             }
         }
@@ -1446,7 +1446,7 @@ impl App {
         if crate::prefs_tidy::panel(ui, "Mixing Mode", true) {
             row(ui, "", |ui| {
                 let tips = [
-                    ("Internal", "Harvesta mixes the decks: master, headphones and record outputs."),
+                    ("Internal", "DECKS mixes the decks: master, headphones and record outputs."),
                     ("External", "Each deck goes to its own output pair; an outside mixer does EQ, faders and crossfader."),
                 ];
                 if let Some(i) = tk_radios(ui, &tips, (eng.mixing == MixingMode::External) as usize, 80.0, true) {
@@ -1667,7 +1667,7 @@ impl App {
         }
         let mut clicked = false;
         row(ui, "", |ui| {
-            let tip = "Back to the mixer set-up: its ASIO driver, External mixing, 48 kHz, 512 frames, Deck A on 1/2, C on 3/4, B on 5/6, D on 7/8. Harvesta then sets it up by itself whenever it is plugged in, until you choose something else here.";
+            let tip = "Back to the mixer set-up: its ASIO driver, External mixing, 48 kHz, 512 frames, Deck A on 1/2, C on 3/4, B on 5/6, D on 7/8. DECKS then sets it up by itself whenever it is plugged in, until you choose something else here.";
             let b = ui.add_enabled(listed, egui::Button::new("Use the mixer set-up"));
             clicked = b.on_hover_text(tip).on_disabled_hover_text("The mixer's ASIO driver is not listed (is it installed?).").clicked();
         });
@@ -1890,7 +1890,7 @@ impl App {
             });
             // rc.33 (was on the Harvesta page): Harvesta's own, kept on Traktor's Transport page
         }
-        if crate::prefs_tidy::panel(ui, "Harvesta", true) {
+        if crate::prefs_tidy::panel(ui, "DECKS", true) {
             row(ui, "", |ui| {
                 *changed |= tk_check(ui, &mut eng.phase_sync_on_exit, "Phase Sync on Loop Exit", 275.0).changed();
             });
@@ -1988,9 +1988,9 @@ impl App {
         if crate::prefs_tidy::panel_eye(ui, "Platter / Scope", Some(EYE_LAYOUT), false) {
             for (a, b) in [(0usize, 1usize), (2, 3)] {
                 row(ui, deck_name(a), |ui| {
-                    tk_combo_off(ui, "Off", 125.0).on_hover_text("Scratch control is not part of Harvesta");
+                    tk_combo_off(ui, "Off", 125.0).on_hover_text("Scratch control is not part of DECKS");
                     rlabel(ui, deck_name(b), 24.0);
-                    tk_combo_off(ui, "Off", 125.0).on_hover_text("Scratch control is not part of Harvesta");
+                    tk_combo_off(ui, "Off", 125.0).on_hover_text("Scratch control is not part of DECKS");
                 });
             }
         }
@@ -2165,7 +2165,7 @@ impl App {
             let idle = self.recording.is_none();
             let before = (self.prefs.rec_external, self.prefs.rec_input);
             row(ui, "Source", |ui| {
-                let tips = [("Internal", "Records Harvesta's own mix (the record bus)"), ("External", "Records an input of the sound card, e.g. the mix of an external mixer")];
+                let tips = [("Internal", "Records DECKS's own mix (the record bus)"), ("External", "Records an input of the sound card, e.g. the mix of an external mixer")];
                 if let Some(i) = tk_radios(ui, &tips, self.prefs.rec_external as usize, 80.0, idle) {
                     self.prefs.rec_external = i == 1;
                 }
@@ -2230,7 +2230,7 @@ impl App {
             row(ui, "Start at the first play", |ui| {
                 *changed |= ui
                     .checkbox(&mut p.rec_auto_start, "")
-                    .on_hover_text("Recording starts by itself when the first deck plays, once each time Harvesta runs. Off unless you turn it on. A recording always writes a tracklist and cue sheets beside the file.")
+                    .on_hover_text("Recording starts by itself when the first deck plays, once each time DECKS runs. Off unless you turn it on. A recording always writes a tracklist and cue sheets beside the file.")
                     .changed();
             });
             if let Some(last) = self.last_recording.clone() {
@@ -2341,7 +2341,7 @@ impl App {
             .and_then(|t| crate::datafolder::set_root_next(&base, &cur, &t).map_err(|e| format!("The Root Dir could not be saved ({e}).")));
         match ok {
             Ok(t) if t == cur => self.message = format!("Root Dir stays {}.", cur.to_string_lossy()),
-            Ok(t) => self.message = format!("Harvesta's data moves to {} at the next start.", t.to_string_lossy()),
+            Ok(t) => self.message = format!("DECKS's data moves to {} at the next start.", t.to_string_lossy()),
             Err(m) => self.message = m,
         }
     }
@@ -2383,7 +2383,7 @@ impl App {
             // tags to files" (rc.40, Harvesta-test's rc.39 screenshots)
         }
         if crate::prefs_tidy::panel(ui, "Tag writing mode", false) {
-            let why = "Harvesta never writes tags to your music files: it keeps what it learns in its own collection, so this stays on \"Do not write any tags to files\"";
+            let why = "DECKS never writes tags to your music files: it keeps what it learns in its own collection, so this stays on \"Do not write any tags to files\"";
             for (i, text) in ["Write all tags to files", "Only write custom Traktor tags", "Do not write any tags to files"].into_iter().enumerate() {
                 row(ui, "", |ui| {
                     tk_radio(ui, i == 2, text, 290.0, false).on_hover_text(why);
@@ -2405,8 +2405,8 @@ impl App {
             row(ui, "Root Dir", |ui| {
                 value_box(ui, &root, 243.0);
                 let tip = match &next {
-                    Some(n) => format!("Choose the folder for Harvesta's data. It moves to {} at the next start of Harvesta.", n.to_string_lossy()),
-                    None => "Choose the folder for Harvesta's data (it moves there at the next start).".to_string(),
+                    Some(n) => format!("Choose the folder for DECKS's data. It moves to {} at the next start of DECKS.", n.to_string_lossy()),
+                    None => "Choose the folder for DECKS's data (it moves there at the next start).".to_string(),
                 };
                 want_root = ui.button(" … ").on_hover_text(tip).clicked();
             });
@@ -2482,7 +2482,7 @@ impl App {
             });
             let (mut add, mut del, mut change) = (false, false, false);
             row(ui, "", |ui| {
-                add = ui.button("Add...").on_hover_text("Subfolders are included. \"Import Music-Folders at Startup\" imports new files from these folders each time Harvesta starts.").clicked();
+                add = ui.button("Add...").on_hover_text("Subfolders are included. \"Import Music-Folders at Startup\" imports new files from these folders each time DECKS starts.").clicked();
                 del = ui.add_enabled(sel.is_some(), egui::Button::new("Delete")).clicked();
                 change = ui.add_enabled(sel.is_some(), egui::Button::new("Change...")).clicked();
             });
@@ -2587,7 +2587,7 @@ impl App {
         if crate::prefs_tidy::panel(ui, "Musical Key", false) {
             // shown in the original's order: Musical, Musical (all sharps), Open Key
             let km = track::key_mode();
-            row(ui, "Displayed in Harvesta", |ui| {
+            row(ui, "Displayed in DECKS", |ui| {
                 egui::ComboBox::from_id_salt("key_disp").width(245.0 * scale()).selected_text(track::KEY_MODES[km.min(2) as usize]).show_ui(ui, |ui| {
                     for m in [1u8, 2, 0] {
                         if ui.selectable_label(km == m, track::KEY_MODES[m as usize]).clicked() && km != m {
@@ -2766,7 +2766,7 @@ impl App {
                 // HV-146: off by default; switching it on first shows the size and time warning and stays off unless confirmed
                 let mut on = self.prefs.stems_library;
                 let r = ui.checkbox(&mut on, "Make stems for the whole library")
-                    .on_hover_text("Songs without stems are queued one at a time and made while no deck plays (a song takes a few minutes; a big library takes days, so leave Harvesta open overnight). Remove Stems on a song keeps it out of this until Harvesta restarts.");
+                    .on_hover_text("Songs without stems are queued one at a time and made while no deck plays (a song takes a few minutes; a big library takes days, so leave DECKS open overnight). Remove Stems on a song keeps it out of this until DECKS restarts.");
                 if r.changed() {
                     if on {
                         self.ask_stems_library();
@@ -2803,13 +2803,13 @@ impl App {
                         ui.label(egui::RichText::new(l).small());
                     }
                 });
-                if ui.small_button("Open folder").on_hover_text("Harvesta's own stems folder (Harvesta's data only; no music file is in it)").clicked() {
+                if ui.small_button("Open folder").on_hover_text("DECKS's own stems folder (DECKS's data only; no music file is in it)").clicked() {
                     let _ = std::fs::create_dir_all(&info.dir);
                     let _ = std::process::Command::new("explorer").arg(&info.dir).spawn();
                 }
             });
             row(ui, "", |ui| {
-                let note = if crate::stems::can_separate() { "Generate Stems (track or playlist menu) makes them while no deck plays." } else { "The stems models are not in Harvesta's data folder: stems cannot be made here." };
+                let note = if crate::stems::can_separate() { "Generate Stems (track or playlist menu) makes them while no deck plays." } else { "The stems models are not in DECKS's data folder: stems cannot be made here." };
                 ui.label(egui::RichText::new(note).small());
             });
             // HV-121: the stems model is its own hash-checked download
@@ -2823,7 +2823,7 @@ impl App {
                 let busy = matches!(st, crate::model_dl::ModelState::Checking | crate::model_dl::ModelState::Downloading { .. });
                 // like the updater (HV-118): not while a deck plays or DJ power mode is on
                 let waiting = crate::update::busy();
-                if ui.add_enabled(!busy && !waiting, egui::Button::new("Download stem model")).on_hover_text("Fetches the stems model (about 310 MB) into Harvesta's data folder, checks it, and keeps it: it is only fetched again when it changes. Stems work as soon as it is there. Not while a deck plays or DJ power mode is on.").clicked() {
+                if ui.add_enabled(!busy && !waiting, egui::Button::new("Download stem model")).on_hover_text("Fetches the stems model (about 310 MB) into DECKS's data folder, checks it, and keeps it: it is only fetched again when it changes. Stems work as soon as it is there. Not while a deck plays or DJ power mode is on.").clicked() {
                     dl.download();
                 }
                 if st != crate::model_dl::ModelState::Idle {
@@ -2835,7 +2835,7 @@ impl App {
             });
             // portable stems: made on another computer, exported there (playlist menu > Export Stems…)
             row(ui, "", |ui| {
-                if ui.button("Import Stems…").on_hover_text("Copies stems exported on another computer (a folder or USB stick) into Harvesta's data folder; stems of a song that differs here are skipped").clicked() {
+                if ui.button("Import Stems…").on_hover_text("Copies stems exported on another computer (a folder or USB stick) into DECKS's data folder; stems of a song that differs here are skipped").clicked() {
                     self.import_stems();
                 }
             });

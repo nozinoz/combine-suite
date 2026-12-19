@@ -65,7 +65,7 @@ fn windows() -> Check {
     if build >= 17763 {
         check(Level::Ok, "Windows", format!("{name} {release} (build {build}), 64-bit."))
     } else {
-        check(Level::Warn, "Windows", format!("Build {build} is older than Windows 10 version 1809, which Harvesta is tested on. It may still work."))
+        check(Level::Warn, "Windows", format!("Build {build} is older than Windows 10 version 1809, which DECKS is tested on. It may still work."))
     }
 }
 
@@ -82,9 +82,9 @@ fn memory() -> Check {
     if gb >= 7.5 {
         check(Level::Ok, "Memory", format!("{gb:.0} GB."))
     } else if gb >= 3.5 {
-        check(Level::Warn, "Memory", format!("{gb:.0} GB. Enough for Harvesta, but close other programs during a set: 8 GB is recommended."))
+        check(Level::Warn, "Memory", format!("{gb:.0} GB. Enough for DECKS, but close other programs during a set: 8 GB is recommended."))
     } else {
-        check(Level::Warn, "Memory", format!("{gb:.1} GB is less than the 4 GB Harvesta needs to play smoothly."))
+        check(Level::Warn, "Memory", format!("{gb:.1} GB is less than the 4 GB DECKS needs to play smoothly."))
     }
 }
 
@@ -102,7 +102,7 @@ pub fn free_space(dir: &Path) -> Option<u64> {
 fn disk(dir: &Path) -> Check {
     let drive = dir.components().next().map(|c| c.as_os_str().to_string_lossy().trim_end_matches(':').to_string()).unwrap_or_default();
     match free_space(dir) {
-        Some(f) if f < INSTALL_SPACE => check(Level::Block, "Disk space", format!("Only {} MB free on drive {drive}; Harvesta needs 100 MB.", f / 1_000_000)),
+        Some(f) if f < INSTALL_SPACE => check(Level::Block, "Disk space", format!("Only {} MB free on drive {drive}; DECKS needs 100 MB.", f / 1_000_000)),
         Some(f) if f < RECORDING_SPACE => {
             check(Level::Warn, "Disk space", format!("{:.1} GB free on drive {drive}. Enough to install, but recording a 3-hour mix needs about 2 GB.", f as f64 / 1e9))
         }
@@ -123,16 +123,16 @@ fn screen() -> Check {
     if lw >= 1280 && lh >= 800 {
         check(Level::Ok, "Screen", text)
     } else if lw >= 1100 && lh >= 700 {
-        check(Level::Info, "Screen", format!("{text} Harvesta fits; the 4-deck layouts are tight."))
+        check(Level::Info, "Screen", format!("{text} DECKS fits; the 4-deck layouts are tight."))
     } else {
-        check(Level::Warn, "Screen", format!("{text} Harvesta needs at least 1100 × 700: lower the scale in Windows Settings > Display."))
+        check(Level::Warn, "Screen", format!("{text} DECKS needs at least 1100 × 700: lower the scale in Windows Settings > Display."))
     }
 }
 
 fn graphics_check(adapter: Option<String>) -> Check {
     match adapter {
-        Some(a) => check(Level::Ok, "Graphics", format!("{a}. This window is drawn the same way as Harvesta. Should Harvesta's first start fail with it, the next start uses another way of drawing by itself.")),
-        None => check(Level::Info, "Graphics", "This window is drawn the same way as Harvesta, so it will display."),
+        Some(a) => check(Level::Ok, "Graphics", format!("{a}. This window is drawn the same way as DECKS. Should DECKS's first start fail with it, the next start uses another way of drawing by itself.")),
+        None => check(Level::Info, "Graphics", "This window is drawn the same way as DECKS, so it will display."),
     }
 }
 
@@ -176,7 +176,7 @@ pub fn db2_present() -> bool {
 /// warns or blocks.
 fn audio_devices(asio: &[String], (outputs, _): &(Vec<String>, Option<String>)) -> Check {
     let asio_text = if asio.is_empty() {
-        "No ASIO driver is installed; Harvesta plays through Windows sound. An audio interface's own ASIO driver gives lower latency.".to_string()
+        "No ASIO driver is installed; DECKS plays through Windows sound. An audio interface's own ASIO driver gives lower latency.".to_string()
     } else {
         format!("ASIO drivers: {}.", asio.join(", "))
     };
@@ -190,8 +190,8 @@ fn controllers(usb: &[String], midi: &[String]) -> Check {
     let mut found: Vec<String> = midi.iter().map(|m| format!("{m} (MIDI)")).collect();
     match crate::sys::count_usb_ids(usb, X1_VID, X1_PID) {
         0 => {}
-        1 => found.push("a controller Harvesta drives directly".into()),
-        n => found.push(format!("{n} controllers Harvesta drives directly")),
+        1 => found.push("a controller DECKS drives directly".into()),
+        n => found.push(format!("{n} controllers DECKS drives directly")),
     }
     if found.is_empty() {
         check(Level::Info, "Controllers", "None connected. MIDI controllers can be added later in Preferences > Controller Manager.")
@@ -202,7 +202,7 @@ fn controllers(usb: &[String], midi: &[String]) -> Check {
 
 /// What Harvesta needs besides itself: nothing (it is one self-contained program).
 fn runtime() -> Check {
-    check(Level::Ok, "Runtime", "Nothing extra to install: Harvesta is one self-contained program (no Visual C++ runtime needed). Stems, where they are made, bring their own files.")
+    check(Level::Ok, "Runtime", "Nothing extra to install: DECKS is one self-contained program (no Visual C++ runtime needed). Stems, where they are made, bring their own files.")
 }
 
 fn updates() -> Check {
@@ -213,8 +213,8 @@ fn updates() -> Check {
         .build()
         .into();
     match agent.head(crate::update::LATEST_URL).call() {
-        Ok(_) => check(Level::Ok, "Updates", "GitHub can be reached: Harvesta will keep itself up to date (Preferences > Global Settings > Updates)."),
-        Err(_) => check(Level::Info, "Updates", "GitHub cannot be reached now. Harvesta checks for updates whenever it is online."),
+        Ok(_) => check(Level::Ok, "Updates", "GitHub can be reached: DECKS will keep itself up to date (Preferences > Global Settings > Updates)."),
+        Err(_) => check(Level::Info, "Updates", "GitHub cannot be reached now. DECKS checks for updates whenever it is online."),
     }
 }
 

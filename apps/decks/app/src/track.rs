@@ -740,7 +740,7 @@ fn saved_file(dir: &Path, path: &Path) -> PathBuf {
 fn saved_text(path: &Path, w: &Saved, d: &Detected) -> Option<String> {
     let s = w.stamp?;
     Some(format!(
-        "#HARVESTA-ANALYSIS 1\npath={}\nversion={}\nsize={}\nmtime={}.{}\nrate={}\nframes={}\nrange={:016x},{:016x}\nbpm={:016x}\ngrid={:016x}\nkey={}\n#END\n",
+        "#DECKS-ANALYSIS 1\npath={}\nversion={}\nsize={}\nmtime={}.{}\nrate={}\nframes={}\nrange={:016x},{:016x}\nbpm={:016x}\ngrid={:016x}\nkey={}\n#END\n",
         path.to_string_lossy().replace(['\n', '\r'], " "),
         w.version,
         s.size,
@@ -760,7 +760,8 @@ fn saved_text(path: &Path, w: &Saved, d: &Detected) -> Option<String> {
 fn parse_saved(text: &str, path: &Path, want: &Saved) -> Option<Detected> {
     let mut lines = text.lines();
     // the last line says the file was written to its end
-    if lines.next()? != "#HARVESTA-ANALYSIS 1" || text.lines().last() != Some("#END") {
+    let first = lines.next()?;
+    if (first != "#DECKS-ANALYSIS 1" && first != "#HARVESTA-ANALYSIS 1") || text.lines().last() != Some("#END") {
         return None;
     }
     let v: std::collections::HashMap<&str, &str> = lines.filter_map(|l| l.split_once('=')).collect();
@@ -2599,7 +2600,7 @@ mod tests {
             good.replace(&bits("key="), "key=x"),
             good.replace(&bits("grid="), "grid=zz"),
             good.replace("frames=", "frames=1"),
-            good.replace("#HARVESTA-ANALYSIS 1", "#HARVESTA-ANALYSIS 2"),
+            good.replace("#DECKS-ANALYSIS 1", "#DECKS-ANALYSIS 2"),
         ];
         for (i, text) in bad.iter().enumerate() {
             std::fs::write(&f, text).unwrap();

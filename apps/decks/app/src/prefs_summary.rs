@@ -57,7 +57,7 @@ fn build_with(app: &App, eng: &Engine, de: &Engine) -> HashMap<String, (String, 
     let mut put = |key: &str, text: String, changed: bool| {
         m.insert(key.to_string(), (text, changed));
     };
-    let not_yet = |_: ()| "Not available yet in Harvesta".to_string();
+    let not_yet = |_: ()| "Not available yet in DECKS".to_string();
 
     // ---- Audio Setup
     let dev = app.main_device.clone().unwrap_or_else(|| "system default sound card".into());
@@ -108,13 +108,13 @@ fn build_with(app: &App, eng: &Engine, de: &Engine) -> HashMap<String, (String, 
     put("Transport/Beat Counter", format!("{} bars per phrase", p.bars_per_phrase), p.bars_per_phrase != d.bars_per_phrase);
     put("Transport/Mouse Control", format!("Mode: {}", if p.mouse_snap { "Snap" } else { "Free" }), p.mouse_snap != d.mouse_snap);
     put("Transport/Cue Play (CUP) Mode", format!("Mode: {}", if p.cup_release { "Release" } else { "Hold" }), p.cup_release != d.cup_release);
-    put("Transport/Harvesta", format!("Phase sync on loop exit {}, cue stab {}", on(eng.phase_sync_on_exit), if p.cue_stab_glide { "glides" } else { "performative" }), eng.phase_sync_on_exit != de.phase_sync_on_exit || p.cue_stab_glide != d.cue_stab_glide);
+    put("Transport/DECKS", format!("Phase sync on loop exit {}, cue stab {}", on(eng.phase_sync_on_exit), if p.cue_stab_glide { "glides" } else { "performative" }), eng.phase_sync_on_exit != de.phase_sync_on_exit || p.cue_stab_glide != d.cue_stab_glide);
 
     // ---- Decks Layout
     put("Decks Layout/Deck Flavor", "Which kind of deck each deck is".into(), p.stem_flavor != d.stem_flavor || p.remix_flavor != d.remix_flavor || p.live_flavor != d.live_flavor || p.loop_flavor != d.loop_flavor);
     put("Decks Layout/Deck Layout", format!("{} decks", p.decks), p.decks != d.decks);
     put("Decks Layout/Tempo Fader", "Which decks show a tempo fader".into(), p.tempo_fader != d.tempo_fader);
-    put("Decks Layout/Platter / Scope", "Not available yet in Harvesta".into(), false);
+    put("Decks Layout/Platter / Scope", "Not available yet in DECKS".into(), false);
     put("Decks Layout/Waveform", format!("Grid {}, minute markers {}, bar markers {}", ["full", "dim", "ticks", "invisible"][p.grid_mode.min(3) as usize], on(p.minute_markers), on(p.bar_markers)), p.grid_mode != d.grid_mode || p.minute_markers != d.minute_markers || p.bar_markers != d.bar_markers || p.grid_contrast != d.grid_contrast || p.grid_reset_downbeat != d.grid_reset_downbeat);
     put("Decks Layout/Overview Stripe", format!("Cue points: {}; grid: {}", crate::ui_settings::STRIPE_CUE_CHOICES[(p.stripe_cue_vis as usize).min(2)].to_lowercase(), crate::ui_settings::STRIPE_GRID_CHOICES[(p.stripe_grid_vis as usize).min(2)].to_lowercase()), p.stripe_cue_vis != d.stripe_cue_vis || p.stripe_grid_vis != d.stripe_grid_vis);
     put("Decks Layout/Deck Header", format!("Cover art {}, phase meter {}", on(p.show_cover), on(p.show_phase)), p.show_cover != d.show_cover || p.show_phase != d.show_phase);
@@ -138,7 +138,7 @@ fn build_with(app: &App, eng: &Engine, de: &Engine) -> HashMap<String, (String, 
     // ---- Global Settings
     put("Global Settings/Global Section", format!("Global section {}", on(p.show_global)), p.show_global != d.show_global);
     put("Global Settings/Miscellaneous", format!("Tooltips {}, deck header warnings {}, fullscreen at start {}", on(p.show_tooltips), on(p.header_warnings), on(p.fullscreen_on_startup)), p.show_tooltips != d.show_tooltips || p.header_warnings != d.header_warnings || p.deck_focus != d.deck_focus || p.fullscreen_on_startup != d.fullscreen_on_startup || p.show_values != d.show_values);
-    put("Global Settings/Usage Data Tracking", "Harvesta sends no usage data".into(), false);
+    put("Global Settings/Usage Data Tracking", "DECKS sends no usage data".into(), false);
     let th = crate::heatguard::thresholds();
     put("Global Settings/Heat and power guard", format!("Reduce at {:.0} C, or on battery under {} %", th.hot_c, th.low_battery_pct), th != crate::heatguard::Thresholds::default());
     put("Global Settings/Power", format!("DJ power plan while playing: {}", on(p.power_plan)), p.power_plan != d.power_plan);

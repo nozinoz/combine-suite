@@ -1106,7 +1106,7 @@ impl App {
                 }
                 ui.separator();
                 // HV-085: an unknown controller learned step by step, and the built-in devices
-                if ui.button("Guided Set-up...").on_hover_text("Harvesta asks you to press each control of a MIDI controller in turn").clicked() {
+                if ui.button("Guided Set-up...").on_hover_text("DECKS asks you to press each control of a MIDI controller in turn").clicked() {
                     kb.want_guided = true;
                     ui.close();
                 }

@@ -37,8 +37,19 @@ pub fn apply(a: &mut App, spec: &str) {
                 }
             }
             "skin" => {
-                // Vinyl with the mixer panel: `skin=mixer` (2 records) or `skin=mixer4` (use --decks 4 as well)
-                crate::setups::Skin { full: true, four: val == "mixer4", mixer: true }.apply(&mut a.vinyl);
+                // Vinyl skin presets: `standard`, `full`, `4`/`four`, `mixer` (2 records), `mixer4` (4 records).
+                let skin = match val {
+                    "standard" | "2" => crate::setups::Skin { full: false, four: false, mixer: false },
+                    "full" => crate::setups::Skin { full: true, four: false, mixer: false },
+                    "4" | "four" => crate::setups::Skin { full: true, four: true, mixer: false },
+                    "mixer" => crate::setups::Skin { full: true, four: false, mixer: true },
+                    _ => crate::setups::Skin { full: true, four: val == "mixer4", mixer: true },
+                };
+                skin.apply(&mut a.vinyl);
+                if skin.four {
+                    a.prefs.decks = 4;
+                    a.sync_decks();
+                }
             }
             "first-run" => {
                 // `first-run=N` opens the guide at step N (0 Welcome, 1 Music, ... 7 Settings, 11 Summary)
@@ -144,7 +155,7 @@ pub fn apply(a: &mut App, spec: &str) {
             "sig" => SIG.store(match val { "tone" => 1, "peak" => 3, "clip" => 4, _ => 2 }, Ordering::Relaxed),
             "mixstate" => queue(val.to_string()),
             "headroom" => open_combo("headroom"),
-            // Vinyl mixer panel: vmx=rate:0..6+fx1on:1+fx2on:1+dw1:x+dw2:x+size:x+fxret:x+isohi:-1..1+isomid:x+isolo:x+phono (joined by +)
+            // Vinyl mixer panel: vmx=set10|vmx-039 or k:v pairs (rate:0..6+fx1on:1+fx2on:1+dw1:x+dw2:x+size:x+fxret:x+isohi:-1..1+isomid:x+isolo:x+phono, joined by +)
             "vmx" => {
                 if val.split('+').any(|k| k == "phono") {
                     a.mx.vmx_phono = [true; 4];
@@ -424,6 +435,18 @@ fn queue(s: String) {
     PENDING.lock().unwrap_or_else(|e| e.into_inner()).push(s);
 }
 
+/// Clear global `--shot-state` flags and queues between headless visual tests.
+#[cfg(test)]
+pub fn reset_for_test() {
+    SHOT_X1.store(0, Ordering::Relaxed);
+    SHOT_PICK_CHANGED.store(false, Ordering::Relaxed);
+    SHOT_EXACT_FILE.store(false, Ordering::Relaxed);
+    SIG.store(0, Ordering::Relaxed);
+    HDR.store(0, Ordering::Relaxed);
+    PENDING.lock().unwrap_or_else(|e| e.into_inner()).clear();
+    VMX_KEEP.lock().unwrap_or_else(|e| e.into_inner()).clear();
+}
+
 /// Per frame, from the mixer's update: the levels of `sig=`, and the one-time `mixstate=` / `empty-decks` settings.
 pub fn tick(eng: &mut crate::engine::Engine) {
     let sig = SIG.load(Ordering::Relaxed);
@@ -482,8 +505,27 @@ pub fn tick(eng: &mut crate::engine::Engine) {
             }
             continue;
         }
-        // k:v pairs joined by '+': gain0:0.7+hi1:0.2+killhi0:1+fx0_1:1+cue2:1+xf:-0.5+master:0.8+autofade:right
+        // k:v pairs joined by '+': set10 / vmx-039 or gain0:0.7+hi1:0.2+killhi0:1+fx0_1:1+cue2:1+xf:-0.5+master:0.8+autofade:right
         for kv in t.split('+') {
+            if kv == "set10" || kv == "vmx-039" {
+                for (d, lv) in [0.3f32, 0.85, 0.2, 0.5].into_iter().enumerate() {
+                    if d < eng.decks.len() {
+                        eng.decks[d].meter = lv;
+                    }
+                }
+                eng.master_meter = [0.5, 0.6];
+                if !eng.decks.is_empty() {
+                    eng.decks[0].fx[0] = true;
+                }
+                eng.fx.units[0].on = true;
+                eng.fx.units[1].on = true;
+                eng.fx.units[0].dw = 0.35;
+                eng.fx.units[0].k[1] = 0.5;
+                eng.fx.units[0].k[2] = 4.0 / 6.0;
+                eng.fx.units[1].dw = 0.25;
+                eng.fx.units[1].k[2] = 0.6;
+                continue;
+            }
             let Some((k, v)) = kv.split_once(':') else { continue };
             let f: f32 = v.parse().unwrap_or(0.0);
             let on = f >= 0.5 || v == "on";

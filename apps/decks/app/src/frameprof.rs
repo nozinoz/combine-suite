@@ -104,7 +104,7 @@ pub fn begin() {
         if let Some(e) = s.prev_end {
             let gap = now.duration_since(e).as_secs_f64() * 1000.0;
             if gap_is_a_stall(gap, s.expected_ms) {
-                crate::health::event("frame_gap", &format!("{gap:.0} ms between the end of one frame's code and the next (the frame before took {:.0} ms in Harvesta's code): drawing, presenting or Windows held the UI thread", s.prev_code_ms));
+                crate::health::event("frame_gap", &format!("{gap:.0} ms between the end of one frame's code and the next (the frame before took {:.0} ms in DECKS's code): drawing, presenting or Windows held the UI thread", s.prev_code_ms));
             }
         }
         s.start = Some(now);

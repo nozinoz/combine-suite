@@ -317,7 +317,7 @@ pub struct SummaryInput {
 pub fn summary_lines(p: &Progress, i: &SummaryInput) -> Vec<String> {
     let mut v = Vec::new();
     v.push(format!("Music: {}, {} in the library.", count_text(i.music_folders, "folder", "folders", "no folders yet"), count_text(i.songs, "song", "songs", "no songs yet")));
-    v.push(format!("Harvesta's own files: {}", i.data_folder));
+    v.push(format!("DECKS's own files: {}", i.data_folder));
     v.push(if i.previous_used.is_empty() { "Other DJ software: none brought in.".to_string() } else { format!("Other DJ software: {}.", i.previous_used.join(", ")) });
     v.push(format!("Mixing: {}. Sound buffer: {}. Decks shown: {}.", if i.external { "with a separate mixer" } else { "on the laptop" }, if i.buffer == 0 { "not set".to_string() } else { format!("{} frames", i.buffer) }, i.decks));
     v.push(format!("DJ power mode: {}.", i.power));

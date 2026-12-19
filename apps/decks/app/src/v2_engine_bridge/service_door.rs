@@ -74,10 +74,14 @@ fn remove_ctrl_c_handler() {
     }
 }
 
-/// CLI startup mode selected by `--headless-service` / `--attach-door`.
+/// CLI startup mode selected by `--headless-service` / `--service-daemon` / `--attach-door`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CliDoorMode {
     HeadlessService {
+        bind_addr: String,
+        max_ticks: Option<u64>,
+    },
+    ServiceDaemon {
         bind_addr: String,
         max_ticks: Option<u64>,
     },
@@ -86,10 +90,12 @@ pub enum CliDoorMode {
     },
 }
 
-/// Parse `--headless-service [bind_addr]`, `--headless-ticks <N>`, and `--attach-door <addr>`.
+/// Parse `--headless-service [bind_addr]`, `--service-daemon [bind_addr]`,
+/// `--headless-ticks <N>`, `--daemon-ticks <N>`, and `--attach-door <addr>`.
 pub fn parse_cli_door_args(args: &[String]) -> Result<Option<CliDoorMode>, String> {
     let mut headless_addr: Option<String> = None;
-    let mut headless_ticks: Option<u64> = None;
+    let mut daemon_addr: Option<String> = None;
+    let mut max_ticks: Option<u64> = None;
     let mut attach_addr: Option<String> = None;
 
     let mut i = 1usize;
@@ -112,22 +118,39 @@ pub fn parse_cli_door_args(args: &[String]) -> Result<Option<CliDoorMode>, Strin
             } else {
                 trimmed.to_string()
             });
-        } else if arg == "--headless-ticks" {
+        } else if arg == "--service-daemon" {
+            let next_is_val = args
+                .get(i + 1)
+                .is_some_and(|n| !n.starts_with('-') && !n.trim().is_empty());
+            if next_is_val {
+                daemon_addr = Some(args[i + 1].trim().to_string());
+                i += 1;
+            } else {
+                daemon_addr = Some(DEFAULT_HEADLESS_DOOR_ADDR.to_string());
+            }
+        } else if let Some(val) = arg.strip_prefix("--service-daemon=") {
+            let trimmed = val.trim();
+            daemon_addr = Some(if trimmed.is_empty() {
+                DEFAULT_HEADLESS_DOOR_ADDR.to_string()
+            } else {
+                trimmed.to_string()
+            });
+        } else if arg == "--headless-ticks" || arg == "--daemon-ticks" {
             let Some(val) = args.get(i + 1) else {
-                return Err("--headless-ticks requires an integer count".to_string());
+                return Err(format!("{arg} requires an integer count"));
             };
             let parsed = val
                 .trim()
                 .parse::<u64>()
-                .map_err(|_| format!("invalid --headless-ticks value: {val}"))?;
-            headless_ticks = Some(parsed);
+                .map_err(|_| format!("invalid {arg} value: {val}"))?;
+            max_ticks = Some(parsed);
             i += 1;
-        } else if let Some(val) = arg.strip_prefix("--headless-ticks=") {
+        } else if let Some(val) = arg.strip_prefix("--headless-ticks=").or_else(|| arg.strip_prefix("--daemon-ticks=")) {
             let parsed = val
                 .trim()
                 .parse::<u64>()
-                .map_err(|_| format!("invalid --headless-ticks value: {val}"))?;
-            headless_ticks = Some(parsed);
+                .map_err(|_| format!("invalid tick count value: {val}"))?;
+            max_ticks = Some(parsed);
         } else if arg == "--attach-door" {
             let Some(val) = args.get(i + 1).filter(|v| !v.starts_with('-') && !v.trim().is_empty()) else {
                 return Err("--attach-door requires a TCP address (e.g. 127.0.0.1:47800)".to_string());
@@ -144,16 +167,24 @@ pub fn parse_cli_door_args(args: &[String]) -> Result<Option<CliDoorMode>, Strin
         i += 1;
     }
 
-    if headless_ticks.is_some() && headless_addr.is_none() {
-        return Err("--headless-ticks requires --headless-service".to_string());
+    let modes = usize::from(headless_addr.is_some())
+        + usize::from(daemon_addr.is_some())
+        + usize::from(attach_addr.is_some());
+    if modes > 1 {
+        return Err("--headless-service, --service-daemon, and --attach-door cannot be used together".to_string());
     }
-    if headless_addr.is_some() && attach_addr.is_some() {
-        return Err("--headless-service and --attach-door cannot be used together".to_string());
+    if max_ticks.is_some() && headless_addr.is_none() && daemon_addr.is_none() {
+        return Err("--headless-ticks / --daemon-ticks requires --headless-service or --service-daemon".to_string());
     }
     if let Some(bind_addr) = headless_addr {
         Ok(Some(CliDoorMode::HeadlessService {
             bind_addr,
-            max_ticks: headless_ticks,
+            max_ticks,
+        }))
+    } else if let Some(bind_addr) = daemon_addr {
+        Ok(Some(CliDoorMode::ServiceDaemon {
+            bind_addr,
+            max_ticks,
         }))
     } else if let Some(addr) = attach_addr {
         Ok(Some(CliDoorMode::AttachDoor { addr }))
@@ -538,12 +569,22 @@ impl HeadlessDaemonRuntime {
 
 /// Entry point for `--headless-service [bind_addr]` + optional `--headless-ticks <N>`.
 pub fn run_headless_service(bind_addr: &str, max_ticks: Option<u64>) -> Result<(), String> {
+    run_daemon_loop("headless EngineService", bind_addr, max_ticks)
+}
+
+/// Entry point for `--service-daemon [bind_addr]` headless booth/rack mode (runs
+/// `EngineServiceBridge` + `TcpDoorServer` + `V2HybridAudio` + Trellis clock sync without a GUI window).
+pub fn run_service_daemon(bind_addr: &str, max_ticks: Option<u64>) -> Result<(), String> {
+    run_daemon_loop("service daemon", bind_addr, max_ticks)
+}
+
+fn run_daemon_loop(label: &str, bind_addr: &str, max_ticks: Option<u64>) -> Result<(), String> {
     install_ctrl_c_handler();
     let mut daemon = HeadlessDaemonRuntime::bind(bind_addr)?;
     let bound = daemon
         .bound_addr()
-        .ok_or_else(|| "headless TcpDoorServer missing bound address".to_string())?;
-    println!("DECKS headless EngineService listening on {bound}");
+        .ok_or_else(|| format!("{label} TcpDoorServer missing bound address"))?;
+    println!("DECKS {label} listening on {bound}");
     let _ = std::io::stdout().flush();
 
     while !HEADLESS_STOP.load(Ordering::SeqCst)
@@ -1253,5 +1294,38 @@ mod tests {
         });
         assert!((snap.master_bpm - 129.0).abs() < 0.01);
         assert!(snap.decks[1].playing);
+    }
+
+    #[test]
+    fn parse_cli_door_args_supports_service_daemon_and_daemon_ticks() {
+        let daemon_args: Vec<String> = vec![
+            "decks.exe".into(),
+            "--service-daemon=127.0.0.1:0".into(),
+            "--daemon-ticks".into(),
+            "24".into(),
+        ];
+        assert_eq!(
+            parse_cli_door_args(&daemon_args).unwrap(),
+            Some(CliDoorMode::ServiceDaemon {
+                bind_addr: "127.0.0.1:0".to_string(),
+                max_ticks: Some(24),
+            })
+        );
+
+        let default_daemon: Vec<String> = vec!["decks.exe".into(), "--service-daemon".into()];
+        assert_eq!(
+            parse_cli_door_args(&default_daemon).unwrap(),
+            Some(CliDoorMode::ServiceDaemon {
+                bind_addr: DEFAULT_HEADLESS_DOOR_ADDR.to_string(),
+                max_ticks: None,
+            })
+        );
+
+        let combo_err: Vec<String> = vec![
+            "decks.exe".into(),
+            "--service-daemon".into(),
+            "--headless-service".into(),
+        ];
+        assert!(parse_cli_door_args(&combo_err).is_err());
     }
 }

@@ -158,3 +158,87 @@ fn decks_headless_service_process_handles_tcp_rpc_and_exits_cleanly() {
         std::thread::sleep(Duration::from_millis(25));
     }
 }
+
+#[test]
+fn decks_service_daemon_mode_runs_headlessly_and_serves_door_rpc() {
+    let exe = env!("CARGO_BIN_EXE_decks");
+
+    let mut child = Command::new(exe)
+        .args(["--service-daemon=127.0.0.1:0", "--daemon-ticks", "80"])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn decks --service-daemon");
+
+    let stdout = child.stdout.take().expect("piped stdout");
+    let mut guard = ChildGuard(child);
+    let mut out_reader = BufReader::new(stdout);
+    let mut banner = String::new();
+    let n = out_reader
+        .read_line(&mut banner)
+        .expect("read service daemon banner");
+    assert!(n > 0, "expected service daemon listening banner on stdout");
+    let addr_str = banner
+        .trim()
+        .strip_prefix("DECKS service daemon listening on ")
+        .unwrap_or_else(|| panic!("unexpected service daemon banner: {banner}"));
+    let addr: SocketAddr = addr_str
+        .parse()
+        .unwrap_or_else(|e| panic!("invalid bound address '{addr_str}': {e}"));
+
+    let stream = TcpStream::connect(addr).expect("connect to service daemon TCP door");
+    stream
+        .set_read_timeout(Some(Duration::from_secs(3)))
+        .expect("set read timeout");
+    let mut writer = stream.try_clone().expect("clone tcp stream");
+    let mut reader = BufReader::new(stream);
+
+    for cmd in [
+        r#"{"jsonrpc":"2.0","id":1,"method":"Hello","params":{"scope":"control"}}"#,
+        r#"{"jsonrpc":"2.0","id":2,"method":"Do","params":{"target":"active_decks","count":8}}"#,
+        r#"{"jsonrpc":"2.0","id":3,"method":"Do","params":{"target":"master_bpm","bpm":128.0}}"#,
+        r#"{"jsonrpc":"2.0","id":4,"method":"Do","params":{"target":"synth_note","deck":4,"note":57,"velocity":0.9,"on":true}}"#,
+    ] {
+        writeln!(writer, "{cmd}").expect("write jsonrpc");
+    }
+    writer.flush().expect("flush");
+
+    let mut line = String::new();
+    for _ in 0..4 {
+        line.clear();
+        reader.read_line(&mut line).expect("read jsonrpc reply");
+    }
+
+    std::thread::sleep(Duration::from_millis(80));
+    writeln!(
+        writer,
+        "{}",
+        r#"{"jsonrpc":"2.0","id":5,"method":"Ask","params":{"target":"snapshot"}}"#
+    )
+    .expect("ask snapshot");
+    writer.flush().expect("flush snapshot ask");
+
+    line.clear();
+    reader.read_line(&mut line).expect("read snapshot reply");
+    let snap_json = JsonValue::parse(&line).expect("parse snapshot JSON");
+    let snap = snap_json.get("result").expect("snapshot result");
+    assert_eq!(snap.get("active_decks").and_then(JsonValue::as_i64), Some(8));
+    let decks = snap.get("decks").and_then(JsonValue::as_array).expect("decks");
+    assert_eq!(decks[4].get("playing").and_then(JsonValue::as_bool), Some(true));
+
+    drop(reader);
+    drop(writer);
+
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        if let Some(status) = guard.0.try_wait().expect("poll service daemon exit") {
+            assert!(status.success(), "service daemon exited with {status}");
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "service daemon did not exit cleanly within bounded --daemon-ticks"
+        );
+        std::thread::sleep(Duration::from_millis(25));
+    }
+}

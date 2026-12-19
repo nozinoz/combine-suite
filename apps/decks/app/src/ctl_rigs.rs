@@ -7,7 +7,8 @@ use std::path::{Path, PathBuf};
 
 use crate::setups::{clean_name, Skin};
 
-const HEADER: &str = "# Harvesta controller rig v1";
+const HEADER: &str = "# DECKS controller rig v1";
+const LEGACY_HEADER: &str = "# Harvesta controller rig v1";
 const EXT: &str = "ctlrig";
 const ACTIVE: &str = "active.txt";
 
@@ -129,7 +130,7 @@ impl CtlRig {
 
     pub fn parse(text: &str) -> Option<CtlRig> {
         let mut lines = text.lines();
-        if lines.next()?.trim() != HEADER {
+        if !matches!(lines.next()?.trim(), HEADER | LEGACY_HEADER) {
             return None;
         }
         let (mut name, mut original, mut views, mut devices) = (None, None, Views::default(), Vec::new());
