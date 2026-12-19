@@ -645,6 +645,7 @@
     </div>
     <div class="topbar-actions">
       <button id="update-all-btn" class="btn-install btn-update-all" style="display:none;margin-right:6px;"><span>UPDATE ALL</span><span id="update-all-badge" class="btn-badge">0</span></button>
+      <button id="btn-diagnostics" class="icon-btn" title="Export sanitized Flight-Recorder diagnostic bundle">🩺</button>
       <button id="btn-notifications" class="icon-btn" title="Recent Activity">🔔</button>
       <button id="btn-settings" class="icon-btn" title="Settings">⚙</button>
       <button id="win-min" class="icon-btn" title="Minimize to system tray" style="margin-left:8px;">—</button>
@@ -657,6 +658,7 @@
     <div class="tabs">
       <button id="tab-apps" class="tab active">APPS</button>
       <button id="tab-packs" class="tab">STEMS &amp; PACKS</button>
+      <button id="tab-community" class="tab">COMMUNITY</button>
       <button id="btn-refresh" class="icon-btn" title="Check for updates now">↻</button>
       <button id="tab-hidden" class="tab" style="display:none;">HIDDEN APPS 0</button>
     </div>
@@ -1272,6 +1274,19 @@
           }
 
           if (isInstalled) {
+            addItem("Run health check", async () => {
+              const p = invokeTauri("run_health_check", { slug: a.slug });
+              if (!p) return;
+              try {
+                const rep = await p;
+                const msg = `${a.name}: ${rep.summary}`;
+                logActivity(msg);
+                setStatus(msg);
+              } catch (err) {
+                logActivity(`Health check failed: ${err}`);
+                setStatus(`Health check failed: ${err}`);
+              }
+            });
             addItem("Show in Explorer", async () => {
               const p = invokeTauri("open_install_folder", { slug: a.slug });
               if (p) {
@@ -1620,12 +1635,196 @@
     // Tabs
     const tabApps = document.getElementById("tab-apps");
     const tabPacks = document.getElementById("tab-packs");
+    const tabCommunity = document.getElementById("tab-community");
     const tableEl = document.getElementById("apps-table");
     const filterBarEl = document.getElementById("apps-filterbar");
-    if (tabApps && tabPacks && tableEl) {
+    if (tabApps && tabPacks && tabCommunity && tableEl) {
       let packsNotice = null;
+      let communityNotice = null;
       let stemsBusy = false;
       let stemsStatus = { installed: false, models_dir: "AppData\\Roaming\\Harvesta\\models", file_count: 0, disk_bytes: 0 };
+      let communityKindFilter = "all"; // "all" | "preset" | "controller_map" | "theme"
+      let communityItems = [];
+
+      const kindLabel = (k) => k === "controller_map" ? "Controller Map" : k === "theme" ? "Theme" : "Preset";
+      const tierBadge = (item) => {
+        if (item.trust_tier === "signed_official" || item.signature_ed25519) {
+          return `<span class="status-pill installed">SIGNED</span>`;
+        }
+        return `<span class="status-pill ready">LOCAL</span>`;
+      };
+
+      const openImportLocalModal = () => {
+        closeAllModalsAndMenus();
+        const modal = document.createElement("div");
+        modal.className = "modal-backdrop";
+        modal.innerHTML = `
+          <div style="width:460px;max-width:92vw;background:#141418;border:1px solid #2e2e36;border-radius:10px;padding:22px;color:#f4f4f5;box-shadow:0 24px 64px rgba(0,0,0,0.75);">
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px;">
+              <strong>Import Local Preset / Map / Theme</strong>
+              <button id="imp-close" class="icon-btn">✕</button>
+            </div>
+            <div style="display:flex;flex-direction:column;gap:10px;font-size:12px;">
+              <label>Source File Path (.json, .tsi, .xml, .css)
+                <input id="imp-src" type="text" placeholder="C:\\Users\\...\\my-map.json" style="width:100%;margin-top:4px;font-family:Consolas,monospace;font-size:11px;background:#0e0e11;border:1px solid #27272f;border-radius:5px;padding:7px 8px;color:#e4e4e7;" />
+              </label>
+              <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
+                <label>Category
+                  <select id="imp-kind" style="width:100%;margin-top:4px;background:#0e0e11;border:1px solid #27272f;border-radius:5px;padding:7px;color:#f4f4f5;">
+                    <option value="preset">Preset</option>
+                    <option value="controller_map">Controller Map</option>
+                    <option value="theme">Theme</option>
+                  </select>
+                </label>
+                <label>Target App
+                  <select id="imp-app" style="width:100%;margin-top:4px;background:#0e0e11;border:1px solid #27272f;border-radius:5px;padding:7px;color:#f4f4f5;">
+                    <option value="decks">DECKS</option>
+                    <option value="console">Combine Console</option>
+                    <option value="synth">Combine Synth</option>
+                    <option value="crate">Crate</option>
+                    <option value="package-manager">Package Manager</option>
+                  </select>
+                </label>
+              </div>
+              <label>Display Name (optional)
+                <input id="imp-name" type="text" placeholder="My Custom Mapping" style="width:100%;margin-top:4px;font-size:12px;background:#0e0e11;border:1px solid #27272f;border-radius:5px;padding:7px 8px;color:#e4e4e7;" />
+              </label>
+              <div id="imp-err" style="font-size:11px;color:var(--danger);min-height:14px;"></div>
+              <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:4px;">
+                <button id="imp-cancel" class="btn-open" style="min-width:80px;">Cancel</button>
+                <button id="imp-submit" class="btn-install" style="min-width:100px;">Import &amp; Install</button>
+              </div>
+            </div>
+          </div>
+        `;
+        modal.onclick = (e) => { if (e.target === modal) modal.remove(); };
+        document.body.appendChild(modal);
+        document.getElementById("imp-close").onclick = () => modal.remove();
+        document.getElementById("imp-cancel").onclick = () => modal.remove();
+        document.getElementById("imp-submit").onclick = async () => {
+          const srcPath = document.getElementById("imp-src").value.trim();
+          const kind = document.getElementById("imp-kind").value;
+          const targetApp = document.getElementById("imp-app").value;
+          const name = document.getElementById("imp-name").value.trim() || null;
+          const errEl = document.getElementById("imp-err");
+          if (!srcPath) {
+            errEl.textContent = "Please enter a file path to import.";
+            return;
+          }
+          try {
+            const p = invokeTauri("import_local_community_item", { srcPath, kind, targetApp, name });
+            if (!p) throw new Error("Tauri backend unavailable");
+            const item = await p;
+            modal.remove();
+            logActivity(`Imported local ${kindLabel(item.kind)}: ${item.name}`);
+            setStatus(`Installed local item: ${item.name}`);
+            await refreshCommunityRegistry();
+          } catch (err) {
+            errEl.textContent = `${err}`;
+          }
+        };
+      };
+
+      const renderCommunityPanel = () => {
+        if (!communityNotice) return;
+        const filtered = communityItems.filter(it => communityKindFilter === "all" || it.kind === communityKindFilter);
+        const cards = filtered.length
+          ? filtered.map(it => {
+              const hwWarn = (it.kind === "controller_map" && !it.hardware_verified)
+                ? `<span class="slug-pill" style="color:var(--accent);border-color:rgba(245,158,11,0.35);">Unverified on hardware</span>`
+                : "";
+              const actionBtn = it.installed
+                ? `<button class="btn-open comm-remove" data-id="${escapeHtml(it.id)}" style="min-width:96px;">REMOVE</button>`
+                : `<button class="btn-install comm-install" data-id="${escapeHtml(it.id)}" style="min-width:96px;">INSTALL</button>`;
+              return `
+                <div style="border:1px solid var(--border-subtle);background:var(--bg-surface);border-radius:8px;padding:13px 16px;display:flex;justify-content:space-between;align-items:center;gap:14px;">
+                  <div style="min-width:0;">
+                    <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                      <strong style="font-size:13px;color:var(--text-primary);">${escapeHtml(it.name)}</strong>
+                      <span class="slug-pill">${escapeHtml(kindLabel(it.kind))}</span>
+                      <span class="slug-pill">${escapeHtml(it.target_app)}</span>
+                      ${tierBadge(it)}
+                      ${hwWarn}
+                    </div>
+                    <div style="font-size:11px;color:var(--text-secondary);margin-top:5px;line-height:1.45;">${escapeHtml(it.description)}</div>
+                    <div class="mono" style="font-size:10px;color:var(--text-muted);margin-top:5px;">v${escapeHtml(it.version)} · ${escapeHtml(it.author)} · ${escapeHtml(it.license || "MIT")} · SHA-256: ${escapeHtml((it.sha256 || "").slice(0, 12))}…</div>
+                  </div>
+                  <div style="display:flex;align-items:center;gap:8px;flex-shrink:0;">
+                    ${actionBtn}
+                  </div>
+                </div>
+              `;
+            }).join("")
+          : `<div class="empty-state">No community items in this category yet.</div>`;
+
+        communityNotice.innerHTML = `
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:14px;flex-wrap:wrap;">
+            <div class="filter-pills">
+              <button class="filter-pill comm-filter ${communityKindFilter === "all" ? "active" : ""}" data-kind="all">All <span class="pill-count">${communityItems.length}</span></button>
+              <button class="filter-pill comm-filter ${communityKindFilter === "preset" ? "active" : ""}" data-kind="preset">Presets</button>
+              <button class="filter-pill comm-filter ${communityKindFilter === "controller_map" ? "active" : ""}" data-kind="controller_map">Controller Maps</button>
+              <button class="filter-pill comm-filter ${communityKindFilter === "theme" ? "active" : ""}" data-kind="theme">Themes</button>
+            </div>
+            <div style="display:flex;gap:8px;">
+              <button id="btn-comm-import" class="btn-open" style="min-width:110px;padding:6px 12px;">Import Local…</button>
+              <button id="btn-comm-folder" class="btn-open" style="min-width:110px;padding:6px 12px;">Open Folder</button>
+            </div>
+          </div>
+          <div style="display:flex;flex-direction:column;gap:10px;">${cards}</div>
+        `;
+
+        communityNotice.querySelectorAll(".comm-filter").forEach(btn => {
+          btn.onclick = () => {
+            communityKindFilter = btn.dataset.kind || "all";
+            renderCommunityPanel();
+          };
+        });
+        const impBtn = document.getElementById("btn-comm-import");
+        if (impBtn) impBtn.onclick = openImportLocalModal;
+        const dirBtn = document.getElementById("btn-comm-folder");
+        if (dirBtn) dirBtn.onclick = () => invokeTauri("open_community_folder");
+
+        communityNotice.querySelectorAll(".comm-install").forEach(btn => {
+          btn.onclick = async () => {
+            const id = btn.dataset.id;
+            const p = invokeTauri("install_community_item", { id, requireSigned: false });
+            if (!p) return;
+            try {
+              const item = await p;
+              logActivity(`Installed community ${kindLabel(item.kind)}: ${item.name}`);
+              setStatus(`Installed ${item.name} to ${item.installed_path || "community folder"}`);
+              await refreshCommunityRegistry();
+            } catch (err) {
+              setStatus(`Community install failed: ${err}`);
+            }
+          };
+        });
+        communityNotice.querySelectorAll(".comm-remove").forEach(btn => {
+          btn.onclick = async () => {
+            const id = btn.dataset.id;
+            const p = invokeTauri("uninstall_community_item", { id });
+            if (!p) return;
+            try {
+              const msg = await p;
+              logActivity(msg);
+              setStatus(msg);
+              await refreshCommunityRegistry();
+            } catch (err) {
+              setStatus(`Remove failed: ${err}`);
+            }
+          };
+        });
+      };
+
+      const refreshCommunityRegistry = async () => {
+        const p = invokeTauri("list_community_registry");
+        if (p) {
+          try {
+            communityItems = await p;
+          } catch {}
+        }
+        renderCommunityPanel();
+      };
 
       const renderPacksCard = () => {
         if (!packsNotice) return;
@@ -1728,27 +1927,71 @@
         });
       }
 
-      tabPacks.onclick = async () => {
-        tabApps.classList.remove("active");
-        tabPacks.classList.add("active");
-        tableEl.style.display = "none";
-        if (filterBarEl) filterBarEl.style.display = "none";
-        if (!packsNotice) {
-          packsNotice = document.createElement("div");
-          packsNotice.style.cssText = "padding:24px 0;color:var(--text-secondary);";
-          tableEl.parentElement.appendChild(packsNotice);
+      const activateTab = async (tabName) => {
+        tabApps.classList.toggle("active", tabName === "apps");
+        tabPacks.classList.toggle("active", tabName === "packs");
+        tabCommunity.classList.toggle("active", tabName === "community");
+        tableEl.style.display = tabName === "apps" ? "table" : "none";
+        if (filterBarEl) filterBarEl.style.display = tabName === "apps" ? "flex" : "none";
+        if (packsNotice) packsNotice.style.display = tabName === "packs" ? "block" : "none";
+        if (communityNotice) communityNotice.style.display = tabName === "community" ? "block" : "none";
+
+        if (tabName === "packs") {
+          if (!packsNotice) {
+            packsNotice = document.createElement("div");
+            packsNotice.style.cssText = "padding:24px 0;color:var(--text-secondary);";
+            tableEl.parentElement.appendChild(packsNotice);
+          }
+          packsNotice.style.display = "block";
+          await refreshStemsStatus();
+        } else if (tabName === "community") {
+          if (!communityNotice) {
+            communityNotice = document.createElement("div");
+            communityNotice.style.cssText = "padding:18px 0;color:var(--text-secondary);";
+            tableEl.parentElement.appendChild(communityNotice);
+          }
+          communityNotice.style.display = "block";
+          await refreshCommunityRegistry();
         }
-        packsNotice.style.display = "block";
-        await refreshStemsStatus();
       };
-      tabApps.onclick = () => {
-        tabPacks.classList.remove("active");
-        tabApps.classList.add("active");
-        tableEl.style.display = "table";
-        if (filterBarEl) filterBarEl.style.display = "flex";
-        if (packsNotice) packsNotice.style.display = "none";
-      };
+
+      tabPacks.onclick = () => activateTab("packs");
+      tabCommunity.onclick = () => activateTab("community");
+      tabApps.onclick = () => activateTab("apps");
     }
+
+    async function runOneClickDiagnosticsExport(feedbackEl = null) {
+      if (feedbackEl) {
+        feedbackEl.style.color = "var(--accent)";
+        feedbackEl.textContent = "Collecting & sanitizing Flight-Recorder diagnostics…";
+      }
+      setStatus("Exporting sanitized Flight-Recorder diagnostic bundle…");
+      const p = invokeTauri("export_diagnostic_bundle", { destZip: null });
+      if (!p) {
+        setStatus("Diagnostics export requires running desktop app");
+        return;
+      }
+      try {
+        const rep = await p;
+        const msg = `Exported ${rep.included_files.length} sanitized files (${rep.redacted_entries} redactions) to ${rep.output_zip}`;
+        logActivity(msg);
+        setStatus(msg);
+        if (feedbackEl) {
+          feedbackEl.style.color = "var(--play)";
+          feedbackEl.textContent = msg;
+        }
+      } catch (err) {
+        const msg = `Diagnostics export failed: ${err}`;
+        setStatus(msg);
+        if (feedbackEl) {
+          feedbackEl.style.color = "var(--danger)";
+          feedbackEl.textContent = msg;
+        }
+      }
+    }
+
+    const diagBtn = document.getElementById("btn-diagnostics");
+    if (diagBtn) diagBtn.onclick = () => runOneClickDiagnosticsExport(null);
 
     document.getElementById("btn-refresh").onclick = () => refreshFromGitHub(false);
 
@@ -1820,9 +2063,11 @@
             </div>
 
             <div style="border:1px solid #27272f;border-radius:8px;padding:14px;">
-              <div style="font-size:10px;font-weight:700;letter-spacing:0.1em;color:#a1a1aa;margin-bottom:8px;">ABOUT &amp; SAFETY</div>
+              <div style="font-size:10px;font-weight:700;letter-spacing:0.1em;color:#a1a1aa;margin-bottom:8px;">FLIGHT-RECORDER DIAGNOSTICS &amp; SAFETY</div>
               <div style="font-size:12px;color:#e4e4e7;">Combine Package Manager <strong>v${APP_VERSION}</strong></div>
-              <div style="font-size:11px;color:#71717a;margin-top:4px;line-height:1.45;">Zero-account installer · Your music library and DJ crates are strictly never modified.</div>
+              <div style="font-size:11px;color:#71717a;margin-top:4px;line-height:1.45;">Packages Flight-Recorder dumps, telemetry, and health logs into a sanitized ZIP (redacts usernames, stream keys, credentials, and track paths).</div>
+              <button id="btn-export-diagnostics-modal" class="btn-open" style="width:100%;margin-top:8px;padding:6px 8px;">Export Sanitized Diagnostics</button>
+              <div id="diag-feedback" style="font-size:11px;color:var(--accent);margin-top:6px;min-height:14px;"></div>
             </div>
           </div>
         </div>
@@ -1855,6 +2100,10 @@
       document.body.appendChild(overlay);
       document.getElementById("settings-close").onclick = saveAndClose;
       document.getElementById("btn-open-root").onclick = () => invokeTauri("open_install_folder", { slug: "root" });
+      const modalDiagBtn = document.getElementById("btn-export-diagnostics-modal");
+      if (modalDiagBtn) {
+        modalDiagBtn.onclick = () => runOneClickDiagnosticsExport(document.getElementById("diag-feedback"));
+      }
 
       document.getElementById("btn-export-bundle").onclick = async (ev) => {
         const btn = ev.currentTarget;

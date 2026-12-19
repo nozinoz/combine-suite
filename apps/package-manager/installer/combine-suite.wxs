@@ -1,0 +1,120 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  WiX v4 Unified MSI Recipe for Combine Suite.
+  Build via: apps/package-manager/installer/build-installer.ps1 -Tool wix
+-->
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Package
+    Name="Combine Suite"
+    Manufacturer="Combine Audio"
+    Version="$(var.SuiteVersion)"
+    UpgradeCode="8F2B34B7-9F1E-4A92-92A1-41D7E218C901"
+    Scope="perUser"
+    Compressed="yes">
+
+    <MajorUpgrade
+      DowngradeErrorMessage="A newer version of Combine Suite is already installed."
+      Schedule="afterInstallInitialize" />
+
+    <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
+
+    <Icon Id="CombineSuiteIcon" SourceFile="..\icons\icon.ico" />
+    <Property Id="ARPPRODUCTICON" Value="CombineSuiteIcon" />
+    <Property Id="ARPURLINFOABOUT" Value="https://github.com/nozinoz/combine-suite" />
+
+    <StandardDirectory Id="LocalAppDataFolder">
+      <Directory Id="COMBINE_ROOT" Name="Combine">
+        <Directory Id="BIN_ROOT" Name="bin">
+          <Directory Id="DIR_PKGMGR" Name="package-manager" />
+          <Directory Id="DIR_DECKS" Name="decks" />
+          <Directory Id="DIR_CRATE" Name="crate" />
+          <Directory Id="DIR_CONSOLE" Name="console" />
+          <Directory Id="DIR_LINK" Name="link" />
+          <Directory Id="DIR_ASSIST" Name="assist" />
+          <Directory Id="DIR_SYNTH" Name="synth" />
+          <Directory Id="DIR_TRELLIS" Name="trellis" />
+          <Directory Id="DIR_KIT" Name="kit" />
+        </Directory>
+      </Directory>
+    </StandardDirectory>
+
+    <StandardDirectory Id="ProgramMenuFolder">
+      <Directory Id="STARTMENU_COMBINE" Name="Combine Suite" />
+    </StandardDirectory>
+
+    <ComponentGroup Id="PackageManagerFiles" Directory="DIR_PKGMGR">
+      <Component Id="CmpPackageManagerExe" Guid="3F5F29D2-1208-49A1-A9DE-0A2E4B5D7F01">
+        <File Id="FilePackageManagerExe" Source="$(var.StageDir)\bin\package-manager\combine-package-manager.exe" KeyPath="yes" />
+        <Shortcut
+          Id="ShortcutPackageManager"
+          Directory="STARTMENU_COMBINE"
+          Name="Combine Package Manager"
+          WorkingDirectory="DIR_PKGMGR"
+          Icon="CombineSuiteIcon"
+          Advertise="no" />
+        <RemoveFolder Id="CleanPkgMgrDir" Directory="DIR_PKGMGR" On="uninstall" />
+        <RemoveFolder Id="CleanStartMenu" Directory="STARTMENU_COMBINE" On="uninstall" />
+      </Component>
+    </ComponentGroup>
+
+    <ComponentGroup Id="DecksFiles" Directory="DIR_DECKS">
+      <Component Id="CmpDecksExe" Guid="3F5F29D2-1208-49A1-A9DE-0A2E4B5D7F02">
+        <File Id="FileDecksExe" Source="$(var.StageDir)\bin\decks\decks.exe" KeyPath="yes" />
+        <Shortcut Id="ShortcutDecks" Directory="STARTMENU_COMBINE" Name="Combine DECKS" WorkingDirectory="DIR_DECKS" Advertise="no" />
+        <RemoveFolder Id="CleanDecksDir" Directory="DIR_DECKS" On="uninstall" />
+      </Component>
+    </ComponentGroup>
+
+    <ComponentGroup Id="CrateFiles" Directory="DIR_CRATE">
+      <Component Id="CmpCrateExe" Guid="3F5F29D2-1208-49A1-A9DE-0A2E4B5D7F03">
+        <File Id="FileCrateExe" Source="$(var.StageDir)\bin\crate\crate.exe" KeyPath="yes" />
+        <Shortcut Id="ShortcutCrate" Directory="STARTMENU_COMBINE" Name="Combine Crate" WorkingDirectory="DIR_CRATE" Advertise="no" />
+        <RemoveFolder Id="CleanCrateDir" Directory="DIR_CRATE" On="uninstall" />
+      </Component>
+    </ComponentGroup>
+
+    <ComponentGroup Id="ConsoleFiles" Directory="DIR_CONSOLE">
+      <Component Id="CmpConsoleExe" Guid="3F5F29D2-1208-49A1-A9DE-0A2E4B5D7F04">
+        <File Id="FileConsoleExe" Source="$(var.StageDir)\bin\console\console.exe" KeyPath="yes" />
+        <Shortcut Id="ShortcutConsole" Directory="STARTMENU_COMBINE" Name="Combine Console" WorkingDirectory="DIR_CONSOLE" Advertise="no" />
+        <RemoveFolder Id="CleanConsoleDir" Directory="DIR_CONSOLE" On="uninstall" />
+      </Component>
+    </ComponentGroup>
+
+    <ComponentGroup Id="LinkFiles" Directory="DIR_LINK">
+      <Component Id="CmpLinkExe" Guid="3F5F29D2-1208-49A1-A9DE-0A2E4B5D7F05">
+        <File Id="FileLinkExe" Source="$(var.StageDir)\bin\link\combine-link.exe" KeyPath="yes" />
+        <Shortcut Id="ShortcutLink" Directory="STARTMENU_COMBINE" Name="Combine Link" WorkingDirectory="DIR_LINK" Advertise="no" />
+        <RemoveFolder Id="CleanLinkDir" Directory="DIR_LINK" On="uninstall" />
+      </Component>
+    </ComponentGroup>
+
+    <ComponentGroup Id="StudioToolsFiles">
+      <Component Id="CmpAssistExe" Directory="DIR_ASSIST" Guid="3F5F29D2-1208-49A1-A9DE-0A2E4B5D7F06">
+        <File Id="FileAssistExe" Source="$(var.StageDir)\bin\assist\combine-assist.exe" KeyPath="yes" />
+        <Shortcut Id="ShortcutAssist" Directory="STARTMENU_COMBINE" Name="Combine Assist" WorkingDirectory="DIR_ASSIST" Advertise="no" />
+      </Component>
+      <Component Id="CmpSynthExe" Directory="DIR_SYNTH" Guid="3F5F29D2-1208-49A1-A9DE-0A2E4B5D7F07">
+        <File Id="FileSynthExe" Source="$(var.StageDir)\bin\synth\synth.exe" KeyPath="yes" />
+        <Shortcut Id="ShortcutSynth" Directory="STARTMENU_COMBINE" Name="Combine Synth" WorkingDirectory="DIR_SYNTH" Advertise="no" />
+      </Component>
+      <Component Id="CmpTrellisExe" Directory="DIR_TRELLIS" Guid="3F5F29D2-1208-49A1-A9DE-0A2E4B5D7F08">
+        <File Id="FileTrellisExe" Source="$(var.StageDir)\bin\trellis\trellis.exe" KeyPath="yes" />
+        <Shortcut Id="ShortcutTrellis" Directory="STARTMENU_COMBINE" Name="Trellis" WorkingDirectory="DIR_TRELLIS" Advertise="no" />
+      </Component>
+      <Component Id="CmpKitExe" Directory="DIR_KIT" Guid="3F5F29D2-1208-49A1-A9DE-0A2E4B5D7F09">
+        <File Id="FileKitExe" Source="$(var.StageDir)\bin\kit\combine-kit.exe" KeyPath="yes" />
+        <Shortcut Id="ShortcutKit" Directory="STARTMENU_COMBINE" Name="Combine Kit" WorkingDirectory="DIR_KIT" Advertise="no" />
+      </Component>
+    </ComponentGroup>
+
+    <Feature Id="SuiteCore" Title="Combine Suite Core" Level="1" ConfigurableDirectory="COMBINE_ROOT">
+      <ComponentGroupRef Id="PackageManagerFiles" />
+      <ComponentGroupRef Id="DecksFiles" />
+      <ComponentGroupRef Id="CrateFiles" />
+      <ComponentGroupRef Id="ConsoleFiles" />
+      <ComponentGroupRef Id="LinkFiles" />
+      <ComponentGroupRef Id="StudioToolsFiles" />
+    </Feature>
+  </Package>
+</Wix>

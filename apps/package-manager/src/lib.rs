@@ -1,6 +1,9 @@
 //! Combine Package Manager: suite manifest, component registry, and update planning.
 
+pub mod delta;
+pub mod diagnostics;
 pub mod manifest;
+pub mod registry;
 
 use serde::{Deserialize, Serialize};
 use std::fmt;
