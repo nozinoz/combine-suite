@@ -410,6 +410,8 @@ pub struct BridgeBusConfig {
     pub companion_enabled: bool,
     pub companion_port: u16,
     #[serde(default)]
+    pub companion_bind_lan: bool,
+    #[serde(default)]
     pub companion_token: Option<String>,
     pub pilot_tone: PilotToneConfig,
     pub talk_light: TalkLightConfig,
@@ -430,6 +432,7 @@ impl Default for BridgeBusConfig {
             pipe_name: env_pipe,
             companion_enabled: false,
             companion_port: DEFAULT_COMPANION_PORT,
+            companion_bind_lan: false,
             companion_token: None,
             pilot_tone: PilotToneConfig::default(),
             talk_light: TalkLightConfig::default(),
@@ -513,12 +516,52 @@ pub struct CompanionButtonState {
     pub value: Option<u16>,
 }
 
+/// Wireless FOH fader channel exposed on the Mobile/Tablet HTML5 Companion & `GET /api/state`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct FohFaderChannel {
+    pub id: String,
+    pub label: String,
+    pub target: String,
+    pub level_db: f32,
+    pub muted: bool,
+}
+
+impl Default for FohFaderChannel {
+    fn default() -> Self {
+        Self {
+            id: "main".to_string(),
+            label: "Main LR".to_string(),
+            target: "Main LR".to_string(),
+            level_db: 0.0,
+            muted: false,
+        }
+    }
+}
+
+/// Live track & Pro DJ Link status snapshot exposed on the Mobile/Tablet HTML5 Companion.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CompanionTrackStatus {
+    pub deck: String,
+    pub title: String,
+    pub artist: String,
+    pub bpm: Option<f64>,
+    pub key: String,
+    pub prolink_locked: bool,
+    pub prolink_bpm: f64,
+    pub prolink_master_player: Option<u8>,
+    pub prolink_beat_within_bar: u8,
+}
+
 /// JSON state snapshot returned by Companion `GET /api/state`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct CompanionStateSnapshot {
     pub dlive_connected: bool,
     pub current_scene: Option<u16>,
     pub talkback_active: bool,
+    #[serde(default)]
+    pub on_air_active: bool,
     pub talk_light: TalkLightState,
     pub pilot_tone: PilotToneState,
     #[serde(default)]
@@ -543,6 +586,10 @@ pub struct CompanionStateSnapshot {
     pub stage_clock_jitter_us: f64,
     #[serde(default)]
     pub stage_preflight_status: String,
+    #[serde(default)]
+    pub track_status: Option<CompanionTrackStatus>,
+    #[serde(default)]
+    pub foh_faders: Vec<FohFaderChannel>,
     pub buttons: Vec<CompanionButtonState>,
 }
 
@@ -552,6 +599,20 @@ pub struct CompanionPressRequest {
     pub action: String,
     #[serde(default)]
     pub value: Option<u16>,
+}
+
+/// Request payload accepted by Mobile FOH Companion `POST /api/fader`.
+#[derive(Clone, Debug, Deserialize)]
+pub struct CompanionFaderRequest {
+    pub target: String,
+    pub level_db: f32,
+}
+
+/// Request payload accepted by Mobile FOH Companion `POST /api/mute`.
+#[derive(Clone, Debug, Deserialize)]
+pub struct CompanionMuteRequest {
+    pub target: String,
+    pub muted: bool,
 }
 
 /// Bidirectional state feedback payload accepted by Companion `POST /api/feedback`.
@@ -568,6 +629,58 @@ pub struct CompanionFeedbackRequest {
     pub stage_clock_playing: Option<bool>,
     pub stage_clock_role: Option<String>,
     pub stage_preflight_status: Option<String>,
+    pub track_title: Option<String>,
+    pub track_artist: Option<String>,
+    pub track_deck: Option<String>,
+    pub track_bpm: Option<f64>,
+    pub track_key: Option<String>,
+}
+
+fn default_foh_faders() -> Vec<FohFaderChannel> {
+    vec![
+        FohFaderChannel {
+            id: "main_lr".to_string(),
+            label: "Main LR".to_string(),
+            target: "Main LR".to_string(),
+            level_db: 0.0,
+            muted: false,
+        },
+        FohFaderChannel {
+            id: "ch1".to_string(),
+            label: "CH 1 DJ L".to_string(),
+            target: "Input(1)".to_string(),
+            level_db: -3.0,
+            muted: false,
+        },
+        FohFaderChannel {
+            id: "ch2".to_string(),
+            label: "CH 2 DJ R".to_string(),
+            target: "Input(2)".to_string(),
+            level_db: -3.0,
+            muted: false,
+        },
+        FohFaderChannel {
+            id: "ch3".to_string(),
+            label: "CH 3 Host".to_string(),
+            target: "Input(3)".to_string(),
+            level_db: -6.0,
+            muted: false,
+        },
+        FohFaderChannel {
+            id: "dca1".to_string(),
+            label: "DCA 1 Music".to_string(),
+            target: "Dca(1)".to_string(),
+            level_db: 0.0,
+            muted: false,
+        },
+        FohFaderChannel {
+            id: "aux1".to_string(),
+            label: "Aux 1 Booth".to_string(),
+            target: "Aux(1)".to_string(),
+            level_db: -4.0,
+            muted: false,
+        },
+    ]
 }
 
 struct BridgeBusCore {
@@ -597,6 +710,8 @@ struct BridgeBusCore {
     stage_clock_drift_ppm: f64,
     stage_clock_jitter_us: f64,
     stage_preflight_status: String,
+    track_status: Option<CompanionTrackStatus>,
+    foh_faders: Vec<FohFaderChannel>,
     pending_stage_actions: Vec<String>,
 }
 
@@ -632,6 +747,8 @@ impl BridgeBusCore {
             stage_clock_drift_ppm: 0.0,
             stage_clock_jitter_us: 0.0,
             stage_preflight_status: "Standby".to_string(),
+            track_status: None,
+            foh_faders: default_foh_faders(),
             pending_stage_actions: Vec::new(),
         }
     }
@@ -982,6 +1099,7 @@ impl BridgeBusCore {
             dlive_connected: self.dlive_connected,
             current_scene: scene,
             talkback_active: tb_active,
+            on_air_active: self.tlt.on_air_active(),
             talk_light: tlt,
             pilot_tone: ptt,
             deck_a_playing: self.deck_a_playing,
@@ -995,8 +1113,86 @@ impl BridgeBusCore {
             stage_clock_drift_ppm: self.stage_clock_drift_ppm,
             stage_clock_jitter_us: self.stage_clock_jitter_us,
             stage_preflight_status: self.stage_preflight_status.clone(),
+            track_status: self.track_status.clone(),
+            foh_faders: self.foh_faders.clone(),
             buttons,
         }
+    }
+
+    fn set_foh_fader(&mut self, target_str: &str, level_db: f32) -> Result<FohFaderChannel, String> {
+        if !level_db.is_finite() {
+            return Err("level_db must be finite".to_string());
+        }
+        let clamped_db = level_db.clamp(-120.0, 10.0);
+        let parsed = parse_dlive_target(target_str)?;
+        self.send_dlive_message(&DliveMessage::Fader {
+            target: parsed,
+            level_db: clamped_db,
+        })?;
+        let mut updated = None;
+        for ch in &mut self.foh_faders {
+            if ch.target.eq_ignore_ascii_case(target_str.trim())
+                || ch.id.eq_ignore_ascii_case(target_str.trim())
+            {
+                ch.level_db = clamped_db;
+                updated = Some(ch.clone());
+                break;
+            }
+        }
+        let ch = updated.unwrap_or_else(|| {
+            let entry = FohFaderChannel {
+                id: sanitize_text_field(target_str, 32),
+                label: sanitize_text_field(target_str, 32),
+                target: sanitize_text_field(target_str, 32),
+                level_db: clamped_db,
+                muted: false,
+            };
+            self.foh_faders.push(entry.clone());
+            entry
+        });
+        let ev = serde_json::json!({
+            "op": "foh_fader",
+            "target": ch.target,
+            "level_db": ch.level_db,
+        });
+        self.broadcast_pipe_json(ev.to_string());
+        Ok(ch)
+    }
+
+    fn set_foh_mute(&mut self, target_str: &str, muted: bool) -> Result<FohFaderChannel, String> {
+        let parsed = parse_dlive_target(target_str)?;
+        self.send_dlive_message(&DliveMessage::Mute {
+            target: parsed,
+            muted,
+        })?;
+        let mut updated = None;
+        for ch in &mut self.foh_faders {
+            if ch.target.eq_ignore_ascii_case(target_str.trim())
+                || ch.id.eq_ignore_ascii_case(target_str.trim())
+            {
+                ch.muted = muted;
+                updated = Some(ch.clone());
+                break;
+            }
+        }
+        let ch = updated.unwrap_or_else(|| {
+            let entry = FohFaderChannel {
+                id: sanitize_text_field(target_str, 32),
+                label: sanitize_text_field(target_str, 32),
+                target: sanitize_text_field(target_str, 32),
+                level_db: 0.0,
+                muted,
+            };
+            self.foh_faders.push(entry.clone());
+            entry
+        });
+        let ev = serde_json::json!({
+            "op": "foh_mute",
+            "target": ch.target,
+            "muted": ch.muted,
+        });
+        self.broadcast_pipe_json(ev.to_string());
+        Ok(ch)
     }
 
     fn execute_companion_action(&mut self, req: &CompanionPressRequest) -> Result<(), String> {
@@ -1012,6 +1208,11 @@ impl BridgeBusCore {
             }
             "toggle_talkback" => {
                 self.toggle_talkback()?;
+                Ok(())
+            }
+            "toggle_on_air" => {
+                let next = !self.tlt.on_air_active();
+                self.set_on_air(next);
                 Ok(())
             }
             "trigger_failover" => {
@@ -1212,6 +1413,24 @@ impl BridgeBusCore {
         if let Some(ref pf) = fb.stage_preflight_status {
             self.stage_preflight_status = sanitize_text_field(pf, 48);
         }
+        if fb.track_title.is_some() || fb.track_artist.is_some() {
+            let cur = self.track_status.get_or_insert_with(CompanionTrackStatus::default);
+            if let Some(ref title) = fb.track_title {
+                cur.title = sanitize_text_field(title, 160);
+            }
+            if let Some(ref artist) = fb.track_artist {
+                cur.artist = sanitize_text_field(artist, 160);
+            }
+            if let Some(ref deck) = fb.track_deck {
+                cur.deck = sanitize_text_field(deck, 16);
+            }
+            if let Some(bpm) = fb.track_bpm.filter(|b| b.is_finite() && *b > 0.0) {
+                cur.bpm = Some(bpm);
+            }
+            if let Some(ref key) = fb.track_key {
+                cur.key = sanitize_text_field(key, 16);
+            }
+        }
         let ev = serde_json::json!({
             "op": "companion_feedback",
             "deck_a_playing": self.deck_a_playing,
@@ -1275,10 +1494,21 @@ impl BridgeBusHandle {
         let mut companion_thread = None;
         let mut companion_wake_addr = None;
         if config.companion_enabled {
-            let bind_addr = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), config.companion_port);
+            let bind_ip = if config.companion_bind_lan {
+                IpAddr::V4(Ipv4Addr::UNSPECIFIED)
+            } else {
+                IpAddr::V4(Ipv4Addr::LOCALHOST)
+            };
+            let bind_addr = SocketAddr::new(bind_ip, config.companion_port);
             match TcpListener::bind(bind_addr) {
                 Ok(listener) => {
-                    let local_addr = listener.local_addr().ok();
+                    let local_addr = listener.local_addr().ok().map(|a| {
+                        if a.ip().is_unspecified() {
+                            SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), a.port())
+                        } else {
+                            a
+                        }
+                    });
                     if let Some(addr) = local_addr {
                         core.lock().unwrap().companion_addr = Some(addr);
                         companion_wake_addr = Some(addr);
@@ -1364,6 +1594,31 @@ impl BridgeBusHandle {
     pub fn take_pending_stage_actions(&self) -> Vec<String> {
         let mut g = self.core.lock().unwrap();
         std::mem::take(&mut g.pending_stage_actions)
+    }
+
+    pub fn update_track_status(&self, status: Option<CompanionTrackStatus>) {
+        let mut g = self.core.lock().unwrap();
+        g.track_status = status;
+    }
+
+    pub fn broadcast_library_import(
+        &self,
+        transfer_id: &str,
+        sender_name: &str,
+        created: usize,
+        existing: usize,
+        db_rev: i64,
+    ) {
+        let mut g = self.core.lock().unwrap();
+        let ev = serde_json::json!({
+            "op": "library_import",
+            "transfer_id": transfer_id,
+            "sender_name": sender_name,
+            "created": created,
+            "existing": existing,
+            "db_rev": db_rev,
+        });
+        g.broadcast_pipe_json(ev.to_string());
     }
 
     pub fn midi_log(&self) -> Vec<MidiMonitorEntry> {
@@ -2427,11 +2682,83 @@ fn handle_companion_http_conn(
 
     let body = &buf[body_start..(body_start + content_length).min(buf.len())];
 
-    match (method.as_str(), path.as_str()) {
+    let raw_path = path.split('?').next().unwrap_or(path.as_str());
+    match (method.as_str(), raw_path) {
+        ("GET", "/") | ("GET", "/mobile") | ("GET", "/foh") => {
+            let snap = core.lock().unwrap().companion_snapshot();
+            let html = render_mobile_foh_companion_html(&snap);
+            let _ = write_http_html_response(stream, 200, "OK", &html);
+        }
         ("GET", "/api/state") => {
             let snap = core.lock().unwrap().companion_snapshot();
             let json = serde_json::to_string(&snap).unwrap_or_else(|_| "{}".to_string());
             let _ = write_http_response(stream, 200, "OK", &json);
+        }
+        ("POST", "/api/fader") => {
+            let tok_opt = core.lock().unwrap().config.companion_token.clone();
+            if let Err(msg) = verify_companion_token(&headers, peer_addr.ip(), tok_opt.as_deref()) {
+                let resp = serde_json::json!({ "ok": false, "error": msg });
+                let _ = write_http_response(stream, 403, "Forbidden", &resp.to_string());
+                return;
+            }
+            let Ok(req) = serde_json::from_slice::<CompanionFaderRequest>(body) else {
+                let _ = write_http_response(
+                    stream,
+                    400,
+                    "Bad Request",
+                    r#"{"ok":false,"error":"Invalid JSON fader payload"}"#,
+                );
+                return;
+            };
+            let mut g = core.lock().unwrap();
+            match g.set_foh_fader(&req.target, req.level_db) {
+                Ok(channel) => {
+                    let snap = g.companion_snapshot();
+                    let resp = serde_json::json!({
+                        "ok": true,
+                        "channel": channel,
+                        "state": snap,
+                    });
+                    let _ = write_http_response(stream, 200, "OK", &resp.to_string());
+                }
+                Err(err) => {
+                    let resp = serde_json::json!({ "ok": false, "error": err });
+                    let _ = write_http_response(stream, 400, "Bad Request", &resp.to_string());
+                }
+            }
+        }
+        ("POST", "/api/mute") => {
+            let tok_opt = core.lock().unwrap().config.companion_token.clone();
+            if let Err(msg) = verify_companion_token(&headers, peer_addr.ip(), tok_opt.as_deref()) {
+                let resp = serde_json::json!({ "ok": false, "error": msg });
+                let _ = write_http_response(stream, 403, "Forbidden", &resp.to_string());
+                return;
+            }
+            let Ok(req) = serde_json::from_slice::<CompanionMuteRequest>(body) else {
+                let _ = write_http_response(
+                    stream,
+                    400,
+                    "Bad Request",
+                    r#"{"ok":false,"error":"Invalid JSON mute payload"}"#,
+                );
+                return;
+            };
+            let mut g = core.lock().unwrap();
+            match g.set_foh_mute(&req.target, req.muted) {
+                Ok(channel) => {
+                    let snap = g.companion_snapshot();
+                    let resp = serde_json::json!({
+                        "ok": true,
+                        "channel": channel,
+                        "state": snap,
+                    });
+                    let _ = write_http_response(stream, 200, "OK", &resp.to_string());
+                }
+                Err(err) => {
+                    let resp = serde_json::json!({ "ok": false, "error": err });
+                    let _ = write_http_response(stream, 400, "Bad Request", &resp.to_string());
+                }
+            }
         }
         ("POST", "/api/press") => {
             let tok_opt = core.lock().unwrap().config.companion_token.clone();
@@ -2518,6 +2845,223 @@ fn write_http_response(
     stream.write_all(header.as_bytes())?;
     stream.write_all(json_body.as_bytes())?;
     stream.flush()
+}
+
+fn write_http_html_response(
+    stream: &mut TcpStream,
+    code: u16,
+    reason: &str,
+    html_body: &str,
+) -> std::io::Result<()> {
+    let header = format!(
+        "HTTP/1.1 {code} {reason}\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        html_body.len()
+    );
+    stream.write_all(header.as_bytes())?;
+    stream.write_all(html_body.as_bytes())?;
+    stream.flush()
+}
+
+fn html_escape_bus(s: &str) -> String {
+    s.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+}
+
+/// Renders the responsive mobile/tablet HTML5 web companion served at `/`, `/mobile`, and `/foh`.
+pub fn render_mobile_foh_companion_html(snap: &CompanionStateSnapshot) -> String {
+    let track_line = snap
+        .track_status
+        .as_ref()
+        .filter(|t| !t.title.is_empty() || !t.artist.is_empty())
+        .map(|t| {
+            let bpm = t
+                .bpm
+                .map(|b| format!("{b:.1} BPM"))
+                .unwrap_or_else(|| "-- BPM".to_string());
+            let key = if t.key.is_empty() { "--" } else { &t.key };
+            format!(
+                "{} · {} — {} ({bpm}, {})",
+                html_escape_bus(&t.deck),
+                html_escape_bus(&t.artist),
+                html_escape_bus(&t.title),
+                html_escape_bus(key)
+            )
+        })
+        .unwrap_or_else(|| "Standby — no active deck track".to_string());
+    let tlt_badge = snap.talk_light.badge_text();
+    let scene_txt = snap
+        .current_scene
+        .map(|s| format!("SCN {s:03}"))
+        .unwrap_or_else(|| "SCN ---".to_string());
+
+    format!(
+        r#"<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no"/>
+<title>Combine Link · Mobile FOH &amp; Talk Light</title>
+<style>
+:root{{--bg:#0f172a;--card:#1e293b;--border:#334155;--text:#f1f5f9;--muted:#94a3b8;--accent:#2ec4b6;--warn:#f59e0b;--danger:#ef4444}}
+*{{box-sizing:border-box}}
+body{{margin:0;background:var(--bg);color:var(--text);font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;padding:12px}}
+.wrap{{max-width:1024px;margin:0 auto;display:grid;grid-template-columns:1fr;gap:12px}}
+@media(min-width:720px){{.wrap{{grid-template-columns:1.1fr 1.4fr}}}}
+.card{{background:var(--card);border:1px solid var(--border);border-radius:12px;padding:14px}}
+.full{{grid-column:1/-1}}
+.hdr{{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px}}
+.pill{{display:inline-flex;align-items:center;gap:6px;padding:6px 12px;border-radius:999px;font-weight:700;font-size:13px;background:#0f172a;border:1px solid var(--border)}}
+.pill.amber{{background:var(--warn);color:#0f172a;border-color:var(--warn)}}
+.pill.red{{background:var(--danger);color:#fff;border-color:var(--danger)}}
+.pill.ok{{color:var(--accent)}}
+.btn-row{{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}}
+button{{min-height:44px;padding:10px 14px;border-radius:10px;border:1px solid var(--border);background:#0f172a;color:var(--text);font-weight:600;font-size:14px;cursor:pointer;touch-action:manipulation}}
+button.primary{{background:var(--accent);color:#042f2e;border-color:var(--accent)}}
+button.amber{{background:var(--warn);color:#0f172a;border-color:var(--warn)}}
+button.danger{{background:var(--danger);color:#fff;border-color:var(--danger)}}
+.faders{{display:grid;grid-template-columns:repeat(auto-fit,minmax(132px,1fr));gap:10px;margin-top:10px}}
+.fader-ch{{background:#0f172a;border:1px solid var(--border);border-radius:10px;padding:10px;display:flex;flex-direction:column;gap:8px;align-items:stretch}}
+.fader-lbl{{font-weight:700;font-size:13px;display:flex;justify-content:space-between;gap:4px}}
+.db{{color:var(--accent);font-variant-numeric:tabular-nums;font-size:13px}}
+input[type=range].foh-slider{{width:100%;height:38px;accent-color:var(--accent);touch-action:none}}
+input.pin{{min-height:40px;padding:6px 10px;border-radius:8px;border:1px solid var(--border);background:#0f172a;color:var(--text);width:120px;font-size:14px}}
+.muted-txt{{color:var(--muted);font-size:12px}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="card full">
+    <div class="hdr">
+      <div>
+        <div style="font-size:18px;font-weight:700">Combine Link · Mobile FOH Companion</div>
+        <div id="track-line" style="margin-top:4px;font-size:14px;color:var(--accent)">{track_line}</div>
+        <div id="prolink-line" class="muted-txt" style="margin-top:2px">Stage Clock: {scene_txt}</div>
+      </div>
+      <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+        <span id="tlt-pill" class="pill">TALK LIGHT: {tlt_badge}</span>
+        <input id="pin-input" class="pin" placeholder="PIN / Token" autocomplete="off"/>
+      </div>
+    </div>
+  </div>
+
+  <div class="card">
+    <div style="font-weight:700;font-size:15px">Talk Light &amp; Stage Controls</div>
+    <div id="bus-status" class="muted-txt" style="margin-top:4px">Connecting...</div>
+    <div class="btn-row">
+      <button id="btn-tb" onclick="press('toggle_talkback')">Toggle Talk Light</button>
+      <button id="btn-oa" onclick="press('toggle_on_air')">On Air Tally</button>
+      <button onclick="press('stage_clock_play_pause')">Stage Clock Play/Pause</button>
+      <button class="danger" onclick="press('trigger_failover')">Failover Scene</button>
+      <button onclick="press('rearm_ptt')">Re-Arm PTT</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <div style="display:flex;justify-content:space-between;align-items:center">
+      <strong style="font-size:15px">Wireless FOH Faders</strong>
+      <span id="scene-badge" class="pill ok">{scene_txt}</span>
+    </div>
+    <div id="faders-grid" class="faders"></div>
+  </div>
+</div>
+<script>
+const qs = new URLSearchParams(location.search);
+const pinEl = document.getElementById('pin-input');
+const savedPin = qs.get('token') || sessionStorage.getItem('combine_comp_pin') || '';
+if (savedPin) {{ pinEl.value = savedPin; sessionStorage.setItem('combine_comp_pin', savedPin); }}
+pinEl.addEventListener('change', () => sessionStorage.setItem('combine_comp_pin', pinEl.value.trim()));
+let draggingTarget = null;
+
+function authHeaders() {{
+  const tok = pinEl.value.trim();
+  const h = {{'Content-Type':'application/json'}};
+  if (tok) h['X-Companion-Token'] = tok;
+  return h;
+}}
+
+async function press(action, value) {{
+  const body = value !== undefined ? {{action, value}} : {{action}};
+  const r = await fetch('/api/press', {{method:'POST', headers: authHeaders(), body: JSON.stringify(body)}});
+  const j = await r.json();
+  if (j.state) render(j.state);
+}}
+
+async function setFader(target, levelDb) {{
+  const r = await fetch('/api/fader', {{method:'POST', headers: authHeaders(), body: JSON.stringify({{target, level_db: Number(levelDb)}})}});
+  const j = await r.json();
+  if (j.state) render(j.state);
+}}
+
+async function setMute(target, muted) {{
+  const r = await fetch('/api/mute', {{method:'POST', headers: authHeaders(), body: JSON.stringify({{target, muted}})}});
+  const j = await r.json();
+  if (j.state) render(j.state);
+}}
+
+function render(s) {{
+  const tlt = document.getElementById('tlt-pill');
+  tlt.textContent = 'TALK LIGHT: ' + (s.talk_light || 'Off');
+  tlt.className = 'pill' + (s.talk_light === 'OnAirRed' ? ' red' : (s.talk_light === 'TalkbackAmber' ? ' amber' : ''));
+  document.getElementById('btn-tb').className = s.talkback_active ? 'amber' : '';
+  document.getElementById('btn-oa').className = s.on_air_active ? 'danger' : '';
+  document.getElementById('scene-badge').textContent = s.current_scene != null ? ('SCN ' + String(s.current_scene).padStart(3,'0')) : 'SCN ---';
+  document.getElementById('bus-status').textContent = (s.dlive_connected ? 'dLive Connected' : 'dLive Standby') + ' · Clock ' + Number(s.stage_clock_bpm || 124).toFixed(1) + ' BPM (' + (s.stage_clock_role || 'Watch') + ')';
+  const ts = s.track_status;
+  if (ts && (ts.title || ts.artist)) {{
+    const bpm = ts.bpm ? Number(ts.bpm).toFixed(1) + ' BPM' : '-- BPM';
+    document.getElementById('track-line').textContent = (ts.deck || 'Deck') + ' · ' + ts.artist + ' — ' + ts.title + ' (' + bpm + (ts.key ? ', ' + ts.key : '') + ')';
+    document.getElementById('prolink-line').textContent = ts.prolink_locked ? ('Pro DJ Link Master P' + (ts.prolink_master_player || 1) + ' · ' + Number(ts.prolink_bpm).toFixed(2) + ' BPM · Beat ' + (ts.prolink_beat_within_bar || 1) + '/4') : 'Track monitor active';
+  }}
+  const grid = document.getElementById('faders-grid');
+  const faders = s.foh_faders || [];
+  if (grid.children.length !== faders.length) {{
+    grid.innerHTML = '';
+    faders.forEach(ch => {{
+      const box = document.createElement('div');
+      box.className = 'fader-ch';
+      box.dataset.target = ch.target;
+      box.innerHTML = '<div class="fader-lbl"><span></span><span class="db"></span></div><input type="range" class="foh-slider" min="-60" max="10" step="0.5"/><button class="mute-btn"></button>';
+      box.querySelector('.fader-lbl span').textContent = ch.label;
+      const sl = box.querySelector('input');
+      sl.addEventListener('pointerdown', () => draggingTarget = ch.target);
+      sl.addEventListener('pointerup', () => draggingTarget = null);
+      sl.addEventListener('input', () => {{
+        box.querySelector('.db').textContent = Number(sl.value).toFixed(1) + ' dB';
+      }});
+      sl.addEventListener('change', () => {{ draggingTarget = null; setFader(ch.target, sl.value); }});
+      const mb = box.querySelector('.mute-btn');
+      mb.addEventListener('click', () => setMute(ch.target, mb.dataset.muted !== '1'));
+      grid.appendChild(box);
+    }});
+  }}
+  faders.forEach((ch, idx) => {{
+    const box = grid.children[idx];
+    if (!box) return;
+    if (draggingTarget !== ch.target) {{
+      box.querySelector('input').value = ch.level_db;
+      box.querySelector('.db').textContent = Number(ch.level_db).toFixed(1) + ' dB';
+    }}
+    const mb = box.querySelector('.mute-btn');
+    mb.dataset.muted = ch.muted ? '1' : '0';
+    mb.textContent = ch.muted ? 'MUTED' : 'LIVE';
+    mb.className = 'mute-btn' + (ch.muted ? ' danger' : ' primary');
+  }});
+}}
+
+async function poll() {{
+  try {{
+    const r = await fetch('/api/state');
+    if (r.ok) render(await r.json());
+  }} catch(_) {{}}
+}}
+poll();
+setInterval(poll, 750);
+</script>
+</body>
+</html>"#
+    )
 }
 
 #[cfg(test)]
@@ -2962,5 +3506,129 @@ mod tests {
         assert!(actions.iter().any(|a| a == "stage_role:Master"));
 
         bus.stop();
+    }
+
+    #[test]
+    fn mobile_foh_html5_companion_faders_talk_light_and_track_status_roundtrip() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let tcp_addr = listener.local_addr().unwrap();
+
+        let (rx_tx, rx_rx) = mpsc::channel::<Vec<u8>>();
+        let server_handle = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let _ = stream.set_read_timeout(Some(Duration::from_millis(50)));
+            let mut buf = [0u8; 512];
+            for _ in 0..80 {
+                if let Ok(n) = stream.read(&mut buf) {
+                    if n > 0 {
+                        let _ = rx_tx.send(buf[..n].to_vec());
+                    }
+                }
+            }
+        });
+
+        let cfg = BridgeBusConfig {
+            dlive_enabled: true,
+            dlive_host: "127.0.0.1".to_string(),
+            dlive_port: tcp_addr.port(),
+            pipe_enabled: false,
+            companion_enabled: true,
+            companion_port: 0,
+            companion_token: Some("foh-pin-77".to_string()),
+            ..BridgeBusConfig::default()
+        };
+        let mut bus = BridgeBusHandle::start(cfg);
+        for _ in 0..50 {
+            if bus.status().dlive_connected && bus.companion_addr().is_some() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(15));
+        }
+        let addr = bus.companion_addr().unwrap();
+
+        bus.update_track_status(Some(CompanionTrackStatus {
+            deck: "Deck A".to_string(),
+            title: "Warehouse Groove".to_string(),
+            artist: "DJ Link".to_string(),
+            bpm: Some(128.0),
+            key: "8A".to_string(),
+            prolink_locked: true,
+            prolink_bpm: 128.0,
+            prolink_master_player: Some(1),
+            prolink_beat_within_bar: 2,
+        }));
+
+        // 1. GET /mobile serves responsive HTML5 web companion with FOH faders, Talk Light & track status
+        let mut s_html = TcpStream::connect(addr).unwrap();
+        s_html
+            .write_all(b"GET /mobile HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
+            .unwrap();
+        let mut raw_html = String::new();
+        s_html.read_to_string(&mut raw_html).unwrap();
+        assert!(raw_html.starts_with("HTTP/1.1 200 OK"));
+        assert!(raw_html.contains("text/html"));
+        assert!(raw_html.contains("Mobile FOH Companion"));
+        assert!(raw_html.contains("Warehouse Groove"));
+        assert!(raw_html.contains("/api/fader"));
+
+        // 2. POST /api/fader sends dLive Fader MIDI and updates CompanionStateSnapshot
+        let fader_body = r#"{"target":"Input(1)","level_db":-6.5}"#;
+        let fader_req = format!(
+            "POST /api/fader HTTP/1.1\r\nHost: localhost\r\nX-Companion-Token: foh-pin-77\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+            fader_body.len(),
+            fader_body
+        );
+        let mut s_fader = TcpStream::connect(addr).unwrap();
+        s_fader.write_all(fader_req.as_bytes()).unwrap();
+        let mut raw_fader = String::new();
+        s_fader.read_to_string(&mut raw_fader).unwrap();
+        assert!(raw_fader.starts_with("HTTP/1.1 200 OK"));
+        let fader_json: serde_json::Value =
+            serde_json::from_str(raw_fader.split("\r\n\r\n").nth(1).unwrap()).unwrap();
+        assert_eq!(fader_json["ok"], true);
+        assert_eq!(fader_json["channel"]["target"], "Input(1)");
+        assert!((fader_json["channel"]["level_db"].as_f64().unwrap() - (-6.5)).abs() < 0.01);
+
+        // 3. POST /api/mute & POST /api/press toggle_on_air
+        let mute_body = r#"{"target":"Input(1)","muted":true}"#;
+        let mute_req = format!(
+            "POST /api/mute HTTP/1.1\r\nHost: localhost\r\nX-Companion-Token: foh-pin-77\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+            mute_body.len(),
+            mute_body
+        );
+        let mut s_mute = TcpStream::connect(addr).unwrap();
+        s_mute.write_all(mute_req.as_bytes()).unwrap();
+        let mut raw_mute = String::new();
+        s_mute.read_to_string(&mut raw_mute).unwrap();
+        assert!(raw_mute.contains("\"muted\":true"));
+
+        let oa_body = r#"{"action":"toggle_on_air"}"#;
+        let oa_req = format!(
+            "POST /api/press HTTP/1.1\r\nHost: localhost\r\nX-Companion-Token: foh-pin-77\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+            oa_body.len(),
+            oa_body
+        );
+        let mut s_oa = TcpStream::connect(addr).unwrap();
+        s_oa.write_all(oa_req.as_bytes()).unwrap();
+        let mut raw_oa = String::new();
+        s_oa.read_to_string(&mut raw_oa).unwrap();
+        assert!(raw_oa.contains("\"talk_light\":\"OnAirRed\""));
+
+        let mut parser = DliveMidiParser::new(0);
+        let mut decoded = Vec::new();
+        while let Ok(chunk) = rx_rx.recv_timeout(Duration::from_millis(300)) {
+            decoded.extend(parser.feed(&chunk));
+        }
+        assert!(decoded.iter().any(|m| matches!(
+            m,
+            DliveMessage::Fader { target: DliveTarget::Input(1), level_db } if (*level_db - (-6.5)).abs() < 1.0
+        )));
+        assert!(decoded.iter().any(|m| matches!(
+            m,
+            DliveMessage::Mute { target: DliveTarget::Input(1), muted: true }
+        )));
+
+        bus.stop();
+        let _ = server_handle.join();
     }
 }

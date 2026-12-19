@@ -15,16 +15,21 @@ pub mod ws_guest;
 pub use combine_api::audiolink::AudioLinkRole;
 pub use delta::compute_missing;
 pub use discovery::{
-    default_device_id, default_device_name, default_transfer_port, derive_pairing_code,
-    BeaconPayload, DiscoveryConfig, DiscoveryHandle, PeerRegistry,
+    decode_mdns_service_packet, default_device_id, default_device_name, default_transfer_port,
+    derive_pairing_code, encode_mdns_service_announcement, encode_mdns_service_query,
+    BeaconPayload, DiscoveryConfig, DiscoveryHandle, MdnsDecodedPacket, PeerRegistry,
+    DEFAULT_MDNS_ADDR, DEFAULT_MDNS_PORT,
 };
 pub use hash::{atomic_write_verified, sanitize_rel_path, sha256_bytes, sha256_file};
 pub use prolink::{
-    decode_prolink_packet, pitch_percent_to_raw, raw_to_pitch_percent, ProlinkBeatPacket,
-    ProlinkConfig, ProlinkEmulatorPlayer, ProlinkHandle, ProlinkKeepalivePacket, ProlinkPacket,
-    ProlinkPeer, ProlinkPeerTable, ProlinkStatus, ProlinkStatusPacket,
-    DEFAULT_PROLINK_BEAT_PORT, DEFAULT_PROLINK_KEEPALIVE_PORT, DEFAULT_PROLINK_STATUS_PORT,
-    PROLINK_MAGIC,
+    decode_prolink_packet, pitch_percent_to_raw, query_dbserver_track_metadata,
+    raw_to_pitch_percent, read_dbserver_message, write_dbserver_message, CdjTrackMetadata,
+    DbMediaSlot, DbServerField, DbServerMessage, DbServerMockResponder, DbServerPortQuery,
+    ProlinkBeatPacket, ProlinkConfig, ProlinkEmulatorPlayer, ProlinkHandle, ProlinkKeepalivePacket,
+    ProlinkPacket, ProlinkPeer, ProlinkPeerTable, ProlinkRole, ProlinkStatus, ProlinkStatusPacket,
+    ProlinkSyncMachine, ProlinkTickOutput, ProlinkTransport, DBSERVER_MAGIC,
+    DEFAULT_DBSERVER_DISCOVERY_PORT, DEFAULT_PROLINK_BEAT_PORT, DEFAULT_PROLINK_KEEPALIVE_PORT,
+    DEFAULT_PROLINK_STATUS_PORT, PROLINK_MAGIC,
 };
 pub use protocol::{
     format_bytes, DeltaReport, LibraryBrowsePlaylist, LibraryBrowseResponse, LibraryBrowseTrack,

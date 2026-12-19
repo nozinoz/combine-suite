@@ -1,8 +1,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use combine_link::daemon::{default_config_path, CombineLinkConfig, CombineLinkDaemon};
+use combine_link::daemon::{default_config_path, CombineLinkConfig, CombineLinkDaemon, TransferActivity, TransferStatus};
 use combine_link::tray::TrayController;
-use combine_link::ui::{CombineLinkApp, POPOVER_HEIGHT, POPOVER_WIDTH};
+use combine_link::ui::{CombineLinkApp, LinkTab, POPOVER_HEIGHT, POPOVER_WIDTH};
 use eframe::egui;
 use std::path::PathBuf;
 
@@ -10,6 +10,18 @@ fn parse_arg_value(args: &[String], flag: &str) -> Option<PathBuf> {
     args.windows(2)
         .find(|w| w[0] == flag)
         .map(|w| PathBuf::from(&w[1]))
+}
+
+fn parse_tab_arg(args: &[String]) -> LinkTab {
+    let raw = args
+        .windows(2)
+        .find(|w| w[0] == "--tab")
+        .map(|w| w[1].trim().to_ascii_lowercase());
+    match raw.as_deref() {
+        Some("bridges") | Some("stage") | Some("stage-bridges") => LinkTab::StageBridges,
+        Some("diagnostics") | Some("diag") => LinkTab::Diagnostics,
+        _ => LinkTab::DevicesAndTransfers,
+    }
 }
 
 fn seed_demo_state(daemon: &mut CombineLinkDaemon, temp_root: &std::path::Path) {
@@ -103,6 +115,23 @@ fn seed_demo_state(daemon: &mut CombineLinkDaemon, temp_root: &std::path::Path) 
     }
 
     daemon.last_sync_status = Some("Synced delta rev 42 · 1 clash waiting review".to_string());
+    daemon.activities.push(TransferActivity {
+        transfer_id: "demo-tx-1".to_string(),
+        sender_name: "Gig-Laptop".to_string(),
+        status: TransferStatus::Completed {
+            summary: combine_sync::TransferCompleteResponse {
+                transfer_id: "demo-tx-1".to_string(),
+                files_written: 12,
+                imported_created: 12,
+                imported_existing: 12,
+                playlists_created: 2,
+                gigs_recorded: 1,
+                db_rev: 42,
+            },
+            dest_dir: temp_root.join("Incoming"),
+        },
+        updated_ms: now_ms,
+    });
     daemon.pending_conflicts.push(SyncConflict {
         conflict_id: "demo-conflict-1".to_string(),
         uid_hex: "00112233445566778899aabbccddeeff".to_string(),
@@ -158,10 +187,12 @@ fn main() -> eframe::Result<()> {
 
     let demo = args.iter().any(|a| a == "--demo");
     let screenshot = parse_arg_value(&args, "--screenshot");
+    let initial_tab = parse_tab_arg(&args);
     let minimized = args.iter().any(|a| a == "--minimized") && screenshot.is_none();
-    let loopback_only = demo || std::env::var_os("COMBINE_LINK_LOOPBACK").is_some();
+    let loopback_only =
+        demo || screenshot.is_some() || std::env::var_os("COMBINE_LINK_LOOPBACK").is_some();
 
-    let demo_root = demo.then(|| {
+    let scratch_root = (demo || screenshot.is_some()).then(|| {
         let dir = std::env::temp_dir().join(format!("combine-link-demo-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let _ = std::fs::create_dir_all(dir.join("Incoming"));
@@ -169,7 +200,7 @@ fn main() -> eframe::Result<()> {
     });
 
     let cfg_path = parse_arg_value(&args, "--config").unwrap_or_else(|| {
-        if let Some(ref root) = demo_root {
+        if let Some(ref root) = scratch_root {
             root.join("combine-link.json")
         } else {
             default_config_path()
@@ -177,7 +208,7 @@ fn main() -> eframe::Result<()> {
     });
     let mut cfg = CombineLinkConfig::load_or_default(&cfg_path);
     if demo {
-        if let Some(ref root) = demo_root {
+        if let Some(ref root) = scratch_root {
             cfg.device_name = "Prep-Booth-PC".to_string();
             cfg.default_dest_dir = root.join("Incoming");
             cfg.library_db_path = root.join("library.db");
@@ -189,6 +220,8 @@ fn main() -> eframe::Result<()> {
             cfg.stage_link.stage_audio_enabled = true;
             cfg.stage_link.guest_ws_enabled = true;
             cfg.stage_link.prolink_enabled = true;
+            cfg.bridge_bus.companion_enabled = true;
+            cfg.bridge_bus.companion_port = 0;
         }
     }
     if !cfg_path.exists() {
@@ -201,16 +234,25 @@ fn main() -> eframe::Result<()> {
 
     let mut daemon = CombineLinkDaemon::start(cfg, cfg_path, loopback_only)
         .unwrap_or_else(|e| panic!("failed to start Combine Link daemon: {e}"));
-    if let Some(ref root) = demo_root {
-        seed_demo_state(&mut daemon, root);
+    if demo {
+        if let Some(ref root) = scratch_root {
+            seed_demo_state(&mut daemon, root);
+        }
     }
 
+    let mut viewport = egui::ViewportBuilder::default()
+        .with_title("Combine Link")
+        .with_inner_size([POPOVER_WIDTH, POPOVER_HEIGHT])
+        .with_min_inner_size([400.0, 460.0])
+        .with_visible(!minimized);
+    if screenshot.is_some() {
+        // Render offscreen deterministically without flashing over the active desktop.
+        viewport = viewport
+            .with_position(egui::pos2(-32000.0, -32000.0))
+            .with_taskbar(false);
+    }
     let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default()
-            .with_title("Combine Link")
-            .with_inner_size([POPOVER_WIDTH, POPOVER_HEIGHT])
-            .with_min_inner_size([400.0, 460.0])
-            .with_visible(!minimized),
+        viewport,
         ..Default::default()
     };
 
@@ -229,7 +271,36 @@ fn main() -> eframe::Result<()> {
                     }
                 }
             };
-            Ok(Box::new(CombineLinkApp::new(daemon, tray, minimized, screenshot)))
+            Ok(Box::new(CombineLinkApp::new(
+                daemon,
+                tray,
+                minimized,
+                screenshot,
+                initial_tab,
+            )))
         }),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cli_parses_screenshot_and_tab_flags() {
+        let args = vec![
+            "combine-link.exe".to_string(),
+            "--demo".to_string(),
+            "--tab".to_string(),
+            "bridges".to_string(),
+            "--screenshot".to_string(),
+            "out.png".to_string(),
+        ];
+        assert_eq!(parse_arg_value(&args, "--screenshot"), Some(PathBuf::from("out.png")));
+        assert_eq!(parse_tab_arg(&args), LinkTab::StageBridges);
+        assert_eq!(
+            parse_tab_arg(&["combine-link.exe".to_string()]),
+            LinkTab::DevicesAndTransfers
+        );
+    }
 }

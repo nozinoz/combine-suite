@@ -4,14 +4,15 @@ use crate::diagnostics::PeerReachability;
 use crate::screenshot::write_rgba_png;
 use crate::tray::{TrayAction, TrayController};
 use combine_sync::{
-    parse_audiolink_role, SyncConflictResolution, SyncDeltaPolicy, SyncFieldValue, SyncScope,
+    format_bytes, parse_audiolink_role, ProlinkRole, SyncConflictResolution, SyncDeltaPolicy,
+    SyncFieldValue, SyncScope,
 };
 use eframe::egui::{self, Color32, RichText, Vec2};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 const BG_MAIN: Color32 = Color32::from_rgb(18, 21, 27);
 const BG_CARD: Color32 = Color32::from_rgb(26, 31, 40);
@@ -139,6 +140,7 @@ struct ScreenshotCapture {
     frames: u32,
     requested: bool,
     done: Arc<AtomicBool>,
+    error: Arc<Mutex<Option<String>>>,
 }
 
 pub struct CombineLinkApp {
@@ -164,6 +166,7 @@ impl CombineLinkApp {
         tray: Option<TrayController>,
         minimized: bool,
         screenshot: Option<PathBuf>,
+        initial_tab: LinkTab,
     ) -> Self {
         let default_folder_input = daemon.config.default_dest_dir.display().to_string();
         let device_name_input = daemon.config.device_name.clone();
@@ -177,11 +180,12 @@ impl CombineLinkApp {
             frames: 0,
             requested: false,
             done: Arc::new(AtomicBool::new(false)),
+            error: Arc::new(Mutex::new(None)),
         });
         Self {
             daemon,
             tray,
-            active_tab: LinkTab::DevicesAndTransfers,
+            active_tab: initial_tab,
             default_folder_input,
             device_name_input,
             assist_endpoint_input,
@@ -202,21 +206,32 @@ impl CombineLinkApp {
         };
         ctx.request_repaint();
         shot.frames += 1;
-        if shot.frames >= 16 && !shot.requested {
+        if shot.frames >= 18 && !shot.requested {
             shot.requested = true;
             let path = shot.path.clone();
             let done = Arc::clone(&shot.done);
+            let err_slot = Arc::clone(&shot.error);
             ctx.request_screenshot(move |img| {
                 let [w, h] = img.size;
                 let mut bytes = Vec::with_capacity(w * h * 4);
                 for c in &img.pixels {
                     bytes.extend_from_slice(&c.to_srgba_unmultiplied());
                 }
-                let _ = write_rgba_png(&path, w as u32, h as u32, &bytes);
+                if let Err(err) = write_rgba_png(&path, w as u32, h as u32, &bytes) {
+                    *err_slot.lock().unwrap() = Some(err);
+                }
                 done.store(true, Ordering::SeqCst);
             });
         }
-        if shot.done.load(Ordering::SeqCst) || shot.frames > 240 {
+        if shot.done.load(Ordering::SeqCst) {
+            if let Some(err) = shot.error.lock().unwrap().take() {
+                eprintln!("combine-link screenshot write error: {err}");
+            }
+            self.quitting = true;
+            self.daemon.shutdown();
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        } else if shot.frames > 300 {
+            eprintln!("combine-link screenshot timed out after {} frames", shot.frames);
             self.quitting = true;
             self.daemon.shutdown();
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
@@ -298,6 +313,37 @@ impl CombineLinkApp {
                         .size(12.0)
                         .color(TEXT_MUTED),
                 );
+                if prompt.delta_preview.missing_count() > 0 {
+                    let toggle_lbl = if prompt.show_delta_files {
+                        "Hide Delta Files"
+                    } else {
+                        "Inspect Delta Files"
+                    };
+                    if ui.small_button(toggle_lbl).clicked() {
+                        prompt.show_delta_files = !prompt.show_delta_files;
+                    }
+                    if prompt.show_delta_files {
+                        for tr in prompt.delta_preview.missing_tracks.iter().take(5) {
+                            ui.label(
+                                RichText::new(format!(
+                                    "  + {} ({})",
+                                    tr.relative_path,
+                                    format_bytes(tr.size_bytes)
+                                ))
+                                .size(10.5)
+                                .color(ACCENT),
+                            );
+                        }
+                        let rem = prompt.delta_preview.missing_count().saturating_sub(5);
+                        if rem > 0 {
+                            ui.label(
+                                RichText::new(format!("  ... and {rem} more new track(s)"))
+                                    .size(10.5)
+                                    .color(TEXT_MUTED),
+                            );
+                        }
+                    }
+                }
                 ui.add_space(6.0);
 
                 // Pairing verification row
@@ -1059,12 +1105,21 @@ impl CombineLinkApp {
                     }
                 });
 
-                // Companion HTTP bus
+                // Companion HTTP & Mobile FOH Web Bus
                 ui.horizontal_wrapped(|ui| {
                     if ui
                         .checkbox(
                             &mut self.daemon.config.bridge_bus.companion_enabled,
-                            "Companion HTTP",
+                            "Companion & Mobile HTTP",
+                        )
+                        .changed()
+                    {
+                        restart_bus = true;
+                    }
+                    if ui
+                        .checkbox(
+                            &mut self.daemon.config.bridge_bus.companion_bind_lan,
+                            "Bind LAN",
                         )
                         .changed()
                     {
@@ -1085,7 +1140,7 @@ impl CombineLinkApp {
                     let comp_txt = bus_status
                         .companion_addr
                         .as_deref()
-                        .map(|a| format!("http://{a}/api/state (token-gated POST /api/press & /api/feedback)"))
+                        .map(|a| format!("http://{a}/mobile (FOH faders + Talk Light + /api/state)"))
                         .unwrap_or_else(|| "Disabled".to_string());
                     ui.label(
                         RichText::new(comp_txt)
@@ -1790,17 +1845,38 @@ impl CombineLinkApp {
                 });
                 ui.add_space(4.0);
 
+                let mut new_prolink_role: Option<ProlinkRole> = None;
                 ui.horizontal_wrapped(|ui| {
                     if ui
                         .checkbox(
                             &mut self.daemon.config.stage_link.prolink_enabled,
-                            "Pro DJ Link Follower",
+                            "Pro DJ Link",
                         )
                         .changed()
                     {
                         toggle_changed = true;
                     }
-                    let summary = if pl_st.locked {
+                    for (role_val, lbl) in [
+                        (ProlinkRole::Follower, "Follower"),
+                        (ProlinkRole::Auto, "Auto"),
+                        (ProlinkRole::Leader, "Leader"),
+                    ] {
+                        let sel = pl_st.role == role_val;
+                        if ui.selectable_label(sel, lbl).clicked() && !sel {
+                            new_prolink_role = Some(role_val);
+                        }
+                    }
+                    let summary = if pl_st.is_acting_master {
+                        format!(
+                            "Leader P{} · {:.2} BPM · Beat #{} ({}/4) · TX {}/{}",
+                            pl_st.master_player.unwrap_or(5),
+                            pl_st.locked_bpm,
+                            pl_st.beat_count,
+                            pl_st.beat_within_bar.clamp(1, 4),
+                            pl_st.beat_tx,
+                            pl_st.status_tx
+                        )
+                    } else if pl_st.locked {
                         format!(
                             "Master P{} ({}) · Beat #{} · {}/4 · phase {:.2}",
                             pl_st.master_player.unwrap_or(1),
@@ -1825,6 +1901,9 @@ impl CombineLinkApp {
                             .color(if pl_st.locked { ACCENT } else { TEXT_MUTED }),
                     );
                 });
+                if let Some(r) = new_prolink_role {
+                    self.daemon.set_prolink_role(r);
+                }
 
                 if !pl_st.peers.is_empty() {
                     ui.add_space(4.0);
@@ -2610,6 +2689,7 @@ impl eframe::App for CombineLinkApp {
             .frame(egui::Frame::NONE.fill(BG_MAIN).inner_margin(12.0))
             .show(ui, |ui| {
                 self.render_pinned_header(ui, &ctx, online_peers.len(), pending_count);
+                self.render_transfer_toast(ui);
 
                 egui::ScrollArea::vertical()
                     .id_salt(("combine_link_tab_scroll", self.active_tab as u8))
@@ -2634,6 +2714,88 @@ impl eframe::App for CombineLinkApp {
             });
 
         self.step_screenshot(&ctx);
+    }
+}
+
+impl CombineLinkApp {
+    fn render_transfer_toast(&mut self, ui: &mut egui::Ui) {
+        let toast_item = self.daemon.activities.iter().find(|a| {
+            !self.daemon.dismissed_toast_ids.contains(&a.transfer_id)
+                && matches!(
+                    a.status,
+                    TransferStatus::Receiving { .. } | TransferStatus::Completed { .. }
+                )
+        });
+        let Some(item) = toast_item.cloned() else {
+            return;
+        };
+
+        let mut dismiss_id: Option<String> = None;
+        let mut open_dir: Option<PathBuf> = None;
+        let is_receiving = matches!(item.status, TransferStatus::Receiving { .. });
+        let border_col = if is_receiving { WARN } else { ACCENT };
+        let fill_col = if is_receiving {
+            Color32::from_rgb(35, 32, 22)
+        } else {
+            Color32::from_rgb(18, 42, 42)
+        };
+
+        egui::Frame::NONE
+            .fill(fill_col)
+            .stroke(egui::Stroke::new(1.1, border_col))
+            .corner_radius(6.0)
+            .inner_margin(egui::Margin::symmetric(10, 6))
+            .show(ui, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    let badge = if is_receiving { "SYNCING" } else { "READY" };
+                    ui.label(RichText::new(badge).size(10.5).strong().color(border_col));
+                    let ipc_note = if !is_receiving {
+                        if let Some(sig) = &self.daemon.last_ipc_refresh {
+                            format!(" · SQLite rev {} IPC notified", sig.db_rev)
+                        } else {
+                            " · SQLite IPC notified".to_string()
+                        }
+                    } else {
+                        String::new()
+                    };
+                    ui.label(
+                        RichText::new(format!("{}: {}{}", item.sender_name, item.banner_text(), ipc_note))
+                            .size(11.5)
+                            .color(TEXT_MAIN),
+                    );
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if !is_receiving && ui.small_button("Dismiss").clicked() {
+                            dismiss_id = Some(item.transfer_id.clone());
+                        }
+                        if let TransferStatus::Completed { ref dest_dir, .. } = item.status {
+                            if ui.small_button("Open Folder").clicked() {
+                                open_dir = Some(dest_dir.clone());
+                            }
+                        }
+                    });
+                });
+                if let TransferStatus::Receiving {
+                    completed_files,
+                    total_files,
+                    ..
+                } = item.status
+                {
+                    let frac = if total_files == 0 {
+                        1.0
+                    } else {
+                        completed_files as f32 / total_files as f32
+                    };
+                    ui.add(egui::ProgressBar::new(frac).desired_width(f32::INFINITY));
+                }
+            });
+        ui.add_space(6.0);
+
+        if let Some(id) = dismiss_id {
+            self.daemon.dismissed_toast_ids.insert(id);
+        }
+        if let Some(dir) = open_dir {
+            Self::open_folder_in_explorer(&dir);
+        }
     }
 }
 

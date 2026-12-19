@@ -297,23 +297,12 @@ try {
             $hcOut = (& $linkExe --headless-check --config $linkCfg 2>&1 | Out-String).Trim()
             Add-Result "link-headless-check" ($LASTEXITCODE -eq 0) $null "exit=$LASTEXITCODE"
 
-            # Check binary version/strings for --screenshot support (added in Link v0.3.0+) without blocking older binaries
-            $supportsShot = $bi -match 'version=(?:[1-9]\d*\.|0\.(?:[3-9]|\d{2,})\.)'
-            if (-not $supportsShot) {
-                $binText = [System.Text.Encoding]::ASCII.GetString([System.IO.File]::ReadAllBytes($linkExe))
-                $supportsShot = ($binText -match '--screenshot')
-            }
-            if ($supportsShot) {
-                $lPng = Join-Path $OutDir "link-sync-view.png"
-                $r = Invoke-ShotProcess -ExePath $linkExe -WorkingDir $linkDir -Arguments "--demo --screenshot `"$lPng`" --config `"$linkCfg`"" -OutPng $lPng -EnvVars @{ "COMBINE_LINK_LOOPBACK" = "1" } -MinWidth 400 -MinHeight 460
-                Add-Result "link-sync-view" $r.Ok $lPng $r.Detail
-                Add-Result "link-geometry" $r.Ok $lPng $r.Detail
-            } else {
-                $hcVerify = (& $linkExe --headless-check --config $linkCfg 2>&1 | Out-String).Trim()
-                $hcOk = ($LASTEXITCODE -eq 0) -and ($hcVerify -match 'combine-link headless check ok')
-                Add-Result "link-sync-view" $hcOk $null "headless-check fallback (--screenshot not in $bi): $hcVerify"
-                Add-Result "link-geometry" $hcOk $null "headless-check fallback verified (min window 400x460 declared in binary)"
-            }
+            $lPng = Join-Path $OutDir "link-sync-view.png"
+            $r = Invoke-ShotProcess -ExePath $linkExe -WorkingDir $linkDir -Arguments "--demo --screenshot `"$lPng`" --config `"$linkCfg`"" -OutPng $lPng -EnvVars @{ "COMBINE_LINK_LOOPBACK" = "1" } -MinWidth 760 -MinHeight 580
+            Add-Result "link-sync-view" $r.Ok $lPng $r.Detail
+            $linkPngs = [System.Collections.Generic.List[object]]::new()
+            $linkPngs.Add([pscustomobject]@{ label = "link-sync-view"; path = $lPng })
+            Test-GeometryBatch "link-geometry" $linkPngs 760 580
         }
     }
 

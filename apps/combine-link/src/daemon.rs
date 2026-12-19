@@ -1,6 +1,6 @@
 use crate::bridge_bus::{
-    BridgeBusConfig, BridgeBusHandle, BridgeBusStatus, MidiMonitorEntry, TalkLightState,
-    DEFAULT_DLIVE_HOST, DEFAULT_MIDI_PIPE_NAME,
+    BridgeBusConfig, BridgeBusHandle, BridgeBusStatus, CompanionTrackStatus, MidiMonitorEntry,
+    TalkLightState, DEFAULT_DLIVE_HOST, DEFAULT_MIDI_PIPE_NAME,
 };
 use crate::connectivity::{
     bridge_summary_short, write_ipc_status_file, BridgeSettings, CombineLinkIpcStatus,
@@ -13,20 +13,20 @@ use combine_sync::{
     audiolink_role_str, build_sync_delta_from_library, compute_missing, default_device_id,
     default_device_name, default_transfer_port, derive_pairing_code, exchange_sync_delta,
     fetch_remote_library, fetch_remote_track_preview, format_bytes, parse_audiolink_role,
-    pull_from_sender_offer, read_sync_conflicts, request_remote_pull_offer,
-    resolve_sync_conflict as sync_resolve_conflict, run_stage_link_preflight,
-    send_pull_offer_notice, write_ipc_refresh_signal, AudioLinkRole, DeltaReport, DiscoveryConfig,
-    DiscoveryHandle, IncomingTransferRequest, LibraryBrowseResponse, LibraryPullOfferRequest,
-    PairingPolicy, PeerDevice, PeerRegistry, ProlinkConfig, ProlinkHandle, ProlinkStatus,
-    PullOfferNotice, PullOfferOptions, RemoteTrackPreview, ServerTransferEvent, SqliteImportSummary,
-    StageAudioConfig, StageAudioJitterStats, StageAudioStreamHandle, StageClockConfig,
-    StageClockHandle, StageClockStatus, StageLinkPreflightReport, SyncConflict,
-    SyncConflictResolution, SyncDeltaExchangeResponse, SyncDeltaMergeReport, SyncDeltaPolicy,
-    SyncEditOrigin, SyncManifest, SyncScope, SyncServerConfig, SyncServerHandle,
-    TransferCompleteResponse, TransferPhase, WsGuestServerConfig, WsGuestServerHandle,
-    DEFAULT_DISCOVERY_PORT, DEFAULT_PROLINK_BEAT_PORT, DEFAULT_PROLINK_KEEPALIVE_PORT,
-    DEFAULT_PROLINK_STATUS_PORT, DEFAULT_STAGE_AUDIO_PORT, DEFAULT_STAGE_CLOCK_PORT,
-    DEFAULT_WS_GUEST_PORT,
+    pull_from_sender_offer, read_ipc_refresh_signal, read_sync_conflicts,
+    request_remote_pull_offer, resolve_sync_conflict as sync_resolve_conflict,
+    run_stage_link_preflight, send_pull_offer_notice, write_ipc_refresh_signal, AudioLinkRole,
+    DeltaReport, DiscoveryConfig, DiscoveryHandle, IncomingTransferRequest, IpcRefreshSignal,
+    LibraryBrowseResponse, LibraryPullOfferRequest, PairingPolicy, PeerDevice, PeerRegistry,
+    ProlinkConfig, ProlinkHandle, ProlinkRole, ProlinkStatus, PullOfferNotice, PullOfferOptions,
+    RemoteTrackPreview, ServerTransferEvent, SqliteImportSummary, StageAudioConfig,
+    StageAudioJitterStats, StageAudioStreamHandle, StageClockConfig, StageClockHandle,
+    StageClockStatus, StageLinkPreflightReport, SyncConflict, SyncConflictResolution,
+    SyncDeltaExchangeResponse, SyncDeltaMergeReport, SyncDeltaPolicy, SyncEditOrigin, SyncManifest,
+    SyncScope, SyncServerConfig, SyncServerHandle, TransferCompleteResponse, TransferPhase,
+    WsGuestServerConfig, WsGuestServerHandle, DEFAULT_DISCOVERY_PORT, DEFAULT_PROLINK_BEAT_PORT,
+    DEFAULT_PROLINK_KEEPALIVE_PORT, DEFAULT_PROLINK_STATUS_PORT, DEFAULT_STAGE_AUDIO_PORT,
+    DEFAULT_STAGE_CLOCK_PORT, DEFAULT_WS_GUEST_PORT,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -193,6 +193,8 @@ pub struct StageLinkSettings {
     pub ws_request_token: String,
     pub ws_curate_token: String,
     pub prolink_enabled: bool,
+    #[serde(default)]
+    pub prolink_role: String,
     pub prolink_keepalive_port: u16,
     pub prolink_beat_port: u16,
     pub prolink_status_port: u16,
@@ -213,6 +215,7 @@ impl Default for StageLinkSettings {
             ws_request_token: String::new(),
             ws_curate_token: String::new(),
             prolink_enabled: false,
+            prolink_role: "Follower".to_string(),
             prolink_keepalive_port: DEFAULT_PROLINK_KEEPALIVE_PORT,
             prolink_beat_port: DEFAULT_PROLINK_BEAT_PORT,
             prolink_status_port: DEFAULT_PROLINK_STATUS_PORT,
@@ -415,6 +418,7 @@ pub struct PendingTransferPrompt {
     pub pairing_error: Option<String>,
     pub set_as_default_dest: bool,
     pub dest_error: Option<String>,
+    pub show_delta_files: bool,
 }
 
 impl PendingTransferPrompt {
@@ -452,8 +456,9 @@ impl PendingTransferPrompt {
         let total_bytes = format_bytes(self.delta_preview.total_bytes);
         let new_tracks = self.delta_preview.missing_count();
         let existing_tracks = self.delta_preview.present_count();
+        let missing_bytes = format_bytes(self.delta_preview.missing_bytes);
         format!(
-            "{total_tracks} tracks · {total_bytes} ({new_tracks} new tracks to download, {existing_tracks} already on device)"
+            "{total_tracks} tracks · {total_bytes} ({new_tracks} new / {missing_bytes} to download, {existing_tracks} already on device)"
         )
     }
 
@@ -652,6 +657,8 @@ pub struct CombineLinkDaemon {
     pub pending_prompts: Vec<PendingTransferPrompt>,
     pub pending_pull_offers: Vec<PendingPullOffer>,
     pub activities: Vec<TransferActivity>,
+    pub dismissed_toast_ids: HashSet<String>,
+    pub last_ipc_refresh: Option<IpcRefreshSignal>,
     pub peer_probes: HashMap<String, PeerReachability>,
     pub peer_probing: HashSet<String>,
     pub last_diagnostics: Option<NetworkDiagnosticsReport>,
@@ -811,6 +818,10 @@ impl CombineLinkDaemon {
             .parent()
             .map(read_sync_conflicts)
             .unwrap_or_default();
+        let initial_ipc_refresh = config
+            .library_db_path
+            .parent()
+            .and_then(read_ipc_refresh_signal);
 
         let mut daemon = Self {
             config,
@@ -819,6 +830,8 @@ impl CombineLinkDaemon {
             pending_prompts: Vec::new(),
             pending_pull_offers: Vec::new(),
             activities: Vec::new(),
+            dismissed_toast_ids: HashSet::new(),
+            last_ipc_refresh: initial_ipc_refresh,
             peer_probes: HashMap::new(),
             peer_probing: HashSet::new(),
             last_diagnostics: None,
@@ -873,9 +886,19 @@ impl CombineLinkDaemon {
         self.discovery.as_ref().map(|d| d.local_addr())
     }
 
+    pub fn mdns_discovery_addr(&self) -> Option<SocketAddr> {
+        self.discovery.as_ref().and_then(|d| d.mdns_local_addr())
+    }
+
     pub fn add_discovery_target(&self, addr: SocketAddr) {
         if let Some(d) = &self.discovery {
             d.add_target(addr);
+        }
+    }
+
+    pub fn add_mdns_discovery_target(&self, addr: SocketAddr) {
+        if let Some(d) = &self.discovery {
+            d.add_mdns_target(addr);
         }
     }
 
@@ -973,6 +996,7 @@ impl CombineLinkDaemon {
                 pairing_error: None,
                 set_as_default_dest: false,
                 dest_error: None,
+                show_delta_files: false,
             });
             new_prompt = true;
             state_changed = true;
@@ -1066,6 +1090,19 @@ impl CombineLinkDaemon {
                     dest_dir,
                     sender_name,
                 } => {
+                    self.bridge_bus.broadcast_library_import(
+                        &transfer_id,
+                        &sender_name,
+                        summary.imported_created,
+                        summary.imported_existing,
+                        summary.db_rev,
+                    );
+                    self.last_ipc_refresh = self
+                        .config
+                        .library_db_path
+                        .parent()
+                        .and_then(read_ipc_refresh_signal);
+                    self.dismissed_toast_ids.remove(&transfer_id);
                     self.upsert_activity(TransferActivity {
                         transfer_id,
                         sender_name,
@@ -1143,6 +1180,19 @@ impl CombineLinkDaemon {
                         sender_name,
                         summary.imported_created + summary.imported_existing
                     ));
+                    self.bridge_bus.broadcast_library_import(
+                        &transfer_id,
+                        &sender_name,
+                        summary.imported_created,
+                        summary.imported_existing,
+                        summary.db_rev,
+                    );
+                    self.last_ipc_refresh = self
+                        .config
+                        .library_db_path
+                        .parent()
+                        .and_then(read_ipc_refresh_signal);
+                    self.dismissed_toast_ids.remove(&transfer_id);
                     self.upsert_activity(TransferActivity {
                         transfer_id,
                         sender_name,
@@ -1308,6 +1358,33 @@ impl CombineLinkDaemon {
             clk_st.jitter_us,
             pf_label,
         );
+
+        let pl_st = self.prolink.status();
+        let ws_np = self.ws_guest.as_ref().and_then(|w| w.snapshot().now_playing);
+        let track_st = if ws_np.is_some() || pl_st.locked {
+            let np = ws_np.unwrap_or_default();
+            Some(CompanionTrackStatus {
+                deck: if np.deck.is_empty() {
+                    pl_st
+                        .master_player
+                        .map(|p| format!("CDJ P{p}"))
+                        .unwrap_or_else(|| "Deck".to_string())
+                } else {
+                    np.deck
+                },
+                title: np.title,
+                artist: np.artist,
+                bpm: np.bpm.or_else(|| (pl_st.locked_bpm > 0.0).then_some(pl_st.locked_bpm)),
+                key: np.key,
+                prolink_locked: pl_st.locked,
+                prolink_bpm: pl_st.locked_bpm,
+                prolink_master_player: pl_st.master_player,
+                prolink_beat_within_bar: pl_st.beat_within_bar,
+            })
+        } else {
+            None
+        };
+        self.bridge_bus.update_track_status(track_st);
 
         let bus_st = self.bridge_bus.status();
         let bus_sig = (
@@ -1880,6 +1957,29 @@ impl CombineLinkDaemon {
         }
         self.config.stage_link.prolink_enabled = enabled;
         self.apply_stage_link_settings();
+    }
+
+    pub fn set_prolink_role(&mut self, role: ProlinkRole) {
+        let role_str = match role {
+            ProlinkRole::Follower => "Follower",
+            ProlinkRole::Leader => "Leader",
+            ProlinkRole::Auto => "Auto",
+        };
+        self.config.stage_link.prolink_role = role_str.to_string();
+        self.prolink.set_role(role);
+        self.save_config();
+        self.write_ipc_status(true);
+    }
+
+    pub fn set_prolink_transport(
+        &self,
+        bpm: f64,
+        playing: bool,
+        pitch: f64,
+        beat_within_bar: Option<u8>,
+    ) {
+        self.prolink
+            .set_leader_transport(bpm, playing, pitch, beat_within_bar);
     }
 
     pub fn apply_stage_link_settings(&mut self) {
@@ -2790,6 +2890,11 @@ fn start_prolink(config: &CombineLinkConfig, loopback_only: bool) -> ProlinkHand
             config.stage_link.prolink_status_port,
         )
     };
+    let prolink_role = match config.stage_link.prolink_role.trim().to_ascii_lowercase().as_str() {
+        "leader" => ProlinkRole::Leader,
+        "auto" => ProlinkRole::Auto,
+        _ => ProlinkRole::Follower,
+    };
     let pl_cfg = ProlinkConfig {
         enabled: config.stage_link.prolink_enabled,
         bind_ip,
@@ -2797,6 +2902,8 @@ fn start_prolink(config: &CombineLinkConfig, loopback_only: bool) -> ProlinkHand
         beat_port,
         status_port,
         device_name: config.device_name.clone(),
+        role: prolink_role,
+        initial_bpm: config.stage_link.clock_bpm,
         ..ProlinkConfig::default()
     };
     ProlinkHandle::start(pl_cfg.clone()).unwrap_or_else(|_| ProlinkHandle::disabled(&pl_cfg))
