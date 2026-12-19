@@ -6,6 +6,14 @@
 
 use std::f32::consts::PI;
 
+use combine_api::DeckId;
+use combine_api::plugin_host::RtRingStats;
+use combine_api::stems::{
+    DrumSepChannel, DrumSepMix, LookaheadStemRequest, LookaheadStemStatus, MAX_STEM_CHANNELS,
+    StemChunkDescriptor, StemMode, VoiceEnhanceConfig, VoiceEnhancePreset,
+};
+use rtrb::{Consumer, Producer, RingBuffer};
+
 use crate::clean_dsp::Biquad;
 
 /// Supported stem separation and voice enhancement algorithms across Combine Engine,
@@ -919,6 +927,633 @@ impl StemDebleeder {
     }
 }
 
+// -----------------------------------------------------------------------------
+// 5-part DrumSep channel mapping & VoiceEnhance live processor
+// -----------------------------------------------------------------------------
+
+/// Collapse 5-part DrumSep channels `[Kick, Snare, Cymbals, Toms, Other]` into
+/// 4 DJ performance stem lanes `[Kick, Snare, Cymbals, Toms+Other]` for a single frame.
+#[inline]
+pub fn collapse_drum_sep_frame_to_four_lanes(five: [f32; 5]) -> [f32; 4] {
+    [
+        five[DrumSepChannel::Kick.index()],
+        five[DrumSepChannel::Snare.index()],
+        five[DrumSepChannel::Cymbals.index()],
+        five[DrumSepChannel::Toms.index()] + five[DrumSepChannel::Other.index()],
+    ]
+}
+
+/// Collapse 5-part DrumSep buffers `[Kick, Snare, Cymbals, Toms, Other]` into
+/// 4 DJ performance stem lane buffers `[Kick, Snare, Cymbals, Toms+Other]`.
+pub fn collapse_drum_sep_to_four_lanes(five: [&[f32]; 5]) -> [Vec<f32>; 4] {
+    let len = five.iter().map(|s| s.len()).min().unwrap_or(0);
+    let kick = five[0][..len].to_vec();
+    let snare = five[1][..len].to_vec();
+    let cymbals = five[2][..len].to_vec();
+    let mut toms_other = Vec::with_capacity(len);
+    for i in 0..len {
+        toms_other.push(five[3][i] + five[4][i]);
+    }
+    [kick, snare, cymbals, toms_other]
+}
+
+/// Mix a single 5-part DrumSep frame `[Kick, Snare, Cymbals, Toms, Other]` using `mix`.
+#[inline]
+pub fn mix_drum_sep_frame(stems: [f32; 5], mix: &DrumSepMix) -> f32 {
+    let g = mix.effective_gains();
+    stems[0] * g[0] + stems[1] * g[1] + stems[2] * g[2] + stems[3] * g[3] + stems[4] * g[4]
+}
+
+/// Mix 5-part DrumSep buffers `[Kick, Snare, Cymbals, Toms, Other]` into `out` with zero allocations.
+pub fn mix_drum_sep_buffer(stems: [&[f32]; 5], mix: &DrumSepMix, out: &mut [f32]) {
+    let len = out
+        .len()
+        .min(stems.iter().map(|s| s.len()).min().unwrap_or(0));
+    let g = mix.effective_gains();
+    for i in 0..len {
+        out[i] = stems[0][i] * g[0]
+            + stems[1][i] * g[1]
+            + stems[2][i] * g[2]
+            + stems[3][i] * g[3]
+            + stems[4][i] * g[4];
+    }
+}
+
+/// Pure-DSP zero-allocation live `VoiceEnhance` processor for talkback mics and dialogue stems.
+#[derive(Debug, Clone)]
+pub struct VoiceEnhanceProcessor {
+    sample_rate: f32,
+    config: VoiceEnhanceConfig,
+    hpf: Biquad,
+    voice_gain_lin: f32,
+    env_voice: f32,
+    env_noise: f32,
+    atk: f32,
+    rel: f32,
+}
+
+impl VoiceEnhanceProcessor {
+    pub fn new(sample_rate: f32, config: VoiceEnhanceConfig) -> Self {
+        let mut p = Self {
+            sample_rate: sample_rate.max(8_000.0),
+            config,
+            hpf: Biquad::IDENTITY,
+            voice_gain_lin: 1.0,
+            env_voice: 0.0,
+            env_noise: 0.0,
+            atk: 0.0,
+            rel: 0.0,
+        };
+        p.recompute();
+        p
+    }
+
+    pub fn with_preset(sample_rate: f32, preset: VoiceEnhancePreset) -> Self {
+        Self::new(sample_rate, preset.default_config())
+    }
+
+    pub fn set_config(&mut self, config: VoiceEnhanceConfig) {
+        self.config = config;
+        self.recompute();
+    }
+
+    pub fn config(&self) -> &VoiceEnhanceConfig {
+        &self.config
+    }
+
+    pub fn reset(&mut self) {
+        self.hpf.reset();
+        self.env_voice = 0.0;
+        self.env_noise = 0.0;
+    }
+
+    fn recompute(&mut self) {
+        let sr = self.sample_rate as f64;
+        let hp = (self.config.hpf_hz as f64).clamp(20.0, sr * 0.45);
+        self.hpf.set(Biquad::high_pass(sr, hp, 0.7071));
+        self.voice_gain_lin = 10.0f32.powf(self.config.voice_gain_db.clamp(-12.0, 12.0) / 20.0);
+        self.atk = (-1.0 / (0.003 * sr)).exp() as f32;
+        self.rel = (-1.0 / (0.080 * sr)).exp() as f32;
+    }
+
+    /// Process dry + separated `(voice_stem, noise_stem)` buffers into `out` without allocating.
+    pub fn process_with_stems(
+        &mut self,
+        dry: &[f32],
+        voice_stem: &[f32],
+        noise_stem: &[f32],
+        out: &mut [f32],
+    ) {
+        let len = dry
+            .len()
+            .min(voice_stem.len())
+            .min(noise_stem.len())
+            .min(out.len());
+        if !self.config.enabled || self.config.dry_wet <= 0.0 {
+            out[..len].copy_from_slice(&dry[..len]);
+            return;
+        }
+        let wet = self.config.dry_wet.clamp(0.0, 1.0);
+        let noise_delta = self.config.noise_suppression.clamp(-1.0, 1.0);
+        let dereverb = self.config.dereverb_gain.clamp(-1.0, 1.0);
+
+        for i in 0..len {
+            let v_clean = self.hpf.process(voice_stem[i] as f64) as f32;
+            let n_sample = noise_stem[i];
+            let v_mag = v_clean.abs();
+            let n_mag = n_sample.abs();
+            let cv = if v_mag > self.env_voice { self.atk } else { self.rel };
+            let cn = if n_mag > self.env_noise { self.atk } else { self.rel };
+            self.env_voice = cv * self.env_voice + (1.0 - cv) * v_mag;
+            self.env_noise = cn * self.env_noise + (1.0 - cn) * n_mag;
+
+            // Voice presence gate + signed noise/dereverb subtraction.
+            let snr_gate = self.env_voice / (self.env_voice + self.env_noise * 0.5 + 1e-6);
+            let dereverb_scale = if dereverb < 0.0 {
+                (1.0 + 0.35 * dereverb * (1.0 - snr_gate)).clamp(0.25, 1.0)
+            } else {
+                1.0
+            };
+            let residual_noise = n_sample * (1.0 + noise_delta).max(0.0);
+            let enhanced = (v_clean * self.voice_gain_lin * dereverb_scale + residual_noise)
+                .clamp(-1.0, 1.0);
+            out[i] = (dry[i] * (1.0 - wet) + enhanced * wet).clamp(-1.0, 1.0);
+        }
+    }
+
+    /// Standalone zero-allocation live talkback mic processor when only dry mic audio is present.
+    pub fn process_mono_in_place(&mut self, samples: &mut [f32]) {
+        if !self.config.enabled || self.config.dry_wet <= 0.0 {
+            return;
+        }
+        let wet = self.config.dry_wet.clamp(0.0, 1.0);
+        let thresh = (-self.config.noise_suppression.clamp(-1.0, 0.0)) * 0.015;
+        for s in samples.iter_mut() {
+            let dry = *s;
+            let hp = self.hpf.process(dry as f64) as f32;
+            let mag = hp.abs();
+            let c = if mag > self.env_voice { self.atk } else { self.rel };
+            self.env_voice = c * self.env_voice + (1.0 - c) * mag;
+            let gate = if thresh > 0.0 {
+                let r = (self.env_voice / thresh).clamp(0.0, 1.0);
+                r * r * (3.0 - 2.0 * r)
+            } else {
+                1.0
+            };
+            let enhanced = (hp * gate * self.voice_gain_lin).clamp(-1.0, 1.0);
+            *s = (dry * (1.0 - wet) + enhanced * wet).clamp(-1.0, 1.0);
+        }
+    }
+}
+
+// -----------------------------------------------------------------------------
+// Rolling lookahead stem streaming & lock-free chunk queue
+// -----------------------------------------------------------------------------
+
+/// Configuration for a lock-free rolling lookahead stem deck stream.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LookaheadStemConfig {
+    pub deck: DeckId,
+    pub mode: StemMode,
+    pub sample_rate: u32,
+    pub channels: usize,
+    pub chunk_frames: usize,
+    pub overlap_frames: usize,
+    pub lookahead_frames: usize,
+    pub ring_capacity_frames: usize,
+    pub queue_depth: usize,
+}
+
+impl LookaheadStemConfig {
+    pub fn default_for_deck(deck: DeckId, mode: StemMode, sample_rate: u32) -> Self {
+        let sr = sample_rate.max(8_000) as usize;
+        let chunk_frames = 4096;
+        let overlap_frames = 512;
+        let lookahead_frames = (sr * 2).max(chunk_frames * 2);
+        Self {
+            deck,
+            mode,
+            sample_rate: sample_rate.max(8_000),
+            channels: 2,
+            chunk_frames,
+            overlap_frames,
+            lookahead_frames,
+            ring_capacity_frames: lookahead_frames + chunk_frames * 2,
+            queue_depth: 12,
+        }
+    }
+
+    #[inline]
+    pub fn stride_frames(&self) -> usize {
+        self.chunk_frames
+            .saturating_sub(self.overlap_frames)
+            .max(1)
+    }
+}
+
+/// Pre-allocated separated stem chunk packet shuttled lock-free between worker and RT thread.
+#[derive(Debug, Clone)]
+pub struct StemChunkPacket {
+    pub descriptor: StemChunkDescriptor,
+    max_frames: usize,
+    max_channels: usize,
+    samples: Vec<f32>,
+}
+
+impl StemChunkPacket {
+    fn new(deck: DeckId, mode: StemMode, sample_rate: u32, max_frames: usize, channels: usize) -> Self {
+        let ch = channels.clamp(1, 2);
+        let total = MAX_STEM_CHANNELS * max_frames * ch;
+        Self {
+            descriptor: StemChunkDescriptor {
+                deck,
+                generation: 0,
+                mode,
+                start_frame: 0,
+                frame_count: 0,
+                overlap_frames: 0,
+                stem_count: mode.stem_count() as u8,
+                channels: ch as u8,
+                sample_rate,
+            },
+            max_frames,
+            max_channels: ch,
+            samples: vec![0.0f32; total],
+        }
+    }
+
+    #[inline]
+    pub fn max_frames(&self) -> usize {
+        self.max_frames
+    }
+
+    #[inline]
+    pub fn stem_slice(&self, stem_idx: usize, frames: usize, channels: usize) -> &[f32] {
+        let s = stem_idx.min(MAX_STEM_CHANNELS - 1);
+        let ch = channels.clamp(1, self.max_channels);
+        let f = frames.min(self.max_frames);
+        let stride = self.max_frames * self.max_channels;
+        let base = s * stride;
+        &self.samples[base..base + f * ch]
+    }
+
+    #[inline]
+    pub fn stem_slice_mut(&mut self, stem_idx: usize, frames: usize, channels: usize) -> &mut [f32] {
+        let s = stem_idx.min(MAX_STEM_CHANNELS - 1);
+        let ch = channels.clamp(1, self.max_channels);
+        let f = frames.min(self.max_frames);
+        let stride = self.max_frames * self.max_channels;
+        let base = s * stride;
+        &mut self.samples[base..base + f * ch]
+    }
+}
+
+/// Real-time audio-thread side of the rolling lookahead stem queue (zero allocation).
+pub struct LookaheadStemRtQueue {
+    cfg: LookaheadStemConfig,
+    stem_count: usize,
+    channels: usize,
+    ring_capacity: usize,
+    ring_buf: Vec<f32>,
+    frame_owner: Vec<u64>,
+    fade_in: Vec<f32>,
+    fade_out: Vec<f32>,
+    req_tx: Producer<LookaheadStemRequest>,
+    req_capacity: usize,
+    ready_rx: Consumer<StemChunkPacket>,
+    recycle_tx: Producer<StemChunkPacket>,
+    generation: u64,
+    playhead_frame: u64,
+    requested_up_to: u64,
+    completed_chunks: u64,
+    underrun_frames: u64,
+    dropped_chunks: u64,
+    total_pushed_frames: u64,
+    total_popped_frames: u64,
+    peak_fill_ratio: f32,
+}
+
+/// Non-RT separation worker side of the rolling lookahead stem queue.
+pub struct LookaheadStemWorkerQueue {
+    cfg: LookaheadStemConfig,
+    req_rx: Consumer<LookaheadStemRequest>,
+    ready_tx: Producer<StemChunkPacket>,
+    recycle_rx: Consumer<StemChunkPacket>,
+    free_pool: Vec<StemChunkPacket>,
+}
+
+/// Create a paired lock-free RT + worker rolling lookahead stem streaming queue.
+pub fn lookahead_stem_channel(
+    mut cfg: LookaheadStemConfig,
+) -> (LookaheadStemRtQueue, LookaheadStemWorkerQueue) {
+    cfg.channels = cfg.channels.clamp(1, 2);
+    cfg.chunk_frames = cfg.chunk_frames.max(64);
+    cfg.overlap_frames = cfg.overlap_frames.min(cfg.chunk_frames / 2);
+    cfg.lookahead_frames = cfg.lookahead_frames.max(cfg.chunk_frames);
+    cfg.ring_capacity_frames = cfg
+        .ring_capacity_frames
+        .max(cfg.lookahead_frames + cfg.chunk_frames);
+    cfg.queue_depth = cfg.queue_depth.clamp(4, 64);
+
+    let stem_count = cfg.mode.stem_count().clamp(1, MAX_STEM_CHANNELS);
+    let ring_cap = cfg.ring_capacity_frames;
+    let ring_len = ring_cap * stem_count * cfg.channels;
+    let (fade_in, fade_out) = complementary_cosine_fade(cfg.overlap_frames);
+
+    let ring_q_cap = cfg.queue_depth + 4;
+    let (req_tx, req_rx) = RingBuffer::new(ring_q_cap * 2);
+    let (ready_tx, ready_rx) = RingBuffer::new(ring_q_cap);
+    let (recycle_tx, recycle_rx) = RingBuffer::new(ring_q_cap);
+
+    let mut free_pool = Vec::with_capacity(cfg.queue_depth);
+    for _ in 0..cfg.queue_depth {
+        free_pool.push(StemChunkPacket::new(
+            cfg.deck,
+            cfg.mode,
+            cfg.sample_rate,
+            cfg.chunk_frames,
+            cfg.channels,
+        ));
+    }
+
+    let rt = LookaheadStemRtQueue {
+        cfg,
+        stem_count,
+        channels: cfg.channels,
+        ring_capacity: ring_cap,
+        ring_buf: vec![0.0f32; ring_len],
+        frame_owner: vec![u64::MAX; ring_cap],
+        fade_in,
+        fade_out,
+        req_tx,
+        req_capacity: ring_q_cap * 2,
+        ready_rx,
+        recycle_tx,
+        generation: 1,
+        playhead_frame: 0,
+        requested_up_to: 0,
+        completed_chunks: 0,
+        underrun_frames: 0,
+        dropped_chunks: 0,
+        total_pushed_frames: 0,
+        total_popped_frames: 0,
+        peak_fill_ratio: 0.0,
+    };
+    let worker = LookaheadStemWorkerQueue {
+        cfg,
+        req_rx,
+        ready_tx,
+        recycle_rx,
+        free_pool,
+    };
+    (rt, worker)
+}
+
+impl LookaheadStemRtQueue {
+    /// Drain completed lookahead chunks into the circular stem buffer and enqueue new
+    /// separation requests up to `playhead_frame + lookahead_frames` without blocking or allocating.
+    pub fn pump_lookahead(&mut self) {
+        while let Ok(pkt) = self.ready_rx.pop() {
+            if pkt.descriptor.generation == self.generation {
+                self.ingest_packet(&pkt);
+                self.completed_chunks = self.completed_chunks.saturating_add(1);
+            } else {
+                self.dropped_chunks = self.dropped_chunks.saturating_add(1);
+            }
+            // Return packet to worker pool so RT thread never deallocates Vec memory.
+            let _ = self.recycle_tx.push(pkt);
+        }
+
+        let target_end = self.playhead_frame.saturating_add(self.cfg.lookahead_frames as u64);
+        let stride = self.cfg.stride_frames() as u64;
+        while self.requested_up_to < target_end {
+            let start = self.requested_up_to;
+            let req = LookaheadStemRequest {
+                deck: self.cfg.deck,
+                generation: self.generation,
+                mode: self.cfg.mode,
+                start_frame: start,
+                frame_count: self.cfg.chunk_frames as u32,
+            };
+            if self.req_tx.push(req).is_err() {
+                break;
+            }
+            self.requested_up_to = start.saturating_add(stride);
+        }
+
+        let fill = self.buffered_frames() as f32 / self.ring_capacity as f32;
+        if fill > self.peak_fill_ratio {
+            self.peak_fill_ratio = fill;
+        }
+    }
+
+    fn ingest_packet(&mut self, pkt: &StemChunkPacket) {
+        let frames = (pkt.descriptor.frame_count as usize).min(pkt.max_frames);
+        let active_stems = (pkt.descriptor.stem_count as usize).min(self.stem_count);
+        let active_ch = (pkt.descriptor.channels as usize).min(self.channels);
+        let start = pkt.descriptor.start_frame;
+        let overlap = (pkt.descriptor.overlap_frames as usize).min(self.fade_in.len());
+        let stem_stride = self.ring_capacity * self.channels;
+
+        for f in 0..frames {
+            let abs_f = start.saturating_add(f as u64);
+            if abs_f < self.playhead_frame {
+                continue;
+            }
+            if abs_f.saturating_sub(self.playhead_frame) >= self.ring_capacity as u64 {
+                break;
+            }
+            let slot = (abs_f as usize) % self.ring_capacity;
+            let already_valid = self.frame_owner[slot] == abs_f;
+            let do_fade = already_valid && f < overlap;
+
+            for s in 0..active_stems {
+                let src = pkt.stem_slice(s, frames, active_ch);
+                let src_base = f * active_ch;
+                let dst_base = s * stem_stride + slot * self.channels;
+                if do_fade {
+                    let wi = self.fade_in[f];
+                    let wo = self.fade_out[f];
+                    for c in 0..active_ch {
+                        self.ring_buf[dst_base + c] =
+                            self.ring_buf[dst_base + c] * wo + src[src_base + c] * wi;
+                    }
+                } else {
+                    for c in 0..active_ch {
+                        self.ring_buf[dst_base + c] = src[src_base + c];
+                    }
+                }
+            }
+            self.frame_owner[slot] = abs_f;
+            self.total_pushed_frames = self.total_pushed_frames.saturating_add(1);
+        }
+    }
+
+    /// Invalidate buffered lookahead on seek / needle-drop and re-request from `target_frame`.
+    pub fn seek_to(&mut self, target_frame: u64) {
+        self.generation = self.generation.saturating_add(1);
+        self.playhead_frame = target_frame;
+        self.requested_up_to = target_frame;
+        self.frame_owner.fill(u64::MAX);
+        self.pump_lookahead();
+    }
+
+    /// Count contiguous valid frames available starting at `playhead_frame`.
+    pub fn buffered_frames(&self) -> usize {
+        let mut count = 0usize;
+        while count < self.ring_capacity {
+            let abs_f = self.playhead_frame.saturating_add(count as u64);
+            let slot = (abs_f as usize) % self.ring_capacity;
+            if self.frame_owner[slot] == abs_f {
+                count += 1;
+            } else {
+                break;
+            }
+        }
+        count
+    }
+
+    /// Read the next `frames` for up to `stem_count` stems into `out_per_stem` (each slice holds
+    /// `frames * channels` interleaved samples) and advance `playhead_frame`.
+    /// Returns the number of frames backed by valid separated lookahead audio.
+    pub fn read_next_stem_frames(
+        &mut self,
+        stem_count: usize,
+        out_per_stem: &mut [&mut [f32]],
+    ) -> usize {
+        let active_stems = stem_count.min(self.stem_count).min(out_per_stem.len());
+        if active_stems == 0 {
+            return 0;
+        }
+        let frames = out_per_stem[..active_stems]
+            .iter()
+            .map(|s| s.len() / self.channels)
+            .min()
+            .unwrap_or(0);
+        if frames == 0 {
+            return 0;
+        }
+
+        let stem_stride = self.ring_capacity * self.channels;
+        let mut valid_frames = 0usize;
+        for f in 0..frames {
+            let abs_f = self.playhead_frame;
+            let slot = (abs_f as usize) % self.ring_capacity;
+            if self.frame_owner[slot] == abs_f {
+                for (s, out_s) in out_per_stem[..active_stems].iter_mut().enumerate() {
+                    let src_base = s * stem_stride + slot * self.channels;
+                    let dst_base = f * self.channels;
+                    out_s[dst_base..dst_base + self.channels]
+                        .copy_from_slice(&self.ring_buf[src_base..src_base + self.channels]);
+                }
+                self.frame_owner[slot] = u64::MAX;
+                valid_frames += 1;
+                self.total_popped_frames = self.total_popped_frames.saturating_add(1);
+            } else {
+                for out_s in out_per_stem[..active_stems].iter_mut() {
+                    let dst_base = f * self.channels;
+                    out_s[dst_base..dst_base + self.channels].fill(0.0);
+                }
+                self.underrun_frames = self.underrun_frames.saturating_add(1);
+            }
+            self.playhead_frame = self.playhead_frame.saturating_add(1);
+        }
+        valid_frames
+    }
+
+    pub fn status(&self) -> LookaheadStemStatus {
+        let buffered = self.buffered_frames() as u32;
+        LookaheadStemStatus {
+            deck: Some(self.cfg.deck),
+            mode: self.cfg.mode,
+            generation: self.generation,
+            playhead_frame: self.playhead_frame,
+            buffered_frames: buffered,
+            target_lookahead_frames: self.cfg.lookahead_frames as u32,
+            pending_requests: self.req_capacity.saturating_sub(self.req_tx.slots()) as u32,
+            completed_chunks: self.completed_chunks,
+            underrun_frames: self.underrun_frames,
+            dropped_chunks: self.dropped_chunks,
+            ready: buffered >= self.cfg.chunk_frames.min(self.ring_capacity) as u32,
+        }
+    }
+
+    pub fn rt_ring_stats(&self) -> RtRingStats {
+        let buffered = self.buffered_frames() as u32;
+        let cap = self.ring_capacity as u32;
+        RtRingStats {
+            capacity: cap,
+            available_read: buffered,
+            available_write: cap.saturating_sub(buffered),
+            peak_fill_ratio: self.peak_fill_ratio,
+            underrun_count: self.underrun_frames,
+            overrun_count: self.dropped_chunks,
+            total_pushed: self.total_pushed_frames,
+            total_popped: self.total_popped_frames,
+        }
+    }
+}
+
+impl LookaheadStemWorkerQueue {
+    #[inline]
+    pub fn config(&self) -> LookaheadStemConfig {
+        self.cfg
+    }
+
+    #[inline]
+    pub fn try_pop_request(&mut self) -> Option<LookaheadStemRequest> {
+        self.req_rx.pop().ok()
+    }
+
+    /// Reclaim recycled packets from RT and return an available pre-allocated chunk buffer.
+    pub fn acquire_packet(&mut self) -> Option<StemChunkPacket> {
+        while let Ok(pkt) = self.recycle_rx.pop() {
+            self.free_pool.push(pkt);
+        }
+        self.free_pool.pop()
+    }
+
+    pub fn push_completed_packet(&mut self, pkt: StemChunkPacket) -> Result<(), StemChunkPacket> {
+        self.ready_tx.push(pkt).map_err(|e| match e {
+            rtrb::PushError::Full(v) => v,
+        })
+    }
+
+    /// Acquire a recycled packet, run `separate_fn(req, pkt)`, and push the result to RT.
+    pub fn process_request_with<F>(
+        &mut self,
+        req: LookaheadStemRequest,
+        mut separate_fn: F,
+    ) -> bool
+    where
+        F: FnMut(LookaheadStemRequest, &mut StemChunkPacket),
+    {
+        let Some(mut pkt) = self.acquire_packet() else {
+            return false;
+        };
+        let frames = (req.frame_count as usize).min(pkt.max_frames);
+        pkt.descriptor = StemChunkDescriptor {
+            deck: req.deck,
+            generation: req.generation,
+            mode: req.mode,
+            start_frame: req.start_frame,
+            frame_count: frames as u32,
+            overlap_frames: self.cfg.overlap_frames.min(frames) as u32,
+            stem_count: req.mode.stem_count().min(MAX_STEM_CHANNELS) as u8,
+            channels: self.cfg.channels as u8,
+            sample_rate: self.cfg.sample_rate,
+        };
+        separate_fn(req, &mut pkt);
+        match self.push_completed_packet(pkt) {
+            Ok(()) => true,
+            Err(returned) => {
+                self.free_pool.push(returned);
+                false
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1080,5 +1715,128 @@ mod tests {
         db.process_four_stem_buffer([&mut v, &mut d, &mut b, &mut o]);
         assert!(v.iter().all(|x| x.is_finite() && x.abs() <= 1.0));
         assert!(b.iter().all(|x| x.is_finite() && x.abs() <= 1.0));
+    }
+
+    #[test]
+    fn drum_sep_five_part_mapping_and_solo_mix() {
+        let kick = [0.5f32, 0.25];
+        let snare = [0.2f32, 0.3];
+        let cymbals = [0.1f32, 0.05];
+        let toms = [0.08f32, 0.04];
+        let other = [0.02f32, 0.06];
+
+        let four = collapse_drum_sep_to_four_lanes([&kick, &snare, &cymbals, &toms, &other]);
+        assert!((four[0][0] - 0.5).abs() < 1e-6);
+        assert!((four[1][0] - 0.2).abs() < 1e-6);
+        assert!((four[2][0] - 0.1).abs() < 1e-6);
+        assert!((four[3][0] - 0.1).abs() < 1e-6); // toms + other
+
+        let mut mix = DrumSepMix::default();
+        mix.mutes[DrumSepChannel::Kick.index()] = true;
+        let mut out = [0.0f32; 2];
+        mix_drum_sep_buffer([&kick, &snare, &cymbals, &toms, &other], &mix, &mut out);
+        assert!((out[0] - 0.4).abs() < 1e-6); // snare + cymbals + toms + other
+    }
+
+    #[test]
+    fn voice_enhance_processor_attenuates_noise_and_rumble() {
+        let sr = 48_000.0f32;
+        let mut proc = VoiceEnhanceProcessor::with_preset(sr, VoiceEnhancePreset::TalkbackClear);
+        let n = 4800;
+        let mut dry = vec![0.0f32; n];
+        let mut voice = vec![0.0f32; n];
+        let mut noise = vec![0.0f32; n];
+        let mut out = vec![0.0f32; n];
+        for i in 0..n {
+            let v = 0.35 * (2.0 * PI * 900.0 * i as f32 / sr).sin();
+            let rumble = 0.3 * (2.0 * PI * 35.0 * i as f32 / sr).sin();
+            let hiss = 0.2 * (2.0 * PI * 6000.0 * i as f32 / sr).sin();
+            voice[i] = v;
+            noise[i] = rumble + hiss;
+            dry[i] = v + noise[i];
+        }
+        proc.process_with_stems(&dry, &voice, &noise, &mut out);
+        assert!(out.iter().all(|s| s.is_finite() && s.abs() <= 1.0));
+        let mut err_out = 0.0f32;
+        let mut err_dry = 0.0f32;
+        for i in 2400..n {
+            err_out += (out[i] - voice[i]).powi(2);
+            err_dry += (dry[i] - voice[i]).powi(2);
+        }
+        assert!(err_out < err_dry, "expected enhanced output closer to clean voice: {err_out} vs {err_dry}");
+    }
+
+    #[test]
+    fn lookahead_stem_queue_streams_blends_and_recovers_on_seek() {
+        let cfg = LookaheadStemConfig {
+            deck: DeckId::A,
+            mode: StemMode::FourStemMusic,
+            sample_rate: 48_000,
+            channels: 1,
+            chunk_frames: 64,
+            overlap_frames: 16,
+            lookahead_frames: 128,
+            ring_capacity_frames: 256,
+            queue_depth: 8,
+        };
+        let (mut rt, mut worker) = lookahead_stem_channel(cfg);
+
+        // Initial pump emits lookahead requests starting at frame 0.
+        rt.pump_lookahead();
+        let mut processed = 0usize;
+        while let Some(req) = worker.try_pop_request() {
+            assert!(worker.process_request_with(req, |r, pkt| {
+                for s in 0..4 {
+                    let val = (s + 1) as f32 * 0.1;
+                    let slice = pkt.stem_slice_mut(s, r.frame_count as usize, 1);
+                    slice.fill(val);
+                }
+            }));
+            processed += 1;
+        }
+        assert!(processed >= 2);
+
+        rt.pump_lookahead();
+        let st = rt.status();
+        assert!(st.ready);
+        assert!(st.buffered_frames >= 64);
+
+        let mut s0 = [0.0f32; 48];
+        let mut s1 = [0.0f32; 48];
+        let mut s2 = [0.0f32; 48];
+        let mut s3 = [0.0f32; 48];
+        let valid = rt.read_next_stem_frames(4, &mut [&mut s0, &mut s1, &mut s2, &mut s3]);
+        assert_eq!(valid, 48);
+        for i in 0..48 {
+            assert!((s0[i] - 0.1).abs() < 1e-5);
+            assert!((s1[i] - 0.2).abs() < 1e-5);
+            assert!((s2[i] - 0.3).abs() < 1e-5);
+            assert!((s3[i] - 0.4).abs() < 1e-5);
+        }
+
+        // Seek / needle-drop invalidates stale chunks and advances generation.
+        rt.seek_to(10_000);
+        let st_seek = rt.status();
+        assert_eq!(st_seek.playhead_frame, 10_000);
+        assert!(!st_seek.ready);
+
+        let mut new_reqs = 0usize;
+        while let Some(req) = worker.try_pop_request() {
+            assert_eq!(req.generation, st_seek.generation);
+            assert!(req.start_frame >= 10_000);
+            worker.process_request_with(req, |r, pkt| {
+                for s in 0..4 {
+                    pkt.stem_slice_mut(s, r.frame_count as usize, 1)
+                        .fill((s + 1) as f32 * 0.2);
+                }
+            });
+            new_reqs += 1;
+        }
+        assert!(new_reqs >= 1);
+        rt.pump_lookahead();
+        assert!(rt.status().ready);
+        let valid_after = rt.read_next_stem_frames(4, &mut [&mut s0, &mut s1, &mut s2, &mut s3]);
+        assert_eq!(valid_after, 48);
+        assert!((s0[0] - 0.2).abs() < 1e-5);
     }
 }

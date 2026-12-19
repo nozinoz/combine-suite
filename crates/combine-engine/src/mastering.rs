@@ -176,15 +176,8 @@ pub struct TwoTrackMasteringChain {
     lim_gr_db: f32,
     max_true_peak_lin: f32,
 
-    // K-weighted LUFS metering state.
-    k_shelf: [Biquad; 2],
-    k_hpf: [Biquad; 2],
-    lufs_mom_alpha: f64,
-    lufs_short_alpha: f64,
-    lufs_mom_energy: f64,
-    lufs_short_energy: f64,
-    lufs_int_accum: f64,
-    lufs_int_samples: u64,
+    // K-weighted ITU-R BS.1770-4 gated LUFS metering state.
+    lufs_meter: Bs1770GatedLufsMeter,
 }
 
 impl TwoTrackMasteringChain {
@@ -214,14 +207,7 @@ impl TwoTrackMasteringChain {
             lim_ceiling_lin: 1.0,
             lim_gr_db: 0.0,
             max_true_peak_lin: 0.0,
-            k_shelf: [Biquad::IDENTITY; 2],
-            k_hpf: [Biquad::IDENTITY; 2],
-            lufs_mom_alpha: 0.99,
-            lufs_short_alpha: 0.999,
-            lufs_mom_energy: 0.0,
-            lufs_short_energy: 0.0,
-            lufs_int_accum: 0.0,
-            lufs_int_samples: 0,
+            lufs_meter: Bs1770GatedLufsMeter::new(sample_rate),
         };
         chain.recompute_all();
         chain
@@ -256,8 +242,6 @@ impl TwoTrackMasteringChain {
     pub fn reset(&mut self) {
         for ch in 0..2 {
             self.hpf[ch].reset();
-            self.k_shelf[ch].reset();
-            self.k_hpf[ch].reset();
             for band in &mut self.eq[ch] {
                 band.reset();
             }
@@ -275,10 +259,7 @@ impl TwoTrackMasteringChain {
         self.lim_g = 1.0;
         self.lim_gr_db = 0.0;
         self.max_true_peak_lin = 0.0;
-        self.lufs_mom_energy = 0.0;
-        self.lufs_short_energy = 0.0;
-        self.lufs_int_accum = 0.0;
-        self.lufs_int_samples = 0;
+        self.lufs_meter.reset();
     }
 
     pub fn reset_true_peak_hold(&mut self) {
@@ -291,34 +272,19 @@ impl TwoTrackMasteringChain {
         } else {
             20.0 * self.max_true_peak_lin.log10()
         };
-        let mom = energy_to_lufs(self.lufs_mom_energy);
-        let short = energy_to_lufs(self.lufs_short_energy);
-        let int = if self.lufs_int_samples == 0 {
-            -70.0
-        } else {
-            energy_to_lufs(self.lufs_int_accum / self.lufs_int_samples as f64)
-        };
+        let lufs = self.lufs_meter.reading();
         MasteringTelemetry {
             comp_gr_db: self.comp_gr_db,
             limiter_gr_db: self.lim_gr_db,
             true_peak_dbtp: tp_db,
-            lufs_momentary: mom,
-            lufs_short_term: short,
-            lufs_integrated: int,
+            lufs_momentary: lufs.momentary,
+            lufs_short_term: lufs.short_term,
+            lufs_integrated: lufs.integrated,
         }
     }
 
     fn recompute_all(&mut self) {
-        let sr = self.sample_rate as f64;
-        // BS.1770-4 K-weighting stage 1 (+4 dB high-shelf) & stage 2 (RLB HPF).
-        let shelf = Biquad::high_shelf(sr, 1681.974, 0.7071, 3.9998);
-        let rlb = Biquad::high_pass(sr, 38.135, 0.5003);
-        for ch in 0..2 {
-            self.k_shelf[ch].set(shelf);
-            self.k_hpf[ch].set(rlb);
-        }
-        self.lufs_mom_alpha = (-1.0 / (0.400 * sr)).exp();
-        self.lufs_short_alpha = (-1.0 / (3.000 * sr)).exp();
+        self.lufs_meter.set_sample_rate(self.sample_rate);
         self.recompute_filters_and_dynamics();
     }
 
@@ -519,25 +485,274 @@ impl TwoTrackMasteringChain {
         if out_tp > self.max_true_peak_lin {
             self.max_true_peak_lin = out_tp;
         }
+        self.lufs_meter.process_sample(l, r);
+    }
+}
+
+const BS1770_HIST_MIN_LUFS: f64 = -70.0;
+const BS1770_HIST_MAX_LUFS: f64 = 5.0;
+const BS1770_HIST_BINS: usize = 750; // 0.1 LU resolution across [-70.0 .. +5.0)
+
+/// ITU-R BS.1770-4 loudness reading emitted by [`Bs1770GatedLufsMeter`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Bs1770LufsReading {
+    pub momentary: f32,
+    pub short_term: f32,
+    /// Integrated loudness (uses BS.1770-4 dual-stage gating once >= 400 ms has elapsed,
+    /// with provisional short-window mean before the first 400 ms block completes).
+    pub integrated: f32,
+    /// Strict BS.1770-4 gated integrated loudness (`-70.0` until >= 1 full 400 ms block).
+    pub integrated_strict: f32,
+    /// Number of 400 ms gating blocks above the -70.0 LUFS absolute gate.
+    pub gated_blocks: u64,
+}
+
+impl Default for Bs1770LufsReading {
+    fn default() -> Self {
+        Self {
+            momentary: -70.0,
+            short_term: -70.0,
+            integrated: -70.0,
+            integrated_strict: -70.0,
+            gated_blocks: 0,
+        }
+    }
+}
+
+struct GatedHistogram {
+    counts: [u64; BS1770_HIST_BINS],
+    energy_sum: [f64; BS1770_HIST_BINS],
+    overflow_count: u64,
+    overflow_energy: f64,
+}
+
+impl GatedHistogram {
+    fn new() -> Self {
+        Self {
+            counts: [0; BS1770_HIST_BINS],
+            energy_sum: [0.0; BS1770_HIST_BINS],
+            overflow_count: 0,
+            overflow_energy: 0.0,
+        }
+    }
+
+    fn clear(&mut self) {
+        self.counts.fill(0);
+        self.energy_sum.fill(0.0);
+        self.overflow_count = 0;
+        self.overflow_energy = 0.0;
+    }
+}
+
+/// Zero-RT-allocation ITU-R BS.1770-4 K-weighted & dual-stage gated LUFS meter
+/// (400 ms overlapping blocks / 100 ms hop, -70 LUFS absolute gate, -10 LU relative gate).
+pub struct Bs1770GatedLufsMeter {
+    sample_rate: f32,
+    k_shelf: [Biquad; 2],
+    k_hpf: [Biquad; 2],
+    mom_alpha: f64,
+    short_alpha: f64,
+    mom_energy: f64,
+    short_energy: f64,
+    hop_samples: usize,
+    sub_accum: f64,
+    sub_count: usize,
+    sub_blocks: [f64; 4],
+    sub_idx: usize,
+    sub_filled: usize,
+    abs_gated_blocks: u64,
+    abs_energy_sum: f64,
+    provisional_accum: f64,
+    provisional_samples: u64,
+    hist: Box<GatedHistogram>,
+}
+
+impl Bs1770GatedLufsMeter {
+    pub fn new(sample_rate: f32) -> Self {
+        let mut m = Self {
+            sample_rate: sample_rate.max(8_000.0),
+            k_shelf: [Biquad::IDENTITY; 2],
+            k_hpf: [Biquad::IDENTITY; 2],
+            mom_alpha: 0.99,
+            short_alpha: 0.999,
+            mom_energy: 0.0,
+            short_energy: 0.0,
+            hop_samples: 4_800,
+            sub_accum: 0.0,
+            sub_count: 0,
+            sub_blocks: [0.0; 4],
+            sub_idx: 0,
+            sub_filled: 0,
+            abs_gated_blocks: 0,
+            abs_energy_sum: 0.0,
+            provisional_accum: 0.0,
+            provisional_samples: 0,
+            hist: Box::new(GatedHistogram::new()),
+        };
+        m.recompute();
+        m
+    }
+
+    pub fn set_sample_rate(&mut self, sample_rate: f32) {
+        self.sample_rate = sample_rate.max(8_000.0);
+        self.recompute();
+    }
+
+    fn recompute(&mut self) {
+        let sr = self.sample_rate as f64;
+        let shelf = Biquad::high_shelf(sr, 1681.974, 0.7071, 3.9998);
+        let rlb = Biquad::high_pass(sr, 38.135, 0.5003);
+        for ch in 0..2 {
+            self.k_shelf[ch].set(shelf);
+            self.k_hpf[ch].set(rlb);
+        }
+        self.mom_alpha = (-1.0 / (0.400 * sr)).exp();
+        self.short_alpha = (-1.0 / (3.000 * sr)).exp();
+        self.hop_samples = (0.100 * sr).round().max(1.0) as usize;
+    }
+
+    pub fn reset(&mut self) {
+        for ch in 0..2 {
+            self.k_shelf[ch].reset();
+            self.k_hpf[ch].reset();
+        }
+        self.mom_energy = 0.0;
+        self.short_energy = 0.0;
+        self.sub_accum = 0.0;
+        self.sub_count = 0;
+        self.sub_blocks = [0.0; 4];
+        self.sub_idx = 0;
+        self.sub_filled = 0;
+        self.abs_gated_blocks = 0;
+        self.abs_energy_sum = 0.0;
+        self.provisional_accum = 0.0;
+        self.provisional_samples = 0;
+        self.hist.clear();
+    }
+
+    #[inline]
+    pub fn process_sample(&mut self, l: f32, r: f32) {
         let kl = self.k_hpf[0].process(self.k_shelf[0].process(l as f64));
         let kr = self.k_hpf[1].process(self.k_shelf[1].process(r as f64));
-        let energy = kl * kl + kr * kr; // BS.1770 stereo channel sum (G_L=1, G_R=1)
-        self.lufs_mom_energy =
-            self.lufs_mom_alpha * self.lufs_mom_energy + (1.0 - self.lufs_mom_alpha) * energy;
-        self.lufs_short_energy =
-            self.lufs_short_alpha * self.lufs_short_energy + (1.0 - self.lufs_short_alpha) * energy;
-        self.lufs_int_accum += energy;
-        self.lufs_int_samples = self.lufs_int_samples.saturating_add(1);
+        let energy = kl * kl + kr * kr;
+
+        self.mom_energy = self.mom_alpha * self.mom_energy + (1.0 - self.mom_alpha) * energy;
+        self.short_energy =
+            self.short_alpha * self.short_energy + (1.0 - self.short_alpha) * energy;
+        self.provisional_accum += energy;
+        self.provisional_samples = self.provisional_samples.saturating_add(1);
+
+        self.sub_accum += energy;
+        self.sub_count += 1;
+        if self.sub_count >= self.hop_samples {
+            let sub_mean = self.sub_accum / self.sub_count as f64;
+            self.sub_accum = 0.0;
+            self.sub_count = 0;
+            self.push_sub_block(sub_mean);
+        }
+    }
+
+    pub fn process_stereo_block(&mut self, left: &[f32], right: &[f32]) {
+        let len = left.len().min(right.len());
+        for i in 0..len {
+            self.process_sample(left[i], right[i]);
+        }
+    }
+
+    fn push_sub_block(&mut self, sub_mean: f64) {
+        self.sub_blocks[self.sub_idx] = sub_mean;
+        self.sub_idx = (self.sub_idx + 1) % 4;
+        if self.sub_filled < 4 {
+            self.sub_filled += 1;
+        }
+        if self.sub_filled < 4 {
+            return;
+        }
+
+        let block_energy =
+            0.25 * (self.sub_blocks[0] + self.sub_blocks[1] + self.sub_blocks[2] + self.sub_blocks[3]);
+        let block_lufs = energy_to_lufs_f64(block_energy);
+        if block_lufs < BS1770_HIST_MIN_LUFS {
+            return;
+        }
+
+        self.abs_gated_blocks = self.abs_gated_blocks.saturating_add(1);
+        self.abs_energy_sum += block_energy;
+        if block_lufs < BS1770_HIST_MAX_LUFS {
+            let bin = (((block_lufs - BS1770_HIST_MIN_LUFS) * 10.0).floor() as usize)
+                .min(BS1770_HIST_BINS - 1);
+            self.hist.counts[bin] = self.hist.counts[bin].saturating_add(1);
+            self.hist.energy_sum[bin] += block_energy;
+        } else {
+            self.hist.overflow_count = self.hist.overflow_count.saturating_add(1);
+            self.hist.overflow_energy += block_energy;
+        }
+    }
+
+    pub fn lufs_integrated_strict(&self) -> f32 {
+        if self.abs_gated_blocks == 0 {
+            return -70.0;
+        }
+        let abs_mean = self.abs_energy_sum / self.abs_gated_blocks as f64;
+        let rel_gate = energy_to_lufs_f64(abs_mean) - 10.0;
+
+        let mut rel_count = self.hist.overflow_count;
+        let mut rel_energy = self.hist.overflow_energy;
+        let start_bin = if rel_gate <= BS1770_HIST_MIN_LUFS {
+            0
+        } else if rel_gate >= BS1770_HIST_MAX_LUFS {
+            BS1770_HIST_BINS
+        } else {
+            ((rel_gate - BS1770_HIST_MIN_LUFS) * 10.0).floor() as usize
+        };
+        for b in start_bin..BS1770_HIST_BINS {
+            let cnt = self.hist.counts[b];
+            if cnt > 0 {
+                let center = BS1770_HIST_MIN_LUFS + (b as f64 + 0.5) * 0.1;
+                if center >= rel_gate {
+                    rel_count = rel_count.saturating_add(cnt);
+                    rel_energy += self.hist.energy_sum[b];
+                }
+            }
+        }
+        if rel_count == 0 {
+            -70.0
+        } else {
+            energy_to_lufs_f64(rel_energy / rel_count as f64) as f32
+        }
+    }
+
+    pub fn reading(&self) -> Bs1770LufsReading {
+        let strict = self.lufs_integrated_strict();
+        let integrated = if self.abs_gated_blocks > 0 {
+            strict
+        } else if self.provisional_samples == 0 {
+            -70.0
+        } else {
+            energy_to_lufs(self.provisional_accum / self.provisional_samples as f64)
+        };
+        Bs1770LufsReading {
+            momentary: energy_to_lufs(self.mom_energy),
+            short_term: energy_to_lufs(self.short_energy),
+            integrated,
+            integrated_strict: strict,
+            gated_blocks: self.abs_gated_blocks,
+        }
+    }
+}
+
+#[inline]
+fn energy_to_lufs_f64(energy: f64) -> f64 {
+    if energy <= 1e-10 {
+        -70.0
+    } else {
+        -0.691 + 10.0 * energy.log10()
     }
 }
 
 #[inline]
 fn energy_to_lufs(energy: f64) -> f32 {
-    if energy <= 1e-10 {
-        -70.0
-    } else {
-        (-0.691 + 10.0 * energy.log10()) as f32
-    }
+    energy_to_lufs_f64(energy) as f32
 }
 
 #[cfg(test)]
@@ -621,5 +836,37 @@ mod tests {
         chain.process_stereo_block(&mut l, &mut r);
         assert_eq!(l, orig_l);
         assert_eq!(r, orig_r);
+    }
+
+    #[test]
+    fn bs1770_4_gated_lufs_ignores_silence_and_quiet_tails() {
+        let sr = 48_000.0f32;
+        let mut meter = Bs1770GatedLufsMeter::new(sr);
+
+        // 1.0 s of steady 1 kHz stereo tone (~ -10 dBFS -> ~ -7 dB K-weighted LUFS).
+        let n_loud = 48_000;
+        let loud: Vec<f32> = (0..n_loud)
+            .map(|i| 0.316 * (2.0 * PI * 1_000.0 * i as f32 / sr).sin())
+            .collect();
+        meter.process_stereo_block(&loud, &loud);
+        let r1 = meter.reading();
+        assert!(r1.gated_blocks >= 6);
+        let loud_int = r1.integrated_strict;
+        assert!(loud_int > -12.0 && loud_int < -2.0, "loud_int {loud_int}");
+
+        // Append 4.0 s of digital silence and 1.0 s of -25 LU below program (-32 LUFS -> gated out by -10 LU relative gate!).
+        let silence = vec![0.0f32; 48_000 * 4];
+        meter.process_stereo_block(&silence, &silence);
+        let quiet: Vec<f32> = (0..48_000)
+            .map(|i| 0.015 * (2.0 * PI * 1_000.0 * i as f32 / sr).sin())
+            .collect();
+        meter.process_stereo_block(&quiet, &quiet);
+
+        let r2 = meter.reading();
+        assert!(
+            (r2.integrated_strict - loud_int).abs() < 0.8,
+            "BS.1770-4 dual-stage gate should ignore silence and -25 LU quiet tail: {loud_int} -> {}",
+            r2.integrated_strict
+        );
     }
 }
