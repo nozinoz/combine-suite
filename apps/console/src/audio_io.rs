@@ -217,6 +217,7 @@ struct MockAudioBus {
     pb_rx: rtrb::Consumer<MultitrackPlaybackReader>,
     pb_ret_tx: rtrb::Producer<MultitrackPlaybackReader>,
     ltc_out_rx: rtrb::Consumer<f32>,
+    monitor_tx: rtrb::Producer<u64>,
 }
 
 /// Master real-time audio engine driving `ShowRecorderEngine`, `LtcDecoder`, Pilot Tone,
@@ -248,6 +249,7 @@ pub struct ConsoleAudioEngine {
     ltc_rx: Option<rtrb::Consumer<f32>>,
     pt_rx: Option<rtrb::Consumer<f32>>,
     ltc_out_tx: Option<rtrb::Producer<f32>>,
+    monitor_rx: Option<rtrb::Consumer<u64>>,
 
     ltc_scratch: Vec<f32>,
     pt_scratch: Vec<f32>,
@@ -291,6 +293,7 @@ impl ConsoleAudioEngine {
             ltc_rx: None,
             pt_rx: None,
             ltc_out_tx: None,
+            monitor_rx: None,
             ltc_scratch: Vec::with_capacity(4096),
             pt_scratch: Vec::with_capacity(4096),
             mock_bus: None,
@@ -406,8 +409,10 @@ impl ConsoleAudioEngine {
         let ltc_cap = (actual_sr as usize * LTC_RING_SECONDS).max(8_192);
         let (ltc_tx, ltc_rx) = rtrb::RingBuffer::new(ltc_cap);
         let (pt_tx, pt_rx) = rtrb::RingBuffer::new(ltc_cap);
+        let (mon_tx, mon_rx) = rtrb::RingBuffer::new(ltc_cap);
         self.ltc_rx = Some(ltc_rx);
         self.pt_rx = Some(pt_rx);
+        self.monitor_rx = Some(mon_rx);
 
         let shared = Arc::clone(&self.shared);
         let peaks = self.input_peaks.clone();
@@ -420,6 +425,7 @@ impl ConsoleAudioEngine {
             w_ret_tx,
             ltc_tx,
             pt_tx,
+            mon_tx,
             peaks,
             shared,
         )
@@ -535,6 +541,7 @@ impl ConsoleAudioEngine {
         self.ltc_rx = None;
         self.pt_rx = None;
         self.ltc_out_tx = None;
+        self.monitor_rx = None;
         self.mock_bus = None;
         self.pt_tone_active = false;
     }
@@ -617,6 +624,35 @@ impl ConsoleAudioEngine {
             }
         }
         latest
+    }
+
+    /// Non-RT drain of stereo FOH monitor pair (`Ch 1/2`) from the lock-free `rtrb` ring.
+    pub fn drain_monitor_stereo(
+        &mut self,
+        left_out: &mut Vec<f32>,
+        right_out: &mut Vec<f32>,
+        max_frames: usize,
+    ) -> usize {
+        left_out.clear();
+        right_out.clear();
+        let Some(ref mut rx) = self.monitor_rx else {
+            return 0;
+        };
+        let avail = rx.slots().min(max_frames);
+        if avail == 0 {
+            return 0;
+        }
+        let mut count = 0usize;
+        if let Ok(chunk) = rx.read_chunk(avail) {
+            let (a, b) = chunk.as_slices();
+            for &packed in a.iter().chain(b.iter()) {
+                left_out.push(f32::from_bits((packed >> 32) as u32));
+                right_out.push(f32::from_bits((packed & 0xFFFF_FFFF) as u32));
+                count += 1;
+            }
+            chunk.commit_all();
+        }
+        count
     }
 
     /// Non-RT drain of Pilot Tone channel samples for presence detection.
@@ -714,6 +750,7 @@ impl ConsoleAudioEngine {
         let (ltc_tx, ltc_rx) = rtrb::RingBuffer::new(ltc_cap);
         let (pt_tx, pt_rx) = rtrb::RingBuffer::new(ltc_cap);
         let (ltc_out_tx, ltc_out_rx) = rtrb::RingBuffer::new(ltc_cap);
+        let (mon_tx, mon_rx) = rtrb::RingBuffer::new(ltc_cap);
 
         self.writer_tx = Some(w_tx);
         self.writer_ret_rx = Some(w_ret_rx);
@@ -722,6 +759,7 @@ impl ConsoleAudioEngine {
         self.ltc_rx = Some(ltc_rx);
         self.pt_rx = Some(pt_rx);
         self.ltc_out_tx = Some(ltc_out_tx);
+        self.monitor_rx = Some(mon_rx);
 
         self.mock_bus = Some(MockAudioBus {
             active_writer: None,
@@ -733,6 +771,7 @@ impl ConsoleAudioEngine {
             pb_rx,
             pb_ret_tx,
             ltc_out_rx,
+            monitor_tx: mon_tx,
         });
 
         self.running = true;
@@ -758,6 +797,7 @@ impl ConsoleAudioEngine {
             &mut bus.writer_ret_tx,
             &mut bus.ltc_tx,
             &mut bus.pt_tx,
+            &mut bus.monitor_tx,
             &self.input_peaks,
             &self.shared,
         );
@@ -799,6 +839,7 @@ fn process_input_samples<T>(
     writer_ret_tx: &mut rtrb::Producer<MultitrackRecordWriter>,
     ltc_tx: &mut rtrb::Producer<f32>,
     pt_tx: &mut rtrb::Producer<f32>,
+    monitor_tx: &mut rtrb::Producer<u64>,
     peaks: &ChannelPeakMeters,
     shared: &RtSharedState,
 ) where
@@ -844,6 +885,10 @@ fn process_input_samples<T>(
             pt_peak = pt_peak.max(s.abs());
             let _ = pt_tx.push(s);
         }
+        let mon_l = frame_buf[0];
+        let mon_r = if copy_ch > 1 { frame_buf[1] } else { mon_l };
+        let packed = ((mon_l.to_bits() as u64) << 32) | (mon_r.to_bits() as u64);
+        let _ = monitor_tx.push(packed);
         if let Some(writer) = active_writer.as_mut() {
             let w_ch = writer.channels().min(MAX_AUDIO_CHANNELS);
             if w_ch > copy_ch {
@@ -1119,6 +1164,7 @@ fn build_input_stream_for_format(
     writer_ret_tx: rtrb::Producer<MultitrackRecordWriter>,
     ltc_tx: rtrb::Producer<f32>,
     pt_tx: rtrb::Producer<f32>,
+    monitor_tx: rtrb::Producer<u64>,
     peaks: ChannelPeakMeters,
     shared: Arc<RtSharedState>,
 ) -> Result<Stream, String> {
@@ -1129,6 +1175,7 @@ fn build_input_stream_for_format(
         mut writer_ret_tx: rtrb::Producer<MultitrackRecordWriter>,
         mut ltc_tx: rtrb::Producer<f32>,
         mut pt_tx: rtrb::Producer<f32>,
+        mut monitor_tx: rtrb::Producer<u64>,
         peaks: ChannelPeakMeters,
         shared: Arc<RtSharedState>,
     ) -> Result<Stream, String>
@@ -1150,6 +1197,7 @@ fn build_input_stream_for_format(
                     &mut writer_ret_tx,
                     &mut ltc_tx,
                     &mut pt_tx,
+                    &mut monitor_tx,
                     &peaks,
                     &shared,
                 );
@@ -1164,22 +1212,22 @@ fn build_input_stream_for_format(
 
     match fmt {
         SampleFormat::F32 => open_typed::<f32>(
-            dev, cfg, writer_rx, writer_ret_tx, ltc_tx, pt_tx, peaks, shared,
+            dev, cfg, writer_rx, writer_ret_tx, ltc_tx, pt_tx, monitor_tx, peaks, shared,
         ),
         SampleFormat::F64 => open_typed::<f64>(
-            dev, cfg, writer_rx, writer_ret_tx, ltc_tx, pt_tx, peaks, shared,
+            dev, cfg, writer_rx, writer_ret_tx, ltc_tx, pt_tx, monitor_tx, peaks, shared,
         ),
         SampleFormat::I16 => open_typed::<i16>(
-            dev, cfg, writer_rx, writer_ret_tx, ltc_tx, pt_tx, peaks, shared,
+            dev, cfg, writer_rx, writer_ret_tx, ltc_tx, pt_tx, monitor_tx, peaks, shared,
         ),
         SampleFormat::I24 => open_typed::<cpal::I24>(
-            dev, cfg, writer_rx, writer_ret_tx, ltc_tx, pt_tx, peaks, shared,
+            dev, cfg, writer_rx, writer_ret_tx, ltc_tx, pt_tx, monitor_tx, peaks, shared,
         ),
         SampleFormat::I32 => open_typed::<i32>(
-            dev, cfg, writer_rx, writer_ret_tx, ltc_tx, pt_tx, peaks, shared,
+            dev, cfg, writer_rx, writer_ret_tx, ltc_tx, pt_tx, monitor_tx, peaks, shared,
         ),
         SampleFormat::U16 => open_typed::<u16>(
-            dev, cfg, writer_rx, writer_ret_tx, ltc_tx, pt_tx, peaks, shared,
+            dev, cfg, writer_rx, writer_ret_tx, ltc_tx, pt_tx, monitor_tx, peaks, shared,
         ),
         other => Err(format!("Unsupported input sample format: {other}")),
     }

@@ -2,6 +2,7 @@
 
 use crate::audio_io::ConsoleAudioEngine;
 use crate::broadcast::BroadcastWorker;
+use crate::foh_calibration::FohCalibrationEngine;
 use crate::foh_io::{self, FohJobConfig, FohWorker};
 use crate::lighting::LightingEngine;
 use crate::perf_capture;
@@ -25,6 +26,7 @@ pub enum WorkspaceTab {
     ShowControl,
     ShowRecorder,
     TimecodeAndBridges,
+    FohCalibration,
 }
 
 impl WorkspaceTab {
@@ -33,6 +35,7 @@ impl WorkspaceTab {
         Self::ShowControl,
         Self::ShowRecorder,
         Self::TimecodeAndBridges,
+        Self::FohCalibration,
     ];
 
     pub fn label(self) -> &'static str {
@@ -41,6 +44,7 @@ impl WorkspaceTab {
             Self::ShowControl => "Show Control",
             Self::ShowRecorder => "Show Recorder",
             Self::TimecodeAndBridges => "Timecode & Bridges",
+            Self::FohCalibration => "FOH Cal",
         }
     }
 }
@@ -95,6 +99,10 @@ pub struct ConsoleUiState {
     pub show_scene_num: u16,
     pub broadcast_tcp_input: String,
     pub broadcast_vod_dir: String,
+    pub broadcast_backup_vod_dir: String,
+    pub broadcast_key_note: Option<String>,
+    pub cal_status_note: Option<String>,
+    pub cal_manual_notch_hz: f32,
 }
 
 impl Default for ConsoleUiState {
@@ -132,6 +140,10 @@ impl Default for ConsoleUiState {
             show_scene_num: 14,
             broadcast_tcp_input: String::new(),
             broadcast_vod_dir: base_rec.join("vod-archives").to_string_lossy().into_owned(),
+            broadcast_backup_vod_dir: String::new(),
+            broadcast_key_note: None,
+            cal_status_note: None,
+            cal_manual_notch_hz: 1000.0,
         }
     }
 }
@@ -185,6 +197,7 @@ pub fn render(
     show_ctrl: &mut ShowControlEngine,
     broadcast: &mut BroadcastWorker,
     audio: &mut ConsoleAudioEngine,
+    calibration: &mut FohCalibrationEngine,
     ui_state: &mut ConsoleUiState,
 ) {
     let snap = store.snapshot.clone().unwrap_or_default();
@@ -310,6 +323,17 @@ pub fn render(
                 WorkspaceTab::TimecodeAndBridges => {
                     ui_workspaces::render_timecode_and_bridges(
                         ui, show_ctrl, recorder, broadcast, audio, ui_state,
+                    );
+                }
+                WorkspaceTab::FohCalibration => {
+                    ui_workspaces::render_foh_calibration(
+                        ui,
+                        calibration,
+                        recorder,
+                        audio,
+                        show_ctrl,
+                        store,
+                        ui_state,
                     );
                 }
             }
@@ -1543,6 +1567,10 @@ mod tests {
             }
             let mut broadcast = BroadcastWorker::new(recorder.chapters.clone());
             let mut audio = ConsoleAudioEngine::default();
+            let mut calibration = FohCalibrationEngine::default();
+            if demo {
+                calibration.populate_demo_state();
+            }
             let mut ui_state = ConsoleUiState::default();
 
             let ctx = egui::Context::default();
@@ -1569,6 +1597,7 @@ mod tests {
                                 &mut show_ctrl,
                                 &mut broadcast,
                                 &mut audio,
+                                &mut calibration,
                                 &mut ui_state,
                             );
                         });
