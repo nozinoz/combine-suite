@@ -4,10 +4,12 @@
 
 mod audio_io;
 mod broadcast;
+mod foh_calibration;
 mod foh_io;
 mod lighting;
 mod perf_capture;
 mod pipe_client;
+mod secret_store;
 mod show_control;
 mod show_recorder;
 mod telemetry;
@@ -15,9 +17,10 @@ mod ui;
 mod ui_workspaces;
 
 use audio_io::{ConsoleAudioConfig, ConsoleAudioEngine};
-use broadcast::BroadcastWorker;
+use broadcast::{BroadcastOverlayState, BroadcastWorker};
 use combine_engine::dlive_midi::DliveMessage;
 use eframe::egui;
+use foh_calibration::FohCalibrationEngine;
 use foh_io::FohWorker;
 use lighting::{derive_show_drive, LightingEngine};
 use show_control::{ShowControlEngine, TimecodeToolMode};
@@ -46,6 +49,9 @@ struct ConsoleApp {
     show_ctrl: ShowControlEngine,
     broadcast: BroadcastWorker,
     audio: ConsoleAudioEngine,
+    calibration: FohCalibrationEngine,
+    mon_l: Vec<f32>,
+    mon_r: Vec<f32>,
     ui_state: ConsoleUiState,
     last_poll: Instant,
     shot: Option<ShotState>,
@@ -64,9 +70,11 @@ impl ConsoleApp {
         let mut recorder = ShowRecorderEngine::default();
         let mut show_ctrl = ShowControlEngine::new();
         let mut audio = ConsoleAudioEngine::new(ConsoleAudioConfig::default());
+        let mut calibration = FohCalibrationEngine::new(audio.config.sample_rate as f32);
         if demo {
             recorder.populate_demo_state();
             show_ctrl.populate_demo_show();
+            calibration.populate_demo_state();
             if let Some(ref snap) = store.snapshot {
                 let drive = derive_show_drive(
                     snap,
@@ -97,6 +105,9 @@ impl ConsoleApp {
             show_ctrl,
             broadcast,
             audio,
+            calibration,
+            mon_l: Vec::with_capacity(4096),
+            mon_r: Vec::with_capacity(4096),
             ui_state,
             last_poll: Instant::now(),
             shot,
@@ -141,9 +152,20 @@ impl eframe::App for ConsoleApp {
         let ctx = ui.ctx().clone();
 
         self.show_ctrl.poll_link_companion_actions();
-        let audio_running = self.audio.status().running;
+        self.calibration
+            .poll_soundcheck_scene_sync(&self.recorder, &self.show_ctrl);
+        let audio_st = self.audio.status();
+        let audio_running = audio_st.running;
         if audio_running {
+            self.calibration.set_sample_rate(audio_st.sample_rate as f32);
             self.audio.sync_from_recorder(&self.recorder);
+            let drained = self
+                .audio
+                .drain_monitor_stereo(&mut self.mon_l, &mut self.mon_r, 4096);
+            if drained > 0 {
+                self.calibration
+                    .process_foh_stereo_block(&mut self.mon_l, &mut self.mon_r);
+            }
             let _ = self.show_ctrl.tick_live_ltc_chase(&mut self.audio);
             let pt_active = self.audio.poll_pilot_tone();
             let failover_cmds = self.show_ctrl.evaluate_pilot_tone(pt_active, now_epoch_ms());
@@ -192,6 +214,47 @@ impl eframe::App for ConsoleApp {
                             .record_scene_recall(sc, &format!("Show Sc {sc:03}"));
                     }
                 }
+
+                // Update live OBS-free Broadcast video compositor overlay from telemetry + calibration.
+                let active_deck = snap
+                    .decks
+                    .iter()
+                    .find(|d| d.playing && !d.title.trim().is_empty())
+                    .or_else(|| snap.decks.first());
+                let any_stems = snap.decks.iter().any(|d| d.playing && d.stems_on);
+                let mut spec = [0.08f32; 32];
+                for (i, slot) in spec.iter_mut().enumerate() {
+                    let db = self.calibration.rta.bands_db[i.min(30)];
+                    *slot = ((db + 72.0) / 72.0).clamp(0.03, 1.0);
+                }
+                let rec_st = self.recorder.status();
+                let cal_t = self.calibration.mastering_telemetry;
+                self.broadcast.update_overlay(BroadcastOverlayState {
+                    session_title: self.broadcast.config.session_title.clone(),
+                    now_playing_deck: active_deck.map_or_else(|| "A".to_string(), |d| d.id.clone()),
+                    now_playing_title: active_deck
+                        .map(|d| d.title.trim())
+                        .filter(|t| !t.is_empty())
+                        .unwrap_or("Standby")
+                        .to_string(),
+                    master_bpm: snap.master_bpm,
+                    timecode: self.show_ctrl.current_timecode().to_string(),
+                    active_stems: [any_stems, any_stems, any_stems, any_stems],
+                    meter_l: snap.master_level,
+                    meter_r: (snap.master_level * 0.96).clamp(0.0, 1.0),
+                    lufs_integrated: if rec_st.recording {
+                        rec_st.mastering.lufs_integrated
+                    } else {
+                        cal_t.lufs_integrated
+                    },
+                    true_peak_dbtp: if rec_st.recording {
+                        rec_st.mastering.true_peak_dbtp
+                    } else {
+                        cal_t.true_peak_dbtp
+                    },
+                    spectrum_bands: spec,
+                    live_recording: rec_st.recording || snap.recording,
+                });
             }
             self.last_poll = Instant::now();
         }
@@ -212,6 +275,7 @@ impl eframe::App for ConsoleApp {
                     &mut self.show_ctrl,
                     &mut self.broadcast,
                     &mut self.audio,
+                    &mut self.calibration,
                     &mut self.ui_state,
                 );
             });
@@ -233,6 +297,7 @@ fn parse_tab_arg(s: &str) -> WorkspaceTab {
         "control" | "show-control" => WorkspaceTab::ShowControl,
         "recorder" | "show-recorder" => WorkspaceTab::ShowRecorder,
         "bridges" | "timecode" | "timecode-bridges" => WorkspaceTab::TimecodeAndBridges,
+        "calibration" | "foh-cal" | "cal" => WorkspaceTab::FohCalibration,
         _ => WorkspaceTab::FohMonitor,
     }
 }
@@ -324,6 +389,10 @@ mod tests {
         assert_eq!(
             parse_args(["console.exe", "--tab", "bridges"]).tab,
             WorkspaceTab::TimecodeAndBridges
+        );
+        assert_eq!(
+            parse_args(["console.exe", "--tab", "calibration"]).tab,
+            WorkspaceTab::FohCalibration
         );
     }
 

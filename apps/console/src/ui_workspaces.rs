@@ -1,14 +1,20 @@
 //! Interactive UI renderers for Show Control, Show Recorder, and Timecode & Bridges workspaces.
 
 use crate::audio_io::ConsoleAudioEngine;
-use crate::broadcast::{BroadcastWorker, StreamPlatform};
+use crate::broadcast::{
+    default_broadcast_config_path, BroadcastWorker, StreamPlatform, VideoPixelFormat,
+};
+use crate::foh_calibration::{
+    FohCalibrationEngine, RtaReferenceTarget, SoundcheckAbSlot, VoiceEnhancePreset,
+    MAX_FEEDBACK_NOTCHES, RTA_BAND_COUNT, RTA_BAND_FREQS_HZ,
+};
 use crate::lighting::LightingEngine;
 use crate::show_control::{
     BridgeTransportMode, FailoverSource, MidiDirection, ShowControlEngine, TimecodeInputSource,
     TimecodeToolMode,
 };
 use crate::show_recorder::{ChapterKind, RecorderConfig, ShowRecorderEngine};
-use crate::telemetry::TelemetrySnapshot;
+use crate::telemetry::{TelemetrySnapshot, TelemetryStore};
 use crate::ui::{
     draw_peak_meter_horiz, kv_badge, pill, ConsoleUiState, ShowInspectorTab, ACCENT_BLUE,
     AUDIOLINK_CYAN, BG, DANGER_FILL, DANGER_LINE, DANGER_RED, DIVIDER, GOLD, INFO_FILL, INFO_LINE,
@@ -1544,7 +1550,7 @@ pub fn render_timecode_and_bridges(
 ) {
     let avail = ui.available_rect_before_wrap();
     let gap = 8.0;
-    let top_h = ((avail.height() - gap) * 0.56).clamp(250.0, 440.0);
+    let top_h = ((avail.height() - gap) * 0.50).clamp(240.0, 410.0);
     let half_w = ((avail.width() - gap) * 0.5).max(320.0);
 
     let tc_rect = Rect::from_min_size(avail.min, Vec2::new(half_w, top_h));
@@ -1868,7 +1874,7 @@ pub fn render_timecode_and_bridges(
                 let bst = broadcast.status();
                 ui.horizontal(|ui| {
                     ui.label(
-                        RichText::new("LIVE STREAM & VOD ARCHIVE OFFLOAD (MASTERED 2-TRACK)")
+                        RichText::new("LIVE STREAM & OBS-FREE VIDEO COMPOSITOR + DUAL VOD")
                             .size(12.0)
                             .strong()
                             .color(TEXT),
@@ -1879,6 +1885,18 @@ pub fn render_timecode_and_bridges(
                         } else {
                             pill(ui, "IDLE", PANEL_RAISE, DIVIDER, MUTED);
                         }
+                        if bst.vod_failover_active {
+                            pill(ui, "FAILOVER VOD", WARN_FILL, WARN_LINE, WARN_AMBER);
+                        }
+                        if bst.compositor_active {
+                            pill(
+                                ui,
+                                &format!("AV FRAME {}", bst.video_frames_rendered),
+                                INFO_FILL,
+                                INFO_LINE,
+                                AUDIOLINK_CYAN,
+                            );
+                        }
                         if bst.ffmpeg_available {
                             pill(ui, "ffmpeg READY", INFO_FILL, INFO_LINE, ACCENT_BLUE);
                         } else {
@@ -1888,7 +1906,7 @@ pub fn render_timecode_and_bridges(
                 });
 
                 ui.add_space(4.0);
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     ui.label(RichText::new("Platform").size(10.5).color(MUTED));
                     for &p in StreamPlatform::ALL {
                         if ui
@@ -1905,34 +1923,99 @@ pub fn render_timecode_and_bridges(
                             }
                         }
                     }
+                    ui.separator();
                     ui.checkbox(&mut broadcast.config.enable_ffmpeg, "Enable ffmpeg");
+                    ui.checkbox(
+                        &mut broadcast.config.video.enabled,
+                        "OBS-Free Video Compositor",
+                    );
+                    if broadcast.config.video.enabled {
+                        for &fmt in VideoPixelFormat::ALL {
+                            if ui
+                                .selectable_label(
+                                    broadcast.config.video.pixel_format == fmt,
+                                    RichText::new(fmt.label()).size(10.0),
+                                )
+                                .clicked()
+                            {
+                                broadcast.config.video.pixel_format = fmt;
+                            }
+                        }
+                        ui.label(
+                            RichText::new(format!(
+                                "{}x{}@{}fps",
+                                broadcast.config.video.width,
+                                broadcast.config.video.height,
+                                broadcast.config.video.fps
+                            ))
+                            .monospace()
+                            .size(10.0)
+                            .color(AUDIOLINK_CYAN),
+                        );
+                    }
                 });
 
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     ui.label(RichText::new("Ingest URL").size(10.5).color(MUTED));
                     ui.add(
                         egui::TextEdit::singleline(&mut broadcast.config.ingest_url)
-                            .desired_width(280.0),
+                            .desired_width(230.0),
                     );
                     ui.label(RichText::new("Key").size(10.5).color(MUTED));
                     ui.add(
                         egui::TextEdit::singleline(&mut broadcast.config.stream_key)
                             .password(true)
-                            .desired_width(140.0),
+                            .desired_width(115.0)
+                            .hint_text("Protected via WinCred"),
                     );
+                    if ui.button("Save Key").clicked() {
+                        let cfg_path = default_broadcast_config_path();
+                        match broadcast.config.save_to_path(&cfg_path) {
+                            Ok(()) => {
+                                let masked = broadcast.config.masked_stream_key();
+                                ui_state.broadcast_key_note = Some(if masked.is_empty() {
+                                    "Cleared protected stream key".into()
+                                } else {
+                                    format!("Protected in WinCred/DPAPI ({masked})")
+                                });
+                            }
+                            Err(e) => ui_state.broadcast_key_note = Some(e),
+                        }
+                    }
+                    if ui.button("Clear").clicked() {
+                        let cfg_path = default_broadcast_config_path();
+                        let _ = broadcast.config.clear_protected_key(Some(&cfg_path));
+                        ui_state.broadcast_key_note = Some("Stream key removed from vault".into());
+                    }
+                    let masked = broadcast.config.masked_stream_key();
+                    if !masked.is_empty() {
+                        pill(
+                            ui,
+                            &format!("VAULT {masked}"),
+                            OK_FILL,
+                            OK_LINE,
+                            OK_GREEN,
+                        );
+                    }
                     ui.label(RichText::new("TCP Fallback").size(10.5).color(MUTED));
                     ui.add(
                         egui::TextEdit::singleline(&mut ui_state.broadcast_tcp_input)
-                            .desired_width(135.0)
+                            .desired_width(115.0)
                             .hint_text("127.0.0.1:9100"),
                     );
                 });
 
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new("VOD Dir").size(10.5).color(MUTED));
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(RichText::new("Primary VOD").size(10.5).color(MUTED));
                     ui.add(
                         egui::TextEdit::singleline(&mut ui_state.broadcast_vod_dir)
-                            .desired_width(320.0),
+                            .desired_width(210.0),
+                    );
+                    ui.label(RichText::new("Failover VOD").size(10.5).color(MUTED));
+                    ui.add(
+                        egui::TextEdit::singleline(&mut ui_state.broadcast_backup_vod_dir)
+                            .desired_width(210.0)
+                            .hint_text("Optional dual-disk backup path"),
                     );
                     if bst.active {
                         if ui.button("Stop Offload").clicked() {
@@ -1943,9 +2026,12 @@ pub fn render_timecode_and_bridges(
                             ui_state.broadcast_tcp_input.trim().parse::<SocketAddr>().ok();
                         let vd = ui_state.broadcast_vod_dir.trim();
                         broadcast.config.vod_dir = (!vd.is_empty()).then(|| PathBuf::from(vd));
+                        let bd = ui_state.broadcast_backup_vod_dir.trim();
+                        broadcast.config.vod_backup_dir =
+                            (!bd.is_empty()).then(|| PathBuf::from(bd));
                         let _ = broadcast.start(rec.master_tap_ring.clone());
                     }
-                    if ui.button("Export VOD Chapters").clicked() {
+                    if ui.button("Export YouTube Chapters (.txt + .cue)").clicked() {
                         let vd = ui_state.broadcast_vod_dir.trim();
                         let dir = if vd.is_empty() {
                             crate::foh_io::default_recordings_dir().join("vod-archives")
@@ -1956,21 +2042,29 @@ pub fn render_timecode_and_bridges(
                     }
                 });
 
-                ui.add_space(4.0);
+                ui.add_space(3.0);
                 ui.label(
                     RichText::new(format!(
-                        "{} · Frames: {} · Streamed: {} KB · VOD Archived: {} KB",
+                        "{} · Audio: {} fr · Video: {} fr · Streamed: {} KB · VOD: {} KB (Backup: {} KB)",
                         bst.status_note,
                         bst.frames_processed,
+                        bst.video_frames_rendered,
                         bst.bytes_streamed / 1024,
-                        bst.bytes_archived / 1024
+                        bst.bytes_archived / 1024,
+                        bst.vod_backup_bytes_archived / 1024
                     ))
                     .monospace()
                     .size(10.5)
                     .color(TEXT_2),
                 );
+                if let Some(ref knote) = ui_state.broadcast_key_note {
+                    ui.label(RichText::new(knote).size(10.0).color(OK_GREEN));
+                }
                 if let Some(ref err) = bst.last_error {
                     ui.label(RichText::new(err).size(10.5).color(WARN_AMBER));
+                }
+                if let Some(ref berr) = bst.vod_backup_error {
+                    ui.label(RichText::new(berr).size(10.5).color(WARN_AMBER));
                 }
             });
     });
@@ -2194,4 +2288,725 @@ fn draw_automation_lane(
     }
     let px = rect.left() + playhead_frac.clamp(0.0, 1.0) * rect.width();
     painter.vline(px, rect.y_range(), Stroke::new(1.2, GOLD));
+}
+
+pub fn render_foh_calibration(
+    ui: &mut egui::Ui,
+    cal: &mut FohCalibrationEngine,
+    rec: &mut ShowRecorderEngine,
+    audio: &mut ConsoleAudioEngine,
+    ctrl: &mut ShowControlEngine,
+    store: &mut TelemetryStore,
+    ui_state: &mut ConsoleUiState,
+) {
+    let rec_st = rec.status();
+    let active_tele = if rec_st.recording {
+        rec_st.mastering
+    } else {
+        cal.mastering_telemetry
+    };
+
+    // Header bar
+    egui::Frame::new()
+        .fill(PANEL)
+        .stroke(Stroke::new(1.0, DIVIDER))
+        .corner_radius(4.0)
+        .inner_margin(egui::Margin::symmetric(10, 7))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal_wrapped(|ui| {
+                ui.label(
+                    RichText::new("FOH ACOUSTIC CALIBRATION & VOICEENHANCE")
+                        .size(12.5)
+                        .strong()
+                        .color(TEXT),
+                );
+                if cal.rta.frames_analyzed > 0 {
+                    pill(ui, "RTA ACTIVE", OK_FILL, OK_LINE, OK_GREEN);
+                } else {
+                    pill(ui, "RTA STANDBY", PANEL_RAISE, DIVIDER, MUTED);
+                }
+                pill(
+                    ui,
+                    &format!("NOTCHES {}/{}", cal.notch_bank.active_count(), MAX_FEEDBACK_NOTCHES),
+                    if cal.notch_bank.active_count() > 0 { WARN_FILL } else { PANEL_RAISE },
+                    if cal.notch_bank.active_count() > 0 { WARN_LINE } else { DIVIDER },
+                    if cal.notch_bank.active_count() > 0 { WARN_AMBER } else { MUTED },
+                );
+                pill(
+                    ui,
+                    &format!(
+                        "{:.1} LUFS · {:.1} dBTP",
+                        active_tele.lufs_integrated, active_tele.true_peak_dbtp
+                    ),
+                    INFO_FILL,
+                    INFO_LINE,
+                    AUDIOLINK_CYAN,
+                );
+                if cal.talkback.enabled {
+                    pill(ui, "VOICEENHANCE LIVE", OK_FILL, OK_LINE, OK_GREEN);
+                } else if cal.talkback.photon_exe.is_some() {
+                    pill(ui, "PHOTON READY", INFO_FILL, INFO_LINE, ACCENT_BLUE);
+                } else {
+                    pill(ui, "LOCAL VE DSP", PANEL_RAISE, DIVIDER, MUTED);
+                }
+                pill(
+                    ui,
+                    cal.ab_sync.active_slot.label(),
+                    if cal.ab_sync.active_slot == SoundcheckAbSlot::SoundcheckB {
+                        INFO_FILL
+                    } else {
+                        PANEL_RAISE
+                    },
+                    if cal.ab_sync.active_slot == SoundcheckAbSlot::SoundcheckB {
+                        AUDIOLINK_CYAN
+                    } else {
+                        DIVIDER
+                    },
+                    if cal.ab_sync.active_slot == SoundcheckAbSlot::SoundcheckB {
+                        AUDIOLINK_CYAN
+                    } else {
+                        TEXT_2
+                    },
+                );
+            });
+        });
+
+    let avail = ui.available_rect_before_wrap();
+    let gap = 8.0;
+    let right_w = 430.0;
+    let left_w = (avail.width() - right_w - gap).max(420.0);
+    let left_rect = Rect::from_min_size(avail.min, Vec2::new(left_w, avail.height()));
+    let right_rect = Rect::from_min_size(
+        Pos2::new(left_rect.right() + gap, avail.top()),
+        Vec2::new(right_w, avail.height()),
+    );
+
+    // Left Column: RTA vs Target Plot + Auto-EQ Suggestions + Feedback-Notch Filter Bank
+    ui.scope_builder(egui::UiBuilder::new().max_rect(left_rect), |ui| {
+        egui::Frame::new()
+            .fill(PANEL)
+            .stroke(Stroke::new(1.0, DIVIDER))
+            .corner_radius(4.0)
+            .inner_margin(egui::Margin::same(10))
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.set_min_height((left_rect.height() - 22.0).max(200.0));
+
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(
+                        RichText::new("31-BAND RTA vs REFERENCE TARGET")
+                            .size(11.5)
+                            .strong()
+                            .color(TEXT),
+                    );
+                    ui.separator();
+                    for &t in RtaReferenceTarget::ALL {
+                        if ui
+                            .selectable_label(
+                                cal.reference_target == t,
+                                RichText::new(t.label()).size(10.5),
+                            )
+                            .clicked()
+                        {
+                            cal.reference_target = t;
+                            cal.recompute_auto_eq();
+                        }
+                    }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.small_button("Reset Peaks").clicked() {
+                            cal.rta.reset_peaks();
+                        }
+                    });
+                });
+
+                let (rta_rect, _) = ui.allocate_exact_size(
+                    Vec2::new(ui.available_width(), 205.0),
+                    egui::Sense::hover(),
+                );
+                let target_curve = cal.rta.aligned_target_curve(cal.reference_target);
+                draw_rta_plot(ui.painter(), rta_rect, cal, &target_curve);
+
+                ui.add_space(6.0);
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(
+                        RichText::new("AUTO-EQ SUGGESTIONS")
+                            .size(11.0)
+                            .strong()
+                            .color(TEXT),
+                    );
+                    if ui.button("Compute Auto-EQ").clicked() {
+                        cal.recompute_auto_eq();
+                    }
+                    if ui.button("Apply to Mastering EQ").clicked() {
+                        cal.apply_auto_eq_to_mastering(Some(rec));
+                        ui_state.cal_status_note = Some("Applied Auto-EQ to 2-Track Mastering Chain".into());
+                    }
+                    let gig = store.snapshot.as_ref().is_some_and(|s| s.gig_mode);
+                    if ui
+                        .add_enabled(ui_state.foh_control_enabled && !gig, egui::Button::new("Send to Engine"))
+                        .clicked()
+                    {
+                        let cmd = cal.build_master_control_cmd();
+                        match store.pipe.send_master_control(cmd, gig) {
+                            Ok(()) => ui_state.cal_status_note = Some("Sent Auto-EQ MasterControlCmd via pipe".into()),
+                            Err(e) => ui_state.cal_status_note = Some(e),
+                        }
+                    }
+                    if ui.button("Reset EQ").clicked() {
+                        cal.reset_auto_eq(Some(rec));
+                        ui_state.cal_status_note = Some("Reset Mastering EQ flat".into());
+                    }
+                });
+
+                egui::Frame::new()
+                    .fill(BG)
+                    .stroke(Stroke::new(1.0, DIVIDER))
+                    .corner_radius(3.0)
+                    .inner_margin(egui::Margin::same(6))
+                    .show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        if cal.auto_eq.is_empty() {
+                            ui.label(
+                                RichText::new("Measured RTA within ±1.2 dB of reference target (no cuts/boosts needed)")
+                                    .size(10.5)
+                                    .color(OK_GREEN),
+                            );
+                        } else {
+                            for s in &cal.auto_eq {
+                                let col = if s.gain_db < 0.0 { WARN_AMBER } else { AUDIOLINK_CYAN };
+                                ui.label(
+                                    RichText::new(format!(
+                                        "Band {} · {:>6.0} Hz · Q {:.2} · {:+.1} dB  ({})",
+                                        s.band_idx + 1,
+                                        s.freq_hz,
+                                        s.q,
+                                        s.gain_db,
+                                        s.reason
+                                    ))
+                                    .monospace()
+                                    .size(10.5)
+                                    .color(col),
+                                );
+                            }
+                        }
+                    });
+
+                ui.add_space(6.0);
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(
+                        RichText::new("FEEDBACK-NOTCH FILTER BANK")
+                            .size(11.0)
+                            .strong()
+                            .color(TEXT),
+                    );
+                    if ui.checkbox(&mut cal.notch_bank.enabled, "Enabled").changed() {
+                        cal.notch_bank.rebuild_filters();
+                    }
+                    ui.checkbox(&mut cal.notch_bank.auto_hunt, "Auto-Hunt");
+                    ui.checkbox(&mut cal.notch_bank.frozen, "Freeze");
+                    ui.label(RichText::new("Sens").size(10.0).color(MUTED));
+                    ui.add(
+                        egui::DragValue::new(&mut cal.notch_bank.sensitivity_db)
+                            .range(4.0..=24.0)
+                            .speed(0.5)
+                            .suffix(" dB"),
+                    );
+                    if ui.button("Clear Unlocked").clicked() {
+                        cal.notch_bank.clear_unlocked();
+                    }
+                    if ui.button("Clear All").clicked() {
+                        cal.notch_bank.clear_all();
+                    }
+                });
+
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("Manual Notch").size(10.0).color(MUTED));
+                    ui.add(
+                        egui::DragValue::new(&mut ui_state.cal_manual_notch_hz)
+                            .range(60.0..=16_000.0)
+                            .speed(25.0)
+                            .suffix(" Hz"),
+                    );
+                    if ui.small_button("+ Add Notch").clicked() {
+                        let _ = cal.notch_bank.add_notch(
+                            ui_state.cal_manual_notch_hz,
+                            cal.notch_bank.default_q,
+                            cal.notch_bank.default_depth_db,
+                            0.0,
+                        );
+                    }
+                });
+
+                egui::ScrollArea::vertical()
+                    .id_salt("cal-notches-scroll")
+                    .show(ui, |ui| {
+                        let mut changed = false;
+                        for idx in 0..MAX_FEEDBACK_NOTCHES {
+                            let mut slot = cal.notch_bank.slots[idx].clone();
+                            ui.horizontal(|ui| {
+                                ui.label(
+                                    RichText::new(format!("N{}", idx + 1))
+                                        .monospace()
+                                        .size(10.5)
+                                        .color(if slot.active { DANGER_RED } else { MUTED }),
+                                );
+                                changed |= ui.checkbox(&mut slot.active, "").changed();
+                                changed |= ui.toggle_value(&mut slot.locked, "Lock").changed();
+                                changed |= ui
+                                    .add(
+                                        egui::DragValue::new(&mut slot.freq_hz)
+                                            .range(40.0..=18_000.0)
+                                            .speed(10.0)
+                                            .suffix(" Hz"),
+                                    )
+                                    .changed();
+                                changed |= ui
+                                    .add(
+                                        egui::DragValue::new(&mut slot.q)
+                                            .range(2.0..=30.0)
+                                            .speed(0.2)
+                                            .prefix("Q "),
+                                    )
+                                    .changed();
+                                changed |= ui
+                                    .add(
+                                        egui::DragValue::new(&mut slot.depth_db)
+                                            .range(-24.0..=-1.0)
+                                            .speed(0.5)
+                                            .suffix(" dB"),
+                                    )
+                                    .changed();
+                                if slot.detected_prominence_db > 0.0 {
+                                    ui.label(
+                                        RichText::new(format!("+{:.1} dB peak", slot.detected_prominence_db))
+                                            .monospace()
+                                            .size(10.0)
+                                            .color(WARN_AMBER),
+                                    );
+                                }
+                            });
+                            if changed {
+                                cal.notch_bank.slots[idx] = slot;
+                            }
+                        }
+                        if changed {
+                            cal.notch_bank.rebuild_filters();
+                        }
+                    });
+            });
+    });
+
+    // Right Column: ITU-R BS.1770-4 LUFS + TruePeak Limiter, Photon VoiceEnhance Talkback, Virtual Soundcheck A/B Sync
+    ui.scope_builder(egui::UiBuilder::new().max_rect(right_rect), |ui| {
+        egui::Frame::new()
+            .fill(PANEL)
+            .stroke(Stroke::new(1.0, DIVIDER))
+            .corner_radius(4.0)
+            .inner_margin(egui::Margin::same(10))
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.set_min_height((right_rect.height() - 22.0).max(200.0));
+
+                egui::ScrollArea::vertical()
+                    .id_salt("cal-right-scroll")
+                    .show(ui, |ui| {
+                        // 1. ITU-R BS.1770-4 LUFS + 4x True Peak Limiter
+                        ui.label(
+                            RichText::new("ITU-R BS.1770-4 LUFS & 4x TRUE PEAK LIMITER")
+                                .size(11.5)
+                                .strong()
+                                .color(TEXT),
+                        );
+                        ui.add_space(4.0);
+                        ui.horizontal(|ui| {
+                            kv_badge(
+                                ui,
+                                "LUFS-I",
+                                &format!("{:.1}", active_tele.lufs_integrated),
+                                AUDIOLINK_CYAN,
+                            );
+                            kv_badge(
+                                ui,
+                                "M",
+                                &format!("{:.1}", active_tele.lufs_momentary),
+                                TEXT_2,
+                            );
+                            kv_badge(
+                                ui,
+                                "S",
+                                &format!("{:.1}", active_tele.lufs_short_term),
+                                TEXT_2,
+                            );
+                            kv_badge(
+                                ui,
+                                "dBTP",
+                                &format!("{:.1}", active_tele.true_peak_dbtp),
+                                if active_tele.true_peak_dbtp > -0.3 {
+                                    DANGER_RED
+                                } else {
+                                    OK_GREEN
+                                },
+                            );
+                        });
+                        ui.horizontal(|ui| {
+                            let delta = active_tele.lufs_integrated - cal.target_lufs;
+                            kv_badge(
+                                ui,
+                                "DELTA",
+                                &format!("{:+.1} LU", delta),
+                                if delta.abs() <= 1.5 { OK_GREEN } else { WARN_AMBER },
+                            );
+                            kv_badge(
+                                ui,
+                                "LIM GR",
+                                &format!("{:.1} dB", active_tele.limiter_gr_db),
+                                WARN_AMBER,
+                            );
+                            kv_badge(
+                                ui,
+                                "COMP GR",
+                                &format!("{:.1} dB", active_tele.comp_gr_db),
+                                ACCENT_BLUE,
+                            );
+                        });
+
+                        let mut m = cal.mastering_settings;
+                        let mut m_dirty = false;
+                        ui.horizontal(|ui| {
+                            m_dirty |= ui.checkbox(&mut m.bypass, "Bypass").changed();
+                            m_dirty |= ui.checkbox(&mut m.comp_enabled, "Comp").changed();
+                            m_dirty |= ui.checkbox(&mut m.limiter_enabled, "TruePeak Lim").changed();
+                        });
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new("Target LUFS").size(10.5).color(MUTED));
+                            ui.add(egui::Slider::new(&mut cal.target_lufs, -24.0..=-6.0).fixed_decimals(1));
+                        });
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new("Ceiling dBTP").size(10.5).color(MUTED));
+                            m_dirty |= ui
+                                .add(egui::Slider::new(&mut m.limiter_ceiling_dbtp, -12.0..=0.0).fixed_decimals(1))
+                                .changed();
+                        });
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new("Comp Thresh").size(10.5).color(MUTED));
+                            m_dirty |= ui
+                                .add(egui::Slider::new(&mut m.comp_threshold_db, -36.0..=0.0).fixed_decimals(1))
+                                .changed();
+                        });
+                        if m_dirty {
+                            cal.apply_mastering_settings(m, Some(rec));
+                        }
+
+                        ui.separator();
+
+                        // 2. Photon VoiceEnhance Live Mic Talkback Toggle
+                        ui.horizontal(|ui| {
+                            ui.label(
+                                RichText::new("PHOTON VOICEENHANCE TALKBACK")
+                                    .size(11.5)
+                                    .strong()
+                                    .color(TEXT),
+                            );
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                if cal.talkback.enabled {
+                                    pill(ui, "MIC LIVE", OK_FILL, OK_LINE, OK_GREEN);
+                                } else {
+                                    pill(ui, "MUTED", PANEL_RAISE, DIVIDER, MUTED);
+                                }
+                            });
+                        });
+                        ui.add_space(3.0);
+
+                        let tb_btn = egui::Button::new(
+                            RichText::new(if cal.talkback.enabled {
+                                "TALKBACK ACTIVE  (Click to Mute)"
+                            } else {
+                                "TALKBACK MUTED  (Click for VoiceEnhance Live)"
+                            })
+                            .size(12.0)
+                            .strong()
+                            .color(if cal.talkback.enabled { Color32::WHITE } else { TEXT }),
+                        )
+                        .min_size(Vec2::new(ui.available_width(), 30.0))
+                        .fill(if cal.talkback.enabled {
+                            Color32::from_rgb(0x1B, 0x5E, 0x3A)
+                        } else {
+                            PANEL_RAISE
+                        })
+                        .stroke(Stroke::new(
+                            1.2,
+                            if cal.talkback.enabled { OK_GREEN } else { DIVIDER },
+                        ))
+                        .corner_radius(4.0);
+                        if ui.add(tb_btn).clicked() {
+                            cal.talkback.toggle(&ctrl.bridge);
+                        }
+
+                        ui.add_space(4.0);
+                        ui.horizontal_wrapped(|ui| {
+                            ui.label(RichText::new("Preset").size(10.0).color(MUTED));
+                            for &preset in VoiceEnhancePreset::ALL {
+                                if ui
+                                    .selectable_label(
+                                        cal.talkback.preset == preset,
+                                        RichText::new(preset.label()).size(10.0),
+                                    )
+                                    .clicked()
+                                {
+                                    cal.talkback.preset = preset;
+                                    cal.talkback.recompute_dsp(cal.sample_rate);
+                                }
+                            }
+                        });
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new("Mic Ch").size(10.0).color(MUTED));
+                            let mut mic_i = (cal.talkback.mic_channel + 1) as i32;
+                            if ui.add(egui::DragValue::new(&mut mic_i).range(1..=64)).changed() {
+                                cal.talkback.mic_channel = mic_i.clamp(1, 64) as usize - 1;
+                            }
+                            ui.label(RichText::new("dLive TB Ch").size(10.0).color(MUTED));
+                            let mut ch_i = cal.talkback.dlive_talkback_ch as i32;
+                            if ui.add(egui::DragValue::new(&mut ch_i).range(1..=128)).changed() {
+                                cal.talkback.dlive_talkback_ch = ch_i.clamp(1, 128) as u8;
+                            }
+                            ui.label(RichText::new("Duck").size(10.0).color(MUTED));
+                            ui.add(
+                                egui::DragValue::new(&mut cal.talkback.duck_program_db)
+                                    .range(-24.0..=0.0)
+                                    .speed(0.5)
+                                    .suffix(" dB"),
+                            );
+                        });
+                        ui.label(
+                            RichText::new(format!(
+                                "{} · {}",
+                                cal.talkback.algorithm().label(),
+                                cal.talkback.status_note
+                            ))
+                            .size(10.0)
+                            .color(MUTED),
+                        );
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new("Denoise").size(10.0).color(MUTED));
+                            ui.add(egui::Slider::new(&mut cal.talkback.denoise, 0.0..=1.0).fixed_decimals(2));
+                        });
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new("Dereverb").size(10.0).color(MUTED));
+                            ui.add(egui::Slider::new(&mut cal.talkback.dereverb_room, 0.0..=1.0).fixed_decimals(2));
+                        });
+
+                        ui.separator();
+
+                        // 3. Virtual Soundcheck A/B Snapshot Sync with dLive Scenes
+                        ui.label(
+                            RichText::new("VIRTUAL SOUNDCHECK A/B & dLIVE SCENE SYNC")
+                                .size(11.5)
+                                .strong()
+                                .color(TEXT),
+                        );
+                        ui.add_space(4.0);
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new("A (Live) Sc").size(10.5).color(MUTED));
+                            let mut sa = cal.ab_sync.slot_a.dlive_scene as i32;
+                            if ui.add(egui::DragValue::new(&mut sa).range(1..=500)).changed() {
+                                cal.ab_sync.slot_a.dlive_scene = sa.clamp(1, 500) as u16;
+                            }
+                            ui.label(RichText::new("B (Soundcheck) Sc").size(10.5).color(MUTED));
+                            let mut sb = cal.ab_sync.slot_b.dlive_scene as i32;
+                            if ui.add(egui::DragValue::new(&mut sb).range(1..=500)).changed() {
+                                cal.ab_sync.slot_b.dlive_scene = sb.clamp(1, 500) as u16;
+                            }
+                        });
+                        ui.checkbox(
+                            &mut cal.ab_sync.auto_sync_chapter_scenes,
+                            "Auto-sync playback chapter scene recalls -> dLive",
+                        );
+
+                        let is_a = cal.ab_sync.active_slot == SoundcheckAbSlot::LiveA;
+                        ui.horizontal(|ui| {
+                            let btn_a = egui::Button::new(
+                                RichText::new(format!(
+                                    "A · LIVE FOH (Sc {:03})",
+                                    cal.ab_sync.slot_a.dlive_scene
+                                ))
+                                .size(11.0)
+                                .strong()
+                                .color(if is_a { TEXT } else { MUTED }),
+                            )
+                            .fill(if is_a { OK_FILL } else { PANEL_RAISE })
+                            .stroke(Stroke::new(1.0, if is_a { OK_GREEN } else { DIVIDER }));
+                            if ui.add(btn_a).clicked() {
+                                let take = ui_state.last_take_dir.clone();
+                                match cal.switch_ab_snapshot(
+                                    SoundcheckAbSlot::LiveA,
+                                    rec,
+                                    audio,
+                                    ctrl,
+                                    take.as_deref(),
+                                    ui_state.loop_virtual_soundcheck,
+                                ) {
+                                    Ok(sc) => ui_state.cal_status_note = Some(format!("Switched A (Live) -> dLive Sc {sc:03}")),
+                                    Err(e) => ui_state.cal_status_note = Some(e),
+                                }
+                            }
+
+                            let btn_b = egui::Button::new(
+                                RichText::new(format!(
+                                    "B · SOUNDCHECK (Sc {:03})",
+                                    cal.ab_sync.slot_b.dlive_scene
+                                ))
+                                .size(11.0)
+                                .strong()
+                                .color(if !is_a { AUDIOLINK_CYAN } else { MUTED }),
+                            )
+                            .fill(if !is_a { INFO_FILL } else { PANEL_RAISE })
+                            .stroke(Stroke::new(1.0, if !is_a { AUDIOLINK_CYAN } else { DIVIDER }));
+                            if ui.add(btn_b).clicked() {
+                                let take = ui_state.last_take_dir.clone();
+                                match cal.switch_ab_snapshot(
+                                    SoundcheckAbSlot::SoundcheckB,
+                                    rec,
+                                    audio,
+                                    ctrl,
+                                    take.as_deref(),
+                                    ui_state.loop_virtual_soundcheck,
+                                ) {
+                                    Ok(sc) => ui_state.cal_status_note = Some(format!("Switched B (Soundcheck) -> dLive Sc {sc:03}")),
+                                    Err(e) => ui_state.cal_status_note = Some(e),
+                                }
+                            }
+                        });
+                        ui.label(
+                            RichText::new(&cal.ab_sync.last_sync_status)
+                                .monospace()
+                                .size(10.0)
+                                .color(AUDIOLINK_CYAN),
+                        );
+                        if let Some(ref note) = ui_state.cal_status_note {
+                            ui.label(RichText::new(note).size(10.0).color(TEXT_2));
+                        }
+                    });
+            });
+    });
+
+    ui.allocate_rect(avail, egui::Sense::hover());
+}
+
+fn draw_rta_plot(
+    painter: &egui::Painter,
+    rect: Rect,
+    cal: &FohCalibrationEngine,
+    target_curve: &[f32; RTA_BAND_COUNT],
+) {
+    painter.rect_filled(rect, 3.0, BG);
+    painter.rect_stroke(rect, 3.0, Stroke::new(1.0, DIVIDER), StrokeKind::Inside);
+
+    let pad_l = 32.0;
+    let pad_r = 10.0;
+    let pad_t = 10.0;
+    let pad_b = 20.0;
+    let plot = Rect::from_min_max(
+        Pos2::new(rect.left() + pad_l, rect.top() + pad_t),
+        Pos2::new(rect.right() - pad_r, rect.bottom() - pad_b),
+    );
+    if plot.width() <= 10.0 || plot.height() <= 10.0 {
+        return;
+    }
+
+    let min_db = -72.0f32;
+    let max_db = 6.0f32;
+    let db_to_y = |db: f32| -> f32 {
+        let norm = ((db - min_db) / (max_db - min_db)).clamp(0.0, 1.0);
+        plot.bottom() - norm * plot.height()
+    };
+    let freq_to_x = |hz: f32| -> f32 {
+        let lo = 20.0f32.ln();
+        let hi = 20_000.0f32.ln();
+        let t = ((hz.clamp(20.0, 20_000.0).ln() - lo) / (hi - lo)).clamp(0.0, 1.0);
+        plot.left() + t * plot.width()
+    };
+
+    // dB grid lines
+    for &db in &[0.0f32, -12.0, -24.0, -36.0, -48.0, -60.0] {
+        let y = db_to_y(db);
+        painter.hline(plot.x_range(), y, Stroke::new(1.0, DIVIDER.gamma_multiply(0.55)));
+        painter.text(
+            Pos2::new(rect.left() + 4.0, y),
+            egui::Align2::LEFT_CENTER,
+            format!("{db:.0}"),
+            FontId::monospace(8.5),
+            MUTED,
+        );
+    }
+
+    // Frequency grid lines
+    for &(hz, lbl) in &[
+        (31.5, "31"),
+        (63.0, "63"),
+        (125.0, "125"),
+        (250.0, "250"),
+        (500.0, "500"),
+        (1000.0, "1k"),
+        (2000.0, "2k"),
+        (4000.0, "4k"),
+        (8000.0, "8k"),
+        (16000.0, "16k"),
+    ] {
+        let x = freq_to_x(hz);
+        painter.vline(x, plot.y_range(), Stroke::new(1.0, DIVIDER.gamma_multiply(0.45)));
+        painter.text(
+            Pos2::new(x, rect.bottom() - 8.0),
+            egui::Align2::CENTER_CENTER,
+            lbl,
+            FontId::monospace(8.5),
+            MUTED,
+        );
+    }
+
+    // 31-band RTA bars + measured polyline + peak hold dots
+    let bar_w = (plot.width() / (RTA_BAND_COUNT as f32) - 2.0).max(2.0);
+    let mut meas_pts = Vec::with_capacity(RTA_BAND_COUNT);
+    let mut targ_pts = Vec::with_capacity(RTA_BAND_COUNT);
+    for i in 0..RTA_BAND_COUNT {
+        let x = freq_to_x(RTA_BAND_FREQS_HZ[i]);
+        let y_meas = db_to_y(cal.rta.bands_db[i]);
+        let y_peak = db_to_y(cal.rta.peak_hold_db[i]);
+        let y_targ = db_to_y(target_curve[i]);
+
+        painter.rect_filled(
+            Rect::from_min_max(
+                Pos2::new(x - bar_w * 0.5, y_meas),
+                Pos2::new(x + bar_w * 0.5, plot.bottom()),
+            ),
+            1.0,
+            AUDIOLINK_CYAN.gamma_multiply(0.20),
+        );
+        painter.line_segment(
+            [Pos2::new(x - bar_w * 0.45, y_peak), Pos2::new(x + bar_w * 0.45, y_peak)],
+            Stroke::new(1.2, ACCENT_BLUE.gamma_multiply(0.75)),
+        );
+        meas_pts.push(Pos2::new(x, y_meas));
+        targ_pts.push(Pos2::new(x, y_targ));
+    }
+
+    if targ_pts.len() >= 2 {
+        painter.extend(egui::Shape::dashed_line(
+            &targ_pts,
+            Stroke::new(1.5, GOLD),
+            5.0,
+            4.0,
+        ));
+    }
+    if meas_pts.len() >= 2 {
+        painter.add(egui::Shape::line(meas_pts, Stroke::new(2.0, AUDIOLINK_CYAN)));
+    }
+
+    // Active feedback notch markers
+    for slot in &cal.notch_bank.slots {
+        if slot.active {
+            let nx = freq_to_x(slot.freq_hz);
+            painter.vline(nx, plot.y_range(), Stroke::new(1.4, DANGER_RED));
+        }
+    }
 }
