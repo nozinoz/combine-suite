@@ -77,7 +77,45 @@ pub fn handle_json_rpc_line(line: &str, db_path: &Path) -> Option<String> {
                     },
                     {
                         "name": "generate_draft_bundle",
-                        "description": "Run all 4 read-only autonomous studio draft pipelines (Camelot set arc, Ghost-Cue/forensics triage, Trellis automation lanes, missing-track diagnostics) emitting reviewable diff JSON.",
+                        "description": "Run all 5 read-only autonomous studio draft pipelines (Camelot set arc, Smart Set & Mashup planner, Ghost-Cue/forensics triage, Trellis automation lanes, missing-track diagnostics) emitting reviewable diff JSON.",
+                        "inputSchema": {
+                            "type": "object",
+                            "properties": {
+                                "min_bpm": { "type": "number" },
+                                "max_bpm": { "type": "number" },
+                                "start_key": { "type": "string" },
+                                "limit": { "type": "integer" }
+                            }
+                        }
+                    },
+                    {
+                        "name": "plan_smart_set",
+                        "description": "On-device Smart Set & Mashup planner scoring Camelot harmony, vocal/bass frequency-band compatibility, and phrase boundary / missing cue readiness read-only.",
+                        "inputSchema": {
+                            "type": "object",
+                            "properties": {
+                                "min_bpm": { "type": "number" },
+                                "max_bpm": { "type": "number" },
+                                "start_key": { "type": "string" },
+                                "limit": { "type": "integer" }
+                            }
+                        }
+                    },
+                    {
+                        "name": "plan_mashup_pairs",
+                        "description": "Score top harmonic + vocal/bass compatible Mashup pairs and generate EQ/stem curve presets read-only.",
+                        "inputSchema": {
+                            "type": "object",
+                            "properties": {
+                                "min_bpm": { "type": "number" },
+                                "max_bpm": { "type": "number" },
+                                "limit": { "type": "integer" }
+                            }
+                        }
+                    },
+                    {
+                        "name": "generate_smart_mashup_draft",
+                        "description": "Generate an inspectable Smart Set Gig Order + Mashup curve preset + phrase check diff draft for Field Diff Table review.",
                         "inputSchema": {
                             "type": "object",
                             "properties": {
@@ -127,6 +165,27 @@ fn dispatch_tool_call(id: &Value, params: &Value, db_path: &Path) -> Value {
             let limit = args.get("limit").and_then(Value::as_u64).unwrap_or(12) as usize;
             drafts::generate_all_drafts(db_path, min_bpm, max_bpm, start_key, limit)
                 .map(|b| json!(b))
+        }
+        "plan_smart_set" => {
+            let min_bpm = args.get("min_bpm").and_then(Value::as_f64).unwrap_or(118.0);
+            let max_bpm = args.get("max_bpm").and_then(Value::as_f64).unwrap_or(130.0);
+            let start_key = args.get("start_key").and_then(Value::as_str).unwrap_or("8A");
+            let limit = args.get("limit").and_then(Value::as_u64).unwrap_or(12) as usize;
+            librarian::plan_smart_set(db_path, min_bpm, max_bpm, start_key, limit).map(|p| json!(p))
+        }
+        "plan_mashup_pairs" => {
+            let min_bpm = args.get("min_bpm").and_then(Value::as_f64).unwrap_or(118.0);
+            let max_bpm = args.get("max_bpm").and_then(Value::as_f64).unwrap_or(130.0);
+            let limit = args.get("limit").and_then(Value::as_u64).unwrap_or(8) as usize;
+            librarian::plan_mashup_pairs(db_path, min_bpm, max_bpm, limit).map(|p| json!(p))
+        }
+        "generate_smart_mashup_draft" => {
+            let min_bpm = args.get("min_bpm").and_then(Value::as_f64).unwrap_or(118.0);
+            let max_bpm = args.get("max_bpm").and_then(Value::as_f64).unwrap_or(130.0);
+            let start_key = args.get("start_key").and_then(Value::as_str).unwrap_or("8A");
+            let limit = args.get("limit").and_then(Value::as_u64).unwrap_or(12) as usize;
+            drafts::generate_smart_set_mashup_draft(db_path, min_bpm, max_bpm, start_key, limit)
+                .map(|d| json!(d))
         }
         _ => Err(format!("Unknown tool: {name}")),
     };
@@ -188,6 +247,9 @@ mod tests {
         assert!(list_reply.contains("audit_library"));
         assert!(list_reply.contains("build_set"));
         assert!(list_reply.contains("generate_draft_bundle"));
+        assert!(list_reply.contains("plan_smart_set"));
+        assert!(list_reply.contains("plan_mashup_pairs"));
+        assert!(list_reply.contains("generate_smart_mashup_draft"));
 
         let call_reply = handle_json_rpc_line(
             r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"audit_library","arguments":{}}}"#,
@@ -204,6 +266,21 @@ mod tests {
         .unwrap();
         assert!(drafts_reply.contains("combine.assist.bundle.v1"));
         assert!(drafts_reply.contains("read_only_enforced"));
+
+        let smart_reply = handle_json_rpc_line(
+            r#"{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"plan_smart_set","arguments":{"start_key":"8A","min_bpm":118,"max_bpm":130,"limit":4}}}"#,
+            &db,
+        )
+        .unwrap();
+        assert!(smart_reply.contains("average_compatibility"));
+        assert!(smart_reply.contains("phrase_check"));
+
+        let mashup_draft_reply = handle_json_rpc_line(
+            r#"{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"generate_smart_mashup_draft","arguments":{"start_key":"8A","min_bpm":118,"max_bpm":130,"limit":4}}}"#,
+            &db,
+        )
+        .unwrap();
+        assert!(mashup_draft_reply.contains("propose_gig_order_slot"));
 
         let _ = std::fs::remove_dir_all(&dir);
     }

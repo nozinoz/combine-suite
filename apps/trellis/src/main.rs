@@ -3,6 +3,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod sequence;
+mod sync;
 
 use combine_api::trellis::BeatTick;
 use combine_engine::trellis::TrellisPreset;
@@ -14,6 +15,10 @@ use sequence::{
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use sync::{
+    EhDeckTarget, MasterClockReceiver, StemChopKind, TrellisAudioLinkPresetBank,
+    DEFAULT_STAGE_CLOCK_PORT,
+};
 
 const BUILD_INFO: &str = concat!(
     "app=trellis version=",
@@ -64,6 +69,9 @@ struct ShotState {
 struct TrellisApp {
     project: TrellisProject,
     perf_script: PerfCaptureScript,
+    clock_receiver: MasterClockReceiver,
+    target_deck: EhDeckTarget,
+    stem_chop: StemChopKind,
     selected_lane: usize,
     cursor_beats: f32,
     hand_override_test: bool,
@@ -102,9 +110,13 @@ impl TrellisApp {
             .and_then(|p| PerfCaptureScript::load_json(p).ok())
             .unwrap_or_else(PerfCaptureScript::demo);
 
+        let bpm = project.bpm;
         Self {
             project,
             perf_script,
+            clock_receiver: MasterClockReceiver::new(bpm),
+            target_deck: EhDeckTarget::E,
+            stem_chop: StemChopKind::Vocals,
             selected_lane: 0,
             cursor_beats: 4.0,
             hand_override_test: false,
@@ -157,6 +169,22 @@ impl TrellisApp {
     }
 
     fn render_workspace(&mut self, ui: &mut egui::Ui) {
+        if self.clock_receiver.enabled {
+            if let Some(snap) = self.clock_receiver.poll_udp() {
+                let lock = self.clock_receiver.sample_lock(48_000.0, self.project.bars);
+                let evals = self.project.lock_to_master_clock(&lock, 48_000.0);
+                self.cursor_beats = (lock.beat as f32).clamp(0.0, 16.0);
+                self.status = Some(format!(
+                    "Master Clock ({}) -> Deck {} · {:.1} BPM · beat {:.2} · {} active lanes (err {:.2}ms)",
+                    snap.source,
+                    self.target_deck.letter(),
+                    lock.bpm,
+                    lock.beat,
+                    evals.len(),
+                    lock.phase_error_ms
+                ));
+            }
+        }
         egui::Frame::new()
             .fill(BG)
             .inner_margin(20)
@@ -268,6 +296,45 @@ impl TrellisApp {
                                                 };
                                                 ui.close();
                                             }
+                                            if ui.button("Export E-H Stem-Chop .cscript").clicked() {
+                                                let out = std::env::temp_dir().join(format!(
+                                                    "trellis-deck-{}-{}.cscript",
+                                                    self.target_deck.letter().to_ascii_lowercase(),
+                                                    self.stem_chop.as_str()
+                                                ));
+                                                self.status = match self.project.export_eh_stem_chop_cscript(
+                                                    &out,
+                                                    self.target_deck,
+                                                    self.stem_chop,
+                                                ) {
+                                                    Ok(()) => Some(format!(
+                                                        "Saved Deck {} {} .cscript -> {}",
+                                                        self.target_deck.letter(),
+                                                        self.stem_chop.label(),
+                                                        out.display()
+                                                    )),
+                                                    Err(e) => Some(e),
+                                                };
+                                                ui.close();
+                                            }
+                                            if ui.button("Export AudioLink Bank JSON").clicked() {
+                                                let bank = TrellisAudioLinkPresetBank::from_project(
+                                                    &self.project,
+                                                    self.target_deck,
+                                                    self.stem_chop,
+                                                    48_000,
+                                                );
+                                                let out = std::env::temp_dir()
+                                                    .join("trellis-audiolink-bank.json");
+                                                self.status = match bank.save_json(&out) {
+                                                    Ok(()) => Some(format!(
+                                                        "Saved AudioLink/combine-link bank -> {}",
+                                                        out.display()
+                                                    )),
+                                                    Err(e) => Some(e),
+                                                };
+                                                ui.close();
+                                            }
                                         },
                                     );
 
@@ -346,6 +413,33 @@ impl TrellisApp {
                     ui.label(RichText::new("Inspect Beat:").size(12.5).color(MUTED));
                     ui.add(egui::Slider::new(&mut self.cursor_beats, 0.0..=16.0));
                     ui.checkbox(&mut self.hand_override_test, "Simulate 1-bar Hand Takeover");
+                    ui.separator();
+                    let sync_on = self.clock_receiver.enabled;
+                    if ui
+                        .selectable_label(sync_on, RichText::new(if sync_on { "Sync RX ON" } else { "Sync RX" }).color(if sync_on { OK_TEXT } else { MUTED }))
+                        .clicked()
+                    {
+                        let next = !sync_on;
+                        let addr = format!("0.0.0.0:{DEFAULT_STAGE_CLOCK_PORT}");
+                        if let Err(e) = self.clock_receiver.set_udp_enabled(next, &addr) {
+                            if next && self.clock_receiver.set_udp_enabled(true, "127.0.0.1:0").is_ok() {
+                                self.status = Some(format!("Trellis Sync RX bound ephemeral -> Deck {}", self.target_deck.letter()));
+                            } else {
+                                self.status = Some(format!("Sync RX error: {e}"));
+                            }
+                        }
+                    }
+                    for deck in EhDeckTarget::ALL {
+                        if ui.selectable_label(self.target_deck == deck, format!("{}", deck.letter())).clicked() {
+                            self.target_deck = deck;
+                            self.clock_receiver.target_deck = deck;
+                        }
+                    }
+                    for stem in StemChopKind::ALL {
+                        if ui.selectable_label(self.stem_chop == stem, stem.label()).clicked() {
+                            self.stem_chop = stem;
+                        }
+                    }
                 });
                 ui.add_space(12.0);
 

@@ -268,9 +268,8 @@ impl AssistApp {
     }
 }
 
-impl eframe::App for AssistApp {
-    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
-        let ctx = ui.ctx().clone();
+impl AssistApp {
+    fn render_workspace(&mut self, ui: &mut egui::Ui) {
         egui::CentralPanel::default()
             .frame(egui::Frame::new().fill(BG).inner_margin(24))
             .show(ui, |ui| {
@@ -380,7 +379,24 @@ impl eframe::App for AssistApp {
                                                 .map_err(|e| e.to_string())
                                         }) {
                                         Ok(()) => Some(format!(
-                                            "Exported 4-pipeline draft bundle -> {}",
+                                            "Exported 5-pipeline draft bundle -> {}",
+                                            out.display()
+                                        )),
+                                        Err(e) => Some(e),
+                                    };
+                                }
+                                if ui.button("Export Accepted JSON").clicked() {
+                                    let out = std::env::temp_dir()
+                                        .join("combine-assist-accepted.json");
+                                    self.status_note = match self
+                                        .draft_bundle
+                                        .accepted_summary_json()
+                                        .and_then(|s| {
+                                            std::fs::write(&out, s)
+                                                .map_err(|e| e.to_string())
+                                        }) {
+                                        Ok(()) => Some(format!(
+                                            "Exported Accepted Gig/Mashup JSON -> {}",
                                             out.display()
                                         )),
                                         Err(e) => Some(e),
@@ -839,6 +855,13 @@ impl eframe::App for AssistApp {
                         });
                 });
             });
+    }
+}
+
+impl eframe::App for AssistApp {
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        let ctx = ui.ctx().clone();
+        self.render_workspace(ui);
         self.step_screenshot(&ctx);
     }
 }
@@ -988,7 +1011,27 @@ mod tests {
         };
         let drafts_raw = export_drafts_bundle_json(&drafts_cli).unwrap();
         let bundle: AssistDraftBundle = serde_json::from_str(&drafts_raw).unwrap();
-        assert_eq!(bundle.drafts.len(), 4);
+        assert_eq!(bundle.drafts.len(), 5);
         assert!(bundle.read_only_enforced);
+    }
+
+    #[test]
+    fn assist_ui_renders_smart_set_mashup_field_diff_table_headless() {
+        let ctx = egui::Context::default();
+        let cli = Cli {
+            demo: true,
+            ..Default::default()
+        };
+        let mut app = AssistApp::new(&ctx, &cli);
+        app.active_pipeline = DraftPipelineKind::SmartSetMashupPlanner;
+        let mut raw = egui::RawInput::default();
+        raw.screen_rect = Some(egui::Rect::from_min_size(
+            egui::Pos2::ZERO,
+            egui::Vec2::new(1120.0, 720.0),
+        ));
+        let mut out = ctx.run_ui(raw, |ui| {
+            app.render_workspace(ui);
+        });
+        out.textures_delta.clear();
     }
 }

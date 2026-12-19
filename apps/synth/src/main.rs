@@ -13,6 +13,10 @@ use combine_synth::presets::{SynthPresetBank, SynthPresetEntry};
 use combine_synth::sequencer::{
     bounce_stem_wav, render_pattern_to_samples, Sequencer, SynthProject, NUM_STEPS,
 };
+use combine_synth::sync::{
+    AudioLinkPresetBank, EhDeckTarget, MasterClockReceiver, StemChopKind,
+    DEFAULT_STAGE_CLOCK_PORT,
+};
 use eframe::egui::{self, Color32, Pos2, Rect, RichText, Stroke, StrokeKind, Vec2};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -96,6 +100,9 @@ struct ShotState {
 struct SynthApp {
     tab: UiTab,
     link_enabled: bool,
+    clock_receiver: MasterClockReceiver,
+    target_deck: EhDeckTarget,
+    stem_chop: StemChopKind,
     patch: SynthPatch,
     seq: Sequencer,
     groove_pattern: GrooveboxPattern,
@@ -169,6 +176,9 @@ impl SynthApp {
         Self {
             tab,
             link_enabled: false,
+            clock_receiver: MasterClockReceiver::new(groove_pattern.bpm as f64),
+            target_deck: EhDeckTarget::E,
+            stem_chop: StemChopKind::Vocals,
             patch,
             seq,
             groove_pattern,
@@ -413,6 +423,35 @@ impl SynthApp {
 
     fn render_ui(&mut self, ui: &mut egui::Ui) {
         let mut dirty_dsp = false;
+        if self.clock_receiver.enabled {
+            if let Some(snap) = self.clock_receiver.poll_udp() {
+                let lock = self.clock_receiver.sample_lock(self.audio.sample_rate as f64, NUM_STEPS);
+                self.groove_pattern.bpm = lock.bpm as f32;
+                self.seq.bpm = lock.bpm as f32;
+                self.groove_running = lock.playing;
+                self.seq.running = lock.playing;
+                self.groove_step = lock.step_idx;
+                self.seq.current_step = lock.step_idx;
+                if let Ok(mut g) = self.audio.shared.lock() {
+                    let mut tmp_synth = std::mem::replace(
+                        &mut g.synth,
+                        PolySynth::new(self.audio.sample_rate as f64, self.patch.clone()),
+                    );
+                    g.sequencer.sync_to_sample_lock(&lock, &mut tmp_synth);
+                    g.groovebox.sync_to_sample_lock(&lock, &mut tmp_synth);
+                    g.synth = tmp_synth;
+                }
+                self.status = Some(format!(
+                    "Master Clock ({}) -> Deck {} · {:.1} BPM · beat {:.2} · err {:.2}ms",
+                    snap.source,
+                    self.target_deck.letter(),
+                    lock.bpm,
+                    snap.beat,
+                    lock.phase_error_ms
+                ));
+                dirty_dsp = true;
+            }
+        }
         egui::CentralPanel::default()
             .frame(egui::Frame::new().fill(BG).inner_margin(12))
             .show(ui, |ui| {
@@ -571,6 +610,50 @@ impl SynthApp {
                                         } else {
                                             self.status =
                                                 Some("Link OFF · independent transport".into());
+                                        }
+                                    }
+
+                                    // Master Clock Sync Receiver (CLNK / combine-link -> E-H)
+                                    let sync_on = self.clock_receiver.enabled;
+                                    let sync_btn = egui::Button::new(
+                                        RichText::new(if sync_on { "Sync RX" } else { "Sync" })
+                                            .size(11.0)
+                                            .strong()
+                                            .color(if sync_on { BG } else { MUTED }),
+                                    )
+                                    .fill(if sync_on { OK_TEXT } else { PANEL_RAISE })
+                                    .corner_radius(4.0)
+                                    .min_size(Vec2::new(56.0, 22.0));
+                                    if ui
+                                        .add(sync_btn)
+                                        .on_hover_text("Toggle master-clock beat/phase UDP receiver (CLNK port 20808)")
+                                        .clicked()
+                                    {
+                                        let next = !sync_on;
+                                        let addr = format!("0.0.0.0:{DEFAULT_STAGE_CLOCK_PORT}");
+                                        match self.clock_receiver.set_udp_enabled(next, &addr) {
+                                            Ok(()) => {
+                                                self.status = Some(if next {
+                                                    format!("Master Clock RX listening on {addr} -> Deck {}", self.target_deck.letter())
+                                                } else {
+                                                    "Master Clock RX stopped".into()
+                                                });
+                                            }
+                                            Err(e) => {
+                                                // Fallback to ephemeral port if 20808 is already bound by combine-link
+                                                if next && self.clock_receiver.set_udp_enabled(true, "127.0.0.1:0").is_ok() {
+                                                    self.status = Some(format!("Master Clock RX bound ephemeral -> Deck {}", self.target_deck.letter()));
+                                                } else {
+                                                    self.status = Some(format!("Clock RX error: {e}"));
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    for deck in EhDeckTarget::ALL {
+                                        let sel = self.target_deck == deck;
+                                        if ui.selectable_label(sel, RichText::new(deck.letter().to_string()).size(10.5)).clicked() {
+                                            self.target_deck = deck;
                                         }
                                     }
 
@@ -1765,6 +1848,52 @@ impl SynthApp {
                                 )),
                                 Err(e) => Some(format!("Failed writing .cscript: {e}")),
                             };
+                        }
+
+                        if ui.button("Export E-H Stem-Chop").clicked() {
+                            let out = std::env::temp_dir().join(format!(
+                                "combine-synth-deck-{}-{}.cscript",
+                                self.target_deck.letter().to_ascii_lowercase(),
+                                self.stem_chop.as_str()
+                            ));
+                            self.status = match self.groove_pattern.export_eh_stem_chop_cscript(
+                                &out,
+                                self.target_deck,
+                                self.stem_chop,
+                            ) {
+                                Ok(()) => Some(format!(
+                                    "Exported Deck {} {} stem-chop .cscript -> {}",
+                                    self.target_deck.letter(),
+                                    self.stem_chop.label(),
+                                    out.display()
+                                )),
+                                Err(e) => Some(e),
+                            };
+                        }
+
+                        if ui.button("Export AudioLink Bank").clicked() {
+                            let bank = AudioLinkPresetBank::build(
+                                format!("Combine Synth Deck {} Bank", self.target_deck.letter()),
+                                self.target_deck,
+                                self.stem_chop,
+                                self.audio.sample_rate,
+                                self.bank.clone(),
+                                self.groove_pattern.clone(),
+                            );
+                            let out = std::env::temp_dir().join("combine-synth-audiolink-bank.json");
+                            self.status = match bank.save_json(&out) {
+                                Ok(()) => Some(format!(
+                                    "Exported AudioLink/combine-link bank -> {}",
+                                    out.display()
+                                )),
+                                Err(e) => Some(e),
+                            };
+                        }
+
+                        for stem in StemChopKind::ALL {
+                            if ui.selectable_label(self.stem_chop == stem, stem.label()).clicked() {
+                                self.stem_chop = stem;
+                            }
                         }
                     });
                 });

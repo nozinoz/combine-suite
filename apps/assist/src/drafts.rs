@@ -17,14 +17,16 @@ const TICKS_PER_BEAT: i64 = 960;
 #[serde(rename_all = "snake_case")]
 pub enum DraftPipelineKind {
     SetArcBuilder,
+    SmartSetMashupPlanner,
     ForensicsTriage,
     TrellisLaneGenerator,
     MissingTrackDiagnostics,
 }
 
 impl DraftPipelineKind {
-    pub const ALL: [Self; 4] = [
+    pub const ALL: [Self; 5] = [
         Self::SetArcBuilder,
+        Self::SmartSetMashupPlanner,
         Self::ForensicsTriage,
         Self::TrellisLaneGenerator,
         Self::MissingTrackDiagnostics,
@@ -33,6 +35,7 @@ impl DraftPipelineKind {
     pub fn label(self) -> &'static str {
         match self {
             Self::SetArcBuilder => "Set Arc Builder",
+            Self::SmartSetMashupPlanner => "Smart Set & Mashup",
             Self::ForensicsTriage => "Forensics & Ghost-Cues",
             Self::TrellisLaneGenerator => "Trellis Automation",
             Self::MissingTrackDiagnostics => "Missing-Track Diagnostics",
@@ -236,6 +239,37 @@ impl AssistDraftBundle {
     pub fn to_json_pretty(&self) -> Result<String, String> {
         serde_json::to_string_pretty(self)
             .map_err(|e| format!("Serialize Assist draft bundle failed: {e}"))
+    }
+
+    pub fn accepted_summary_json(&self) -> Result<String, String> {
+        let accepted_drafts: Vec<Value> = self
+            .drafts
+            .iter()
+            .filter_map(|d| {
+                let ops: Vec<&DraftDiffOp> = d
+                    .operations
+                    .iter()
+                    .filter(|op| op.decision == DraftOpDecision::Accepted)
+                    .collect();
+                if ops.is_empty() {
+                    None
+                } else {
+                    Some(json!({
+                        "draft_id": d.draft_id,
+                        "pipeline": d.pipeline,
+                        "title": d.title,
+                        "accepted_operations": ops,
+                    }))
+                }
+            })
+            .collect();
+        serde_json::to_string_pretty(&json!({
+            "schema": "combine.assist.accepted.v1",
+            "db_path": self.db_path,
+            "read_only_enforced": self.read_only_enforced,
+            "accepted_drafts": accepted_drafts,
+        }))
+        .map_err(|e| format!("Serialize accepted drafts failed: {e}"))
     }
 }
 
@@ -730,6 +764,174 @@ pub fn generate_missing_track_diagnostics_draft(
     })
 }
 
+/// 1b. On-device Smart Set & Mashup Planner (Camelot + vocal/bass bands + phrase boundary check).
+pub fn generate_smart_set_mashup_draft(
+    db_path: &Path,
+    min_bpm: f64,
+    max_bpm: f64,
+    start_key: &str,
+    limit: usize,
+) -> Result<ReviewableDiffDraft, String> {
+    let ro_ok = librarian::verify_read_only_enforcement(db_path)?;
+    let plan = librarian::plan_smart_set(db_path, min_bpm, max_bpm, start_key, limit.max(2))?;
+    let pairs = librarian::plan_mashup_pairs(db_path, min_bpm, max_bpm, 4)?;
+    let mut ops = Vec::new();
+    let mut gig_order = Vec::new();
+    let mut mashup_presets = Vec::new();
+
+    for (idx, entry) in plan.tracks.iter().enumerate() {
+        let t = &entry.track;
+        let label = format!("{} - {}", t.artist, t.title);
+        let transition_score = if idx == 0 {
+            1.0
+        } else {
+            plan.transitions
+                .get(idx - 1)
+                .map(|tr| tr.overall_score)
+                .unwrap_or(0.5)
+        };
+        let eq_hint = if idx == 0 {
+            "opener_full_spectrum".to_string()
+        } else {
+            plan.transitions
+                .get(idx - 1)
+                .map(|tr| tr.band_compat.recommended_eq_strategy.clone())
+                .unwrap_or_else(|| "smooth_full_spectrum_blend".into())
+        };
+        ops.push(DraftDiffOp {
+            op_id: format!("smart-gig-{:02}", entry.slot),
+            target_table: "gig_item".into(),
+            target_id: t.id,
+            track_label: label.clone(),
+            action: "propose_gig_order_slot".into(),
+            before: json!({
+                "gig_order": null,
+                "cue_count": entry.phrase_check.cue_count,
+                "phrase_ready": entry.phrase_check.phrase_ready,
+            }),
+            after: json!({
+                "gig_order": entry.slot,
+                "bpm": t.bpm,
+                "key": t.key_text,
+                "vocal_presence": format!("{:.0}%", entry.spectral.vocal_presence * 100.0),
+                "bass_density": format!("{:.0}%", entry.spectral.bass_density * 100.0),
+                "compatibility": format!("{:.0}%", transition_score * 100.0),
+                "eq_strategy": eq_hint,
+                "phrase_ready": entry.phrase_check.phrase_ready,
+            }),
+            confidence: transition_score.clamp(0.4, 0.99),
+            rationale: format!(
+                "Gig Order #{}: {} @ {:.1} BPM ({}) · compat {:.0}% · {} cues",
+                entry.slot,
+                t.key_text,
+                t.bpm.unwrap_or(0.0),
+                eq_hint,
+                transition_score * 100.0,
+                entry.phrase_check.cue_count
+            ),
+            decision: DraftOpDecision::Pending,
+        });
+
+        gig_order.push(json!({
+            "slot": entry.slot,
+            "id": t.id,
+            "title": t.title,
+            "artist": t.artist,
+            "bpm": t.bpm,
+            "key": t.key_text,
+            "vocal_presence": entry.spectral.vocal_presence,
+            "bass_density": entry.spectral.bass_density,
+            "phrase_ready": entry.phrase_check.phrase_ready,
+            "missing_phrases": entry.phrase_check.missing_phrases,
+        }));
+
+        if !entry.phrase_check.phrase_ready || entry.phrase_check.cue_count == 0 {
+            ops.push(DraftDiffOp {
+                op_id: format!("smart-phrase-{}", t.id),
+                target_table: "cue".into(),
+                target_id: t.id,
+                track_label: label,
+                action: "flag_phrase_boundary_gap".into(),
+                before: json!({
+                    "cue_count": entry.phrase_check.cue_count,
+                    "missing_phrases": entry.phrase_check.missing_phrases,
+                }),
+                after: json!({
+                    "phrase_check": "needs_phrase_cues",
+                    "missing_phrases": entry.phrase_check.missing_phrases,
+                    "suggested_rule": "fill_empty_phrase_slots",
+                }),
+                confidence: 0.93,
+                rationale: format!(
+                    "Track has {} cues; missing phrase boundaries: {}",
+                    entry.phrase_check.cue_count,
+                    entry.phrase_check.missing_phrases.join(", ")
+                ),
+                decision: DraftOpDecision::Pending,
+            });
+        }
+    }
+
+    for (idx, tr) in plan.transitions.iter().chain(pairs.iter().take(2)).enumerate() {
+        let preset = &tr.mashup_preset;
+        ops.push(DraftDiffOp {
+            op_id: format!("smart-mashup-{:02}-{}", idx + 1, preset.preset_id),
+            target_table: "mashup_preset".into(),
+            target_id: tr.from_id,
+            track_label: format!("{} -> {}", tr.from_label, tr.to_label),
+            action: "propose_mashup_curve_preset".into(),
+            before: json!({
+                "mashup_preset": null,
+                "harmonic_relation": tr.harmonic_relation,
+                "vocal_clash_risk": format!("{:.0}%", tr.band_compat.vocal_clash_risk * 100.0),
+                "bass_clash_risk": format!("{:.0}%", tr.band_compat.bass_clash_risk * 100.0),
+            }),
+            after: json!({
+                "mashup_preset": preset.name,
+                "transition_bars": preset.transition_bars,
+                "bass_swap_bar": preset.bass_swap_bar,
+                "vocal_duck_db": preset.vocal_duck_db,
+                "hpf_sweep_hz": preset.hpf_sweep_hz,
+                "eq_strategy": tr.band_compat.recommended_eq_strategy,
+                "overall_score": format!("{:.0}%", tr.overall_score * 100.0),
+            }),
+            confidence: tr.overall_score.clamp(0.4, 0.99),
+            rationale: format!(
+                "{} ({:.0}% harmonic, vocal clash {:.0}%, bass clash {:.0}%)",
+                tr.band_compat.recommended_eq_strategy,
+                tr.harmonic_score * 100.0,
+                tr.band_compat.vocal_clash_risk * 100.0,
+                tr.band_compat.bass_clash_risk * 100.0,
+            ),
+            decision: DraftOpDecision::Pending,
+        });
+        mashup_presets.push(json!(preset));
+    }
+
+    Ok(ReviewableDiffDraft {
+        schema: ASSIST_DRAFT_SCHEMA.into(),
+        draft_id: "draft-smart-set-mashup-01b".into(),
+        pipeline: DraftPipelineKind::SmartSetMashupPlanner,
+        title: format!("Smart Set & Mashup Planner ({start_key}, {min_bpm:.0}-{max_bpm:.0} BPM)"),
+        read_only_verified: ro_ok,
+        summary: format!(
+            "{} Gig Order tracks · avg compat {:.0}% · {} missing-cue tracks · {} Mashup curve presets",
+            plan.tracks.len(),
+            plan.average_compatibility * 100.0,
+            plan.missing_cue_tracks,
+            mashup_presets.len()
+        ),
+        operations: ops,
+        payload: json!({
+            "gig_order": gig_order,
+            "mashup_presets": mashup_presets,
+            "transitions": plan.transitions,
+            "missing_cue_tracks": plan.missing_cue_tracks,
+            "phrase_warning_tracks": plan.phrase_warning_tracks,
+        }),
+    })
+}
+
 pub fn generate_all_drafts(
     db_path: &Path,
     min_bpm: f64,
@@ -740,6 +942,7 @@ pub fn generate_all_drafts(
     let ro_ok = librarian::verify_read_only_enforcement(db_path)?;
     let drafts = vec![
         generate_set_arc_draft(db_path, min_bpm, max_bpm, start_key, limit)?,
+        generate_smart_set_mashup_draft(db_path, min_bpm, max_bpm, start_key, limit)?,
         generate_forensics_triage_draft(db_path)?,
         generate_trellis_lane_draft(db_path, min_bpm, max_bpm, start_key, limit)?,
         generate_missing_track_diagnostics_draft(db_path)?,
@@ -836,6 +1039,72 @@ pub fn demo_draft_bundle() -> AssistDraftBundle {
         decision: DraftOpDecision::Pending,
     }];
 
+    let smart_plan = librarian::demo_smart_set_plan();
+    let mut smart_ops = Vec::new();
+    for entry in &smart_plan.tracks {
+        let t = &entry.track;
+        smart_ops.push(DraftDiffOp {
+            op_id: format!("smart-gig-{:02}", entry.slot),
+            target_table: "gig_item".into(),
+            target_id: t.id,
+            track_label: format!("{} - {}", t.artist, t.title),
+            action: "propose_gig_order_slot".into(),
+            before: json!({
+                "gig_order": null,
+                "cue_count": entry.phrase_check.cue_count,
+                "phrase_ready": entry.phrase_check.phrase_ready,
+            }),
+            after: json!({
+                "gig_order": entry.slot,
+                "bpm": t.bpm,
+                "key": t.key_text,
+                "vocal_presence": format!("{:.0}%", entry.spectral.vocal_presence * 100.0),
+                "bass_density": format!("{:.0}%", entry.spectral.bass_density * 100.0),
+                "phrase_ready": entry.phrase_check.phrase_ready,
+            }),
+            confidence: 0.92,
+            rationale: format!(
+                "Smart Gig Order #{} ({:.1} BPM, {}, vocal {:.0}%, bass {:.0}%)",
+                entry.slot,
+                t.bpm.unwrap_or(0.0),
+                t.key_text,
+                entry.spectral.vocal_presence * 100.0,
+                entry.spectral.bass_density * 100.0,
+            ),
+            decision: DraftOpDecision::Pending,
+        });
+    }
+    for (idx, tr) in smart_plan.transitions.iter().enumerate() {
+        smart_ops.push(DraftDiffOp {
+            op_id: format!("smart-mashup-{:02}-{}", idx + 1, tr.mashup_preset.preset_id),
+            target_table: "mashup_preset".into(),
+            target_id: tr.from_id,
+            track_label: format!("{} -> {}", tr.from_label, tr.to_label),
+            action: "propose_mashup_curve_preset".into(),
+            before: json!({
+                "mashup_preset": null,
+                "vocal_clash_risk": format!("{:.0}%", tr.band_compat.vocal_clash_risk * 100.0),
+                "bass_clash_risk": format!("{:.0}%", tr.band_compat.bass_clash_risk * 100.0),
+            }),
+            after: json!({
+                "mashup_preset": tr.mashup_preset.name,
+                "transition_bars": tr.mashup_preset.transition_bars,
+                "bass_swap_bar": tr.mashup_preset.bass_swap_bar,
+                "vocal_duck_db": tr.mashup_preset.vocal_duck_db,
+                "eq_strategy": tr.band_compat.recommended_eq_strategy,
+                "overall_score": format!("{:.0}%", tr.overall_score * 100.0),
+            }),
+            confidence: tr.overall_score,
+            rationale: format!(
+                "Camelot {} ({:.0}%) + {}",
+                tr.harmonic_relation,
+                tr.harmonic_score * 100.0,
+                tr.band_compat.recommended_eq_strategy
+            ),
+            decision: DraftOpDecision::Pending,
+        });
+    }
+
     AssistDraftBundle {
         schema: ASSIST_BUNDLE_SCHEMA.into(),
         db_path: "preview://SQLITE_OPEN_READ_ONLY".into(),
@@ -850,6 +1119,21 @@ pub fn demo_draft_bundle() -> AssistDraftBundle {
                 summary: "3 tracks ordered across Warmup -> Peak -> Cooldown arc from 8A".into(),
                 operations: arc_ops,
                 payload: json!({ "start_key": "8A" }),
+            },
+            ReviewableDiffDraft {
+                schema: ASSIST_DRAFT_SCHEMA.into(),
+                draft_id: "draft-smart-set-mashup-01b".into(),
+                pipeline: DraftPipelineKind::SmartSetMashupPlanner,
+                title: "Smart Set & Mashup Planner (8A, 120-126 BPM)".into(),
+                read_only_verified: true,
+                summary: format!(
+                    "{} Gig Order slots · avg compat {:.0}% · {} Mashup curve presets",
+                    smart_plan.tracks.len(),
+                    smart_plan.average_compatibility * 100.0,
+                    smart_plan.transitions.len()
+                ),
+                operations: smart_ops,
+                payload: json!(smart_plan),
             },
             ReviewableDiffDraft {
                 schema: ASSIST_DRAFT_SCHEMA.into(),
@@ -959,17 +1243,32 @@ mod tests {
             .is_err());
         drop(ro_conn);
 
-        // 2. Run all 4 draft generator pipelines
+        // 2. Run all 5 draft generator pipelines
         let bundle = generate_all_drafts(&db, 118.0, 128.0, "8A", 8).unwrap();
         assert_eq!(bundle.schema, ASSIST_BUNDLE_SCHEMA);
         assert!(bundle.read_only_enforced);
-        assert_eq!(bundle.drafts.len(), 4);
+        assert_eq!(bundle.drafts.len(), 5);
 
         let arc = &bundle.drafts[0];
         assert_eq!(arc.pipeline, DraftPipelineKind::SetArcBuilder);
         assert_eq!(arc.operations.len(), 3);
 
-        let triage = &bundle.drafts[1];
+        let smart = &bundle.drafts[1];
+        assert_eq!(smart.pipeline, DraftPipelineKind::SmartSetMashupPlanner);
+        assert!(smart
+            .operations
+            .iter()
+            .any(|o| o.action == "propose_gig_order_slot"));
+        assert!(smart
+            .operations
+            .iter()
+            .any(|o| o.action == "propose_mashup_curve_preset"));
+        assert!(smart
+            .operations
+            .iter()
+            .any(|o| o.action == "flag_phrase_boundary_gap"));
+
+        let triage = &bundle.drafts[2];
         assert_eq!(triage.pipeline, DraftPipelineKind::ForensicsTriage);
         assert!(triage
             .operations
@@ -980,11 +1279,11 @@ mod tests {
             .iter()
             .any(|o| o.action == "flag_spectral_forensics" && o.target_id == 2));
 
-        let trellis = &bundle.drafts[2];
+        let trellis = &bundle.drafts[3];
         assert_eq!(trellis.pipeline, DraftPipelineKind::TrellisLaneGenerator);
         assert!(!trellis.operations.is_empty());
 
-        let missing = &bundle.drafts[3];
+        let missing = &bundle.drafts[4];
         assert_eq!(missing.pipeline, DraftPipelineKind::MissingTrackDiagnostics);
         assert!(missing
             .operations
@@ -1041,5 +1340,22 @@ mod tests {
         let json = bundle.to_json_pretty().unwrap();
         let roundtrip: AssistDraftBundle = serde_json::from_str(&json).unwrap();
         assert_eq!(roundtrip.drafts[0].operations[0].decision, DraftOpDecision::Rejected);
+
+        // Verify Smart Set & Mashup Planner Accept/Reject + accepted-only export
+        let smart = &mut bundle.drafts[1];
+        let mashup_id = smart
+            .operations
+            .iter()
+            .find(|o| o.action == "propose_mashup_curve_preset")
+            .unwrap()
+            .op_id
+            .clone();
+        assert_eq!(
+            smart.toggle_op_decision(&mashup_id, DraftOpDecision::Accepted),
+            Some(DraftOpDecision::Accepted)
+        );
+        let accepted_json = bundle.accepted_summary_json().unwrap();
+        assert!(accepted_json.contains("combine.assist.accepted.v1"));
+        assert!(accepted_json.contains(&mashup_id));
     }
 }

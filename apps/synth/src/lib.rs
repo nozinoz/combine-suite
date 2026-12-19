@@ -5,6 +5,7 @@ pub mod dsp;
 pub mod groovebox;
 pub mod presets;
 pub mod sequencer;
+pub mod sync;
 
 pub use audio::{EngineMode, SharedAudioState, SynthAudioEngine};
 pub use dsp::{
@@ -20,4 +21,9 @@ pub use presets::{SynthHostEngine, SynthPresetBank, SynthPresetEntry, SYNTH_PRES
 pub use sequencer::{
     bounce_stem_wav, render_pattern_to_samples, write_wav_pcm16_stereo, BounceResult, SeqStep,
     Sequencer, SynthProject, NUM_STEPS,
+};
+pub use sync::{
+    decode_clnk_beacon, encode_clnk_beacon, AudioLinkPresetBank, EhDeckPresetBinding, EhDeckTarget,
+    MasterClockReceiver, MasterClockSnapshot, SampleClockLock, StemChopKind, StemChopMacroSpec,
+    AUDIOLINK_PRESET_BANK_SCHEMA, DEFAULT_STAGE_CLOCK_PORT,
 };

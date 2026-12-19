@@ -4,7 +4,9 @@
 //! or link portable JSON preset banks without depending on GUI code.
 
 use crate::dsp::{PolySynth, SynthPatch};
-use crate::sequencer::Sequencer;
+use crate::groovebox::GrooveboxPattern;
+use crate::sequencer::{Sequencer, NUM_STEPS};
+use crate::sync::{AudioLinkPresetBank, EhDeckTarget, MasterClockReceiver, SampleClockLock, StemChopKind};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
@@ -181,6 +183,30 @@ impl SynthHostEngine {
         self.sequencer.set_running(running, &mut self.synth);
     }
 
+    /// Locks the host synth sequencer sample-accurately to a `MasterClockReceiver`.
+    pub fn sync_to_master_clock(&mut self, receiver: &MasterClockReceiver) -> SampleClockLock {
+        let lock = receiver.sample_lock(self.synth.sample_rate(), NUM_STEPS);
+        self.sequencer.sync_to_sample_lock(&lock, &mut self.synth);
+        lock
+    }
+
+    /// Builds an `AudioLink` / `combine-link` JSON preset bank bound to a `DECKS` E-H deck.
+    pub fn export_audiolink_bank(
+        &self,
+        groove_pattern: &GrooveboxPattern,
+        target_deck: EhDeckTarget,
+        stem: StemChopKind,
+    ) -> AudioLinkPresetBank {
+        AudioLinkPresetBank::build(
+            format!("{} (Deck {})", self.bank.bank_name, target_deck.letter()),
+            target_deck,
+            stem,
+            self.synth.sample_rate().round() as u32,
+            self.bank.clone(),
+            groove_pattern.clone(),
+        )
+    }
+
     pub fn note_on(&mut self, note: u8, velocity: f32) {
         self.synth.note_on(note, velocity);
     }
@@ -264,5 +290,23 @@ mod tests {
         let mut interleaved = vec![0.0f32; 1024];
         host.render_interleaved(&mut interleaved);
         assert!(interleaved.iter().all(|s| s.is_finite()));
+
+        let mut rx = MasterClockReceiver::new(124.0);
+        rx.ingest_combine_link_json(
+            r#"{"bpm": 126.0, "beat": 4.75, "phase": 0.75, "quantum": 4.0, "playing": true}"#,
+        )
+        .unwrap();
+        let lock = host.sync_to_master_clock(&rx);
+        assert_eq!(lock.step_idx, 3);
+        assert_eq!(host.sequencer.bpm, 126.0);
+        assert_eq!(host.sequencer.current_step, 3);
+
+        let al_bank = host.export_audiolink_bank(
+            &GrooveboxPattern::warehouse_techno(),
+            EhDeckTarget::E,
+            StemChopKind::Vocals,
+        );
+        assert_eq!(al_bank.target_deck, EhDeckTarget::E);
+        assert!(al_bank.cscript_macro.contains("eh_slot 0 on"));
     }
 }

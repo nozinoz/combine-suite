@@ -1,6 +1,7 @@
 //! 16-step BPM sequencer, project presets, and offline PCM16 `.wav` stem bounce.
 
 use crate::dsp::{PolySynth, SynthPatch};
+use crate::sync::SampleClockLock;
 use serde::{Deserialize, Serialize};
 use std::fs::File;
 use std::io::{BufWriter, Write};
@@ -130,6 +131,27 @@ impl Sequencer {
             self.sample_in_step = 0;
         }
         self.running = running;
+    }
+
+    /// Locks BPM, transport, step, and sub-step sample phase to `SampleClockLock`.
+    /// Returns the sample offset correction applied.
+    pub fn sync_to_sample_lock(&mut self, lock: &SampleClockLock, synth: &mut PolySynth) -> i64 {
+        self.bpm = (lock.bpm as f32).clamp(40.0, 240.0);
+        let target_step = lock.step_idx % NUM_STEPS;
+        let sps = self.samples_per_step(synth.sample_rate()).max(1);
+        let target_sample = lock.sample_in_step.min(sps - 1);
+        let current_abs = (self.current_step as i64) * (sps as i64) + (self.sample_in_step as i64);
+        let target_abs = (target_step as i64) * (sps as i64) + (target_sample as i64);
+
+        if self.current_step != target_step {
+            if let Some(n) = self.active_note.take() {
+                synth.note_off(n);
+            }
+        }
+        self.current_step = target_step;
+        self.sample_in_step = target_sample;
+        self.set_running(lock.playing, synth);
+        target_abs - current_abs
     }
 
     /// Advances the sequencer by one audio sample and triggers `note_on` / `note_off` on `synth`.
@@ -340,5 +362,29 @@ mod tests {
         assert_eq!(parsed.schema, "combine.synth.v1");
         assert_eq!(parsed.patch, proj.patch);
         assert_eq!(parsed.sequencer.steps, proj.sequencer.steps);
+    }
+
+    #[test]
+    fn sequencer_locks_sample_accurately_to_master_clock() {
+        let sr = 48_000.0;
+        let mut synth = PolySynth::new(sr, SynthPatch::demo_bass());
+        let mut seq = Sequencer::demo_acid_bass();
+        seq.bpm = 120.0;
+        let lock = SampleClockLock {
+            bpm: 128.0,
+            playing: true,
+            bar_phase: 1.5,
+            step_idx: 6,
+            sample_in_step: 120,
+            samples_per_step: 5625,
+            beat_tick: 1440,
+            audio_frame_anchor: 33_750,
+            phase_error_ms: 0.0,
+        };
+        let _delta = seq.sync_to_sample_lock(&lock, &mut synth);
+        assert_eq!(seq.bpm, 128.0);
+        assert!(seq.running);
+        assert_eq!(seq.current_step, 6);
+        assert_eq!(seq.sample_in_step, 120);
     }
 }

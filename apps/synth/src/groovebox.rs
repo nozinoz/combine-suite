@@ -7,6 +7,7 @@
 
 use crate::dsp::{midi_note_name, midi_to_hz, PolySynth, SynthPatch};
 use crate::sequencer::{write_wav_pcm16_stereo, BounceResult, NUM_STEPS};
+use crate::sync::{EhDeckTarget, SampleClockLock, StemChopKind};
 use combine_engine::clean_dsp::{Limiter, LimiterParams, Svf};
 use serde::{Deserialize, Serialize};
 use std::f64::consts::PI;
@@ -791,6 +792,66 @@ impl GrooveboxPattern {
             .map_err(|e| format!("Failed writing .cscript file: {e}"))
     }
 
+    /// Generates a `DECKS` E-H deck & stem-chop macro trigger `.cscript` file compatible with
+    /// `LocalMacroScriptEngine::parse_cscript` and `GrooveboxPattern::from_cscript`.
+    pub fn to_eh_stem_chop_cscript(&self, deck: EhDeckTarget, stem: StemChopKind) -> String {
+        let mut out = self.to_cscript();
+        let slot = deck.eh_slot();
+        let deck_idx = deck.deck_index();
+        let stem_str = stem.as_str();
+        out.push_str(&format!(
+            "\n# @audiolink deck={} eh_slot={slot} deck_index={deck_idx} stem_chop={stem_str}\n",
+            deck.letter()
+        ));
+        out.push_str(&format!("on stem_chop_start -> eh_bank on\n"));
+        out.push_str(&format!("on stem_chop_start -> eh_slot {slot} on\n"));
+        out.push_str(&format!(
+            "on stem_chop_start -> status Stem-Chop {} on Deck {}\n",
+            stem.label(),
+            deck.letter()
+        ));
+        for step in 0..NUM_STEPS {
+            let synth_active = self.synth_lane[step].active;
+            let drum_active = CORE_DRUM_LANES
+                .iter()
+                .any(|&(p, _)| self.pad_steps[p][step].active);
+            let trig = format!("stem_chop_{stem_str}_{:02}", step + 1);
+            if synth_active || drum_active {
+                let vel = if synth_active {
+                    self.synth_lane[step].velocity
+                } else {
+                    0.85
+                };
+                out.push_str(&format!("on {trig} -> eh_slot {slot} on\n"));
+                out.push_str(&format!(
+                    "on {trig} -> deck_volume {deck_idx} {:.2}\n",
+                    vel.clamp(0.15, 1.0)
+                ));
+            } else {
+                out.push_str(&format!("on {trig} -> eh_slot {slot} off\n"));
+            }
+        }
+        out.push_str(&format!("on stem_chop_stop -> eh_slot {slot} off\n"));
+        out.push_str("on stem_chop_stop -> eh_bank off\n");
+        out
+    }
+
+    pub fn export_eh_stem_chop_cscript(
+        &self,
+        path: &Path,
+        deck: EhDeckTarget,
+        stem: StemChopKind,
+    ) -> Result<(), String> {
+        if let Some(parent) = path.parent() {
+            if !parent.as_os_str().is_empty() {
+                std::fs::create_dir_all(parent)
+                    .map_err(|e| format!("Failed creating stem-chop cscript dir: {e}"))?;
+            }
+        }
+        std::fs::write(path, self.to_eh_stem_chop_cscript(deck, stem))
+            .map_err(|e| format!("Failed writing stem-chop .cscript file: {e}"))
+    }
+
     /// Parses and validates a Trellis/DECKS `.cscript` pattern script into a `GrooveboxPattern`
     /// plus a summary of executable rules and active step triggers.
     pub fn from_cscript(raw: &str) -> Result<(Self, CscriptSummary), String> {
@@ -1287,6 +1348,30 @@ impl GrooveboxEngine {
         self.sample_in_step = 0;
     }
 
+    /// Locks Groovebox BPM, transport, step, and sub-step sample phase to `SampleClockLock`.
+    /// Respects swing pair timing so bar boundaries remain locked to `DECKS` E-H decks.
+    pub fn sync_to_sample_lock(&mut self, lock: &SampleClockLock, synth: &mut PolySynth) -> i64 {
+        self.pattern.bpm = (lock.bpm as f32).clamp(40.0, 240.0);
+        let target_step = lock.step_idx % NUM_STEPS;
+        let step_len = self.step_duration_samples(target_step).max(1);
+        let base_len = ((self.sample_rate * 60.0 / (self.pattern.bpm as f64)) / 4.0)
+            .round()
+            .max(1.0);
+        let ratio = (lock.sample_in_step as f64 / base_len).clamp(0.0, 0.999_999);
+        let target_sample = ((ratio * step_len as f64).round() as u64).min(step_len - 1);
+
+        let cur_abs = (self.current_step as i64) * (step_len as i64) + (self.sample_in_step as i64);
+        let tgt_abs = (target_step as i64) * (step_len as i64) + (target_sample as i64);
+
+        if self.current_step != target_step {
+            self.release_synth_lane_notes(synth);
+        }
+        self.current_step = target_step;
+        self.sample_in_step = target_sample;
+        self.set_running(lock.playing, synth);
+        tgt_abs - cur_abs
+    }
+
     fn release_synth_lane_notes(&mut self, synth: &mut PolySynth) {
         for n in self.active_synth_notes.drain(..) {
             synth.note_off(n);
@@ -1584,5 +1669,36 @@ mod tests {
 
         let err = GrooveboxPattern::from_cscript("invalid_line_without_on").unwrap_err();
         assert!(err.contains("Line 1"));
+    }
+
+    #[test]
+    fn eh_stem_chop_cscript_and_groovebox_master_clock_lock_work() {
+        let pat = GrooveboxPattern::warehouse_techno();
+        let script = pat.to_eh_stem_chop_cscript(EhDeckTarget::G, StemChopKind::Bass);
+        assert!(script.contains("# @audiolink deck=G eh_slot=2 deck_index=6 stem_chop=bass"));
+        assert!(script.contains("on stem_chop_start -> eh_slot 2 on"));
+        assert!(script.contains("on stem_chop_bass_01 -> deck_volume 6"));
+        let (parsed, summary) = GrooveboxPattern::from_cscript(&script).unwrap();
+        assert_eq!(parsed.name, pat.name);
+        assert!(summary.rules.len() >= 30);
+
+        let sr = 48_000.0;
+        let mut synth = PolySynth::new(sr, SynthPatch::demo_bass());
+        let mut engine = GrooveboxEngine::new(sr, pat);
+        let lock = SampleClockLock {
+            bpm: 130.0,
+            playing: true,
+            bar_phase: 2.0,
+            step_idx: 8,
+            sample_in_step: 42,
+            samples_per_step: 5538,
+            beat_tick: 1920,
+            audio_frame_anchor: 44_307,
+            phase_error_ms: 0.0,
+        };
+        engine.sync_to_sample_lock(&lock, &mut synth);
+        assert_eq!(engine.pattern.bpm, 130.0);
+        assert!(engine.running);
+        assert_eq!(engine.current_step, 8);
     }
 }
