@@ -60,7 +60,10 @@ impl Default for OverloadTelemetry {
 pub struct DeckTelemetry {
     pub id: String,
     pub deck_type: String,
+    pub artist: String,
     pub title: String,
+    #[serde(default, alias = "key")]
+    pub key_text: String,
     pub playing: bool,
     pub bpm: f32,
     pub level_peak: f32,
@@ -73,6 +76,10 @@ pub struct DeckTelemetry {
     pub eq_mid: f32,
     pub eq_lo: f32,
     pub stems_on: bool,
+    /// Optional per-stem `[Drums, Bass, Other, Vocals]` (`[D][B][O][V]`) active state flags.
+    pub stems_dbov: Option<[bool; 4]>,
+    /// Optional normalized `[0.0..=1.0]` spectrum peaks emitted for this deck.
+    pub spectrum_peaks: Vec<f32>,
     pub route: String,
 }
 
@@ -81,7 +88,9 @@ impl Default for DeckTelemetry {
         Self {
             id: "A".to_string(),
             deck_type: "Track".to_string(),
+            artist: String::new(),
             title: String::new(),
+            key_text: String::new(),
             playing: false,
             bpm: 0.0,
             level_peak: 0.0,
@@ -94,7 +103,37 @@ impl Default for DeckTelemetry {
             eq_mid: 0.5,
             eq_lo: 0.5,
             stems_on: false,
+            stems_dbov: None,
+            spectrum_peaks: Vec::new(),
             route: "Main".to_string(),
+        }
+    }
+}
+
+impl DeckTelemetry {
+    /// Extracts `(artist, title)` cleanly, splitting `"Artist - Title"` when `artist` is omitted.
+    pub fn parsed_artist_title(&self) -> (String, String) {
+        let raw_artist = self.artist.trim();
+        let raw_title = self.title.trim();
+        if !raw_artist.is_empty() {
+            return (raw_artist.to_string(), raw_title.to_string());
+        }
+        if let Some((a, t)) = raw_title.split_once(" - ") {
+            let a = a.trim();
+            let t = t.trim();
+            if !a.is_empty() && !t.is_empty() {
+                return (a.to_string(), t.to_string());
+            }
+        }
+        (String::new(), raw_title.to_string())
+    }
+
+    /// Returns `[Drums, Bass, Other, Vocals]` (`[D][B][O][V]`) active stem flags.
+    pub fn stem_dbov_states(&self) -> [bool; 4] {
+        if let Some(flags) = self.stems_dbov {
+            flags
+        } else {
+            [self.stems_on; 4]
         }
     }
 }
@@ -199,6 +238,8 @@ pub struct TelemetrySnapshot {
     pub lufs: Option<f32>,
     pub decks: Vec<DeckTelemetry>,
     pub audiolink_channels: Vec<DeckTelemetry>,
+    /// Optional master/mix spectrum peaks `[0.0..=1.0]` from DECKS / pipe telemetry.
+    pub spectrum_peaks: Vec<f32>,
     pub ws_door: WsDoorTelemetry,
     pub guest_requests: Vec<GuestRequestMonitorItem>,
 }
@@ -235,6 +276,7 @@ impl Default for TelemetrySnapshot {
                 })
                 .collect(),
             audiolink_channels: Vec::new(),
+            spectrum_peaks: Vec::new(),
             ws_door: WsDoorTelemetry::default(),
             guest_requests: Vec::new(),
         }
@@ -242,6 +284,91 @@ impl Default for TelemetrySnapshot {
 }
 
 impl TelemetrySnapshot {
+    /// Picks the primary on-air deck (highest-level playing deck routed to Main with a title,
+    /// falling back to any playing deck or Deck A).
+    pub fn active_now_playing_deck(&self) -> Option<&DeckTelemetry> {
+        self.decks
+            .iter()
+            .filter(|d| d.playing && !d.title.trim().is_empty())
+            .max_by(|a, b| {
+                let a_main = !a.route.eq_ignore_ascii_case("cue");
+                let b_main = !b.route.eq_ignore_ascii_case("cue");
+                a_main
+                    .cmp(&b_main)
+                    .then_with(|| (a.level_peak * a.fader).total_cmp(&(b.level_peak * b.fader)))
+            })
+            .or_else(|| self.decks.iter().find(|d| d.playing))
+            .or_else(|| self.decks.first())
+    }
+
+    /// Aggregates `[Drums, Bass, Other, Vocals]` (`[D][B][O][V]`) active stem flags across playing decks.
+    pub fn composite_stem_dbov(&self) -> [bool; 4] {
+        let mut out = [false; 4];
+        let mut found_playing = false;
+        for d in self.decks.iter().filter(|d| d.playing) {
+            found_playing = true;
+            let flags = d.stem_dbov_states();
+            for i in 0..4 {
+                out[i] |= flags[i];
+            }
+        }
+        if !found_playing {
+            if let Some(d) = self.active_now_playing_deck() {
+                return d.stem_dbov_states();
+            }
+        }
+        out
+    }
+
+    /// Resamples snapshot-level or active-deck spectrum peaks into 32 normalized `[0.03..=1.0]` bars.
+    pub fn composite_spectrum_peaks(&self) -> [f32; 32] {
+        let mut out = [0.0f32; 32];
+        let mut has_data = false;
+
+        if !self.spectrum_peaks.is_empty() {
+            resample_peaks_into(&self.spectrum_peaks, &mut out, 1.0);
+            has_data = true;
+        } else {
+            for d in self.decks.iter().filter(|d| d.playing && !d.spectrum_peaks.is_empty()) {
+                let weight = (d.level_peak * d.fader).clamp(0.15, 1.0);
+                let mut tmp = [0.0f32; 32];
+                resample_peaks_into(&d.spectrum_peaks, &mut tmp, weight);
+                for i in 0..32 {
+                    out[i] = out[i].max(tmp[i]);
+                }
+                has_data = true;
+            }
+        }
+
+        if !has_data {
+            // Synthesize a responsive 3-band EQ contour from playing decks when raw FFT peaks aren't sent.
+            for d in self.decks.iter().filter(|d| d.playing) {
+                let drive = (d.level_peak * d.fader).clamp(0.05, 1.0);
+                for (i, slot) in out.iter_mut().enumerate() {
+                    let frac = i as f32 / 31.0;
+                    let eq_weight = if frac < 0.3 {
+                        0.4 + d.eq_lo * 1.1
+                    } else if frac < 0.72 {
+                        0.4 + d.eq_mid * 1.1
+                    } else {
+                        0.4 + d.eq_hi * 1.1
+                    };
+                    let val = (drive * eq_weight * (1.0 - frac * 0.25)).clamp(0.03, 1.0);
+                    *slot = slot.max(val);
+                }
+                has_data = true;
+            }
+        }
+
+        if has_data {
+            for slot in &mut out {
+                *slot = slot.clamp(0.03, 1.0);
+            }
+        } else {
+            out.fill(0.03);
+        }
+        out
+    }
     /// Returns visible deck strips for 4-deck (`A`–`D`) or 8-deck (`A`–`H`) view, plus `AudioLink` channels.
     pub fn visible_strips(&self, show_8_decks: bool) -> Vec<DeckTelemetry> {
         let target_decks = if show_8_decks { 8 } else { 4 };
@@ -698,6 +825,15 @@ pub fn demo_snapshot(now_ms: u64) -> TelemetrySnapshot {
         link_peers: 2,
         lufs: Some(-9.8),
         audiolink_channels: Vec::new(),
+        spectrum_peaks: (0..32)
+            .map(|i| {
+                let t = i as f32 / 31.0;
+                (0.76 * (-((t - 0.14) / 0.18).powi(2)).exp()
+                    + 0.42 * (-((t - 0.48) / 0.25).powi(2)).exp()
+                    + 0.28 * (-((t - 0.78) / 0.18).powi(2)).exp())
+                .clamp(0.06, 0.96)
+            })
+            .collect(),
         ws_door: WsDoorTelemetry {
             listening: true,
             port: 8787,
@@ -742,7 +878,9 @@ pub fn demo_snapshot(now_ms: u64) -> TelemetrySnapshot {
             DeckTelemetry {
                 id: "A".to_string(),
                 deck_type: "Track".to_string(),
-                title: "Kerri Chandler - Atmosphere (Lost Dubs)".to_string(),
+                artist: "Kerri Chandler".to_string(),
+                title: "Atmosphere (Lost Dubs)".to_string(),
+                key_text: "8A".to_string(),
                 playing: true,
                 bpm: 126.00,
                 level_peak: 0.74,
@@ -755,12 +893,18 @@ pub fn demo_snapshot(now_ms: u64) -> TelemetrySnapshot {
                 eq_mid: 0.50,
                 eq_lo: 0.48,
                 stems_on: false,
+                stems_dbov: None,
+                spectrum_peaks: (0..16)
+                    .map(|i| (0.72 * (1.0 - i as f32 / 20.0)).clamp(0.08, 0.9))
+                    .collect(),
                 route: "Main".to_string(),
             },
             DeckTelemetry {
                 id: "B".to_string(),
                 deck_type: "Stems".to_string(),
-                title: "Fred again.. & Baby Keem - leavemealone".to_string(),
+                artist: "Fred again.. & Baby Keem".to_string(),
+                title: "leavemealone".to_string(),
+                key_text: "9A".to_string(),
                 playing: true,
                 bpm: 126.00,
                 level_peak: 0.66,
@@ -773,6 +917,10 @@ pub fn demo_snapshot(now_ms: u64) -> TelemetrySnapshot {
                 eq_mid: 0.45,
                 eq_lo: 0.32,
                 stems_on: true,
+                stems_dbov: Some([true, true, false, true]),
+                spectrum_peaks: (0..16)
+                    .map(|i| (0.64 * (1.0 - i as f32 / 22.0)).clamp(0.08, 0.85))
+                    .collect(),
                 route: "Main".to_string(),
             },
             DeckTelemetry {
@@ -792,6 +940,7 @@ pub fn demo_snapshot(now_ms: u64) -> TelemetrySnapshot {
                 eq_lo: 0.50,
                 stems_on: false,
                 route: "Cue".to_string(),
+                ..Default::default()
             },
             DeckTelemetry {
                 id: "D".to_string(),
@@ -810,6 +959,7 @@ pub fn demo_snapshot(now_ms: u64) -> TelemetrySnapshot {
                 eq_lo: 0.40,
                 stems_on: false,
                 route: "Main".to_string(),
+                ..Default::default()
             },
             DeckTelemetry {
                 id: "E".to_string(),
@@ -828,6 +978,7 @@ pub fn demo_snapshot(now_ms: u64) -> TelemetrySnapshot {
                 eq_lo: 0.52,
                 stems_on: false,
                 route: "Main".to_string(),
+                ..Default::default()
             },
             DeckTelemetry {
                 id: "F".to_string(),
@@ -845,7 +996,9 @@ pub fn demo_snapshot(now_ms: u64) -> TelemetrySnapshot {
                 eq_mid: 0.48,
                 eq_lo: 0.35,
                 stems_on: true,
+                stems_dbov: Some([true, false, true, true]),
                 route: "Main".to_string(),
+                ..Default::default()
             },
             DeckTelemetry {
                 id: "G".to_string(),
@@ -864,6 +1017,7 @@ pub fn demo_snapshot(now_ms: u64) -> TelemetrySnapshot {
                 eq_lo: 0.50,
                 stems_on: false,
                 route: "Cue".to_string(),
+                ..Default::default()
             },
             DeckTelemetry {
                 id: "H".to_string(),
@@ -882,8 +1036,27 @@ pub fn demo_snapshot(now_ms: u64) -> TelemetrySnapshot {
                 eq_lo: 0.50,
                 stems_on: false,
                 route: "Main".to_string(),
+                ..Default::default()
             },
         ],
+    }
+}
+
+fn resample_peaks_into(src: &[f32], dst: &mut [f32; 32], weight: f32) {
+    if src.is_empty() {
+        return;
+    }
+    let n = src.len();
+    for (i, slot) in dst.iter_mut().enumerate() {
+        let lo = (i * n) / 32;
+        let hi = (((i + 1) * n) / 32).max(lo + 1).min(n);
+        let mut peak = 0.0f32;
+        for &v in &src[lo..hi] {
+            if v.is_finite() {
+                peak = peak.max(v.clamp(0.0, 1.0));
+            }
+        }
+        *slot = (peak * weight).clamp(0.0, 1.0);
     }
 }
 

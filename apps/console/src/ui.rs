@@ -557,10 +557,13 @@ fn draw_deck_strip(
             ui.add_space(if compact { 2.0 } else { 6.0 });
 
             // Title (single-line ellipsized)
-            let title_text = if deck.title.trim().is_empty() {
+            let (artist, track_title) = deck.parsed_artist_title();
+            let title_text = if track_title.is_empty() {
                 "No track loaded".to_string()
+            } else if artist.is_empty() {
+                track_title
             } else {
-                deck.title.clone()
+                format!("{artist} - {track_title}")
             };
             let title_col = if deck.title.trim().is_empty() {
                 MUTED

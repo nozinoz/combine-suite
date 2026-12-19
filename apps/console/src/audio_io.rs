@@ -9,6 +9,7 @@ use combine_engine::multitrack_ring::{
     ChannelPeakMeters, MultitrackPlaybackReader, MultitrackRecordWriter,
 };
 use combine_engine::timecode::{LtcDecoder, Timecode};
+use combine_engine::truepeak::{TruePeakLimiterHelper, TruePeakMeter, TruePeakReading};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{
     BufferSize, FromSample, SampleFormat, SizedSample, Stream, StreamConfig,
@@ -79,6 +80,7 @@ pub struct ConsoleAudioStatus {
     pub ltc_peak: f32,
     pub pt_peak: f32,
     pub pt_tone_active: bool,
+    pub monitor_true_peak_dbtp: f32,
 }
 
 /// Enumerates all available `cpal` audio hosts and devices (including ASIO when
@@ -253,6 +255,8 @@ pub struct ConsoleAudioEngine {
 
     ltc_scratch: Vec<f32>,
     pt_scratch: Vec<f32>,
+    monitor_tp_meter: TruePeakMeter,
+    monitor_tp_limiter: TruePeakLimiterHelper,
     mock_bus: Option<MockAudioBus>,
 }
 
@@ -265,6 +269,7 @@ impl Default for ConsoleAudioEngine {
 impl ConsoleAudioEngine {
     pub fn new(config: ConsoleAudioConfig) -> Self {
         let ch = config.input_channels.clamp(1, MAX_AUDIO_CHANNELS);
+        let sr = config.sample_rate.max(8_000) as f32;
         let shared = Arc::new(RtSharedState::new(
             config.ltc_input_channel,
             config.pt_channel,
@@ -296,6 +301,8 @@ impl ConsoleAudioEngine {
             monitor_rx: None,
             ltc_scratch: Vec::with_capacity(4096),
             pt_scratch: Vec::with_capacity(4096),
+            monitor_tp_meter: TruePeakMeter::new(-1.0),
+            monitor_tp_limiter: TruePeakLimiterHelper::new(sr, -1.0, 1.5, 120.0),
             mock_bus: None,
         }
     }
@@ -328,7 +335,28 @@ impl ConsoleAudioEngine {
             ltc_peak: f32::from_bits(self.shared.ltc_peak_bits.load(Ordering::Relaxed)),
             pt_peak: f32::from_bits(self.shared.pt_peak_bits.load(Ordering::Relaxed)),
             pt_tone_active: self.pt_tone_active,
+            monitor_true_peak_dbtp: self.monitor_tp_meter.reading().block_peak_dbtp,
         }
+    }
+
+    /// Returns the latest 4x oversampled True Peak reading on the stereo monitor bus (`Ch 1/2`).
+    #[allow(dead_code)]
+    pub fn monitor_true_peak(&self) -> TruePeakReading {
+        self.monitor_tp_meter.reading()
+    }
+
+    /// Updates the ceiling threshold (in dBTP) for both monitor True Peak metering and safety limiting.
+    #[allow(dead_code)]
+    pub fn set_monitor_true_peak_ceiling(&mut self, ceiling_dbtp: f32) {
+        self.monitor_tp_meter.set_ceiling_dbtp(ceiling_dbtp);
+        self.monitor_tp_limiter.update(ceiling_dbtp, 1.5, 120.0);
+    }
+
+    /// Applies the standalone zero-allocation `TruePeakLimiterHelper` ceiling limiter to stereo monitor buffers.
+    #[allow(dead_code)]
+    pub fn apply_monitor_ceiling_limiter(&mut self, left: &mut [f32], right: &mut [f32]) -> TruePeakReading {
+        self.monitor_tp_limiter.process_stereo_block(left, right);
+        self.monitor_tp_limiter.output_reading()
     }
 
     pub fn input_peak(&self, ch: usize) -> f32 {
@@ -652,6 +680,9 @@ impl ConsoleAudioEngine {
             }
             chunk.commit_all();
         }
+        if count > 0 {
+            self.monitor_tp_meter.process_block(left_out, right_out);
+        }
         count
     }
 
@@ -731,7 +762,8 @@ impl ConsoleAudioEngine {
         self.shared
             .pt_channel
             .store(self.config.pt_channel.unwrap_or(NO_CHANNEL), Ordering::Relaxed);
-        let _ = sample_rate;
+        self.monitor_tp_meter.reset();
+        self.monitor_tp_limiter = TruePeakLimiterHelper::new(sample_rate.max(8_000) as f32, -1.0, 1.5, 120.0);
     }
 
     /// Enables a deterministic headless mock audio engine for unit tests without hardware.
@@ -1421,5 +1453,41 @@ mod tests {
         assert!((out_buf[channels] - src_ch0[1]).abs() < 1e-6);
         assert!((out_buf[2 * channels + 2] - src_ch2[2]).abs() < 1e-6);
         assert!((out_buf2[0] - src_ch0[256]).abs() < 1e-6);
+    }
+
+    #[test]
+    fn monitor_true_peak_meter_and_limiter_helper_clamp_intersample_peaks() {
+        let sr = 48_000u32;
+        let channels = 2usize;
+        let mut engine = ConsoleAudioEngine::new(ConsoleAudioConfig {
+            sample_rate: sr,
+            input_channels: channels,
+            output_channels: channels,
+            ..Default::default()
+        });
+        engine.enable_mock_mode(channels, sr);
+        engine.set_monitor_true_peak_ceiling(-1.0);
+
+        // Inter-sample peak > 0 dBTP (quarter-sample-rate 1.2x sine shifted by pi/4).
+        let frames = 1024usize;
+        let mut interleaved = vec![0.0f32; frames * channels];
+        for f in 0..frames {
+            let s = 1.2 * (std::f32::consts::FRAC_PI_2 * f as f32 + std::f32::consts::FRAC_PI_4).sin();
+            interleaved[f * channels] = s;
+            interleaved[f * channels + 1] = s;
+        }
+        engine.inject_mock_input_interleaved(&interleaved, channels);
+
+        let mut mon_l = Vec::new();
+        let mut mon_r = Vec::new();
+        let drained = engine.drain_monitor_stereo(&mut mon_l, &mut mon_r, frames);
+        assert_eq!(drained, frames);
+
+        let pre_tp = engine.monitor_true_peak();
+        assert!(pre_tp.hold_peak_dbtp > 0.0, "expected >0 dBTP before limiting, got {:?}", pre_tp);
+        assert!(engine.status().monitor_true_peak_dbtp > 0.0);
+
+        let limited = engine.apply_monitor_ceiling_limiter(&mut mon_l, &mut mon_r);
+        assert!(limited.hold_peak_dbtp <= -0.85, "expected <= -0.85 dBTP after limiter, got {:?}", limited);
     }
 }

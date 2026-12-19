@@ -1,7 +1,7 @@
-//! FOH Acoustic Calibration Engine, Auto-EQ, Feedback-Notch Filter Bank,
-//! Integrated ITU-R BS.1770-4 LUFS + True Peak Limiter, Photon `VoiceEnhance`
-//! Talkback Toggle, and Virtual Soundcheck A/B Snapshot Sync with dLive Scenes
-//! (Part 1 #2 & #7).
+//! FOH Acoustic Calibration Engine, Auto-EQ (`combine_engine::room_eq`),
+//! Feedback-Notch Filter Bank, Integrated ITU-R BS.1770-4 LUFS + 4x True Peak Limiter
+//! (`combine_engine::truepeak`), Photon `VoiceEnhance` Talkback (`combine_io::stems_runtime`),
+//! and Virtual Soundcheck A/B Snapshot Sync with dLive Scenes (Part 1 #2 & #7).
 
 use crate::audio_io::ConsoleAudioEngine;
 use crate::show_control::{DliveTcpBridge, MidiDirection, ShowControlEngine};
@@ -13,21 +13,30 @@ use combine_engine::mastering::{
     MasteringBandKind, MasteringEqBand, MasteringSettings, MasteringTelemetry,
     TwoTrackMasteringChain,
 };
+use combine_engine::room_eq::{
+    compute_dual_spectrum_delta, suggest_room_eq, DualSpectrumRta, DualSpectrumSnapshot,
+    FeedbackNotchBank as EngineFeedbackNotchBank, FeedbackNotchCandidate, FeedbackNotchConfig,
+    FeedbackNotchDetector, RoomEqBandKind, RoomEqBank, RoomEqConfig, RoomEqSuggestion,
+    TargetCurve, ISO_THIRD_OCTAVE_HZ,
+};
+pub use combine_engine::room_eq::{MAX_FEEDBACK_NOTCHES, RTA_BAND_COUNT};
 use combine_engine::stems::StemAlgorithm;
+use combine_engine::truepeak::{TruePeakLimiterHelper, TruePeakMeter, TruePeakReading};
+use combine_io::photon_ipc::{
+    PhotonDspOptions, PhotonInstall, PhotonStreamConfig, PhotonStreamSession,
+};
+use combine_io::stems_runtime::{
+    VoiceEnhanceParams, VoiceEnhanceStreamConfig, VoiceEnhanceStreamer,
+};
 use serde::{Deserialize, Serialize};
-use std::f32::consts::PI;
-use std::path::{Path, PathBuf};
+use std::fmt;
+use std::path::Path;
+use std::time::Duration;
 
-pub const RTA_BAND_COUNT: usize = 31;
 pub const RTA_FFT_SIZE: usize = 2048;
-pub const MAX_FEEDBACK_NOTCHES: usize = 8;
 
 /// Standard ISO 31-band 1/3-octave center frequencies (20 Hz .. 20 kHz).
-pub const RTA_BAND_FREQS_HZ: [f32; RTA_BAND_COUNT] = [
-    20.0, 25.0, 31.5, 40.0, 50.0, 63.0, 80.0, 100.0, 125.0, 160.0, 200.0, 250.0, 315.0, 400.0,
-    500.0, 630.0, 800.0, 1000.0, 1250.0, 1600.0, 2000.0, 2500.0, 3150.0, 4000.0, 5000.0, 6300.0,
-    8000.0, 10000.0, 12500.0, 16000.0, 20000.0,
-];
+pub const RTA_BAND_FREQS_HZ: [f32; RTA_BAND_COUNT] = ISO_THIRD_OCTAVE_HZ;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum RtaReferenceTarget {
@@ -76,113 +85,14 @@ impl RtaReferenceTarget {
             ],
         }
     }
-}
 
-/// Pure-Rust in-place radix-2 Cooley-Tukey FFT (`n` must be a power of 2).
-fn fft_radix2_in_place(re: &mut [f32], im: &mut [f32]) {
-    let n = re.len();
-    if n <= 1 || im.len() != n || !n.is_power_of_two() {
-        return;
-    }
-    let mut j = 0usize;
-    for i in 1..n {
-        let mut bit = n >> 1;
-        while (j & bit) != 0 {
-            j ^= bit;
-            bit >>= 1;
-        }
-        j ^= bit;
-        if i < j {
-            re.swap(i, j);
-            im.swap(i, j);
+    /// Converts this UI target preset into `combine_engine::room_eq::TargetCurve`.
+    pub fn to_target_curve(self) -> TargetCurve {
+        match self {
+            Self::Flat => TargetCurve::Flat,
+            _ => TargetCurve::Custom(self.target_curve_db()),
         }
     }
-    let mut len = 2usize;
-    while len <= n {
-        let half = len >> 1;
-        let angle = -2.0 * PI / (len as f32);
-        let (w_sin, w_cos) = angle.sin_cos();
-        for start in (0..n).step_by(len) {
-            let mut wr = 1.0f32;
-            let mut wi = 0.0f32;
-            for k in 0..half {
-                let even = start + k;
-                let odd = even + half;
-                let tr = wr * re[odd] - wi * im[odd];
-                let ti = wr * im[odd] + wi * re[odd];
-                re[odd] = re[even] - tr;
-                im[odd] = im[even] - ti;
-                re[even] += tr;
-                im[even] += ti;
-                let next_wr = wr * w_cos - wi * w_sin;
-                wi = wr * w_sin + wi * w_cos;
-                wr = next_wr;
-            }
-        }
-        len <<= 1;
-    }
-}
-
-/// Computes `RTA_FFT_SIZE / 2` Hann-windowed FFT magnitude bins in dBFS.
-pub fn compute_fft_2048_mags_db(samples: &[f32]) -> Vec<f32> {
-    let mut re = vec![0.0f32; RTA_FFT_SIZE];
-    let mut im = vec![0.0f32; RTA_FFT_SIZE];
-    let copy_n = samples.len().min(RTA_FFT_SIZE);
-    let offset = RTA_FFT_SIZE - copy_n;
-    let denom = (RTA_FFT_SIZE - 1) as f32;
-    // Hann window coherent gain is 0.5; normalize by N * 0.5 = N/2 so a full-scale sine -> 0 dBFS.
-    let norm = (RTA_FFT_SIZE as f32) * 0.25;
-    for i in 0..copy_n {
-        let w = 0.5 * (1.0 - (2.0 * PI * (offset + i) as f32 / denom).cos());
-        let s = samples[i];
-        re[offset + i] = if s.is_finite() { s * w } else { 0.0 };
-    }
-    fft_radix2_in_place(&mut re, &mut im);
-    let bins = RTA_FFT_SIZE / 2;
-    let mut mags_db = Vec::with_capacity(bins);
-    for k in 0..bins {
-        let mag = (re[k] * re[k] + im[k] * im[k]).sqrt() / norm.max(1.0);
-        let db = (20.0 * mag.max(1e-6).log10()).clamp(-96.0, 6.0);
-        mags_db.push(db);
-    }
-    mags_db
-}
-
-/// Maps 1024-bin FFT magnitudes into 31 ISO 1/3-octave RTA bands in dBFS.
-pub fn fft_mags_to_rta_31(bin_mags_db: &[f32], sample_rate: f32) -> [f32; RTA_BAND_COUNT] {
-    let mut out = [-90.0f32; RTA_BAND_COUNT];
-    if bin_mags_db.is_empty() || sample_rate <= 0.0 {
-        return out;
-    }
-    let bin_hz = sample_rate / (RTA_FFT_SIZE as f32);
-    let factor = 2.0f32.powf(1.0 / 6.0); // half of 1/3 octave
-    for (idx, &fc) in RTA_BAND_FREQS_HZ.iter().enumerate() {
-        let f_lo = fc / factor;
-        let f_hi = fc * factor;
-        let mut k_lo = (f_lo / bin_hz).floor().max(1.0) as usize;
-        let mut k_hi = (f_hi / bin_hz).ceil().max(1.0) as usize;
-        let center_k = (fc / bin_hz).round().clamp(1.0, (bin_mags_db.len() - 1) as f32) as usize;
-        if k_lo > k_hi {
-            k_lo = center_k;
-            k_hi = center_k;
-        }
-        k_lo = k_lo.min(bin_mags_db.len() - 1);
-        k_hi = k_hi.min(bin_mags_db.len() - 1);
-        if k_hi == k_lo {
-            out[idx] = bin_mags_db[k_lo].clamp(-90.0, 6.0);
-        } else {
-            let mut power_sum = 0.0f32;
-            let mut count = 0usize;
-            for &db in &bin_mags_db[k_lo..=k_hi] {
-                let lin = 10.0f32.powf(db / 10.0);
-                power_sum += lin;
-                count += 1;
-            }
-            let avg_pow = (power_sum / count.max(1) as f32).max(1e-9);
-            out[idx] = (10.0 * avg_pow.log10()).clamp(-90.0, 6.0);
-        }
-    }
-    out
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -195,13 +105,15 @@ pub struct AutoEqSuggestion {
     pub reason: String,
 }
 
-#[derive(Clone, Debug)]
+/// 31-band ISO 1/3-octave RTA analyzer backed by `combine_engine::room_eq::DualSpectrumRta`.
 pub struct RtaAnalyzer {
     sample_rate: f32,
+    dual_rta: DualSpectrumRta,
+    flat_ref: Vec<f32>,
     accum: Vec<f32>,
     pub bands_db: [f32; RTA_BAND_COUNT],
     pub peak_hold_db: [f32; RTA_BAND_COUNT],
-    pub last_fft_bins_db: Vec<f32>,
+    pub last_snapshot: DualSpectrumSnapshot,
     pub smoothing: f32,
     pub frames_analyzed: u64,
 }
@@ -214,26 +126,37 @@ impl Default for RtaAnalyzer {
 
 impl RtaAnalyzer {
     pub fn new(sample_rate: f32) -> Self {
+        let sr = sample_rate.max(8_000.0);
+        let smoothing = 0.55f32;
+        // Mid-window unit impulse gives a flat magnitude spectrum in DualSpectrumRta for single-channel RTA mode.
+        let mut flat_ref = vec![0.0f32; RTA_FFT_SIZE];
+        flat_ref[RTA_FFT_SIZE / 2] = 1.0;
         Self {
-            sample_rate: sample_rate.max(8_000.0),
+            sample_rate: sr,
+            dual_rta: DualSpectrumRta::new(sr, RTA_FFT_SIZE, smoothing),
+            flat_ref,
             accum: Vec::with_capacity(RTA_FFT_SIZE * 2),
             bands_db: [-60.0; RTA_BAND_COUNT],
             peak_hold_db: [-60.0; RTA_BAND_COUNT],
-            last_fft_bins_db: vec![-90.0; RTA_FFT_SIZE / 2],
-            smoothing: 0.55,
+            last_snapshot: DualSpectrumSnapshot::default(),
+            smoothing,
             frames_analyzed: 0,
         }
     }
 
     pub fn set_sample_rate(&mut self, sr: f32) {
-        self.sample_rate = sr.max(8_000.0);
+        let next = sr.max(8_000.0);
+        if (next - self.sample_rate).abs() > 1.0 {
+            self.sample_rate = next;
+            self.dual_rta = DualSpectrumRta::new(next, RTA_FFT_SIZE, self.smoothing);
+        }
     }
 
     pub fn reset_peaks(&mut self) {
         self.peak_hold_db = self.bands_db;
     }
 
-    /// Feeds mono samples into the rolling RTA buffer; returns `true` when a new FFT frame ran.
+    /// Feeds mono samples into the rolling RTA buffer using `DualSpectrumRta`; returns `true` when a new FFT frame ran.
     pub fn push_mono(&mut self, samples: &[f32]) -> bool {
         if samples.is_empty() {
             return false;
@@ -241,114 +164,134 @@ impl RtaAnalyzer {
         self.accum.extend_from_slice(samples);
         let mut updated = false;
         while self.accum.len() >= RTA_FFT_SIZE {
-            let mags = compute_fft_2048_mags_db(&self.accum[..RTA_FFT_SIZE]);
-            let bands = fft_mags_to_rta_31(&mags, self.sample_rate);
-            let alpha = self.smoothing.clamp(0.0, 0.95);
-            for i in 0..RTA_BAND_COUNT {
-                if self.frames_analyzed == 0 {
-                    self.bands_db[i] = bands[i];
-                    self.peak_hold_db[i] = bands[i];
-                } else {
-                    self.bands_db[i] = alpha * self.bands_db[i] + (1.0 - alpha) * bands[i];
-                    self.peak_hold_db[i] =
-                        (self.peak_hold_db[i] - 0.15).max(self.bands_db[i]);
-                }
-            }
-            self.last_fft_bins_db = mags;
-            self.frames_analyzed += 1;
+            let snap = self
+                .dual_rta
+                .analyze_frames(&self.flat_ref, &self.accum[..RTA_FFT_SIZE]);
+            self.apply_snapshot(snap);
             self.accum.drain(..RTA_FFT_SIZE / 2);
             updated = true;
         }
         updated
     }
 
-    /// Analyzes one block immediately (padding if shorter than 2048 samples).
+    /// Analyzes a paired reference + measurement block directly via `DualSpectrumRta`.
     #[allow(dead_code)]
-    pub fn analyze_immediate(&mut self, samples: &[f32]) {
-        if samples.is_empty() {
-            return;
+    pub fn analyze_dual_frames(
+        &mut self,
+        reference: &[f32],
+        measurement: &[f32],
+        target: RtaReferenceTarget,
+    ) -> DualSpectrumSnapshot {
+        self.dual_rta.set_target_curve(target.to_target_curve());
+        let snap = self.dual_rta.analyze_frames(reference, measurement);
+        self.apply_snapshot(snap);
+        snap
+    }
+
+    fn apply_snapshot(&mut self, snap: DualSpectrumSnapshot) {
+        let alpha = self.smoothing.clamp(0.0, 0.95);
+        for i in 0..RTA_BAND_COUNT {
+            let band_db = snap.meas_db[i].clamp(-90.0, 6.0);
+            if self.frames_analyzed == 0 {
+                self.bands_db[i] = band_db;
+                self.peak_hold_db[i] = band_db;
+            } else {
+                self.bands_db[i] = alpha * self.bands_db[i] + (1.0 - alpha) * band_db;
+                self.peak_hold_db[i] = (self.peak_hold_db[i] - 0.15).max(self.bands_db[i]);
+            }
         }
-        let mags = compute_fft_2048_mags_db(samples);
-        let bands = fft_mags_to_rta_31(&mags, self.sample_rate);
-        self.bands_db = bands;
-        self.peak_hold_db = bands;
-        self.last_fft_bins_db = mags;
+        self.last_snapshot = snap;
         self.frames_analyzed += 1;
+    }
+
+    /// Builds a `DualSpectrumSnapshot` comparing `self.bands_db` against `target` via `compute_dual_spectrum_delta`.
+    pub fn target_delta_snapshot(&self, target: RtaReferenceTarget) -> DualSpectrumSnapshot {
+        let ref_db = [0.0f32; RTA_BAND_COUNT];
+        let mut meas_db = [-84.0f32; RTA_BAND_COUNT];
+        for (dst, &src) in meas_db.iter_mut().zip(self.bands_db.iter()) {
+            // Keep quiet bands just above compute_dual_spectrum_delta's -85 dB noise floor so
+            // midband alignment remains well-defined on pure-tone test signals.
+            *dst = src.clamp(-84.0, 6.0);
+        }
+        compute_dual_spectrum_delta(&ref_db, &meas_db, target.to_target_curve())
     }
 
     /// Computes reference curve shifted to the mid-band (250 Hz .. 4 kHz) average SPL of the live RTA.
     pub fn aligned_target_curve(&self, target: RtaReferenceTarget) -> [f32; RTA_BAND_COUNT] {
-        // Bands 11..=23 cover 250 Hz .. 4 kHz.
-        let mut meas_sum = 0.0f32;
-        let mut targ_sum = 0.0f32;
-        let raw_target = target.target_curve_db();
-        let count = (23 - 11 + 1) as f32;
-        for i in 11..=23 {
-            meas_sum += self.bands_db[i];
-            targ_sum += raw_target[i];
-        }
-        let offset = (meas_sum / count) - (targ_sum / count);
+        let snap = self.target_delta_snapshot(target);
+        let tc = target.to_target_curve();
         let mut aligned = [0.0f32; RTA_BAND_COUNT];
-        for i in 0..RTA_BAND_COUNT {
-            aligned[i] = (raw_target[i] + offset).clamp(-90.0, 6.0);
+        for (i, slot) in aligned.iter_mut().enumerate() {
+            *slot = (snap.alignment_offset_db + tc.band_offset_db(i)).clamp(-90.0, 6.0);
         }
         aligned
     }
 
-    /// Computes up to 6 parametric Auto-EQ suggestions by comparing `bands_db` to `aligned_target_curve`.
+    /// Computes corrective room EQ suggestions via `combine_engine::room_eq::suggest_room_eq`.
+    pub fn suggest_room_eq_bands(&self, target: RtaReferenceTarget) -> Vec<RoomEqSuggestion> {
+        let snap = self.target_delta_snapshot(target);
+        suggest_room_eq(
+            &snap,
+            RoomEqConfig {
+                sample_rate: self.sample_rate,
+                max_bands: 6,
+                min_deviation_db: 1.2,
+                max_cut_db: -9.0,
+                max_boost_db: 6.0,
+                min_freq_hz: 40.0,
+                max_freq_hz: 16_000.0,
+                target_curve: target.to_target_curve(),
+            },
+        )
+    }
+
+    /// Computes up to 4 mastering-slot Auto-EQ suggestions backed by `combine_engine::room_eq::suggest_room_eq`.
     pub fn suggest_auto_eq(&self, target: RtaReferenceTarget) -> Vec<AutoEqSuggestion> {
-        let ref_curve = self.aligned_target_curve(target);
-        let mut deltas = [0.0f32; RTA_BAND_COUNT];
-        for i in 0..RTA_BAND_COUNT {
-            deltas[i] = self.bands_db[i] - ref_curve[i];
+        let suggestions = self.suggest_room_eq_bands(target);
+        let mut best_per_slot: [Option<RoomEqSuggestion>; 4] = [None, None, None, None];
+        for s in suggestions {
+            let slot = if s.freq_hz < 140.0 {
+                0
+            } else if s.freq_hz < 700.0 {
+                1
+            } else if s.freq_hz <= 4_500.0 {
+                2
+            } else {
+                3
+            };
+            let replace = best_per_slot[slot]
+                .as_ref()
+                .is_none_or(|prev| s.gain_db.abs() > prev.gain_db.abs());
+            if replace {
+                best_per_slot[slot] = Some(s);
+            }
         }
 
-        // Partition 31 bands into 4 musical correction regions matching TwoTrackMasteringChain's 4 EQ bands:
-        // [0] Low Shelf (40..125 Hz), [1] Low-Mid (160..630 Hz), [2] Presence (800..4k Hz), [3] High Shelf (5k..16k Hz).
-        let regions: [(usize, usize, MasteringBandKind, f32, &str); 4] = [
-            (3, 8, MasteringBandKind::LowShelf, 0.707, "Sub/Low contour"),
-            (9, 15, MasteringBandKind::Peaking, 1.1, "Low-mid room mode"),
-            (16, 23, MasteringBandKind::Peaking, 1.2, "Vocal/presence balance"),
-            (24, 29, MasteringBandKind::HighShelf, 0.707, "Air/HF tilt"),
+        let slot_labels = [
+            "Sub/Low contour",
+            "Low-mid room mode",
+            "Vocal/presence balance",
+            "Air/HF tilt",
         ];
-
         let mut out = Vec::new();
-        for (slot, &(lo, hi, kind, q, label)) in regions.iter().enumerate() {
-            // Find the largest deviation within the region (or region mean for shelves).
-            let (pick_idx, avg_delta) = if matches!(kind, MasteringBandKind::Peaking) {
-                let mut best_i = lo;
-                let mut best_abs = 0.0f32;
-                for i in lo..=hi {
-                    if deltas[i].abs() > best_abs {
-                        best_abs = deltas[i].abs();
-                        best_i = i;
-                    }
-                }
-                (best_i, deltas[best_i])
-            } else {
-                let sum: f32 = deltas[lo..=hi].iter().sum();
-                let mean = sum / ((hi - lo + 1) as f32);
-                let mid = (lo + hi) / 2;
-                (mid, mean)
-            };
-
-            // Ignore tiny room ripples < 1.2 dB.
-            if avg_delta.abs() < 1.2 {
+        for (slot, maybe_s) in best_per_slot.into_iter().enumerate() {
+            let Some(s) = maybe_s else {
                 continue;
-            }
-            let rec_gain = (-avg_delta * 0.75).clamp(-9.0, 6.0);
-            let reason = if rec_gain < 0.0 {
-                format!("{label} cut ({:+.1} dB delta)", avg_delta)
-            } else {
-                format!("{label} fill ({:+.1} dB delta)", avg_delta)
             };
+            let kind = match s.kind {
+                RoomEqBandKind::LowShelf => MasteringBandKind::LowShelf,
+                RoomEqBandKind::Peaking => MasteringBandKind::Peaking,
+                RoomEqBandKind::HighShelf => MasteringBandKind::HighShelf,
+            };
+            let rec_gain = (s.gain_db * 10.0).round() / 10.0;
+            let action = if rec_gain < 0.0 { "cut" } else { "fill" };
             out.push(AutoEqSuggestion {
                 band_idx: slot,
-                freq_hz: RTA_BAND_FREQS_HZ[pick_idx],
-                q,
-                gain_db: (rec_gain * 10.0).round() / 10.0,
+                freq_hz: s.freq_hz,
+                q: (s.q * 100.0).round() / 100.0,
+                gain_db: rec_gain,
                 kind,
-                reason,
+                reason: format!("{} {action} ({:+.1} dB delta)", slot_labels[slot], s.error_db),
             });
         }
         out
@@ -359,7 +302,6 @@ impl RtaAnalyzer {
         let base = RtaReferenceTarget::HarmanHouse.target_curve_db();
         for i in 0..RTA_BAND_COUNT {
             let mut db = -24.0 + base[i];
-            // Simulated 125 Hz room resonance (+5.2 dB) & 3.15 kHz feedback spike (+8.5 dB).
             if i == 8 {
                 db += 5.2;
             } else if i == 7 || i == 9 {
@@ -401,7 +343,7 @@ impl Default for FeedbackNotchSlot {
     }
 }
 
-/// 8-slot automatic feedback-notch filter bank backed by `combine_engine::clean_dsp::Biquad`.
+/// Automatic feedback-notch filter bank unified onto `combine_engine::room_eq::{FeedbackNotchDetector, FeedbackNotchBank}`.
 pub struct FeedbackNotchBank {
     pub enabled: bool,
     pub auto_hunt: bool,
@@ -410,9 +352,13 @@ pub struct FeedbackNotchBank {
     pub default_q: f32,
     pub default_depth_db: f32,
     pub slots: [FeedbackNotchSlot; MAX_FEEDBACK_NOTCHES],
-    sample_rate: f64,
-    filters_l: [Biquad; MAX_FEEDBACK_NOTCHES],
-    filters_r: [Biquad; MAX_FEEDBACK_NOTCHES],
+    sample_rate: f32,
+    inner: EngineFeedbackNotchBank,
+    detector: FeedbackNotchDetector,
+    detector_sensitivity: f32,
+    detector_q: f32,
+    detector_cut_db: f32,
+    hunt_accum: Vec<f32>,
 }
 
 impl Default for FeedbackNotchBank {
@@ -423,43 +369,84 @@ impl Default for FeedbackNotchBank {
 
 impl FeedbackNotchBank {
     pub fn new(sample_rate: f32) -> Self {
+        let sr = sample_rate.max(8_000.0);
+        let sensitivity_db = 10.0;
+        let default_q = 14.0;
+        let default_depth_db = -12.0;
         Self {
             enabled: true,
             auto_hunt: true,
             frozen: false,
-            sensitivity_db: 10.0,
-            default_q: 14.0,
-            default_depth_db: -12.0,
+            sensitivity_db,
+            default_q,
+            default_depth_db,
             slots: std::array::from_fn(|_| FeedbackNotchSlot::default()),
-            sample_rate: (sample_rate as f64).max(8_000.0),
-            filters_l: [Biquad::IDENTITY; MAX_FEEDBACK_NOTCHES],
-            filters_r: [Biquad::IDENTITY; MAX_FEEDBACK_NOTCHES],
+            sample_rate: sr,
+            inner: EngineFeedbackNotchBank::new(sr),
+            detector: FeedbackNotchDetector::new(Self::detector_config(
+                sr,
+                sensitivity_db,
+                default_q,
+                default_depth_db,
+            )),
+            detector_sensitivity: sensitivity_db,
+            detector_q: default_q,
+            detector_cut_db: default_depth_db,
+            hunt_accum: Vec::with_capacity(RTA_FFT_SIZE * 2),
+        }
+    }
+
+    fn detector_config(
+        sr: f32,
+        sensitivity_db: f32,
+        default_q: f32,
+        default_cut_db: f32,
+    ) -> FeedbackNotchConfig {
+        FeedbackNotchConfig {
+            sample_rate: sr,
+            fft_size: RTA_FFT_SIZE,
+            prominence_db: sensitivity_db.clamp(4.0, 24.0),
+            min_level_dbfs: -48.0,
+            persistence_frames: 2,
+            default_q: default_q.clamp(2.0, 40.0),
+            default_cut_db: default_cut_db.clamp(-30.0, -1.0),
+            min_freq_hz: 80.0,
+            max_freq_hz: 14_000.0,
         }
     }
 
     pub fn set_sample_rate(&mut self, sr: f32) {
-        let next = (sr as f64).max(8_000.0);
+        let next = sr.max(8_000.0);
         if (next - self.sample_rate).abs() > 1.0 {
             self.sample_rate = next;
+            self.inner = EngineFeedbackNotchBank::new(next);
+            self.detector = FeedbackNotchDetector::new(Self::detector_config(
+                next,
+                self.sensitivity_db,
+                self.default_q,
+                self.default_depth_db,
+            ));
+            self.hunt_accum.clear();
             self.rebuild_filters();
         }
     }
 
     pub fn rebuild_filters(&mut self) {
-        for i in 0..MAX_FEEDBACK_NOTCHES {
-            let s = &self.slots[i];
-            if self.enabled && s.active {
-                let coeff = Biquad::peaking(
-                    self.sample_rate,
-                    s.freq_hz.clamp(40.0, (self.sample_rate as f32) * 0.45) as f64,
-                    s.q.clamp(2.0, 30.0) as f64,
-                    s.depth_db.clamp(-24.0, 0.0) as f64,
-                );
-                self.filters_l[i].set(coeff);
-                self.filters_r[i].set(coeff);
-            } else {
-                self.filters_l[i].set(Biquad::IDENTITY);
-                self.filters_r[i].set(Biquad::IDENTITY);
+        self.inner.clear();
+        self.inner.set_bypass(!self.enabled);
+        if !self.enabled {
+            return;
+        }
+        for s in &self.slots {
+            if s.active {
+                let _ = self.inner.apply_candidate(FeedbackNotchCandidate {
+                    freq_hz: s.freq_hz.clamp(40.0, self.sample_rate * 0.45),
+                    level_dbfs: -10.0,
+                    prominence_db: s.detected_prominence_db.max(10.0),
+                    q: s.q.clamp(2.0, 40.0),
+                    suggested_cut_db: s.depth_db.clamp(-30.0, -1.0),
+                    persistence_frames: 2,
+                });
             }
         }
     }
@@ -468,9 +455,14 @@ impl FeedbackNotchBank {
         self.slots.iter().filter(|s| s.active).count()
     }
 
-    pub fn add_notch(&mut self, freq_hz: f32, q: f32, depth_db: f32, prominence_db: f32) -> Option<usize> {
+    pub fn add_notch(
+        &mut self,
+        freq_hz: f32,
+        q: f32,
+        depth_db: f32,
+        prominence_db: f32,
+    ) -> Option<usize> {
         let f = freq_hz.clamp(40.0, 18_000.0);
-        // Check if an active slot already covers this frequency within +/-6%.
         for (i, slot) in self.slots.iter_mut().enumerate() {
             if slot.active && (slot.freq_hz - f).abs() / slot.freq_hz.max(1.0) <= 0.06 {
                 if !slot.locked {
@@ -512,80 +504,66 @@ impl FeedbackNotchBank {
 
     pub fn clear_all(&mut self) {
         self.slots = std::array::from_fn(|_| FeedbackNotchSlot::default());
+        self.detector.reset();
+        self.hunt_accum.clear();
         self.rebuild_filters();
     }
 
-    /// Scans `bin_mags_db` (1024 bins from 2048-FFT) for narrow tonal feedback peaks and
-    /// deploys or deepens a notch filter when `auto_hunt && !frozen`.
-    pub fn hunt_fft_peaks(&mut self, bin_mags_db: &[f32], sample_rate: f32) -> Option<f32> {
-        if !self.enabled || !self.auto_hunt || self.frozen || bin_mags_db.len() < 16 {
+    /// Scans incoming mono audio through `combine_engine::room_eq::FeedbackNotchDetector` and
+    /// deploys or deepens notch filters when `auto_hunt && !frozen`.
+    pub fn hunt_audio_block(&mut self, mono: &[f32]) -> Option<f32> {
+        if !self.enabled || !self.auto_hunt || self.frozen || mono.is_empty() {
             return None;
         }
-        let bin_hz = sample_rate / (RTA_FFT_SIZE as f32);
-        let k_min = (80.0 / bin_hz).ceil().max(4.0) as usize;
-        let k_max = ((14_000.0 / bin_hz).floor() as usize).min(bin_mags_db.len().saturating_sub(5));
-        if k_min >= k_max {
-            return None;
-        }
-
-        let mut best_freq = 0.0f32;
-        let mut best_prominence = 0.0f32;
-        let floor_db = -48.0f32;
-
-        for k in k_min..=k_max {
-            let val = bin_mags_db[k];
-            if val < floor_db {
-                continue;
-            }
-            if val < bin_mags_db[k - 1] || val < bin_mags_db[k + 1] {
-                continue;
-            }
-            // Local neighborhood average excluding k-1..=k+1.
-            let mut sum = 0.0f32;
-            let mut cnt = 0usize;
-            for n in [k - 4, k - 3, k - 2, k + 2, k + 3, k + 4] {
-                sum += bin_mags_db[n];
-                cnt += 1;
-            }
-            let bg = sum / (cnt as f32);
-            let prom = val - bg;
-            if prom >= self.sensitivity_db && prom > best_prominence {
-                best_prominence = prom;
-                best_freq = k as f32 * bin_hz;
-            }
-        }
-
-        if best_prominence >= self.sensitivity_db && best_freq > 0.0 {
-            self.add_notch(
-                best_freq,
+        if (self.sensitivity_db - self.detector_sensitivity).abs() > 0.05
+            || (self.default_q - self.detector_q).abs() > 0.05
+            || (self.default_depth_db - self.detector_cut_db).abs() > 0.05
+        {
+            self.detector_sensitivity = self.sensitivity_db;
+            self.detector_q = self.default_q;
+            self.detector_cut_db = self.default_depth_db;
+            self.detector = FeedbackNotchDetector::new(Self::detector_config(
+                self.sample_rate,
+                self.sensitivity_db,
                 self.default_q,
                 self.default_depth_db,
-                best_prominence,
+            ));
+        }
+
+        self.hunt_accum.extend_from_slice(mono);
+        let mut best: Option<FeedbackNotchCandidate> = None;
+        while self.hunt_accum.len() >= RTA_FFT_SIZE {
+            let candidates = self.detector.analyze_block(&self.hunt_accum[..RTA_FFT_SIZE]);
+            for cand in candidates {
+                let replace = best
+                    .as_ref()
+                    .is_none_or(|b| cand.prominence_db > b.prominence_db);
+                if replace {
+                    best = Some(cand);
+                }
+            }
+            self.hunt_accum.drain(..RTA_FFT_SIZE / 2);
+        }
+
+        if let Some(cand) = best {
+            self.add_notch(
+                cand.freq_hz,
+                cand.q,
+                cand.suggested_cut_db,
+                cand.prominence_db,
             );
-            return Some(best_freq);
+            return Some(cand.freq_hz);
         }
         None
     }
 
-    /// Zero-allocation stereo processing through active notch filters.
+    /// Zero-allocation stereo processing delegated to `combine_engine::room_eq::FeedbackNotchBank`.
     #[inline]
     pub fn process_stereo(&mut self, left: &mut [f32], right: &mut [f32]) {
         if !self.enabled {
             return;
         }
-        let len = left.len().min(right.len());
-        for i in 0..len {
-            let mut l = left[i] as f64;
-            let mut r = right[i] as f64;
-            for slot_idx in 0..MAX_FEEDBACK_NOTCHES {
-                if self.slots[slot_idx].active {
-                    l = self.filters_l[slot_idx].process(l);
-                    r = self.filters_r[slot_idx].process(r);
-                }
-            }
-            left[i] = l as f32;
-            right[i] = r as f32;
-        }
+        self.inner.process_stereo(left, right);
     }
 }
 
@@ -629,28 +607,18 @@ impl VoiceEnhancePreset {
     }
 }
 
-/// Discovers local BorisFX / iZotope Photon inference binary without touching other crates.
-pub fn discover_photon_inference_exe() -> Option<PathBuf> {
-    let mut candidates = Vec::new();
-    for key in ["COMBINE_PHOTON_DIR", "PHOTON_DIR"] {
-        if let Ok(v) = std::env::var(key) {
-            if !v.trim().is_empty() {
-                candidates.push(PathBuf::from(v));
-            }
-        }
-    }
-    candidates.push(PathBuf::from(
-        r"C:\Program Files\Common Files\BorisFX\iZotope\Photon",
-    ));
-    candidates.push(PathBuf::from(r"C:\Program Files\BorisFX\iZotope\Photon"));
-    candidates
-        .into_iter()
-        .map(|d| d.join("photon_inference.exe"))
-        .find(|p| p.is_file())
+/// Discovers authorized BorisFX / iZotope Photon runtime via `combine_io::photon_ipc::PhotonInstall`.
+#[allow(dead_code)]
+pub fn discover_photon_inference_exe() -> Option<std::path::PathBuf> {
+    PhotonInstall::discover().map(|p| p.inference_exe)
 }
 
-/// Photon `VoiceEnhance` (`ve`) live mic talkback controller + local zero-latency DSP fallback.
-#[derive(Clone, Debug)]
+const TALKBACK_CHUNK_FRAMES: usize = 512;
+const TALKBACK_OVERLAP_FRAMES: usize = 128;
+
+/// Photon `VoiceEnhance` (`ve`) live mic talkback controller wired onto
+/// `combine_io::stems_runtime::VoiceEnhanceStreamer` + `PhotonStreamSession`
+/// (`Photon` live mic stream + clean local zero-latency DSP fallback).
 pub struct VoiceEnhanceTalkback {
     pub enabled: bool,
     pub mic_channel: usize,
@@ -660,20 +628,48 @@ pub struct VoiceEnhanceTalkback {
     pub dereverb_room: f32,
     pub denoise: f32,
     pub duck_program_db: f32,
-    pub photon_exe: Option<PathBuf>,
+    pub photon_exe: Option<std::path::PathBuf>,
+    pub photon_install: Option<PhotonInstall>,
     pub status_note: String,
+    pub force_local_fallback: bool,
+    sample_rate: f32,
+    streamer: Option<VoiceEnhanceStreamer>,
+    photon_session: Option<PhotonStreamSession>,
+    duck_gain_smoothed: f32,
     hpf: Biquad,
     presence: Biquad,
     gate_env: f32,
 }
 
+impl fmt::Debug for VoiceEnhanceTalkback {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("VoiceEnhanceTalkback")
+            .field("enabled", &self.enabled)
+            .field("mic_channel", &self.mic_channel)
+            .field("dlive_talkback_ch", &self.dlive_talkback_ch)
+            .field("preset", &self.preset)
+            .field("duck_program_db", &self.duck_program_db)
+            .field("photon_exe", &self.photon_exe)
+            .field("backend", &self.streamer_backend_kind())
+            .finish()
+    }
+}
+
 impl Default for VoiceEnhanceTalkback {
     fn default() -> Self {
-        let exe = discover_photon_inference_exe();
-        let status_note = if exe.is_some() {
-            "Photon VoiceEnhance ready (standby)".to_string()
+        let install = PhotonInstall::discover();
+        let exe = install.as_ref().map(|p| p.inference_exe.clone());
+        let status_note = if let Some(ref inst) = install {
+            if inst.has_models() {
+                format!(
+                    "Photon VoiceEnhance ready ({} models, standby)",
+                    inst.model_file_count
+                )
+            } else {
+                "Photon runtime ready (standby)".to_string()
+            }
         } else {
-            "Local VoiceEnhance DSP ready (Photon absent)".to_string()
+            "Local VoiceEnhance DSP + Loopback ready (Photon absent)".to_string()
         };
         let mut tb = Self {
             enabled: false,
@@ -685,7 +681,13 @@ impl Default for VoiceEnhanceTalkback {
             denoise: 0.75,
             duck_program_db: -9.0,
             photon_exe: exe,
+            photon_install: install,
             status_note,
+            force_local_fallback: false,
+            sample_rate: 48_000.0,
+            streamer: None,
+            photon_session: None,
+            duck_gain_smoothed: 1.0,
             hpf: Biquad::IDENTITY,
             presence: Biquad::IDENTITY,
             gate_env: 0.0,
@@ -700,8 +702,78 @@ impl VoiceEnhanceTalkback {
         StemAlgorithm::VoiceEnhance
     }
 
+    fn build_voice_enhance_params(&self) -> VoiceEnhanceParams {
+        let dsp_options = PhotonDspOptions::default()
+            .with_voice_enhance_preset(self.preset.photon_preset_id())
+            .with_voice_restore(
+                Some(self.mic_color.clamp(0.0, 1.0)),
+                Some(1.0),
+                Some(self.dereverb_room.clamp(0.0, 1.0)),
+                Some(self.denoise.clamp(0.0, 1.0)),
+            );
+        let suppression = -self
+            .denoise
+            .clamp(0.0, 1.0)
+            .max(self.dereverb_room.clamp(0.0, 1.0) * 0.65)
+            .clamp(0.0, 0.95);
+        VoiceEnhanceParams {
+            voice_delta_gain: 0.15 + self.mic_color.clamp(0.0, 1.0) * 0.25,
+            suppression_delta_gain: suppression,
+            wet_mix: 1.0,
+            bypass: false,
+            dsp_options,
+        }
+    }
+
+    fn ensure_streamer(&mut self) -> bool {
+        if self.force_local_fallback {
+            return false;
+        }
+        let sr = (self.sample_rate.round() as u32).max(8_000);
+        if self.streamer.is_none() {
+            let cfg = VoiceEnhanceStreamConfig::new(sr, 1)
+                .with_algorithm(StemAlgorithm::VoiceEnhance)
+                .with_window(TALKBACK_CHUNK_FRAMES, TALKBACK_OVERLAP_FRAMES);
+            match VoiceEnhanceStreamer::new(cfg, self.build_voice_enhance_params()) {
+                Ok(s) => self.streamer = Some(s),
+                Err(_) => return false,
+            }
+        }
+        if self.photon_session.is_none() {
+            let mut stream_cfg = PhotonStreamConfig::new(StemAlgorithm::VoiceEnhance, sr, 1);
+            stream_cfg.options = self.build_voice_enhance_params().dsp_options;
+            match PhotonStreamSession::connect_or_loopback(
+                self.photon_install.as_ref(),
+                stream_cfg,
+                Duration::from_millis(120),
+            ) {
+                Ok(sess) => self.photon_session = Some(sess),
+                Err(_) => return false,
+            }
+        }
+        true
+    }
+
+    pub fn streamer_backend_kind(&self) -> &'static str {
+        if self.force_local_fallback {
+            return "local-dsp-fallback";
+        }
+        self.photon_session
+            .as_ref()
+            .map_or("uninitialized", PhotonStreamSession::backend_kind)
+    }
+
+    #[allow(dead_code)]
+    pub fn streamer_frames_processed(&self) -> u64 {
+        self.streamer
+            .as_ref()
+            .map_or(0, VoiceEnhanceStreamer::frames_processed)
+    }
+
     pub fn recompute_dsp(&mut self, sample_rate: f32) {
         let sr = (sample_rate as f64).max(8_000.0);
+        let rate_changed = (sr as f32 - self.sample_rate).abs() > 1.0;
+        self.sample_rate = sr as f32;
         let hpf_hz = match self.preset {
             VoiceEnhancePreset::OutdoorWind | VoiceEnhancePreset::OutdoorTraffic => 130.0,
             VoiceEnhancePreset::IndoorNoisy => 100.0,
@@ -710,6 +782,16 @@ impl VoiceEnhanceTalkback {
         let pres_db = 1.5 + self.mic_color.clamp(0.0, 1.0) as f64 * 3.0;
         self.hpf.set(Biquad::high_pass(sr, hpf_hz, 0.7071));
         self.presence.set(Biquad::peaking(sr, 3_000.0, 1.0, pres_db));
+
+        if rate_changed {
+            self.streamer = None;
+            self.photon_session = None;
+        } else {
+            let params = self.build_voice_enhance_params();
+            if let Some(ref mut streamer) = self.streamer {
+                streamer.set_params(params);
+            }
+        }
     }
 
     /// Toggles live mic talkback (`VoiceEnhance`) and dispatches dLive channel mute/unmute if connected.
@@ -725,8 +807,19 @@ impl VoiceEnhanceTalkback {
             muted: !on,
         };
         let _ = bridge.send_message(&msg);
-        let mode_lbl = if self.photon_exe.is_some() {
-            "Photon VoiceEnhance"
+        if on {
+            let _ = self.ensure_streamer();
+        } else if let Some(ref mut s) = self.streamer {
+            s.reset();
+        }
+        let mode_lbl = if self
+            .photon_session
+            .as_ref()
+            .is_some_and(PhotonStreamSession::is_live_daemon)
+        {
+            "Photon VoiceEnhance (Live)"
+        } else if self.streamer.is_some() && !self.force_local_fallback {
+            "Photon VoiceEnhanceStreamer"
         } else {
             "Local VoiceEnhance DSP"
         };
@@ -751,12 +844,7 @@ impl VoiceEnhanceTalkback {
         }
     }
 
-    /// Processes a talkback mic block in-place (HPF + presence contour + noise gate).
-    pub fn process_mic_block(&mut self, samples: &mut [f32]) {
-        if !self.enabled {
-            samples.fill(0.0);
-            return;
-        }
+    fn process_local_fallback(&mut self, samples: &mut [f32]) {
         let thresh = 0.008 * (1.0 + self.denoise.clamp(0.0, 1.0) * 1.5);
         for s in samples.iter_mut() {
             let mut y = self.hpf.process(*s as f64);
@@ -770,6 +858,84 @@ impl VoiceEnhanceTalkback {
             };
             let level_trim = 1.0 + (1.0 - self.dereverb_room.clamp(0.0, 1.0)) * 0.25;
             *s = (y as f32) * gate_gain * level_trim;
+        }
+    }
+
+    /// Processes a talkback mic block in-place through `combine_io::stems_runtime::VoiceEnhanceStreamer`
+    /// (`Photon` live mic stream or loopback), falling back cleanly to zero-latency local DSP while priming
+    /// or when Photon streaming is bypassed/unavailable.
+    pub fn process_mic_block(&mut self, samples: &mut [f32]) {
+        if !self.enabled {
+            samples.fill(0.0);
+            return;
+        }
+        if samples.is_empty() {
+            return;
+        }
+        if !self.ensure_streamer() {
+            self.process_local_fallback(samples);
+            return;
+        }
+
+        let params = self.build_voice_enhance_params();
+        if let (Some(streamer), Some(session)) =
+            (self.streamer.as_mut(), self.photon_session.as_mut())
+        {
+            streamer.set_params(params);
+            streamer.push_interleaved(samples);
+            if streamer.process_available(session).is_ok() {
+                let avail = streamer.available_output_frames();
+                let take = avail.min(samples.len());
+                if take > 0 {
+                    let popped = streamer.pop_interleaved(&mut samples[..take]);
+                    if popped < samples.len() {
+                        self.process_local_fallback(&mut samples[popped..]);
+                    }
+                } else {
+                    self.process_local_fallback(samples);
+                }
+                return;
+            }
+        }
+        self.process_local_fallback(samples);
+    }
+
+    /// Flushes any buffered tail frames remaining inside `VoiceEnhanceStreamer`.
+    #[allow(dead_code)]
+    pub fn flush_mic_tail(&mut self) -> Vec<f32> {
+        let (Some(streamer), Some(session)) =
+            (self.streamer.as_mut(), self.photon_session.as_mut())
+        else {
+            return Vec::new();
+        };
+        if streamer.flush(session).is_err() {
+            return Vec::new();
+        }
+        let avail = streamer.available_output_frames();
+        if avail == 0 {
+            return Vec::new();
+        }
+        let mut out = vec![0.0f32; avail];
+        let popped = streamer.pop_interleaved(&mut out);
+        out.truncate(popped);
+        out
+    }
+
+    /// Processes talkback mic audio via `VoiceEnhanceStreamer` and applies smooth program bus ducking.
+    pub fn process_talkback_and_duck_program(
+        &mut self,
+        mic: &mut [f32],
+        program_l: &mut [f32],
+        program_r: &mut [f32],
+    ) {
+        self.process_mic_block(mic);
+        let target_gain = self.program_duck_gain();
+        let len = program_l.len().min(program_r.len());
+        let coeff = 0.015f32;
+        for i in 0..len {
+            self.duck_gain_smoothed += (target_gain - self.duck_gain_smoothed) * coeff;
+            program_l[i] *= self.duck_gain_smoothed;
+            program_r[i] *= self.duck_gain_smoothed;
         }
     }
 }
@@ -857,10 +1023,14 @@ pub struct FohCalibrationEngine {
     pub reference_target: RtaReferenceTarget,
     pub rta: RtaAnalyzer,
     pub auto_eq: Vec<AutoEqSuggestion>,
+    pub room_eq_suggestions: Vec<RoomEqSuggestion>,
+    pub room_eq_bank: RoomEqBank,
     pub notch_bank: FeedbackNotchBank,
     pub mastering_chain: TwoTrackMasteringChain,
     pub mastering_settings: MasteringSettings,
     pub mastering_telemetry: MasteringTelemetry,
+    pub tp_meter: TruePeakMeter,
+    pub tp_limiter: TruePeakLimiterHelper,
     pub target_lufs: f32,
     pub talkback: VoiceEnhanceTalkback,
     pub ab_sync: VirtualSoundcheckAbSync,
@@ -878,15 +1048,26 @@ impl FohCalibrationEngine {
     pub fn new(sample_rate: f32) -> Self {
         let sr = sample_rate.max(8_000.0);
         let settings = MasteringSettings::default();
+        let mut room_eq_bank = RoomEqBank::new(sr);
+        room_eq_bank.set_bypass(true);
         Self {
             sample_rate: sr,
             reference_target: RtaReferenceTarget::HarmanHouse,
             rta: RtaAnalyzer::new(sr),
             auto_eq: Vec::new(),
+            room_eq_suggestions: Vec::new(),
+            room_eq_bank,
             notch_bank: FeedbackNotchBank::new(sr),
             mastering_chain: TwoTrackMasteringChain::new(sr, settings),
             mastering_settings: settings,
             mastering_telemetry: MasteringTelemetry::default(),
+            tp_meter: TruePeakMeter::new(settings.limiter_ceiling_dbtp),
+            tp_limiter: TruePeakLimiterHelper::new(
+                sr,
+                settings.limiter_ceiling_dbtp,
+                settings.limiter_lookahead_ms,
+                settings.limiter_release_ms,
+            ),
             target_lufs: -14.0,
             talkback: VoiceEnhanceTalkback::default(),
             ab_sync: VirtualSoundcheckAbSync::default(),
@@ -915,8 +1096,16 @@ impl FohCalibrationEngine {
         if (next - self.sample_rate).abs() > 1.0 {
             self.sample_rate = next;
             self.rta.set_sample_rate(next);
+            self.room_eq_bank = RoomEqBank::new(next);
+            self.room_eq_bank.load_suggestions(&self.room_eq_suggestions);
             self.notch_bank.set_sample_rate(next);
             self.mastering_chain = TwoTrackMasteringChain::new(next, self.mastering_settings);
+            self.tp_limiter = TruePeakLimiterHelper::new(
+                next,
+                self.mastering_settings.limiter_ceiling_dbtp,
+                self.mastering_settings.limiter_lookahead_ms,
+                self.mastering_settings.limiter_release_ms,
+            );
             self.talkback.recompute_dsp(next);
         }
     }
@@ -924,12 +1113,20 @@ impl FohCalibrationEngine {
     pub fn apply_mastering_settings(&mut self, settings: MasteringSettings, rec: Option<&mut ShowRecorderEngine>) {
         self.mastering_settings = settings;
         self.mastering_chain.update_settings(settings);
+        self.tp_meter.set_ceiling_dbtp(settings.limiter_ceiling_dbtp);
+        self.tp_limiter.update(
+            settings.limiter_ceiling_dbtp,
+            settings.limiter_lookahead_ms,
+            settings.limiter_release_ms,
+        );
         if let Some(r) = rec {
             r.update_mastering_settings(settings);
         }
     }
 
     pub fn recompute_auto_eq(&mut self) -> &[AutoEqSuggestion] {
+        self.room_eq_suggestions = self.rta.suggest_room_eq_bands(self.reference_target);
+        self.room_eq_bank.load_suggestions(&self.room_eq_suggestions);
         self.auto_eq = self.rta.suggest_auto_eq(self.reference_target);
         &self.auto_eq
     }
@@ -981,7 +1178,14 @@ impl FohCalibrationEngine {
         }
     }
 
-    /// Processes a stereo FOH block: feedback notch bank -> BS.1770-4 LUFS + 4x TruePeak chain -> RTA + auto-hunt.
+    /// Returns the latest 4x oversampled `TruePeakReading` measured on the FOH output block.
+    #[allow(dead_code)]
+    pub fn true_peak_reading(&self) -> TruePeakReading {
+        self.tp_meter.reading()
+    }
+
+    /// Processes a stereo FOH block: feedback notch bank -> BS.1770-4 LUFS + 4x TruePeak chain ->
+    /// `TruePeakMeter` + `DualSpectrumRta` + `FeedbackNotchDetector`.
     pub fn process_foh_stereo_block(&mut self, left: &mut [f32], right: &mut [f32]) {
         let len = left.len().min(right.len());
         if len == 0 {
@@ -990,20 +1194,46 @@ impl FohCalibrationEngine {
         self.notch_bank.process_stereo(&mut left[..len], &mut right[..len]);
         self.mastering_chain
             .process_stereo_block(&mut left[..len], &mut right[..len]);
+        self.tp_meter.process_block(&left[..len], &right[..len]);
         self.mastering_telemetry = self.mastering_chain.telemetry();
 
         self.mono_scratch.clear();
         for i in 0..len {
             self.mono_scratch.push((left[i] + right[i]) * 0.5);
         }
-        if self.rta.push_mono(&self.mono_scratch) {
-            if let Some(freq) = self
-                .notch_bank
-                .hunt_fft_peaks(&self.rta.last_fft_bins_db, self.sample_rate)
-            {
-                self.last_hunted_freq_hz = Some(freq);
+        let _ = self.rta.push_mono(&self.mono_scratch);
+        if let Some(freq) = self.notch_bank.hunt_audio_block(&self.mono_scratch) {
+            self.last_hunted_freq_hz = Some(freq);
+        }
+    }
+
+    /// Processes FOH program audio alongside talkback mic: runs `VoiceEnhanceTalkback` + program ducking,
+    /// injects talkback into stereo bus, and enforces `TruePeakLimiterHelper` ceiling safety.
+    #[allow(dead_code)]
+    pub fn process_foh_with_talkback(
+        &mut self,
+        left: &mut [f32],
+        right: &mut [f32],
+        talkback_mic: &mut [f32],
+    ) {
+        let len = left.len().min(right.len()).min(talkback_mic.len());
+        if len == 0 {
+            return;
+        }
+        self.talkback.process_talkback_and_duck_program(
+            &mut talkback_mic[..len],
+            &mut left[..len],
+            &mut right[..len],
+        );
+        if self.talkback.enabled {
+            for i in 0..len {
+                left[i] += talkback_mic[i];
+                right[i] += talkback_mic[i];
             }
         }
+        self.tp_limiter
+            .process_stereo_block(&mut left[..len], &mut right[..len]);
+        self.tp_meter.process_block(&left[..len], &right[..len]);
     }
 
     /// Switches between Snapshot A (Live FOH) and Snapshot B (Virtual Soundcheck),
@@ -1112,6 +1342,7 @@ impl FohCalibrationEngine {
 mod tests {
     use super::*;
     use crate::show_recorder::{ChannelRecordConfig, RecorderConfig};
+    use std::f32::consts::PI;
     use std::time::Duration;
 
     #[test]
@@ -1243,5 +1474,110 @@ mod tests {
         assert!(!rec.status().virtual_soundcheck);
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn voice_enhance_streamer_talkback_enhancement_and_program_ducking() {
+        let sr = 48_000.0f32;
+        let show_ctrl = ShowControlEngine::new();
+        let mut cal = FohCalibrationEngine::new(sr);
+        cal.talkback.duck_program_db = -9.0;
+        cal.talkback.denoise = 0.85;
+        cal.talkback.preset = VoiceEnhancePreset::IndoorNoisy;
+        cal.talkback.recompute_dsp(sr);
+
+        // Verify muted baseline: zeroed mic and 1.0 program gain (no ducking).
+        let mut muted_mic = vec![0.3f32; 512];
+        let mut prog_l = vec![0.5f32; 512];
+        let mut prog_r = vec![0.5f32; 512];
+        cal.talkback
+            .process_talkback_and_duck_program(&mut muted_mic, &mut prog_l, &mut prog_r);
+        assert!(muted_mic.iter().all(|&s| s == 0.0));
+        assert!((prog_l[256] - 0.5).abs() < 1e-4);
+
+        // Enable talkback: wires VoiceEnhanceStreamer + PhotonStreamSession (live or loopback).
+        assert!(cal.talkback.toggle(&show_ctrl.bridge));
+        assert_ne!(cal.talkback.streamer_backend_kind(), "uninitialized");
+
+        // Feed 4,096 samples of 180 Hz voice + 14 kHz HF hiss alongside a steady program tone.
+        let n = 4096usize;
+        let mut mic = Vec::with_capacity(n);
+        let mut prog_l = Vec::with_capacity(n);
+        let mut prog_r = Vec::with_capacity(n);
+        for i in 0..n {
+            let t = i as f32 / sr;
+            let voice = 0.35 * (2.0 * PI * 180.0 * t).sin();
+            let hiss = 0.35 * (2.0 * PI * 14_000.0 * t).sin();
+            mic.push(voice + hiss);
+            let p = 0.6 * (2.0 * PI * 440.0 * t).sin();
+            prog_l.push(p);
+            prog_r.push(p);
+        }
+        let dry_mic = mic.clone();
+        cal.talkback
+            .process_talkback_and_duck_program(&mut mic, &mut prog_l, &mut prog_r);
+        assert!(
+            cal.talkback.streamer_frames_processed() >= 2048,
+            "expected VoiceEnhanceStreamer to process chunks, got {}",
+            cal.talkback.streamer_frames_processed()
+        );
+
+        // Verify program bus ducked toward -9 dB (~0.355x amplitude).
+        let tail_rms = (prog_l[n - 512..].iter().map(|x| x * x).sum::<f32>() / 512.0).sqrt();
+        let expected_rms = 0.6 * std::f32::consts::FRAC_1_SQRT_2 * cal.talkback.program_duck_gain();
+        assert!(
+            (tail_rms - expected_rms).abs() < 0.05,
+            "expected ducked program rms near {expected_rms}, got {tail_rms}"
+        );
+
+        // Verify VoiceEnhanceStreamer attenuated HF hiss relative to dry input.
+        let mut in_hf = 0.0f64;
+        let mut out_hf = 0.0f64;
+        for i in 1024..n {
+            let di = dry_mic[i] - dry_mic[i - 1];
+            let do_ = mic[i] - mic[i - 1];
+            in_hf += (di * di) as f64;
+            out_hf += (do_ * do_) as f64;
+        }
+        assert!(
+            out_hf < in_hf * 0.65,
+            "expected VoiceEnhanceStreamer to attenuate HF hiss: in={in_hf}, out={out_hf}"
+        );
+
+        // Verify clean local zero-latency fallback also processes finite, gated voice audio.
+        cal.talkback.force_local_fallback = true;
+        let mut fallback_mic = dry_mic[..512].to_vec();
+        cal.talkback.process_mic_block(&mut fallback_mic);
+        assert!(fallback_mic.iter().all(|s| s.is_finite()));
+        assert!(fallback_mic.iter().any(|s| s.abs() > 0.02));
+    }
+
+    #[test]
+    fn dual_spectrum_rta_and_room_eq_bank_unify_onto_combine_engine() {
+        let sr = 48_000.0f32;
+        let mut cal = FohCalibrationEngine::new(sr);
+        let ref_sig: Vec<f32> = (0..2048)
+            .map(|i| {
+                let t = i as f32 / sr;
+                0.2 * (2.0 * PI * 250.0 * t).sin()
+                    + 0.2 * (2.0 * PI * 1000.0 * t).sin()
+                    + 0.2 * (2.0 * PI * 4000.0 * t).sin()
+            })
+            .collect();
+        let meas_sig: Vec<f32> = (0..2048)
+            .map(|i| {
+                let t = i as f32 / sr;
+                0.2 * (2.0 * PI * 250.0 * t).sin()
+                    + 0.65 * (2.0 * PI * 1000.0 * t).sin()
+                    + 0.2 * (2.0 * PI * 4000.0 * t).sin()
+            })
+            .collect();
+        let snap = cal
+            .rta
+            .analyze_dual_frames(&ref_sig, &meas_sig, RtaReferenceTarget::Flat);
+        assert!(snap.delta_db[17] > 4.0, "1 kHz resonance delta={}", snap.delta_db[17]);
+
+        cal.recompute_auto_eq();
+        assert!(cal.room_eq_bank.active_bands() >= 1);
     }
 }

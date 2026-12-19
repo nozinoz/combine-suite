@@ -1045,6 +1045,7 @@ version = "0.5.2"
 dependencies = [
  "combine-api",
  "combine-engine",
+ "combine-io",
  "combine-wave",
  "cpal",
  "eframe",

@@ -17,6 +17,7 @@ static NEXT_RPC_ID: AtomicU64 = AtomicU64::new(10);
 
 pub struct PipeClient {
     latest_json: Arc<Mutex<Option<String>>>,
+    last_snapshot_json: Arc<Mutex<Option<String>>>,
     last_control_reply: Arc<Mutex<Option<String>>>,
     cmd_tx: Mutex<Option<mpsc::Sender<String>>>,
     _demo_rx: Option<Mutex<mpsc::Receiver<String>>>,
@@ -26,6 +27,7 @@ pub struct PipeClient {
 impl PipeClient {
     pub fn start(demo: bool) -> Self {
         let latest_json = Arc::new(Mutex::new(None));
+        let last_snapshot_json = Arc::new(Mutex::new(None));
         let last_control_reply = Arc::new(Mutex::new(None));
         let connected = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let (tx, rx) = mpsc::channel::<String>();
@@ -36,11 +38,12 @@ impl PipeClient {
                 .filter(|s| !s.trim().is_empty())
                 .unwrap_or_else(|| DEFAULT_PIPE_NAME.to_string());
             let lj = Arc::clone(&latest_json);
+            let lsn = Arc::clone(&last_snapshot_json);
             let lr = Arc::clone(&last_control_reply);
             let conn = Arc::clone(&connected);
             std::thread::Builder::new()
                 .name("console-pipe-client".into())
-                .spawn(move || client_loop(&pipe_name, lj, lr, conn, rx))
+                .spawn(move || client_loop(&pipe_name, lj, lsn, lr, conn, rx))
                 .ok();
             None
         } else {
@@ -48,6 +51,7 @@ impl PipeClient {
         };
         Self {
             latest_json,
+            last_snapshot_json,
             last_control_reply,
             cmd_tx: Mutex::new(Some(tx)),
             _demo_rx,
@@ -57,6 +61,30 @@ impl PipeClient {
 
     pub fn take_latest_json(&self) -> Option<String> {
         self.latest_json.lock().ok().and_then(|mut g| g.take())
+    }
+
+    /// Returns the most recently received `TelemetrySnapshot` from the named-pipe door
+    /// without consuming the pending `take_latest_json` delta.
+    pub fn latest_snapshot(&self) -> Option<crate::telemetry::TelemetrySnapshot> {
+        let raw = self.last_snapshot_json.lock().ok()?.clone()?;
+        serde_json::from_str(&raw).ok()
+    }
+
+    /// Feeds a JSON-RPC `snapshot` notification (or raw params JSON) into the pipe cache for tests.
+    #[cfg(test)]
+    pub fn ingest_test_notification(&self, line_or_params: &str) -> bool {
+        let params = extract_snapshot_params(line_or_params)
+            .unwrap_or_else(|| line_or_params.trim().to_string());
+        if serde_json::from_str::<crate::telemetry::TelemetrySnapshot>(&params).is_err() {
+            return false;
+        }
+        if let Ok(mut g) = self.last_snapshot_json.lock() {
+            *g = Some(params.clone());
+        }
+        if let Ok(mut g) = self.latest_json.lock() {
+            *g = Some(params);
+        }
+        true
     }
 
     pub fn is_connected(&self) -> bool {
@@ -101,6 +129,7 @@ pub fn format_master_control_rpc(id: u64, cmd: MasterControlCmd) -> String {
 fn client_loop(
     pipe_name: &str,
     latest_json: Arc<Mutex<Option<String>>>,
+    last_snapshot_json: Arc<Mutex<Option<String>>>,
     last_control_reply: Arc<Mutex<Option<String>>>,
     connected: Arc<std::sync::atomic::AtomicBool>,
     mut cmd_rx: mpsc::Receiver<String>,
@@ -149,6 +178,9 @@ fn client_loop(
                         Ok(0) | Err(_) => break,
                         Ok(_) => {
                             if let Some(params_json) = extract_snapshot_params(&line) {
+                                if let Ok(mut g) = last_snapshot_json.lock() {
+                                    *g = Some(params_json.clone());
+                                }
                                 if let Ok(mut g) = latest_json.lock() {
                                     *g = Some(params_json);
                                 }

@@ -6,10 +6,12 @@
 use crate::foh_io::{
     encode_f32_to_i24_le, finalize_wav_writer, open_wav_writer_24_channels, TapRing,
 };
+use crate::pipe_client::PipeClient;
 use crate::secret_store::{
     delete_stream_key, load_stream_key, mask_stream_key, redact_secret_text, save_stream_key,
 };
 use crate::show_recorder::CueChapterIndex;
+use crate::telemetry::TelemetrySnapshot;
 use serde::{Deserialize, Serialize};
 use std::fmt;
 use std::fs::{self, File};
@@ -134,10 +136,13 @@ impl Default for BroadcastVideoConfig {
 pub struct BroadcastOverlayState {
     pub session_title: String,
     pub now_playing_deck: String,
+    pub now_playing_artist: String,
     pub now_playing_title: String,
+    pub now_playing_bpm: f32,
+    pub now_playing_key: String,
     pub master_bpm: f32,
     pub timecode: String,
-    /// Active stem pills: `[Vocals, Drums, Bass, Other]`.
+    /// Active stem pills in `[D][B][O][V]` order: `[Drums, Bass, Other, Vocals]`.
     pub active_stems: [bool; 4],
     pub meter_l: f32,
     pub meter_r: f32,
@@ -152,7 +157,10 @@ impl Default for BroadcastOverlayState {
         Self {
             session_title: "Combine Console Live Set".to_string(),
             now_playing_deck: "A".to_string(),
-            now_playing_title: "Standby — Waiting for Audio".to_string(),
+            now_playing_artist: String::new(),
+            now_playing_title: "Standby - Waiting for Audio".to_string(),
+            now_playing_bpm: 126.0,
+            now_playing_key: String::new(),
             master_bpm: 126.0,
             timecode: "00:00:00:00".to_string(),
             active_stems: [false; 4],
@@ -166,13 +174,83 @@ impl Default for BroadcastOverlayState {
     }
 }
 
+impl BroadcastOverlayState {
+    /// Builds a live compositor overlay from a `TelemetrySnapshot` (`console-telemetry.json` or
+    /// `PipeClient` named-pipe snapshot), pulling now-playing title/artist/BPM/key, active `[D][B][O][V]`
+    /// stem states, and deck spectrum peaks.
+    pub fn from_telemetry_snapshot(
+        snap: &TelemetrySnapshot,
+        session_title: &str,
+        timecode: &str,
+        rta_bands_db: Option<&[f32; 31]>,
+        lufs_fallback: f32,
+        true_peak_dbtp: f32,
+        live_recording: bool,
+    ) -> Self {
+        let active_deck = snap.active_now_playing_deck();
+        let (artist, title) = active_deck.map_or_else(
+            || (String::new(), "Standby".to_string()),
+            |d| {
+                let (a, t) = d.parsed_artist_title();
+                let clean_t = if t.is_empty() { "Standby".to_string() } else { t };
+                (a, clean_t)
+            },
+        );
+        let deck_id = active_deck.map_or_else(|| "A".to_string(), |d| d.id.clone());
+        let deck_bpm = active_deck
+            .map(|d| d.bpm)
+            .filter(|&b| b > 0.0)
+            .unwrap_or(snap.master_bpm);
+        let deck_key = active_deck
+            .map(|d| d.key_text.trim().to_string())
+            .unwrap_or_default();
+
+        let has_explicit_peaks = !snap.spectrum_peaks.is_empty()
+            || snap
+                .decks
+                .iter()
+                .any(|d| d.playing && !d.spectrum_peaks.is_empty());
+        let mut spec = snap.composite_spectrum_peaks();
+        if !has_explicit_peaks {
+            if let Some(bands) = rta_bands_db {
+                let rta_live = bands.iter().any(|&db| db > -58.0);
+                if rta_live {
+                    for (i, slot) in spec.iter_mut().enumerate() {
+                        let db = bands[i.min(30)];
+                        *slot = ((db + 72.0) / 72.0).clamp(0.03, 1.0);
+                    }
+                }
+            }
+        }
+
+        Self {
+            session_title: session_title.to_string(),
+            now_playing_deck: deck_id,
+            now_playing_artist: artist,
+            now_playing_title: title,
+            now_playing_bpm: deck_bpm,
+            now_playing_key: deck_key,
+            master_bpm: snap.master_bpm,
+            timecode: timecode.to_string(),
+            active_stems: snap.composite_stem_dbov(),
+            meter_l: snap.master_level.clamp(0.0, 1.0),
+            meter_r: (snap.master_level * 0.96).clamp(0.0, 1.0),
+            lufs_integrated: snap.lufs.unwrap_or(lufs_fallback),
+            true_peak_dbtp,
+            spectrum_bands: spec,
+            live_recording: live_recording || snap.recording,
+        }
+    }
+}
+
 /// Pure-Rust OBS-free software frame compositor rendering track info, spectrum bars,
-/// active stem pills, and stereo L/R meters into raw `RGBA` or `BGR24` buffers.
+/// active stem pills (`[D][B][O][V]`), and stereo L/R meters into raw `RGBA` or `BGR24` buffers.
 pub struct BroadcastCompositor {
     width: u32,
     height: u32,
     pixel_format: VideoPixelFormat,
     frame_buf: Vec<u8>,
+    overlay: BroadcastOverlayState,
 }
 
 impl BroadcastCompositor {
@@ -185,6 +263,7 @@ impl BroadcastCompositor {
             height: h,
             pixel_format,
             frame_buf: vec![0u8; (w as usize) * (h as usize) * bpp],
+            overlay: BroadcastOverlayState::default(),
         }
     }
 
@@ -201,6 +280,67 @@ impl BroadcastCompositor {
     #[allow(dead_code)]
     pub fn pixel_format(&self) -> VideoPixelFormat {
         self.pixel_format
+    }
+
+    #[allow(dead_code)]
+    pub fn overlay(&self) -> &BroadcastOverlayState {
+        &self.overlay
+    }
+
+    /// Pulls live now-playing metadata, `[D][B][O][V]` stem states, and deck spectrum peaks from `snap`.
+    pub fn sync_from_telemetry(
+        &mut self,
+        snap: &TelemetrySnapshot,
+        session_title: Option<&str>,
+        timecode: Option<&str>,
+    ) {
+        let sess = session_title.unwrap_or(&self.overlay.session_title);
+        let tc = timecode.unwrap_or(&self.overlay.timecode);
+        self.overlay = BroadcastOverlayState::from_telemetry_snapshot(
+            snap,
+            sess,
+            tc,
+            None,
+            self.overlay.lufs_integrated,
+            self.overlay.true_peak_dbtp,
+            self.overlay.live_recording,
+        );
+    }
+
+    /// Pulls the latest `TelemetrySnapshot` directly from `PipeClient` (`\\.\pipe\combine-engine`).
+    #[allow(dead_code)]
+    pub fn sync_from_pipe(
+        &mut self,
+        pipe: &PipeClient,
+        session_title: Option<&str>,
+        timecode: Option<&str>,
+    ) -> bool {
+        let Some(snap) = pipe.latest_snapshot() else {
+            return false;
+        };
+        self.sync_from_telemetry(&snap, session_title, timecode);
+        true
+    }
+
+    /// Renders the currently synced `overlay` into the compositor pixel buffer.
+    #[allow(dead_code)]
+    pub fn render_current(&mut self, frame_idx: u64) -> &[u8] {
+        let overlay = self.overlay.clone();
+        self.render_frame(&overlay, frame_idx)
+    }
+
+    /// Automatically pulls `snap` into the overlay and renders the frame buffer.
+    #[allow(dead_code)]
+    pub fn render_from_telemetry(&mut self, snap: &TelemetrySnapshot, frame_idx: u64) -> &[u8] {
+        self.sync_from_telemetry(snap, None, None);
+        self.render_current(frame_idx)
+    }
+
+    /// Pulls the latest snapshot from `pipe` (if available) and renders the frame buffer.
+    #[allow(dead_code)]
+    pub fn render_from_pipe(&mut self, pipe: &PipeClient, frame_idx: u64) -> &[u8] {
+        let _ = self.sync_from_pipe(pipe, None, None);
+        self.render_current(frame_idx)
     }
 
     #[inline]
@@ -286,6 +426,7 @@ impl BroadcastCompositor {
 
     /// Renders a complete live broadcast frame and returns the raw `RGBA` or `BGR24` pixel slice.
     pub fn render_frame(&mut self, overlay: &BroadcastOverlayState, frame_idx: u64) -> &[u8] {
+        self.overlay = overlay.clone();
         let w = self.width as i32;
         let h = self.height as i32;
         let bg = [0x0F, 0x10, 0x13];
@@ -335,7 +476,17 @@ impl BroadcastCompositor {
             &overlay.session_title,
             text_col,
         );
-        let meta_txt = format!("{:.1} BPM  {}", overlay.master_bpm, overlay.timecode);
+        let disp_bpm = if overlay.now_playing_bpm > 0.0 {
+            overlay.now_playing_bpm
+        } else {
+            overlay.master_bpm
+        };
+        let key_part = if overlay.now_playing_key.trim().is_empty() {
+            String::new()
+        } else {
+            format!("  KEY {}", overlay.now_playing_key.trim())
+        };
+        let meta_txt = format!("{disp_bpm:.1} BPM{key_part}  {}", overlay.timecode);
         let meta_x = (w - pad - (meta_txt.len() as i32) * 6 * scale_sm - 14).max(pad + 240);
         self.draw_text(meta_x, pad + (hdr_h - 7 * scale_sm) / 2, scale_sm, &meta_txt, cyan);
 
@@ -347,17 +498,27 @@ impl BroadcastCompositor {
         self.fill_rect(pad, np_y, main_w, np_h, panel);
         self.stroke_rect(pad, np_y, main_w, np_h, divider);
 
-        self.draw_text(pad + 14, np_y + 12, scale_sm, "NOW PLAYING", muted);
-        let deck_line = format!(
-            "DECK {} - {}",
-            overlay.now_playing_deck,
-            overlay.now_playing_title
-        );
-        self.draw_text(pad + 14, np_y + 30, scale_lg, &deck_line, text_col);
+        let header_line = if overlay.now_playing_key.trim().is_empty() {
+            format!("NOW PLAYING  {disp_bpm:.1} BPM")
+        } else {
+            format!("NOW PLAYING  {disp_bpm:.1} BPM  KEY {}", overlay.now_playing_key.trim())
+        };
+        self.draw_text(pad + 14, np_y + 10, scale_sm, &header_line, muted);
+        let track_disp = if overlay.now_playing_artist.trim().is_empty() {
+            overlay.now_playing_title.clone()
+        } else {
+            format!(
+                "{} - {}",
+                overlay.now_playing_artist.trim(),
+                overlay.now_playing_title
+            )
+        };
+        let deck_line = format!("DECK {} - {}", overlay.now_playing_deck, track_disp);
+        self.draw_text(pad + 14, np_y + 26, scale_lg, &deck_line, text_col);
 
-        // Stem Pills: VOCALS, DRUMS, BASS, OTHER
-        let stem_labels = ["VOCALS", "DRUMS", "BASS", "OTHER"];
-        let stem_cols = [purple, cyan, green, amber];
+        // Stem Pills in [D][B][O][V] order: DRUMS, BASS, OTHER, VOCALS
+        let stem_labels = ["[D] DRUMS", "[B] BASS", "[O] OTHER", "[V] VOCALS"];
+        let stem_cols = [cyan, green, amber, purple];
         let pill_y = np_y + np_h - 36;
         let pill_w = ((main_w - 28 - 30) / 4).max(60);
         for (i, &lbl) in stem_labels.iter().enumerate() {
@@ -502,6 +663,8 @@ fn bitmap_glyph_5x7(ch: char) -> [u8; 7] {
         '/' => [0x01, 0x02, 0x02, 0x04, 0x08, 0x08, 0x10],
         '(' => [0x02, 0x04, 0x08, 0x08, 0x08, 0x04, 0x02],
         ')' => [0x08, 0x04, 0x02, 0x02, 0x02, 0x04, 0x08],
+        '[' => [0x0E, 0x08, 0x08, 0x08, 0x08, 0x08, 0x0E],
+        ']' => [0x0E, 0x02, 0x02, 0x02, 0x02, 0x02, 0x0E],
         ' ' => [0x00; 7],
         _ => [0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00],
     }
@@ -935,6 +1098,39 @@ impl BroadcastWorker {
         if let Ok(mut g) = self.overlay_src.lock() {
             *g = overlay;
         }
+    }
+
+    /// Automatically pulls live now-playing title/artist/BPM/key, `[D][B][O][V]` stem states,
+    /// and deck spectrum peaks from `TelemetrySnapshot` into the compositor overlay state.
+    pub fn update_from_telemetry(
+        &self,
+        snap: &TelemetrySnapshot,
+        timecode: &str,
+        rta_bands_db: Option<&[f32; 31]>,
+        lufs_fallback: f32,
+        true_peak_dbtp: f32,
+        live_recording: bool,
+    ) {
+        let overlay = BroadcastOverlayState::from_telemetry_snapshot(
+            snap,
+            &self.config.session_title,
+            timecode,
+            rta_bands_db,
+            lufs_fallback,
+            true_peak_dbtp,
+            live_recording,
+        );
+        self.update_overlay(overlay);
+    }
+
+    /// Pulls the latest snapshot directly from `PipeClient` into the compositor overlay state.
+    #[allow(dead_code)]
+    pub fn update_from_pipe(&self, pipe: &PipeClient, timecode: &str) -> bool {
+        let Some(snap) = pipe.latest_snapshot() else {
+            return false;
+        };
+        self.update_from_telemetry(&snap, timecode, None, -14.0, -1.0, snap.recording);
+        true
     }
 
     #[allow(dead_code)]
@@ -1575,7 +1771,10 @@ mod tests {
         let overlay = BroadcastOverlayState {
             session_title: "Warehouse Live".to_string(),
             now_playing_deck: "B".to_string(),
-            now_playing_title: "Bicep - Glue".to_string(),
+            now_playing_artist: "Bicep".to_string(),
+            now_playing_title: "Glue".to_string(),
+            now_playing_bpm: 130.0,
+            now_playing_key: "9A".to_string(),
             master_bpm: 130.0,
             timecode: "01:12:04:10".to_string(),
             active_stems: [true, true, false, true],
@@ -1672,5 +1871,65 @@ mod tests {
         let mut clr = reloaded;
         clr.clear_protected_key(Some(&cfg_path)).unwrap();
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn compositor_pulls_live_telemetry_and_pipe_snapshots_automatically() {
+        let pipe = PipeClient::start(true);
+        let pipe_line = r#"{
+            "jsonrpc": "2.0",
+            "method": "snapshot",
+            "params": {
+                "api_version": 1,
+                "timestamp_ms": 1765000000100,
+                "master_bpm": 128.0,
+                "master_level": 0.84,
+                "lufs": -11.2,
+                "recording": true,
+                "decks": [
+                    {
+                        "id": "A",
+                        "title": "Silent Deck",
+                        "playing": false,
+                        "bpm": 120.0,
+                        "level_peak": 0.0,
+                        "fader": 0.0
+                    },
+                    {
+                        "id": "B",
+                        "deck_type": "Stems",
+                        "artist": "Floating Points",
+                        "title": "Vocoder (Club Mix)",
+                        "key": "6A",
+                        "playing": true,
+                        "bpm": 128.5,
+                        "level_peak": 0.82,
+                        "fader": 0.95,
+                        "stems_on": true,
+                        "stems_dbov": [true, true, false, true],
+                        "spectrum_peaks": [0.92, 0.74, 0.55, 0.31],
+                        "route": "Main"
+                    }
+                ]
+            }
+        }"#;
+        assert!(pipe.ingest_test_notification(pipe_line));
+
+        let mut comp = BroadcastCompositor::new(640, 360, VideoPixelFormat::Rgba);
+        assert!(comp.sync_from_pipe(&pipe, Some("Main Stage"), Some("00:15:30:12")));
+        let ov = comp.overlay().clone();
+        assert_eq!(ov.now_playing_deck, "B");
+        assert_eq!(ov.now_playing_artist, "Floating Points");
+        assert_eq!(ov.now_playing_title, "Vocoder (Club Mix)");
+        assert!((ov.now_playing_bpm - 128.5).abs() < 1e-3);
+        assert_eq!(ov.now_playing_key, "6A");
+        assert_eq!(ov.active_stems, [true, true, false, true]); // [D][B][O][V]
+        assert!(ov.spectrum_bands[0] > 0.7);
+        assert!(ov.spectrum_bands[31] < ov.spectrum_bands[0]);
+        assert!(ov.live_recording);
+
+        let frame = comp.render_from_pipe(&pipe, 2);
+        assert_eq!(frame.len(), 640 * 360 * 4);
+        assert!(frame.chunks_exact(4).any(|px| px[0] > 0x40 || px[1] > 0x40 || px[2] > 0x40));
     }
 }
