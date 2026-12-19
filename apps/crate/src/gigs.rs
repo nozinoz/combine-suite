@@ -870,6 +870,72 @@ impl Store {
     pub fn used(&self, template: &str) -> usize {
         self.conn.query_row("SELECT count(*) FROM gig WHERE template = ?1", [template], |r| r.get::<_, i64>(0)).unwrap_or(0) as usize
     }
+
+    /// Create a new Gig + `"Assist Smart Order"` TrackList from a parsed Combine Assist
+    /// `SmartSetMashupPlanner` draft, preserving slot order. Returns `(gig_id, tracks_added)`.
+    pub fn import_assist_smart_set(
+        &mut self,
+        gig_name: Option<&str>,
+        draft: &crate::mashup::AssistSmartSetDraft,
+        resolve_track: impl Fn(&crate::mashup::AssistSmartSetTrack) -> Option<ListTrack>,
+    ) -> Result<(i64, usize), String> {
+        if draft.gig_order.is_empty() {
+            return Err("Assist Smart Set draft contains no Gig Order tracks".to_string());
+        }
+        let name = gig_name
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| {
+                if draft.title.trim().is_empty() {
+                    "Assist Smart Set"
+                } else {
+                    draft.title.trim()
+                }
+            });
+        let slots = vec![Slot {
+            name: "Smart Set".to_string(),
+            hours: None,
+            colour: 1,
+            start: None,
+            end: None,
+        }];
+        let gig_id = self.create(name, None, "", Some("Combine Assist"), &slots)?;
+        let list_id = self.add_list(gig_id, 0, "Assist Smart Order")?;
+        let mut tracks: Vec<ListTrack> = Vec::with_capacity(draft.gig_order.len());
+        for (idx, item) in draft.gig_order.iter().enumerate() {
+            if let Some(resolved) = resolve_track(item) {
+                tracks.push(resolved);
+            } else {
+                let mut rec = [0u8; 16];
+                let id_bytes = (item.id.max(0) as u64).to_le_bytes();
+                rec[..8].copy_from_slice(&id_bytes);
+                rec[8..12].copy_from_slice(&((idx as u32) + 1).to_le_bytes());
+                tracks.push(ListTrack {
+                    record: rec,
+                    title: item.title.clone(),
+                    artist: item.artist.clone(),
+                    key: item.key.clone(),
+                    bpm: item.bpm,
+                    secs: None,
+                    path: String::new(),
+                });
+            }
+        }
+        let count = tracks.len();
+        self.add_tracks(list_id, &tracks)?;
+        Ok((gig_id, count))
+    }
+
+    /// Parse and import a Combine Assist `SmartSetMashupPlanner` JSON draft directly into `gigs.db`.
+    pub fn import_assist_smart_set_json(
+        &mut self,
+        gig_name: Option<&str>,
+        json_str: &str,
+        resolve_track: impl Fn(&crate::mashup::AssistSmartSetTrack) -> Option<ListTrack>,
+    ) -> Result<(i64, usize), String> {
+        let draft = crate::mashup::parse_assist_smart_set_json(json_str)?;
+        self.import_assist_smart_set(gig_name, &draft, resolve_track)
+    }
 }
 
 /// Today as "YYYY-MM-DD" by the computer's own clock and time zone.
@@ -1475,6 +1541,44 @@ mod tests {
         assert_eq!(stats.slot_counts, vec![1, 1]);
         assert_eq!(stats.missing_at_time, 1);
         assert!(stats.fullest_time.is_some());
+
+        drop(st);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn import_assist_smart_set_json_creates_ordered_gig_and_track_list() {
+        let d = dir("assist-smart-set");
+        let mut st = Store::open(&d).unwrap();
+        let json = r#"{
+            "schema": "combine.assist.draft.v1",
+            "draft_id": "draft-smart-set-mashup-01b",
+            "pipeline": "smart_set_mashup_planner",
+            "title": "Smart Set & Mashup Planner (8A, 120-126 BPM)",
+            "read_only_verified": true,
+            "summary": "2 tracks",
+            "operations": [],
+            "payload": {
+                "gig_order": [
+                    { "slot": 2, "id": 22, "title": "Peak Driver", "artist": "Artist B", "bpm": 125.0, "key": "9A" },
+                    { "slot": 1, "id": 11, "title": "Warmup Groove", "artist": "Artist A", "bpm": 122.0, "key": "8A" }
+                ],
+                "mashup_presets": []
+            }
+        }"#;
+
+        let (gig_id, added) = st
+            .import_assist_smart_set_json(Some("Assist Friday Set"), json, |_| None)
+            .expect("import Assist Smart Set JSON into gigs store");
+        assert_eq!(added, 2);
+        let gig = st.list().unwrap().into_iter().find(|g| g.id == gig_id).unwrap();
+        assert_eq!(gig.name, "Assist Friday Set");
+        assert_eq!(gig.template.as_deref(), Some("Combine Assist"));
+        let lists = st.lists(gig_id).unwrap();
+        assert_eq!(lists.len(), 1);
+        assert_eq!(lists[0].name, "Assist Smart Order");
+        assert_eq!(lists[0].tracks[0].title, "Warmup Groove");
+        assert_eq!(lists[0].tracks[1].title, "Peak Driver");
 
         drop(st);
         let _ = std::fs::remove_dir_all(&d);

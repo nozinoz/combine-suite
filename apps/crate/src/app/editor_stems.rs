@@ -7,7 +7,13 @@
 
 use crate::mashup::{self, Stem};
 use crate::theme;
+use combine_api::stems::{DrumSepChannel, DrumSepMix, VoiceEnhancePreset};
 use combine_engine::stems::{DeBleedParams, DeBleedPreset, StemDebleeder};
+use combine_io::photon_ipc::{PhotonDspOptions, PhotonStreamConfig, PhotonStreamSession};
+use combine_io::stems_runtime::{
+    BarChunkSchedulerConfig, LookaheadSchedulerStats, RollingLookaheadBarScheduler,
+    VoiceEnhanceParams, VoiceEnhanceStreamConfig, VoiceEnhanceStreamer,
+};
 use eframe::egui::{self, Color32, RichText};
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
@@ -186,7 +192,7 @@ struct PhotonRuntimeExt {
     backend: combine_io::stems_runtime::BackendDetection,
     algorithm: combine_engine::stems::StemAlgorithm,
     cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
-    /// Whether the Advanced Photon DSP controls (Dereverb / Speaker print) are expanded.
+    /// Whether the Advanced Photon DSP controls (Dereverb / Speaker print / VoiceEnhance / DrumSep / Lookahead) are expanded.
     show_advanced_dsp: bool,
     /// Signed Voice Enhance / Dereverb gain in `-1.0..=1.0` (used by `mix_signed_stems_clamped`).
     dereverb_gain: f32,
@@ -195,10 +201,24 @@ struct PhotonRuntimeExt {
     /// Speaker-print tag stored via Q8_0 quantization in `StemChunkCache`.
     print_name: String,
     print_note: Option<String>,
+    /// Rolling lookahead bar-chunk scheduler toggle & horizon (bars ahead of playhead).
+    use_bar_lookahead: bool,
+    lookahead_bars: usize,
+    /// VoiceEnhance streaming preset & signed blend parameters.
+    voice_enhance_preset: VoiceEnhancePreset,
+    voice_delta_gain: f32,
+    suppression_delta_gain: f32,
+    wet_mix: f32,
+    /// DrumSep 5-part (`kick`, `snare`, `cymbals`, `toms`, `other`) input source & per-part mix.
+    drum_input: String,
+    drum_mix: DrumSepMix,
+    /// Last safe Photon loopback probe output.
+    last_probe_summary: Option<String>,
 }
 
 impl Default for PhotonRuntimeExt {
     fn default() -> Self {
+        let ve = VoiceEnhancePreset::IndoorNoisy.default_config();
         Self {
             backend: combine_io::stems_runtime::detect_backends(None, None),
             algorithm: combine_engine::stems::StemAlgorithm::Music4Stems,
@@ -208,6 +228,15 @@ impl Default for PhotonRuntimeExt {
             active_print_key: None,
             print_name: "lead-vocal".to_string(),
             print_note: None,
+            use_bar_lookahead: true,
+            lookahead_bars: 16,
+            voice_enhance_preset: VoiceEnhancePreset::IndoorNoisy,
+            voice_delta_gain: 0.15,
+            suppression_delta_gain: ve.noise_suppression,
+            wet_mix: ve.dry_wet,
+            drum_input: "mix".to_string(),
+            drum_mix: DrumSepMix::default(),
+            last_probe_summary: None,
         }
     }
 }
@@ -303,12 +332,59 @@ fn cancel_active_separation(j: &mut SepJob) {
     }
 }
 
+fn voice_enhance_preset_id(preset: VoiceEnhancePreset) -> Option<&'static str> {
+    match preset {
+        VoiceEnhancePreset::Off => None,
+        VoiceEnhancePreset::TalkbackClear => Some("talkback-clear"),
+        VoiceEnhancePreset::IndoorNoisy => Some("indoor-noisy"),
+        VoiceEnhancePreset::OutdoorWind => Some("outdoor-wind"),
+        VoiceEnhancePreset::DereverbTight => Some("dereverb-tight"),
+    }
+}
+
+fn voice_enhance_preset_label(preset: VoiceEnhancePreset) -> &'static str {
+    match preset {
+        VoiceEnhancePreset::Off => "Off",
+        VoiceEnhancePreset::TalkbackClear => "Talkback Clear",
+        VoiceEnhancePreset::IndoorNoisy => "Indoor Noisy",
+        VoiceEnhancePreset::OutdoorWind => "Outdoor Wind",
+        VoiceEnhancePreset::DereverbTight => "Dereverb Tight",
+    }
+}
+
 fn build_photon_dsp_options(
     algo: combine_engine::stems::StemAlgorithm,
     active_print_key: Option<&str>,
     dereverb_gain: f32,
-) -> combine_io::photon_ipc::PhotonDspOptions {
-    let mut opts = combine_io::photon_ipc::PhotonDspOptions::default();
+) -> PhotonDspOptions {
+    build_photon_dsp_options_ext(
+        algo,
+        active_print_key,
+        dereverb_gain,
+        VoiceEnhancePreset::IndoorNoisy,
+        "mix",
+    )
+}
+
+fn build_photon_dsp_options_ext(
+    algo: combine_engine::stems::StemAlgorithm,
+    active_print_key: Option<&str>,
+    dereverb_gain: f32,
+    ve_preset: VoiceEnhancePreset,
+    drum_input: &str,
+) -> PhotonDspOptions {
+    let mut opts = PhotonDspOptions::default();
+    if matches!(algo, combine_engine::stems::StemAlgorithm::DrumSep) {
+        let di = drum_input.trim();
+        if !di.is_empty() {
+            opts = opts.with_drum_input(di.to_string());
+        }
+    }
+    if algo.supports_signed_blend() {
+        if let Some(pid) = voice_enhance_preset_id(ve_preset) {
+            opts = opts.with_voice_enhance_preset(pid);
+        }
+    }
     if matches!(
         algo,
         combine_engine::stems::StemAlgorithm::VoiceSeparator
@@ -318,13 +394,7 @@ fn build_photon_dsp_options(
             opts = opts.with_speaker_print_key(key.to_string());
         }
     }
-    if matches!(
-        algo,
-        combine_engine::stems::StemAlgorithm::VoiceRestore
-            | combine_engine::stems::StemAlgorithm::VoiceEnhance
-            | combine_engine::stems::StemAlgorithm::VoiceEnhanceDesign
-    ) || dereverb_gain.abs() > 0.001
-    {
+    if algo.supports_signed_blend() || dereverb_gain.abs() > 0.001 {
         let room = if dereverb_gain < 0.0 {
             Some((-dereverb_gain).clamp(0.0, 1.0))
         } else {
@@ -340,21 +410,124 @@ fn build_photon_dsp_options(
     opts
 }
 
+/// Build a bar-aligned [`RollingLookaheadBarScheduler`] and initial stats around `playhead_frame`.
+pub fn plan_bar_lookahead_schedule(
+    sample_rate: u32,
+    bpm: f64,
+    total_frames: usize,
+    lookahead_bars: usize,
+    playhead_frame: usize,
+) -> (RollingLookaheadBarScheduler, LookaheadSchedulerStats) {
+    let mut cfg = BarChunkSchedulerConfig::new(sample_rate.max(1), bpm, total_frames, sample_rate.max(1) as usize * 6);
+    cfg.lookahead_bars = lookahead_bars.clamp(1, 64);
+    let sched = RollingLookaheadBarScheduler::new(cfg);
+    let stats = sched.stats(playhead_frame);
+    (sched, stats)
+}
+
+/// Run a safe Photon loopback probe (`PhotonStreamSession::connect_or_loopback`) exercising
+/// `VoiceEnhanceStreamer` for signed voice modes or `RollingLookaheadBarScheduler` (+ 5-part
+/// `DrumSep` when selected) without requiring external hardware or `photon_inference.exe`.
+pub fn run_photon_loopback_probe(
+    algo: combine_engine::stems::StemAlgorithm,
+    bpm: f64,
+    lookahead_bars: usize,
+    ve_preset: VoiceEnhancePreset,
+    voice_delta_gain: f32,
+    suppression_delta_gain: f32,
+    wet_mix: f32,
+    drum_input: &str,
+) -> Result<String, String> {
+    let sr = 48_000u32;
+    let channels = 2usize;
+    let dsp_options = build_photon_dsp_options_ext(algo, None, 0.0, ve_preset, drum_input);
+    let stream_cfg = PhotonStreamConfig::new(algo, sr, channels).with_options(dsp_options.clone());
+    let mut session = PhotonStreamSession::connect_or_loopback(
+        None,
+        stream_cfg,
+        std::time::Duration::from_millis(200),
+    )?;
+    let backend = session.backend_kind().to_string();
+
+    if algo.supports_signed_blend() {
+        let ve_cfg = VoiceEnhanceStreamConfig::new(sr, channels)
+            .with_algorithm(algo)
+            .with_window(2400, 480);
+        let params = VoiceEnhanceParams {
+            voice_delta_gain: voice_delta_gain.clamp(-1.0, 2.0),
+            suppression_delta_gain: suppression_delta_gain.clamp(-1.0, 1.0),
+            wet_mix: wet_mix.clamp(0.0, 1.0),
+            bypass: ve_preset == VoiceEnhancePreset::Off,
+            dsp_options,
+        };
+        let mut streamer = VoiceEnhanceStreamer::new(ve_cfg, params)?;
+        let frames = 4800usize;
+        let dry: Vec<f32> = (0..frames)
+            .flat_map(|i| {
+                let s = 0.25 * (std::f32::consts::TAU * 220.0 * i as f32 / sr as f32).sin();
+                [s, s]
+            })
+            .collect();
+        streamer.push_interleaved(&dry);
+        let _ = streamer.process_available(&mut session)?;
+        let _ = streamer.flush(&mut session)?;
+        let mut out = vec![0.0f32; frames * channels];
+        let popped = streamer.pop_interleaved(&mut out);
+        return Ok(format!(
+            "Probe OK ({backend}): VoiceEnhance '{}' processed {popped} frames",
+            voice_enhance_preset_label(ve_preset)
+        ));
+    }
+
+    let total_frames = sr as usize * 4;
+    let (mut sched, before_stats) =
+        plan_bar_lookahead_schedule(sr, bpm, total_frames, lookahead_bars, 0);
+    let interleaved = vec![0.1f32; total_frames * channels];
+    let cancel = std::sync::atomic::AtomicBool::new(false);
+    let chunks = sched.advance_lookahead(
+        &mut session,
+        None,
+        "probe",
+        &interleaved,
+        channels,
+        0,
+        1,
+        &cancel,
+        |_| {},
+    )?;
+    let after_stats = sched.stats(0);
+    let stem_list = chunks
+        .first()
+        .map(|c| c.stems.keys().cloned().collect::<Vec<_>>().join("/"))
+        .unwrap_or_else(|| algo.stem_names().join("/"));
+    Ok(format!(
+        "Probe OK ({backend}): {stem_list} \u{00B7} lookahead {}/{} chunks ({:.1} bars ready)",
+        after_stats.completed_chunks,
+        before_stats.total_chunks,
+        after_stats.lookahead_coverage_bars
+    ))
+}
+
 fn start_separation_smart(st: &mut StemsState, ctx: &egui::Context) {
     let budget = crate::stems_store::check_active_budget();
     if let Some(reason) = budget.refusal_reason() {
         st.status = Some(reason.to_string());
         return;
     }
-    let (algo, active_print_key, dereverb_gain, photon) = PHOTON_EXT.with(|cell| {
-        let ext = cell.borrow();
-        (
-            ext.algorithm,
-            ext.active_print_key.clone(),
-            ext.dereverb_gain,
-            ext.backend.photon.clone(),
-        )
-    });
+    let (algo, active_print_key, dereverb_gain, ve_preset, drum_input, use_lookahead, lookahead_bars, photon) =
+        PHOTON_EXT.with(|cell| {
+            let ext = cell.borrow();
+            (
+                ext.algorithm,
+                ext.active_print_key.clone(),
+                ext.dereverb_gain,
+                ext.voice_enhance_preset,
+                ext.drum_input.clone(),
+                ext.use_bar_lookahead,
+                ext.lookahead_bars,
+                ext.backend.photon.clone(),
+            )
+        });
     if let (Some(install), Some(_)) = (photon.filter(|p| p.has_models()), algo.photon_id()) {
         let Some(song_str) = st.song_path.clone() else {
             st.status = Some("No audio file loaded to separate.".to_string());
@@ -385,7 +558,13 @@ fn start_separation_smart(st: &mut StemsState, ctx: &egui::Context) {
         std::thread::spawn(move || {
             let res = (|| -> Result<(), String> {
                 let decoded = crate::prelisten::decode(&song_path)?;
-                let raw_opts = build_photon_dsp_options(algo, active_print_key.as_deref(), dereverb_gain);
+                let raw_opts = build_photon_dsp_options_ext(
+                    algo,
+                    active_print_key.as_deref(),
+                    dereverb_gain,
+                    ve_preset,
+                    &drum_input,
+                );
                 let resolved_opts = if raw_opts.speaker_print_key.is_some() {
                     let cache = combine_io::stems_runtime::StemChunkCache::open(&cache_db)?;
                     combine_io::stems_runtime::resolve_dsp_options_with_cache(&cache, &raw_opts)?
@@ -428,7 +607,12 @@ fn start_separation_smart(st: &mut StemsState, ctx: &egui::Context) {
         });
 
         st.job = Some(SepJob { state, child: None });
-        st.status = Some(format!("Separating stems via Photon ({})\u{2026}", algo.label()));
+        let lookahead_note = if use_lookahead {
+            format!(", {lookahead_bars}-bar lookahead")
+        } else {
+            String::new()
+        };
+        st.status = Some(format!("Separating stems via Photon ({}{lookahead_note})\u{2026}", algo.label()));
         return;
     }
 
@@ -1724,6 +1908,102 @@ pub fn tab(ui: &mut egui::Ui, ctx: &egui::Context, lib_dir: Option<&Path>, song_
                             ui.label(RichText::new(note).size(10.5).color(theme::TEXT_2));
                         }
                     });
+                    ui.add_space(4.0);
+                    ui.horizontal_wrapped(|ui| {
+                        let (mut use_la, mut la_bars, mut ve_preset, mut v_gain, mut s_gain, mut wet, mut drum_in, mut drum_mix, algo, probe_note) =
+                            PHOTON_EXT.with(|cell| {
+                                let ext = cell.borrow();
+                                (
+                                    ext.use_bar_lookahead,
+                                    ext.lookahead_bars,
+                                    ext.voice_enhance_preset,
+                                    ext.voice_delta_gain,
+                                    ext.suppression_delta_gain,
+                                    ext.wet_mix,
+                                    ext.drum_input.clone(),
+                                    ext.drum_mix,
+                                    ext.algorithm,
+                                    ext.last_probe_summary.clone(),
+                                )
+                            });
+                        if ui.checkbox(&mut use_la, "Bar lookahead").on_hover_text("Use RollingLookaheadBarScheduler around playhead").changed() {
+                            PHOTON_EXT.with(|cell| cell.borrow_mut().use_bar_lookahead = use_la);
+                        }
+                        if ui.add_enabled(use_la, egui::DragValue::new(&mut la_bars).range(2..=32).suffix(" bars")).changed() {
+                            PHOTON_EXT.with(|cell| cell.borrow_mut().lookahead_bars = la_bars);
+                        }
+                        ui.separator();
+                        ui.label(RichText::new("VoiceEnhance:").size(11.0).color(theme::GREY));
+                        let prev_preset = ve_preset;
+                        egui::ComboBox::from_id_salt("crate_ve_preset")
+                            .selected_text(voice_enhance_preset_label(ve_preset))
+                            .width(116.0)
+                            .show_ui(ui, |ui| {
+                                for preset in VoiceEnhancePreset::ALL {
+                                    ui.selectable_value(&mut ve_preset, preset, voice_enhance_preset_label(preset));
+                                }
+                            });
+                        if ve_preset != prev_preset {
+                            let cfg = ve_preset.default_config();
+                            PHOTON_EXT.with(|cell| {
+                                let mut ext = cell.borrow_mut();
+                                ext.voice_enhance_preset = ve_preset;
+                                ext.suppression_delta_gain = cfg.noise_suppression;
+                                ext.wet_mix = cfg.dry_wet;
+                            });
+                            v_gain = PHOTON_EXT.with(|cell| cell.borrow().voice_delta_gain);
+                            s_gain = cfg.noise_suppression;
+                            wet = cfg.dry_wet;
+                        }
+                        if ui.add(egui::Slider::new(&mut s_gain, -1.0..=0.5).step_by(0.05).text("Suppress")).changed() {
+                            PHOTON_EXT.with(|cell| cell.borrow_mut().suppression_delta_gain = s_gain);
+                        }
+                        if ui.add(egui::Slider::new(&mut wet, 0.0..=1.0).step_by(0.05).text("Wet")).changed() {
+                            PHOTON_EXT.with(|cell| cell.borrow_mut().wet_mix = wet);
+                        }
+                        ui.separator();
+                        ui.label(RichText::new("DrumSep 5-part:").size(11.0).color(theme::GREY));
+                        egui::ComboBox::from_id_salt("crate_drum_in")
+                            .selected_text(drum_in.as_str())
+                            .width(86.0)
+                            .show_ui(ui, |ui| {
+                                for src in ["mix", "drum-stem"] {
+                                    ui.selectable_value(&mut drum_in, src.to_string(), src);
+                                }
+                            });
+                        PHOTON_EXT.with(|cell| cell.borrow_mut().drum_input = drum_in.clone());
+                        for ch in DrumSepChannel::ALL {
+                            let mut active = !drum_mix.mutes[ch.index()];
+                            if ui
+                                .selectable_label(active, RichText::new(ch.label()).size(10.5))
+                                .on_hover_text(format!("Toggle DrumSep {} channel", ch.label()))
+                                .clicked()
+                            {
+                                active = !active;
+                                drum_mix.mutes[ch.index()] = !active;
+                                PHOTON_EXT.with(|cell| cell.borrow_mut().drum_mix = drum_mix);
+                            }
+                        }
+                        if ui.button("Loopback probe").on_hover_text("Safely probe PhotonStreamSession loopback with current scheduler / VoiceEnhance / DrumSep settings").clicked() {
+                            let summary = match run_photon_loopback_probe(
+                                algo,
+                                124.0,
+                                la_bars,
+                                ve_preset,
+                                v_gain,
+                                s_gain,
+                                wet,
+                                &drum_in,
+                            ) {
+                                Ok(s) => s,
+                                Err(e) => format!("Probe error: {e}"),
+                            };
+                            PHOTON_EXT.with(|cell| cell.borrow_mut().last_probe_summary = Some(summary));
+                        }
+                        if let Some(msg) = probe_note {
+                            ui.label(RichText::new(msg).size(10.5).color(theme::OK_TEXT));
+                        }
+                    });
                 }
             });
 
@@ -2220,5 +2500,64 @@ mod tests {
         let (label, tip, _) = engine_badge_info(&eng, false);
         assert!(label == "Engine: Ready (BS-Roformer)" || label == "Engine: HT-Demucs", "got {label}");
         assert!(tip.contains("models") || tip.contains("Models"), "tip={tip}");
+    }
+
+    #[test]
+    fn rolling_lookahead_bar_scheduler_advances_chunks_via_photon_loopback() {
+        let (sched, stats) = plan_bar_lookahead_schedule(48_000, 120.0, 48_000 * 8, 8, 0);
+        assert!(stats.total_chunks >= 1);
+        assert_eq!(sched.frames_per_bar(), 96_000);
+
+        let msg = run_photon_loopback_probe(
+            combine_engine::stems::StemAlgorithm::Music4Stems,
+            120.0,
+            8,
+            VoiceEnhancePreset::Off,
+            0.0,
+            0.0,
+            1.0,
+            "mix",
+        )
+        .expect("Photon loopback scheduler probe");
+        assert!(msg.contains("Probe OK (photon-shm-loopback)"), "{msg}");
+        assert!(msg.contains("1/"), "{msg}");
+    }
+
+    #[test]
+    fn voice_enhance_streamer_and_drum_sep_five_part_wire_via_photon_loopback() {
+        let ve_msg = run_photon_loopback_probe(
+            combine_engine::stems::StemAlgorithm::VoiceEnhance,
+            124.0,
+            16,
+            VoiceEnhancePreset::IndoorNoisy,
+            0.15,
+            -0.85,
+            1.0,
+            "mix",
+        )
+        .expect("VoiceEnhanceStreamer loopback probe");
+        assert!(ve_msg.contains("VoiceEnhance 'Indoor Noisy' processed"), "{ve_msg}");
+
+        let drum_opts = build_photon_dsp_options_ext(
+            combine_engine::stems::StemAlgorithm::DrumSep,
+            None,
+            0.0,
+            VoiceEnhancePreset::Off,
+            "drum-stem",
+        );
+        assert_eq!(drum_opts.drum_input.as_deref(), Some("drum-stem"));
+
+        let drum_msg = run_photon_loopback_probe(
+            combine_engine::stems::StemAlgorithm::DrumSep,
+            124.0,
+            8,
+            VoiceEnhancePreset::Off,
+            0.0,
+            0.0,
+            1.0,
+            "drum-stem",
+        )
+        .expect("DrumSep 5-part loopback probe");
+        assert!(drum_msg.contains("kick") && drum_msg.contains("snare") && drum_msg.contains("cymbals") && drum_msg.contains("toms"), "{drum_msg}");
     }
 }

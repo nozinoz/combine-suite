@@ -88,6 +88,49 @@ struct ProjPicker {
     error: Option<String>,
 }
 
+struct AssistImportDlg {
+    json_text: String,
+    parsed: Option<mashup::AssistSmartSetDraft>,
+    selected_preset: usize,
+    error: Option<String>,
+}
+
+impl AssistImportDlg {
+    fn new() -> Self {
+        let mut dlg = Self {
+            json_text: String::new(),
+            parsed: None,
+            selected_preset: 0,
+            error: None,
+        };
+        for name in ["combine-assist-accepted.json", "combine-assist-drafts.json"] {
+            let p = std::env::temp_dir().join(name);
+            if let Ok(raw) = std::fs::read_to_string(&p) {
+                if let Ok(parsed) = mashup::parse_assist_smart_set_json(&raw) {
+                    dlg.json_text = raw;
+                    dlg.parsed = Some(parsed);
+                    break;
+                }
+            }
+        }
+        dlg
+    }
+
+    fn parse_now(&mut self) {
+        match mashup::parse_assist_smart_set_json(&self.json_text) {
+            Ok(d) => {
+                self.selected_preset = 0;
+                self.parsed = Some(d);
+                self.error = None;
+            }
+            Err(e) => {
+                self.parsed = None;
+                self.error = Some(e);
+            }
+        }
+    }
+}
+
 pub struct Mashup {
     /// how far the lanes are scrolled up (the wheel over them; CRATE_SHOT_MASHUP_LANES=<px> for a test render)
     lane_scroll: f32,
@@ -103,6 +146,7 @@ pub struct Mashup {
     panel_open: bool,
     picker: Option<Picker>,
     proj_picker: Option<ProjPicker>,
+    assist_import: Option<AssistImportDlg>,
     rendered: Option<Rendered>,
     /// the stems of a track are not there and cannot be made (no Harvesta found, or no models)
     no_stems: Vec<usize>,
@@ -172,6 +216,7 @@ impl Mashup {
             panel_open: true,
             picker: None,
             proj_picker: None,
+            assist_import: None,
             rendered: None,
             no_stems: Vec::new(),
             tempo_text: String::new(),
@@ -624,7 +669,8 @@ impl CrateApp {
             self.mashup_project_strip(ui, m);
             self.mashup_tracks_row(ui, m);
             self.mashup_tool_strip(ui, m);
-            let main = ui.available_rect_before_wrap();
+            let y_tl = ui.cursor().top();
+            let main = Rect::from_min_max(pos2(left.left(), y_tl), left.max);
             ui.scope_builder(egui::UiBuilder::new().max_rect(main), |ui| {
                 self.mashup_timeline(ui, m);
             });
@@ -634,6 +680,7 @@ impl CrateApp {
         });
         self.mashup_picker(ui.ctx(), m);
         self.mashup_project_picker(ui.ctx(), m);
+        self.mashup_assist_import_dialog(ui.ctx(), m);
         if let Some(act) = m.pending.take() {
             match act {
                 PendingAction::SelectInLibrary(uid) => {
@@ -713,18 +760,24 @@ impl CrateApp {
     }
 
     fn mashup_project_strip(&mut self, ui: &mut egui::Ui, m: &mut Mashup) {
+        let strip_w = ui.available_width();
+        let compact = strip_w < 1160.0;
         egui::Frame::new().fill(theme::BOARD_PANEL).inner_margin(egui::Margin::symmetric(24, 10)).show(ui, |ui| {
-            ui.set_width(ui.available_width());
+            ui.set_width((strip_w - 48.0).max(200.0));
+            ui.set_max_width((strip_w - 48.0).max(200.0));
             ui.set_min_height(33.0); // the board's strip is 53 px
             ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 14.0;
+                ui.spacing_mut().item_spacing.x = if compact { 8.0 } else { 14.0 };
+                let proj_w = if compact { 156.0 } else { 240.0 };
+                let tempo_w = if compact { 96.0 } else { 130.0 };
+                let key_w = if compact { 58.0 } else { 90.0 };
                 ui.label(RichText::new("PROJECT").size(11.0).color(theme::GREY));
-                ui.add(egui::TextEdit::singleline(&mut m.p.name).desired_width(240.0).min_size(vec2(240.0, 32.0)).align(egui::Align2::LEFT_CENTER));
+                ui.add(egui::TextEdit::singleline(&mut m.p.name).desired_width(proj_w).min_size(vec2(proj_w, 32.0)).align(egui::Align2::LEFT_CENTER));
                 ui.label(RichText::new("TEMPO").size(11.0).color(theme::GREY));
                 if m.tempo_text.is_empty() {
                     m.tempo_text = format!("{:.2} BPM", m.p.tempo);
                 }
-                let r = ui.add(egui::TextEdit::singleline(&mut m.tempo_text).desired_width(130.0).min_size(vec2(130.0, 32.0)).align(egui::Align2::LEFT_CENTER));
+                let r = ui.add(egui::TextEdit::singleline(&mut m.tempo_text).desired_width(tempo_w).min_size(vec2(tempo_w, 32.0)).align(egui::Align2::LEFT_CENTER));
                 if r.lost_focus() {
                     let v: Option<f64> = m.tempo_text.trim().trim_end_matches("BPM").trim().parse().ok();
                     match v.filter(|v| (40.0..=240.0).contains(v)) {
@@ -743,16 +796,20 @@ impl CrateApp {
                     m.tempo_text = format!("{:.2} BPM", m.p.tempo);
                 }
                 ui.label(RichText::new("KEY").size(11.0).color(theme::GREY));
-                let r = ui.add(egui::TextEdit::singleline(&mut m.p.key).desired_width(90.0).min_size(vec2(90.0, 32.0)).align(egui::Align2::LEFT_CENTER));
+                let r = ui.add(egui::TextEdit::singleline(&mut m.p.key).desired_width(key_w).min_size(vec2(key_w, 32.0)).align(egui::Align2::LEFT_CENTER));
                 if r.lost_focus() {
                     m.dirty = true;
                 }
                 if let Some(t) = m.p.tracks.get(1) {
                     let note = mashup::match_note(t, &m.p);
+                    let compat_opt = mashup::score_project_compatibility(&m.p, &m.audio);
+                    let reserve_compat = if compat_opt.is_some() { 96.0 } else { 0.0 };
+                    let note_max = (ui.available_width() - reserve_compat - 12.0).max(90.0);
                     egui::Frame::new().fill(theme::OK_FILL).stroke(egui::Stroke::new(1.0, theme::OK_LINE)).corner_radius(11.0).inner_margin(egui::Margin::symmetric(9, 2)).show(ui, |ui| {
-                        ui.label(RichText::new(note).size(12.0).color(theme::OK_TEXT));
+                        ui.set_max_width(note_max);
+                        ui.add(egui::Label::new(RichText::new(note).size(if compact { 11.5 } else { 12.0 }).color(theme::OK_TEXT)).truncate());
                     });
-                    if let Some(compat) = mashup::score_project_compatibility(&m.p, &m.audio) {
+                    if let Some(compat) = compat_opt {
                         compat_badge_ui(ui, &compat, None);
                     }
                 }
@@ -774,12 +831,15 @@ impl CrateApp {
     }
 
     fn mashup_tracks_row(&mut self, ui: &mut egui::Ui, m: &mut Mashup) {
+        let row_w = ui.available_width();
         ui.horizontal(|ui| {
+            ui.set_width(row_w);
+            ui.set_max_width(row_w);
             ui.set_min_height(42.0); // the board's strip is 42 px
             ui.add_space(10.0);
             ui.spacing_mut().item_spacing.x = 3.0;
             ui.label(RichText::new("TRACKS").size(10.5).color(theme::GREY));
-            let pill_max = if m.p.tracks.len() > 3 { 112.0 } else { 150.0 };
+            let pill_max = if m.p.tracks.len() > 3 { 112.0 } else { 142.0 };
             for (i, t) in m.p.tracks.iter().enumerate() {
                 let c = TRACK_COLOURS[i % TRACK_COLOURS.len()];
                 let busy = m.jobs.iter().find(|j| j.track == i).map(|j| j.state.lock().unwrap_or_else(|e| e.into_inner()).0);
@@ -806,13 +866,13 @@ impl CrateApp {
             let legend = "M mute \u{00B7} S solo \u{00B7} \u{21BB} loops \u{00B7} dashed = copy";
             let font = egui::FontId::proportional(11.0);
             let lw = ui.painter().layout_no_wrap(legend.to_string(), font.clone(), theme::GREY).size().x;
-            let room = ui.available_width() - lw - 8.0;
+            let room = ui.available_width() - lw - 24.0;
             if room > 40.0 {
                 let shown = super::setup_page::ellipsize(ui.painter(), &sub, &font, room).0;
                 ui.label(RichText::new(shown).size(11.0).color(theme::GREY));
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.add_space(6.0);
+                ui.add_space(10.0);
                 ui.label(RichText::new(legend).size(11.0).color(theme::GREY));
             });
         });
@@ -1088,6 +1148,9 @@ impl CrateApp {
                         }
                         if ui.add(egui::Button::new(RichText::new("Open saved mashup\u{2026}").size(12.0)).corner_radius(6.0)).clicked() {
                             m.proj_picker = Some(ProjPicker { items: mashup::list_saved(&self.dir), error: None });
+                        }
+                        if ui.add(egui::Button::new(RichText::new("Import Assist JSON\u{2026}").size(12.0)).corner_radius(6.0)).clicked() {
+                            m.assist_import = Some(AssistImportDlg::new());
                         }
                     });
                 }
@@ -1734,6 +1797,11 @@ impl CrateApp {
                                     m.dirty = true;
                                 }
                             }
+                            if self.shot.is_none() && std::env::var_os("CRATE_SHOT_MASHUP_SAMPLE").is_none() {
+                                if ui.add(egui::Button::new(RichText::new("Assist\u{2026}").size(11.0))).on_hover_text("Import Combine Assist curve preset JSON").clicked() {
+                                    m.assist_import = Some(AssistImportDlg::new());
+                                }
+                            }
                         });
                     });
                     ui.add_space(4.0);
@@ -1975,6 +2043,10 @@ impl CrateApp {
                         new_proj = true;
                         keep = false;
                     }
+                    if ui.add(egui::Button::new(RichText::new("Import Assist JSON\u{2026}").size(12.0))).clicked() {
+                        m.assist_import = Some(AssistImportDlg::new());
+                        keep = false;
+                    }
                 });
             });
             ui.add_space(8.0);
@@ -2014,6 +2086,225 @@ impl CrateApp {
         }
         if keep && !ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
             m.proj_picker = Some(pp);
+        }
+    }
+
+    fn apply_assist_preset_to_mashup(&mut self, m: &mut Mashup, preset: &mashup::AssistMashupPreset, draft: &mashup::AssistSmartSetDraft) -> usize {
+        if m.p.tracks.is_empty() && !draft.gig_order.is_empty() {
+            if let Ok(lib) = &self.library {
+                let rows = crate::related::cached_rows(&lib.handle);
+                let held = std::mem::take(m);
+                STATE.with(|s| *s.borrow_mut() = Some(held));
+                for item in draft.gig_order.iter().take(2) {
+                    if let Some(row) = rows.iter().find(|r| {
+                        r.title.as_deref().is_some_and(|t| t.eq_ignore_ascii_case(&item.title))
+                            && (item.artist.is_empty()
+                                || r.artist.as_deref().is_some_and(|a| a.eq_ignore_ascii_case(&item.artist)))
+                    }) {
+                        self.mashup_add_row(row);
+                    }
+                }
+                if let Some(back) = STATE.with(|s| s.borrow_mut().take()) {
+                    *m = back;
+                }
+            }
+        }
+        let updated = mashup::apply_assist_curve_preset(&mut m.p, preset, None);
+        m.dirty = true;
+        updated
+    }
+
+    fn import_assist_smart_set_into_gigs(&mut self, draft: &mashup::AssistSmartSetDraft) -> Result<(i64, usize), String> {
+        self.ensure_gigs();
+        let rows = self
+            .library
+            .as_ref()
+            .ok()
+            .map(|l| crate::related::cached_rows(&l.handle))
+            .unwrap_or_default();
+        let store = self
+            .gigs
+            .as_mut()
+            .ok_or_else(|| "Gigs database is not open".to_string())?;
+        let res = store.import_assist_smart_set(None, draft, |item| {
+            rows.iter()
+                .find(|r| {
+                    r.title.as_deref().is_some_and(|t| t.eq_ignore_ascii_case(&item.title))
+                        && (item.artist.is_empty()
+                            || r.artist.as_deref().is_some_and(|a| a.eq_ignore_ascii_case(&item.artist)))
+                })
+                .map(|r| crate::gigs::ListTrack {
+                    record: r.uid,
+                    title: r.title.clone().unwrap_or_else(|| item.title.clone()),
+                    artist: r.artist.clone().unwrap_or_else(|| item.artist.clone()),
+                    key: r.key.clone().unwrap_or_else(|| item.key.clone()),
+                    bpm: r.bpm.or(item.bpm),
+                    secs: r.length_s,
+                    path: r.path.clone().unwrap_or_default(),
+                })
+        })?;
+        self.gig_list = store.list().unwrap_or_default();
+        self.gig_tracks = store.track_counts();
+        Ok(res)
+    }
+
+    fn mashup_assist_import_dialog(&mut self, ctx: &egui::Context, m: &mut Mashup) {
+        let Some(mut dlg) = m.assist_import.take() else { return };
+        let mut keep = true;
+        let mut apply_curve = false;
+        let mut create_gig = false;
+
+        egui::Window::new("assist-import-dlg")
+            .title_bar(false)
+            .collapsible(false)
+            .resizable(false)
+            .order(egui::Order::Foreground)
+            .fixed_size([560.0, 0.0])
+            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+            .frame(
+                egui::Frame::new()
+                    .fill(theme::BOARD_PANEL)
+                    .stroke(egui::Stroke::new(1.0, theme::LINE2))
+                    .corner_radius(12.0)
+                    .inner_margin(16.0),
+            )
+            .show(ctx, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("Import Combine Assist Draft / Curve Preset").size(15.0).color(theme::TEXT));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.button("Browse JSON\u{2026}").clicked() {
+                            if let Some(path) = rfd::FileDialog::new()
+                                .add_filter("Combine Assist JSON", &["json"])
+                                .pick_file()
+                            {
+                                match std::fs::read_to_string(&path) {
+                                    Ok(raw) => {
+                                        dlg.json_text = raw;
+                                        dlg.parse_now();
+                                    }
+                                    Err(e) => dlg.error = Some(format!("Read failed: {e}")),
+                                }
+                            }
+                        }
+                    });
+                });
+                ui.add_space(6.0);
+                ui.label(
+                    RichText::new("Paste Combine Assist SmartSetMashupPlanner JSON or a MashupCurvePreset JSON:")
+                        .size(11.5)
+                        .color(theme::GREY),
+                );
+                ui.add_space(4.0);
+                let te = egui::ScrollArea::vertical().max_height(120.0).show(ui, |ui| {
+                    ui.add(
+                        egui::TextEdit::multiline(&mut dlg.json_text)
+                            .desired_width(f32::INFINITY)
+                            .desired_rows(5)
+                            .font(egui::FontId::monospace(10.5)),
+                    )
+                });
+                if te.inner.changed() {
+                    dlg.parse_now();
+                }
+
+                if let Some(ref err) = dlg.error {
+                    ui.add_space(4.0);
+                    ui.label(RichText::new(err).size(11.5).color(Color32::from_rgb(0xF2, 0x8B, 0x82)));
+                }
+
+                if let Some(ref draft) = dlg.parsed {
+                    ui.add_space(8.0);
+                    ui.label(
+                        RichText::new(format!(
+                            "Parsed: {} ({} Gig Order tracks, {} Mashup curve presets)",
+                            draft.title,
+                            draft.gig_order.len(),
+                            draft.presets.len()
+                        ))
+                        .size(12.0)
+                        .color(theme::OK_TEXT),
+                    );
+                    if !draft.presets.is_empty() {
+                        ui.add_space(4.0);
+                        egui::ComboBox::from_id_salt("assist_preset_pick")
+                            .selected_text(
+                                draft
+                                    .presets
+                                    .get(dlg.selected_preset)
+                                    .map(|p| p.name.as_str())
+                                    .unwrap_or("Preset"),
+                            )
+                            .width(480.0)
+                            .show_ui(ui, |ui| {
+                                for (idx, p) in draft.presets.iter().enumerate() {
+                                    ui.selectable_value(
+                                        &mut dlg.selected_preset,
+                                        idx,
+                                        format!(
+                                            "{} ({} bars, swap bar {:.1}, duck {:.1} dB)",
+                                            p.name, p.transition_bars, p.bass_swap_bar, p.vocal_duck_db
+                                        ),
+                                    );
+                                }
+                            });
+                    }
+                }
+
+                ui.add_space(10.0);
+                ui.horizontal(|ui| {
+                    let has_preset = dlg.parsed.as_ref().is_some_and(|d| !d.presets.is_empty());
+                    let has_gig = dlg.parsed.as_ref().is_some_and(|d| !d.gig_order.is_empty());
+                    if ui
+                        .add_enabled(
+                            has_preset,
+                            egui::Button::new("Apply Curve to Mashup").fill(theme::ACCENT),
+                        )
+                        .clicked()
+                    {
+                        apply_curve = true;
+                    }
+                    if ui
+                        .add_enabled(has_gig, egui::Button::new("Create Gig from Smart Set"))
+                        .clicked()
+                    {
+                        create_gig = true;
+                    }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.button("Close").clicked() {
+                            keep = false;
+                        }
+                    });
+                });
+            });
+
+        if apply_curve {
+            if let Some(ref draft) = dlg.parsed {
+                if let Some(preset) = draft.presets.get(dlg.selected_preset).cloned() {
+                    let n = self.apply_assist_preset_to_mashup(m, &preset, draft);
+                    m.status = Some(format!(
+                        "Applied Assist preset '{}' across {n} Bass/Vocal clips",
+                        preset.name
+                    ));
+                    keep = false;
+                }
+            }
+        } else if create_gig {
+            if let Some(ref draft) = dlg.parsed {
+                match self.import_assist_smart_set_into_gigs(draft) {
+                    Ok((_, count)) => {
+                        m.status = Some(format!(
+                            "Created Gig '{}' with {count} Smart Order tracks",
+                            draft.title
+                        ));
+                        keep = false;
+                    }
+                    Err(e) => dlg.error = Some(e),
+                }
+            }
+        }
+
+        if keep && !ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+            m.assist_import = Some(dlg);
         }
     }
 
@@ -2281,6 +2572,58 @@ mod tests {
         assert!(texts.iter().any(|t| t.contains("% Clean") || t.contains("% Caution") || t.contains("% Clash")), "missing compatibility badge: {texts:?}");
 
         STATE.with(|s| *s.borrow_mut() = None);
+        drop(app);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn mashup_page_imports_assist_smart_set_and_curve_preset_into_mashup_and_gigs() {
+        let dir = std::env::temp_dir().join(format!("crate-mashup-assist-ui-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let ctx = egui::Context::default();
+        let mut app = CrateApp::with_ctx(&ctx, dir.clone(), None);
+        let mut m = Mashup::sample();
+
+        let json = r#"{
+            "schema": "combine.assist.draft.v1",
+            "draft_id": "draft-smart-set-mashup-01b",
+            "pipeline": "smart_set_mashup_planner",
+            "title": "Assist Smart Set & Curve",
+            "read_only_verified": true,
+            "summary": "2 tracks",
+            "operations": [],
+            "payload": {
+                "gig_order": [
+                    { "slot": 1, "id": 1, "title": "Sample track 03", "artist": "Artist 03", "bpm": 124.0, "key": "8A" },
+                    { "slot": 2, "id": 2, "title": "Sample track 12", "artist": "Artist 12", "bpm": 123.0, "key": "8A" }
+                ],
+                "mashup_presets": [
+                    {
+                        "preset_id": "mashup-1-2",
+                        "name": "Harmonic Stem Lock (8A)",
+                        "transition_bars": 8,
+                        "bass_swap_bar": 4.0,
+                        "vocal_duck_db": -3.5,
+                        "hpf_sweep_hz": 180.0,
+                        "curve_points": [
+                            { "bar": 0.0, "deck_a_bass": 1.0, "deck_b_bass": 0.0, "deck_a_vocal": 1.0, "deck_b_vocal": 0.15, "crossfader": -1.0 },
+                            { "bar": 4.0, "deck_a_bass": 0.1, "deck_b_bass": 0.95, "deck_a_vocal": 0.55, "deck_b_vocal": 0.9, "crossfader": 0.0 },
+                            { "bar": 8.0, "deck_a_bass": 0.0, "deck_b_bass": 1.0, "deck_a_vocal": 0.0, "deck_b_vocal": 1.0, "crossfader": 1.0 }
+                        ]
+                    }
+                ]
+            }
+        }"#;
+
+        let draft = mashup::parse_assist_smart_set_json(json).unwrap();
+        let updated = app.apply_assist_preset_to_mashup(&mut m, &draft.presets[0], &draft);
+        assert!(updated >= 4, "expected Bass/Vocal clips updated, got {updated}");
+        assert!(m.dirty);
+
+        let (_gig_id, count) = app.import_assist_smart_set_into_gigs(&draft).unwrap();
+        assert_eq!(count, 2);
+        assert!(app.gig_list.iter().any(|g| g.name == "Assist Smart Set & Curve"));
+
         drop(app);
         let _ = std::fs::remove_dir_all(&dir);
     }
