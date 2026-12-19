@@ -307,7 +307,7 @@ impl App {
                 }
                 Pending::FindMoved => self.find_moved_music_in(),
                 Pending::ChangeDataFolder => {
-                    if let Some(d) = rfd::FileDialog::new().set_title("A folder for Harvesta's own files").pick_folder() {
+                    if let Some(d) = rfd::FileDialog::new().set_title("A folder for DECKS's own files").pick_folder() {
                         self.set_data_root(d);
                     }
                 }
@@ -543,7 +543,7 @@ impl App {
     fn rig_devices(&mut self, ui: &mut egui::Ui) {
         use crate::ui_guide as g;
         if self.rig.found.is_empty() && self.rig.unknown.is_empty() {
-            g::dim(ui, "No DJ mixer or controller Harvesta knows is plugged in. That is fine: pick your sound card next, and set up a MIDI controller in Controllers.");
+            g::dim(ui, "No DJ mixer or controller DECKS knows is plugged in. That is fine: pick your sound card next, and set up a MIDI controller in Controllers.");
         }
         let w = g::tile_width(ui, 250.0);
         ui.horizontal_wrapped(|ui| {
@@ -580,7 +580,7 @@ impl App {
         let missing = self.missing_tracks().len();
         if missing > 0 {
             g::warn(ui, &format!("{missing} tracks of the collection are not where they were (another drive or folder?)."));
-            if ui.add_enabled(self.rig.relink.is_none(), egui::Button::new("Find moved music\u{2026}").min_size(egui::vec2(64.0, 30.0))).on_hover_text("Pick the folder or drive they are on now; Harvesta finds them by name and length. Your music files are only read.").clicked() {
+            if ui.add_enabled(self.rig.relink.is_none(), egui::Button::new("Find moved music\u{2026}").min_size(egui::vec2(64.0, 30.0))).on_hover_text("Pick the folder or drive they are on now; DECKS finds them by name and length. Your music files are only read.").clicked() {
                 self.find_moved_music();
             }
         }
@@ -610,7 +610,7 @@ impl App {
         });
         let plan = rig::plan_for(&list[sel]);
         g::dim(ui, &plan.note);
-        let routing = if plan.mixing == MixingMode::External { format!("Mixing: External (the mixer). Decks: {}", plan.outputs.deck_summary()) } else { format!("Mixing: Internal (Harvesta's mixer). Master {}, cue {}", pair_text(plan.outputs.master), pair_text(plan.outputs.monitor)) };
+        let routing = if plan.mixing == MixingMode::External { format!("Mixing: External (the mixer). Decks: {}", plan.outputs.deck_summary()) } else { format!("Mixing: Internal (DECKS's mixer). Master {}, cue {}", pair_text(plan.outputs.master), pair_text(plan.outputs.monitor)) };
         g::dim(ui, &routing);
         if g::primary(ui, "Use this sound card", true).clicked() {
             let c = list[sel].clone();
@@ -729,7 +729,7 @@ impl App {
     /// A small picture of where the sound goes, drawn in the lower part of a mixer tile.
     fn mixer_diagram(ui: &egui::Ui, area: egui::Rect, internal: bool) {
         let p = ui.painter();
-        let labels: [&str; 3] = if internal { ["Decks", "Harvesta mixer", "Speakers"] } else { ["Decks", "Outputs", "DJ mixer"] };
+        let labels: [&str; 3] = if internal { ["Decks", "DECKS mixer", "Speakers"] } else { ["Decks", "Outputs", "DJ mixer"] };
         let gap = 18.0;
         let w = (area.width() - 2.0 * gap) / 3.0;
         for (k, l) in labels.iter().enumerate() {
@@ -755,7 +755,7 @@ impl App {
         let w = g::tile_width(ui, 300.0);
         ui.horizontal_wrapped(|ui| {
             for (mode, title, sub) in [
-                (MixingMode::Internal, "Harvesta's mixer", "EQ, faders, crossfader and cue in Harvesta. For a controller or a laptop alone."),
+                (MixingMode::Internal, "DECKS's mixer", "EQ, faders, crossfader and cue in DECKS. For a controller or a laptop alone."),
                 (MixingMode::External, "An outside DJ mixer", "Each deck goes to its own output pair, and the mixer does the mixing."),
             ] {
                 let badge = if suggested == Some(mode) { Some("Suggested") } else { None };
@@ -872,7 +872,7 @@ impl App {
         for port in self.rig.unknown.clone() {
             let has = self.kb.maps.iter().any(|m| matches!(&m.device, crate::keyboard::Device::Midi { input: crate::midi::Port::Name(p), .. } if *p == port));
             g::card(ui, Icon::Pad, &port, if has { "A mapping is set up." } else { "No mapping yet." }, 170.0, |ui| {
-                if g::small(ui, if has { "Set it up again" } else { "Guided set-up" }).on_hover_text("Harvesta asks you to press each control in turn (about 10 minutes for both decks)").clicked() {
+                if g::small(ui, if has { "Set it up again" } else { "Guided set-up" }).on_hover_text("DECKS asks you to press each control in turn (about 10 minutes for both decks)").clicked() {
                     self.kb.guided = Some(Guided::new(&port));
                 }
             });
@@ -968,7 +968,7 @@ impl App {
 
     pub(crate) fn rig_profiles(&mut self, ui: &mut egui::Ui, eng: &mut Engine) {
         ui.label(RichText::new("Rig profiles").strong());
-        ui.label("A rig profile keeps this rig's sound card, routing, mixing and controller mappings under a name. Harvesta offers it again when the same gear is plugged in, and it can go on a USB stick to another computer.");
+        ui.label("A rig profile keeps this rig's sound card, routing, mixing and controller mappings under a name. DECKS offers it again when the same gear is plugged in, and it can go on a USB stick to another computer.");
         let current = current_rig();
         ui.horizontal(|ui| {
             ui.label("Name:");

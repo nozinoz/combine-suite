@@ -172,7 +172,7 @@ fn ten_presses_over_16_loops_keep_every_loop_playing() {
 /// (40 % of the period) on the mini PC; written to a file for the table. A SPEED GATE (wall time): ignored in the suite, run alone by the
 /// tester in a quiet window; three runs, the median of each number is judged and all are printed.
 #[test]
-#[ignore = "speed gate: wall time, run alone in a quiet window by the tester (median of 3); the structure is tested by ten_presses_over_16_loops_keep_every_loop_playing"]
+#[ignore = "perf-gate: median-of-3 speed gate, run alone in a quiet window (structure tested by ten_presses_over_16_loops_keep_every_loop_playing)"]
 fn ten_presses_over_16_loops_leave_the_callback_flat() {
     let _stall = crate::workpool::STALL_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let (mut means, mut p99s) = (Vec::new(), Vec::new());
@@ -202,7 +202,7 @@ fn ten_presses_over_16_loops_leave_the_callback_flat() {
 /// Stage 2's ceiling (mean <= 1.0 ms, p99 <= 4 ms with 16 loops through a REAL master tempo change): fails until the stretching
 /// cost is cut; ignored until then.
 #[test]
-#[ignore = "HV-230 stage 2: 16 stretched loops are over the ceiling today"]
+#[ignore = "perf-gate: HV-230 stage 2 — 16 stretched loops currently exceed the CPU ceiling"]
 fn a_real_master_tempo_change_with_16_loops_fits_the_ceiling() {
     let _stall = crate::workpool::STALL_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let mut e = rig(8);

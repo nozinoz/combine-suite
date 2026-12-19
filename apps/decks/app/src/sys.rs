@@ -583,7 +583,7 @@ pub fn foreground_program() -> Option<String> {
         GetWindowThreadProcessId(w, &mut pid);
         let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
         if h == 0 {
-            return Some(format!("a program (pid {pid}) that Harvesta may not look into"));
+            return Some(format!("a program (pid {pid}) that DECKS may not look into"));
         }
         let mut buf = [0u16; 520];
         let mut len = buf.len() as u32;
@@ -879,7 +879,7 @@ pub fn keep_awake(on: bool) -> Result<(), String> {
             CloseHandle(h);
             return Ok(());
         }
-        let text: Vec<u16> = "Harvesta is playing: the screen and the computer stay on\0".encode_utf16().collect();
+        let text: Vec<u16> = "DECKS is playing: the screen and the computer stay on\0".encode_utf16().collect();
         let context = ReasonContext { version: 0, flags: POWER_REQUEST_CONTEXT_SIMPLE_STRING, reason: [text.as_ptr() as usize, 0, 0] };
         let h = PowerCreateRequest(&context);
         if h == 0 || h == -1 {

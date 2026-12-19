@@ -262,7 +262,7 @@ impl Setup {
                 }
                 if want_db2 && !install::needs_admin(&dir) {
                     if let Err(e) = install::setup_db2_reset() {
-                        notes.push(format!("The sound card reset was not set up ({e}). Harvesta works without it; Devices can set it up later."));
+                        notes.push(format!("The sound card reset was not set up ({e}). DECKS works without it; Devices can set it up later."));
                     }
                 }
                 // the new version is in place: now the older ones go, without asking (the user's
@@ -275,7 +275,7 @@ impl Setup {
                 // folder inside the data folder, before the new handover file is written (so that stays); a failure changes nothing
                 if want_fresh {
                     match install::close_app(std::time::Duration::from_secs(10)) {
-                        Err(_) => notes.push(install::consent::fresh_skipped_note("Harvesta is still open and did not close.")),
+                        Err(_) => notes.push(install::consent::fresh_skipped_note("DECKS is still open and did not close.")),
                         Ok(()) => match install::backup_settings(&crate::datafolder::current(), &install::backup_stamp(crate::library::local_now())) {
                             Ok(m) if !m.files.is_empty() => notes.push(install::consent::fresh_done_note(&m.folder)),
                             Ok(_) => {}

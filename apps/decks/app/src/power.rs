@@ -166,7 +166,7 @@ impl<B: Backend> PowerPlan<B> {
         }
         match self.backend.set_active(&note.dj) {
             Ok(()) => {
-                crate::health::event("power_plan", &format!("on: \"{DJ_PLAN_NAME}\" ({}) is active while Harvesta plays; the previous plan ({}) is put back afterwards", note.dj, note.previous));
+                crate::health::event("power_plan", &format!("on: \"{DJ_PLAN_NAME}\" ({}) is active while DECKS plays; the previous plan ({}) is put back afterwards", note.dj, note.previous));
                 self.applied = Some(note);
             }
             Err(e) => {

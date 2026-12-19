@@ -245,7 +245,7 @@ fn the_fallback_takes_a_stopped_loop_out_within_the_fade_and_keeps_the_others() 
 /// 9. The budget (a speed gate, run alone and in release): 16 loops over two Loop Decks, a 6 % master change: mean at most 1.0 ms, peak of the first 20
 /// blocks at most 4 ms (the mini PC). Median of three runs.
 #[test]
-#[ignore = "speed gate: run alone, release"]
+#[ignore = "perf-gate: release-only speed gate, run alone"]
 fn sixteen_loops_through_a_six_percent_change_stay_inside_the_budget() {
     let _stall = crate::workpool::STALL_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let mut means = Vec::new();

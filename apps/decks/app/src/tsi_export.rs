@@ -586,13 +586,10 @@ mod tests {
     }
 }
 
-/// HV-085: a sample export for checking in Traktor 4 (the guided set-up's mapping with SHIFT, LEDs
-/// and an encoder, plus hotcues). Run with `cargo test --release write_sample_tsi -- --ignored`;
-/// writes C:\HvCapture\tsi\harvesta-export.tsi.
+/// Build sample mappings (guided controller setup + keyboard) in memory so both
+/// unit tests and the manual `C:\HvCapture\tsi\` dump reuse the exact same data.
 #[cfg(test)]
-#[test]
-#[ignore = "artifact-dump: writes C:\\HvCapture\\tsi\\harvesta-export.tsi"]
-fn write_sample_tsi() {
+fn sample_tsi_exports() -> (Mapping, String, String, Vec<String>) {
     use crate::keyboard::Kind;
     let at = crate::rig::shift_at();
     let mut learned: Vec<Option<MidiSrc>> = vec![None; crate::rig::GUIDE.len()];
@@ -602,18 +599,15 @@ fn write_sample_tsi() {
     learned[at] = Some(MidiSrc::note(1, 100));
     learned[at + 1] = learned[0];
     learned[at + 2] = Some(MidiSrc::note(1, 101));
-    let mut m = crate::rig::guided_mapping("Harvesta Test", Some("Harvesta Test"), &learned);
+    let mut m = crate::rig::guided_mapping("DECKS Test", Some("DECKS Test"), &learned);
     let mut h = Assign::new(Ctl::Hotcue(2));
     h.midi = Some(MidiSrc::note(2, 3));
     h.target = Target::Deck(0);
     m.rows.push(h);
     let ex = export(&m).unwrap();
-    std::fs::create_dir_all(r"C:\HvCapture\tsi").unwrap();
-    std::fs::write(r"C:\HvCapture\tsi\harvesta-export.tsi", &ex.text).unwrap();
     let rows: Vec<String> = m.rows.iter().map(|r| format!("{:?} {:?} {:?} {:?} {:?} {:?}", r.io, r.ctl, r.target, r.mode, r.midi.map(|s| s.text()), r.cond)).collect();
-    std::fs::write(r"C:\HvCapture\tsi\harvesta-export-rows.txt", rows.join("\n")).unwrap();
     // and a keyboard mapping (Traktor's key names: letters, digits, F-keys, Space, arrows, ",")
-    let mut k = Mapping::empty("Harvesta Keys");
+    let mut k = Mapping::empty("DECKS Keys");
     for (ctl, c) in [
         (Ctl::PlayPause, Combo::new(Key::Space)),
         (Ctl::Cue, Combo { key: Key::C, shift: false, ctrl: true, alt: true }),
@@ -627,5 +621,29 @@ fn write_sample_tsi() {
         a.target = Target::Deck(0);
         k.rows.push(a);
     }
-    std::fs::write(r"C:\HvCapture\tsi\harvesta-keyboard.tsi", export(&k).unwrap().text).unwrap();
+    let kb_xml = export(&k).unwrap().text;
+    (m, ex.text, kb_xml, rows)
+}
+
+#[cfg(test)]
+#[test]
+fn sample_tsi_export_builds_valid_traktor_xml_in_memory() {
+    let (m, midi_xml, kb_xml, rows) = sample_tsi_exports();
+    assert!(!m.rows.is_empty() && rows.len() == m.rows.len());
+    assert!(midi_xml.contains("<NIXML") && midi_xml.contains("Controller"));
+    assert!(kb_xml.contains("<NIXML") && kb_xml.contains("Keyboard"));
+}
+
+/// HV-085: a sample export for checking in Traktor 4 (the guided set-up's mapping with SHIFT, LEDs
+/// and an encoder, plus hotcues). Run with `cargo test --release write_sample_tsi -- --ignored`;
+/// writes C:\HvCapture\tsi\decks-export.tsi.
+#[cfg(test)]
+#[test]
+#[ignore = "artifact-dump: writes C:\\HvCapture\\tsi\\decks-export.tsi"]
+fn write_sample_tsi() {
+    let (_m, midi_xml, kb_xml, rows) = sample_tsi_exports();
+    std::fs::create_dir_all(r"C:\HvCapture\tsi").unwrap();
+    std::fs::write(r"C:\HvCapture\tsi\decks-export.tsi", &midi_xml).unwrap();
+    std::fs::write(r"C:\HvCapture\tsi\decks-export-rows.txt", rows.join("\n")).unwrap();
+    std::fs::write(r"C:\HvCapture\tsi\decks-keyboard.tsi", &kb_xml).unwrap();
 }

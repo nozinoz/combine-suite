@@ -533,7 +533,7 @@ pub fn inside_music_folder(dest: &Path, folders: &[PathBuf]) -> Option<PathBuf> 
 pub fn check_outside(dest: &Path, folders: &[PathBuf]) -> Result<(), String> {
     match inside_music_folder(dest, folders) {
         Some(f) => Err(format!(
-            "Harvesta never writes into your music folders. {} is inside {}. Choose a folder outside your music library, for example in Documents.",
+            "DECKS never writes into your music folders. {} is inside {}. Choose a folder outside your music library, for example in Documents.",
             dest.to_string_lossy(),
             f.to_string_lossy()
         )),

@@ -59,7 +59,7 @@ pub fn end_now() {
     }
     crate::health::event(
         "session_end",
-        &format!("Harvesta ends with the session{}{}", if had { "; DJ power mode's settings were put back" } else { "" }, if had_plan { "; the power plan was put back" } else { "" }),
+        &format!("DECKS ends with the session{}{}", if had { "; DJ power mode's settings were put back" } else { "" }, if had_plan { "; the power plan was put back" } else { "" }),
     );
     crate::crash::clean_exit();
 }
@@ -110,13 +110,13 @@ mod imp {
             WM_QUERYENDSESSION => {
                 let critical = l & ENDSESSION_CRITICAL != 0;
                 let ok = on_query_end(critical);
-                crate::health::event("session_end", if critical { "Windows is ending the session (critical): it cannot be held" } else { "Windows is ending the session: Harvesta saves and closes first" });
+                crate::health::event("session_end", if critical { "Windows is ending the session (critical): it cannot be held" } else { "Windows is ending the session: DECKS saves and closes first" });
                 if critical {
                     // no frame may come before Windows ends the process
                     end_now();
                 }
                 if !ok {
-                    let reason: Vec<u16> = "Harvesta is saving and closing".encode_utf16().chain([0]).collect();
+                    let reason: Vec<u16> = "DECKS is saving and closing".encode_utf16().chain([0]).collect();
                     // SAFETY: a NUL-terminated string for this thread's window
                     unsafe {
                         ShutdownBlockReasonCreate(hwnd, reason.as_ptr());
@@ -195,7 +195,7 @@ mod tests {
     fn an_ordinary_end_is_held_while_harvesta_closes_and_a_critical_one_is_not() {
         reset_for_test();
         assert!(!ending());
-        assert!(!on_query_end(false), "a restart waits for Harvesta to save and close");
+        assert!(!on_query_end(false), "a restart waits for DECKS to save and close");
         assert!(ending(), "the next frame closes the app");
         reset_for_test();
         assert!(on_query_end(true), "a critical end cannot be held");

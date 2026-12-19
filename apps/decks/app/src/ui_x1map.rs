@@ -222,7 +222,7 @@ fn editor(ui: &mut Ui, st: &mut X1Ui, time: f64) {
         ui.label(RichText::new(format!("Clash: {}", c.text())).small().color(RED));
     }
     if !st.ed.notes.is_empty() {
-        egui::CollapsingHeader::new(RichText::new(format!("Last import: {} thing(s) Harvesta does differently", st.ed.notes.len())).small().color(PRELISTEN)).id_salt("x1_notes").show(ui, |ui| {
+        egui::CollapsingHeader::new(RichText::new(format!("Last import: {} thing(s) DECKS does differently", st.ed.notes.len())).small().color(PRELISTEN)).id_salt("x1_notes").show(ui, |ui| {
             for n in &st.ed.notes {
                 ui.label(RichText::new(n).small().color(TEXT));
             }
@@ -407,7 +407,7 @@ fn preferences(ui: &mut Ui, st: &mut X1Ui) {
     });
     crate::ui_settings::row(ui, "MIDI Mode", |ui| {
         let mut off = false;
-        ui.add_enabled(false, egui::Checkbox::new(&mut off, "Enable MIDI mode via Shift+Hotcue")).on_disabled_hover_text("Harvesta drives this controller natively only; it has no MIDI mode for it");
+        ui.add_enabled(false, egui::Checkbox::new(&mut off, "Enable MIDI mode via Shift+Hotcue")).on_disabled_hover_text("DECKS drives this controller natively only; it has no MIDI mode for it");
     });
     // Default Setups
     for i in 0..2 {

@@ -29,10 +29,17 @@ pub const START_WAIT: Duration = Duration::from_secs(4);
 /// "Harvesta" is also what Explorer shows for a folder of that name, so the title alone never decides: the process must run a program whose
 /// file name starts with "harvesta" (harvesta.exe and its renamed test copies). No image (cannot be asked) = not ours.
 pub(crate) fn is_our_window(title: &str, image_path: Option<&str>) -> bool {
-    let title_ok = title == "Harvesta" || title.starts_with("Harvesta v") || title.starts_with(crate::old_names::WINDOW_TITLE_START);
+    let title_ok = title == "DECKS"
+        || title.starts_with("DECKS v")
+        || title == "Harvesta"
+        || title.starts_with("Harvesta v")
+        || title.starts_with(crate::old_names::WINDOW_TITLE_START);
     let image_ok = image_path
         .and_then(|p| p.rsplit(['\\', '/']).next())
-        .is_some_and(|f| f.to_ascii_lowercase().starts_with("harvesta"));
+        .is_some_and(|f| {
+            let lower = f.to_ascii_lowercase();
+            lower.starts_with("decks") || lower.starts_with("harvesta")
+        });
     title_ok && image_ok
 }
 
@@ -272,8 +279,11 @@ mod tests {
     /// and the older titles are still found (an old copy running during an upgrade).
     #[test]
     fn a_window_is_ours_only_by_title_and_program_together() {
+        let decks_exe = Some("C:\\Program Files\\DECKS\\decks.exe");
+        assert!(is_our_window("DECKS", decks_exe), "the DECKS plain title");
+        assert!(!is_our_window("DECKS", Some("C:\\Windows\\explorer.exe")), "a fake Explorer window titled DECKS");
         let ours = Some("C:\\Program Files\\Harvesta\\harvesta.exe");
-        assert!(is_our_window("Harvesta", ours), "the new plain title");
+        assert!(is_our_window("Harvesta", ours), "the legacy plain title");
         assert!(is_our_window("Harvesta v1.1.1", ours), "the title of 1.1.x");
         assert!(is_our_window("Harvesta PRO v0.3.1", ours), "the oldest title");
         assert!(is_our_window("Harvesta", Some("D:\\Tests\\HARVESTA-int.64.exe")), "a renamed copy, any case");

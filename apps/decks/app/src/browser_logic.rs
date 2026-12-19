@@ -886,7 +886,7 @@ impl App {
             return;
         }
         let Some((list, tree)) = std::fs::read_to_string(path).ok().and_then(|t| coll::parse_collection(&t)) else {
-            self.message = "That file is not a Harvesta collection.".into();
+            self.message = "That file is not a DECKS collection.".into();
             return;
         };
         let mut n = 0;
@@ -983,7 +983,7 @@ impl App {
             }
             let i = self.add_file_entry(&p);
             if self.entries[i].artist.is_empty() {
-                self.entries[i].artist = "Harvesta recording".into();
+                self.entries[i].artist = "DECKS recording".into();
             }
         }
         // HV-071: the list is drawn again with the new file in it

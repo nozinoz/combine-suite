@@ -1984,7 +1984,7 @@ pub fn live_child_entry(args: &[String]) -> i32 {
     #[cfg(not(feature = "stems"))]
     {
         let _ = args;
-        println!("error this build of Harvesta cannot make stems");
+        println!("error this build of DECKS cannot make stems");
         3
     }
     #[cfg(feature = "stems")]
@@ -2302,7 +2302,7 @@ pub fn photon_child_entry(args: &[String]) -> i32 {
     #[cfg(not(feature = "stems"))]
     {
         let _ = args;
-        println!("error this build of Harvesta cannot make stems");
+        println!("error this build of DECKS cannot make stems");
         3
     }
     #[cfg(feature = "stems")]
@@ -2370,7 +2370,7 @@ pub fn child_entry(args: &[String]) -> i32 {
     #[cfg(not(feature = "stems"))]
     {
         let _ = args;
-        println!("error this build of Harvesta cannot make stems");
+        println!("error this build of DECKS cannot make stems");
         3
     }
     #[cfg(feature = "stems")]

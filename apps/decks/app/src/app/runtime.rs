@@ -311,7 +311,7 @@ impl App {
             } else if self.dj_test.is_some() {
                 crate::health::event("dj_mode", &format!("on for this test run only (--dj-mode): {} features applied, put back at the end of the run", crate::djmode::ALL.iter().filter(|f| s.on(**f)).count()));
             } else if s.any_on() {
-                crate::health::event("dj_mode", "on: Harvesta started, the ticked features are applied");
+                crate::health::event("dj_mode", "on: DECKS started, the ticked features are applied");
             }
             self.dj.apply(&s);
             self.dj_ui.applied = Some(ticks);
@@ -332,7 +332,7 @@ impl App {
         self.dj_ui.idle = crate::djmode::idle_decision(d.idle_close, playing, recording, self.dj_ui.last_input, now, d.idle_minutes);
         if self.dj_ui.idle == Idle::Close && !self.dj_ui.closing {
             self.dj_ui.closing = true;
-            crate::health::event("dj_mode", &format!("idle close: no deck played, nothing was recorded and there was no input for {} min: Harvesta closes", d.idle_minutes));
+            crate::health::event("dj_mode", &format!("idle close: no deck played, nothing was recorded and there was no input for {} min: DECKS closes", d.idle_minutes));
             note_close("DJ power mode's idle close (no deck played and no input for the set time)");
             crate::crash::clean_exit();
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
@@ -354,7 +354,7 @@ impl App {
         }
         if let crate::djmode::Idle::Countdown(left) = self.dj_ui.idle {
             let mut cancel = false;
-            let text = format!("Nothing has played for {} min: Harvesta closes in {left} s.", self.prefs.dj.idle_minutes);
+            let text = format!("Nothing has played for {} min: DECKS closes in {left} s.", self.prefs.dj.idle_minutes);
             egui::Area::new(egui::Id::unique("dj_idle")).order(egui::Order::Foreground).anchor(egui::Align2::CENTER_TOP, [0.0, 98.0]).show(ctx, |ui| {
                 frame(egui::Color32::from_rgb(28, 84, 150)).show(ui, |ui| {
                     ui.horizontal(|ui| {
@@ -772,7 +772,7 @@ impl App {
         };
         crate::health::event("startup_dnd", &format!("{el}; window thread COM apartment {}", crate::sys::com_apartment()));
         if elevated == Some(true) {
-            self.message = "Harvesta is running as administrator: Windows blocks dragging files in from Explorer".into();
+            self.message = "DECKS is running as administrator: Windows blocks dragging files in from Explorer".into();
         }
     }
 
@@ -2164,7 +2164,7 @@ impl App {
         }
         let files: Vec<std::path::PathBuf> = idxs.iter().filter_map(|&i| self.entries.get(i)).filter_map(|e| e.path.clone()).collect();
         let Some(dest) = rfd::FileDialog::new().set_title("Export the stems to").pick_folder() else { return };
-        let dest = dest.join("Harvesta Stems");
+        let dest = dest.join("DECKS Stems");
         self.stems_moving = Self::move_stems("export", move || crate::stems::export(&crate::stems::cache_dir(), &files, &dest).map(|m| (m, dest)));
         self.message = "Stems: exporting…".into();
     }
@@ -2176,7 +2176,7 @@ impl App {
             self.message = "Stems are being copied already.".into();
             return;
         }
-        let Some(src) = rfd::FileDialog::new().set_title("Import stems from (the \"Harvesta Stems\" folder)").pick_folder() else { return };
+        let Some(src) = rfd::FileDialog::new().set_title("Import stems from (the \"DECKS Stems\" or \"Harvesta Stems\" folder)").pick_folder() else { return };
         let songs: Vec<std::path::PathBuf> = self.entries.iter().filter_map(|e| e.path.clone()).collect();
         self.stems_moving = Self::move_stems("import", move || crate::stems::import(&src, &crate::stems::cache_dir(), &songs).map(|m| (m, src)));
         self.message = "Stems: importing…".into();
@@ -2542,6 +2542,16 @@ impl App {
                         self.hybrid_bar_open = true;
                         self.hybrid_collapsed = false;
                     }
+                }
+            }
+            ScriptCommand::TriggerEhQuantized { slot, grid } => {
+                if slot < crate::v2_engine_bridge::EH_DECKS {
+                    self.v2_runtime.shared.clock_sync.set_slot_quant(slot, grid, true);
+                    self.v2_runtime.shared.clock_sync.schedule_from_master(slot, grid);
+                    self.v2_runtime.eh_slots[slot].active = true;
+                    self.v2_runtime.shared.slots[slot].store(self.v2_runtime.eh_slots[slot]);
+                    self.hybrid_bar_open = true;
+                    self.hybrid_collapsed = false;
                 }
             }
             ScriptCommand::TogglePerfRecord => {

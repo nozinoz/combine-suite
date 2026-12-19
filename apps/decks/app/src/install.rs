@@ -2488,7 +2488,7 @@ mod peruser_tests {
             assert!(setup.contains(t), "{t}");
         }
         let ui = include_str!("ui_devices.rs");
-        assert!(ui.contains("Windows asks for permission once to set it up. Harvesta works without it."));
+        assert!(ui.contains("Windows asks for permission once to set it up. DECKS works without it."));
     }
 
     /// HV-187: the new and the old Setup file names make a setup; no app exe name does.

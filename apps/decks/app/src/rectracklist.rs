@@ -71,7 +71,7 @@ impl SetTrack {
 pub fn cue_sheet(wav_name: &str, set_title: &str, tracks: &[SetTrack]) -> String {
     let wav_name = wav_name.rsplit(['/', '\\']).next().unwrap_or(wav_name);
     let mut lines: Vec<String> = vec![
-        "PERFORMER \"Harvesta\"".into(),
+        "PERFORMER \"DECKS\"".into(),
         format!("TITLE {}", quoted(set_title)),
         format!("FILE {} WAVE", quoted(wav_name)),
     ];
@@ -100,7 +100,7 @@ pub fn listed_by_play(external_mixing: bool, source_external: bool) -> bool {
 /// V1+ REQ's hint (1.1) under the Mix Recorder's Source: Source External with Internal mixing records the sound card's input, not the
 /// record bus. As in Traktor 4.4.1 (manual: the External source records an outside source) the combination is allowed; the hint only says
 /// what it records.
-pub const EXTERNAL_SOURCE_INTERNAL_MIXING_HINT: &str = "This records the sound card's input, not Harvesta's own mix.";
+pub const EXTERNAL_SOURCE_INTERNAL_MIXING_HINT: &str = "This records the sound card's input, not DECKS's own mix.";
 
 /// The hint for this Source and Mixing Mode: shown only when the Source is External and the mixing is Internal (not in the other three).
 pub fn external_source_hint(external_mixing: bool, source_external: bool) -> Option<&'static str> {
@@ -329,7 +329,7 @@ mod tests {
         let s = cue_sheet("Mix 2026-11-17 20-00-00.wav", "Mix", &[tr(0.0, "A \"Q\"", "One"), tr(125.2, "B", "Two")]);
         assert_eq!(
             s,
-            "PERFORMER \"Harvesta\"\r\nTITLE \"Mix\"\r\nFILE \"Mix 2026-11-17 20-00-00.wav\" WAVE\r\n  TRACK 01 AUDIO\r\n    TITLE \"One\"\r\n    PERFORMER \"A \\\"Q\\\"\"\r\n    INDEX 01 00:00:00\r\n  TRACK 02 AUDIO\r\n    TITLE \"Two\"\r\n    PERFORMER \"B\"\r\n    INDEX 01 02:05:15\r\n"
+            "PERFORMER \"DECKS\"\r\nTITLE \"Mix\"\r\nFILE \"Mix 2026-11-17 20-00-00.wav\" WAVE\r\n  TRACK 01 AUDIO\r\n    TITLE \"One\"\r\n    PERFORMER \"A \\\"Q\\\"\"\r\n    INDEX 01 00:00:00\r\n  TRACK 02 AUDIO\r\n    TITLE \"Two\"\r\n    PERFORMER \"B\"\r\n    INDEX 01 02:05:15\r\n"
         );
         // V1+ REQ rules: CRLF only, one FILE line that is the recording's name even when given a path, no PERFORMER for an unknown artist
         let s = cue_sheet("D:\\Rec\\Mix 1.wav", "Mix", &[tr(1.0, "", "No artist"), tr(2.0, "  ", "Blank artist")]);
@@ -351,7 +351,7 @@ mod tests {
         assert!(t.contains("Listed by deck play\n"), "{t}");
         assert!(LISTED_BY_PLAY_HINT.starts_with("With an outside mixer, record its input"));
         // V1+ REQ: the Source hint shows with Source External and Internal mixing, and in none of the other three combinations
-        assert_eq!(external_source_hint(false, true), Some("This records the sound card's input, not Harvesta's own mix."));
+        assert_eq!(external_source_hint(false, true), Some("This records the sound card's input, not DECKS's own mix."));
         assert_eq!(external_source_hint(false, false), None, "Internal mixing, Source Internal");
         assert_eq!(external_source_hint(true, true), None, "External mixing, Source External");
         assert_eq!(external_source_hint(true, false), None, "External mixing, Source Internal");

@@ -154,7 +154,7 @@ fn the_text_check_finds_text_that_runs_off_the_window() {
 /// Slow (about 9 minutes), so it is not in the normal suite: run it before a release with
 /// `cargo test --features asio,stems no_hover_text_leaves_the_window_on_any_preferences_page -- --ignored`.
 #[test]
-#[ignore = "about 9 minutes: run it before a release"]
+#[ignore = "perf-gate: renders every screen across permutations (~9 minutes, run before a release)"]
 fn no_hover_text_leaves_the_window_on_any_preferences_page() {
     let pages = crate::ui_settings::PAGES.len();
     let mut seen_total = 0usize;

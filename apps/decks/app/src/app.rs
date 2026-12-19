@@ -331,7 +331,7 @@ impl App {
             crate::witness::start_if_enabled();
             // a hybrid CPU's slow cores and lower clocks are for background work, not a set
             let ok = crate::sys::no_power_throttling();
-            crate::health::event("power_throttling", if ok { "off for Harvesta" } else { "Windows did not take the request" });
+            crate::health::event("power_throttling", if ok { "off for DECKS" } else { "Windows did not take the request" });
             // HV-032: the audio callback stays off CPU 0 unless a soak asks to compare
             let cpus = crate::sys::plan_audio_cpus(std::env::var("HARVESTA_AUDIO_CPU0").ok().as_deref() == Some("1"));
             crate::health::event("audio_cpus", &cpus);

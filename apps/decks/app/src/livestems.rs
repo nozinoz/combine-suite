@@ -662,7 +662,7 @@ impl Child {
                     // not in a job object it could outlive a crash of the app: not started
                     let _ = child.kill();
                     let _ = child.wait();
-                    return Err("the live separation could not be tied to Harvesta (job object)".into());
+                    return Err("the live separation could not be tied to DECKS (job object)".into());
                 }
             }
         };

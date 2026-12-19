@@ -93,7 +93,7 @@ fn db2_setup_row_with(ui: &mut egui::Ui, st: &mut DevUi, setup: fn() -> Result<(
     }
     ui.group(|ui| {
         ui.label(RichText::new("Sound card reset").strong());
-        ui.label(RichText::new("Restarts the mixer's sound card driver when it gets stuck, and only that device. Windows asks for permission once to set it up. Harvesta works without it.").color(DIM));
+        ui.label(RichText::new("Restarts the mixer's sound card driver when it gets stuck, and only that device. Windows asks for permission once to set it up. DECKS works without it.").color(DIM));
         let busy = st.db2_setup_rx.is_some();
         // the question first, in Harvesta's own words; only a Yes leads to Windows' permission prompt, and No is where it starts
         if st.db2_confirm && !busy {
@@ -221,7 +221,7 @@ fn show_item(ui: &mut egui::Ui, i: &Item) {
     if i.fixable.is_some() && i.level == Level::Fix {
         ui.horizontal_wrapped(|ui| {
             ui.add_space(42.0);
-            ui.label(RichText::new("Harvesta can fix this itself: press Fix it for me.").color(OK));
+            ui.label(RichText::new("DECKS can fix this itself: press Fix it for me.").color(OK));
         });
     }
 }
@@ -410,7 +410,7 @@ impl App {
         let (mut ask, mut confirm, mut cancel, mut undo) = (false, false, false, false);
         if let Some((_, lines)) = &st.fix_done {
             ui.group(|ui| {
-                ui.label(RichText::new("Harvesta changed in its own settings:").strong().color(OK));
+                ui.label(RichText::new("DECKS changed in its own settings:").strong().color(OK));
                 for l in lines {
                     ui.label(format!("  {l}"));
                 }
@@ -422,14 +422,14 @@ impl App {
         }
         if let Some(plan) = &st.fix_plan {
             ui.group(|ui| {
-                ui.label(RichText::new("Fix it for me: Harvesta would change").strong().color(Color32::WHITE));
+                ui.label(RichText::new("Fix it for me: DECKS would change").strong().color(Color32::WHITE));
                 for p in plan {
                     ui.label(RichText::new(&p.title).color(DIM));
                     for l in &p.lines {
                         ui.label(format!("  {l}"));
                     }
                 }
-                ui.label(RichText::new("Nothing changes until you press the button. Only Harvesta's own settings are touched: never Windows, DJ mode, drivers or your music.").color(DIM));
+                ui.label(RichText::new("Nothing changes until you press the button. Only DECKS's own settings are touched: never Windows, DJ mode, drivers or your music.").color(DIM));
                 ui.horizontal(|ui| {
                     if ui.button(RichText::new("Make these changes").strong()).clicked() {
                         confirm = true;
@@ -440,11 +440,11 @@ impl App {
                 });
             });
         } else if !plans.is_empty() {
-            if ui.button(RichText::new("Fix it for me").strong()).on_hover_text("Shows what Harvesta would change in its own settings first; nothing changes until you confirm").clicked() {
+            if ui.button(RichText::new("Fix it for me").strong()).on_hover_text("Shows what DECKS would change in its own settings first; nothing changes until you confirm").clicked() {
                 ask = true;
             }
         } else if fixes > 0 {
-            ui.label(RichText::new("Nothing here can be fixed by Harvesta itself: the instructions above are for you.").color(DIM));
+            ui.label(RichText::new("Nothing here can be fixed by DECKS itself: the instructions above are for you.").color(DIM));
         }
         if ask {
             st.fix_plan = Some(plans);
@@ -492,7 +492,7 @@ impl App {
             } else if on_db2 {
                 (status.banner.clone().unwrap_or_else(|| "not playing".into()), BAD)
             } else if status.connected {
-                (format!("Harvesta plays on {}, not the mixer", status.device), WARN)
+                (format!("DECKS plays on {}, not the mixer", status.device), WARN)
             } else {
                 ("no sound card is playing".into(), BAD)
             };
@@ -543,7 +543,7 @@ impl App {
                     }
                 } else if ui
                     .add_enabled(!waiting && on_db2, egui::Button::new("Reset the mixer"))
-                    .on_hover_text("The same reset Harvesta makes by itself when the mixer goes silent: its stream is closed, its USB port cycled (Windows' restart if that does not bring it back), then it is opened again. At most once every 10 s.")
+                    .on_hover_text("The same reset DECKS makes by itself when the mixer goes silent: its stream is closed, its USB port cycled (Windows' restart if that does not bring it back), then it is opened again. At most once every 10 s.")
                     .on_disabled_hover_text("Choose the mixer in Preferences > Audio Setup first.")
                     .clicked()
                 {
@@ -574,7 +574,7 @@ impl App {
                 Some(d) => line(ui, "USB", if d.problem == 0 { "connected".to_string() } else { format!("connected, Windows reports problem code {}", d.problem) }, if d.problem == 0 { OK } else { BAD }),
             }
             let m = pregig::module_state(&detail, serial);
-            line(ui, "Harvesta", m.clone().unwrap_or_else(|| "not taken by the controller module".into()), if m.as_deref().is_some_and(|m| m.contains("driving")) { OK } else { WARN });
+            line(ui, "DECKS", m.clone().unwrap_or_else(|| "not taken by the controller module".into()), if m.as_deref().is_some_and(|m| m.contains("driving")) { OK } else { WARN });
             if let Some(d) = d {
                 let (l, t) = pregig::x1_driver(d.driver_version.as_deref());
                 line(ui, "Driver", format!("{}{}", d.driver_provider.as_deref().map(|p| format!("{p}, ")).unwrap_or_default(), t), level_color(l));
@@ -611,7 +611,7 @@ impl App {
         line(
             ui,
             "Last 24 h",
-            format!("{} of the whole machine (health tick over 20 ms late), {}, {} Harvesta starts", plural(h.laptop.machine_stops, "stop"), plural(h.laptop.keep_awake_failed, "failed keep-awake request"), h.laptop.starts),
+            format!("{} of the whole machine (health tick over 20 ms late), {}, {} DECKS starts", plural(h.laptop.machine_stops, "stop"), plural(h.laptop.keep_awake_failed, "failed keep-awake request"), h.laptop.starts),
             if h.laptop.machine_stops + h.laptop.keep_awake_failed > 0 { WARN } else { OK },
         );
         ui.add_space(6.0);

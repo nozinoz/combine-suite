@@ -6,6 +6,7 @@
 //! - Hot-reloadable controller macro scripting (`macro_scripts`)
 //! - Live Master Audio Tap (`\\.\pipe\combine-pcm-tap`).
 
+pub mod clock_quant;
 pub mod hybrid_decks;
 pub mod macro_scripts;
 pub mod perf_export;
@@ -23,6 +24,11 @@ use combine_engine::graph::EngineGraph;
 use combine_engine::master_bus::{master_tap_ring, MasterBus, MasterTapConsumer};
 use combine_engine::service::DoorAction;
 
+#[allow(unused_imports)]
+pub use clock_quant::{
+    AtomicEhClockSync, QuantGrid, beat_to_tick, phase_error_ticks, quantize_nearest_tick,
+    quantize_next_tick, quantize_trellis_event, tick_to_beat,
+};
 pub use hybrid_decks::{
     EH_DECKS, HybridSlotConfig, SynthOscMode, V2HybridAudio, V2RtShared, deck_kind_label,
     next_deck_kind,
@@ -30,7 +36,8 @@ pub use hybrid_decks::{
 pub use macro_scripts::{LocalMacroScriptEngine, MacroScriptRuntime};
 pub use perf_export::PerfCaptureSession;
 pub use plugin_slots::PluginInsertRack;
-pub use service_door::{DoorAttachClient, EngineServiceBridge};
+#[allow(unused_imports)]
+pub use service_door::{DoorAttachClient, EngineServiceBridge, run_service_daemon};
 
 pub const DEFAULT_PCM_TAP_PIPE: &str = r"\\.\pipe\combine-pcm-tap";
 

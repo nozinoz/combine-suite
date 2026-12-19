@@ -243,7 +243,7 @@ fn move_folder(old: &Path, new: &Path, rename: &dyn Fn(&Path, &Path) -> io::Resu
     } else {
         log.push_str(&format!(", {old_s} kept (not empty)"));
         Some(format!(
-            "Harvesta moved its data to {new_s}, but {left} file(s) stayed in the old folder {old_s}, which was kept. Nothing is lost; it tries again at the next start."
+            "DECKS moved its data to {new_s}, but {left} file(s) stayed in the old folder {old_s}, which was kept. Nothing is lost; it tries again at the next start."
         ))
     };
     Outcome { dir: new.to_path_buf(), log, warn }
@@ -317,7 +317,7 @@ pub fn check_root(picked: &Path, current: &Path, default: &Path, programs: &[Pat
         return Err(format!("{} is not a full folder path.", picked.to_string_lossy()));
     }
     if let Some(pf) = programs.iter().find(|p| !p.as_os_str().is_empty() && inside(picked, p)) {
-        return Err(format!("Harvesta's data cannot go inside {}. Choose a folder outside Program Files, for example in Documents.", pf.to_string_lossy()));
+        return Err(format!("DECKS's data cannot go inside {}. Choose a folder outside Program Files, for example in Documents.", pf.to_string_lossy()));
     }
     crate::library::check_outside(picked, &[music.to_path_buf()])?;
     let keep = same_dir(picked, default) || same_dir(picked, current) || usable_target(picked, default);
@@ -399,7 +399,7 @@ pub fn relocate_with(base: &Path, programs: &[PathBuf], music: &Path, music_fold
         Outcome {
             dir: from.clone(),
             log: format!("Root Dir {to_s} not used ({why}); still using {from_s}"),
-            warn: Some(format!("The Root Dir {to_s} was not used: {why} Harvesta goes on with {from_s}.")),
+            warn: Some(format!("The Root Dir {to_s} was not used: {why} DECKS goes on with {from_s}.")),
         }
     };
     if !from.is_dir() {
@@ -428,13 +428,13 @@ fn gone_root(base: &Path, root: &Path) -> Outcome {
     let (r, d) = (root.to_string_lossy(), new_dir(base));
     Outcome {
         log: format!("Root Dir {r} is not there; using {} for now", d.to_string_lossy()),
-        warn: Some(format!("The Root Dir {r} is not there (a drive not plugged in?). Harvesta runs on {} for now; nothing is lost.", d.to_string_lossy())),
+        warn: Some(format!("The Root Dir {r} is not there (a drive not plugged in?). DECKS runs on {} for now; nothing is lost.", d.to_string_lossy())),
         dir: d,
     }
 }
 
 fn still_old_msg() -> String {
-    "Harvesta could not move its data folder yet and goes on with the old one; nothing is lost, it tries again at the next start.".into()
+    "DECKS could not move its data folder yet and goes on with the old one; nothing is lost, it tries again at the next start.".into()
 }
 
 /// Every file under `dir`, relative to it.

@@ -342,6 +342,16 @@ fn main() -> eframe::Result<()> {
             }
             return Ok(());
         }
+        Ok(Some(v2_engine_bridge::service_door::CliDoorMode::ServiceDaemon {
+            bind_addr,
+            max_ticks,
+        })) => {
+            if let Err(e) = v2_engine_bridge::service_door::run_service_daemon(&bind_addr, max_ticks) {
+                eprintln!("DECKS service daemon failed: {e}");
+                std::process::exit(1);
+            }
+            return Ok(());
+        }
         Ok(Some(v2_engine_bridge::service_door::CliDoorMode::AttachDoor { addr })) => {
             attach_door = Some(addr);
         }
@@ -468,22 +478,22 @@ fn main() -> eframe::Result<()> {
     let test_cmds = match testrun::TestCmds::parse(&args) {
         Ok(c) => c,
         Err(e) => {
-            eprintln!("Harvesta: {e}");
+            eprintln!("DECKS: {e}");
             std::process::exit(2);
         }
     };
     if let Some(m) = dj_test.as_deref() {
         if soak_minutes.is_none() {
-            eprintln!("Harvesta: --dj-mode works only with --soak <minutes>");
+            eprintln!("DECKS: --dj-mode works only with --soak <minutes>");
             std::process::exit(2);
         }
         if djmode::test_preset(m).is_none() {
-            eprintln!("Harvesta: --dj-mode takes mild or aggressive, not {m}");
+            eprintln!("DECKS: --dj-mode takes mild or aggressive, not {m}");
             std::process::exit(2);
         }
     }
     if test_cmds.is_some() && !test_run {
-        eprintln!("Harvesta: --load, --stem, --track, --stemdeck, --fx and --script work only with --soak <minutes> or --screenshot <file>");
+        eprintln!("DECKS: --load, --stem, --track, --stemdeck, --fx and --script work only with --soak <minutes> or --screenshot <file>");
         std::process::exit(2);
     }
     if test_run {

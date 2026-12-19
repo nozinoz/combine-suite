@@ -130,7 +130,7 @@ pub(crate) fn agent() -> ureq::Agent {
         .tls_config(TlsConfig::builder().provider(TlsProvider::NativeTls).build())
         .timeout_connect(Some(Duration::from_secs(15)))
         .timeout_recv_body(Some(Duration::from_secs(120)))
-        .user_agent(format!("Harvesta/{}", crate::version()))
+        .user_agent(format!("DECKS/{}", crate::version()))
         .build()
         .into()
 }

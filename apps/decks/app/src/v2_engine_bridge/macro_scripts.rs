@@ -21,6 +21,7 @@ pub enum ScriptCommand {
     TriggerBuildup,
     ToggleEhBank { on: bool },
     SetEhSlotActive { slot: usize, active: bool },
+    TriggerEhQuantized { slot: usize, grid: super::clock_quant::QuantGrid },
     TogglePerfRecord,
     StatusMessage { text: String },
 }
@@ -57,6 +58,7 @@ enum ScriptActionTemplate {
     TriggerBuildup,
     ToggleEhBank(bool),
     SetEhSlotActive(usize, bool),
+    TriggerEhQuantized(usize, super::clock_quant::QuantGrid),
     TogglePerfRecord,
     StatusMessage(String),
 }
@@ -199,6 +201,10 @@ impl MacroScriptRuntime for LocalMacroScriptEngine {
                         slot: *slot,
                         active: *on,
                     },
+                    ScriptActionTemplate::TriggerEhQuantized(slot, grid) => ScriptCommand::TriggerEhQuantized {
+                        slot: *slot,
+                        grid: *grid,
+                    },
                     ScriptActionTemplate::TogglePerfRecord => ScriptCommand::TogglePerfRecord,
                     ScriptActionTemplate::StatusMessage(text) => ScriptCommand::StatusMessage {
                         text: text.clone(),
@@ -257,6 +263,15 @@ fn parse_cscript(text: &str) -> Result<HashMap<String, Vec<ScriptActionTemplate>
                 let slot = parts.get(1).and_then(|s| s.parse::<usize>().ok()).filter(|&d| d < 4).ok_or_else(|| format!("line {}: invalid E-H slot (0..3)", idx + 1))?;
                 let on = parts.get(2).is_none_or(|s| *s != "off" && *s != "0");
                 ScriptActionTemplate::SetEhSlotActive(slot, on)
+            }
+            "eh_trig" | "quant" => {
+                let slot = parts.get(1).and_then(|s| s.parse::<usize>().ok()).filter(|&d| d < 4).ok_or_else(|| format!("line {}: invalid E-H slot (0..3)", idx + 1))?;
+                let grid = parts
+                    .get(2)
+                    .map(|g| super::clock_quant::QuantGrid::from_name(g).ok_or_else(|| format!("line {}: unknown quant grid `{g}`", idx + 1)))
+                    .transpose()?
+                    .unwrap_or(super::clock_quant::QuantGrid::Quarter);
+                ScriptActionTemplate::TriggerEhQuantized(slot, grid)
             }
             "perf_record" => ScriptActionTemplate::TogglePerfRecord,
             "status" => ScriptActionTemplate::StatusMessage(parts[1..].join(" ")),

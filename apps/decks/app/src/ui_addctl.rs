@@ -315,7 +315,7 @@ fn decks_cell(ui: &mut Ui, cr: egui::Rect, p: &crate::deck_pick::Pick, open: boo
     let top = cr.center().y - (box_h + note_h) / 2.0;
     let w = cr.width().min(72.0);
     let b = egui::Rect::from_min_size(egui::pos2(cr.center().x - w / 2.0, top), egui::vec2(w, box_h));
-    let r = ui.interact(b, ui.scope_id().with(("decks", i)), egui::Sense::click()).on_hover_text("Which Harvesta deck each of this controller's decks drives");
+    let r = ui.interact(b, ui.scope_id().with(("decks", i)), egui::Sense::click()).on_hover_text("Which DECKS deck each of this controller's decks drives");
     if open {
         ui.ctx().data_mut(|d| d.insert_temp(egui::Id::unique("deck_pick_anchor"), b));
     }
@@ -363,7 +363,7 @@ fn pick_panel(ui: &mut Ui, rows: &[TableRow], kb: &mut KbState) {
     egui::Area::new(egui::Id::unique(("deck_pick_popover", &key))).order(egui::Order::Foreground).pivot(egui::Align2::RIGHT_TOP).fixed_pos(anchor.right_bottom() + egui::vec2(0.0, if p.changed() { 20.0 } else { 4.0 })).show(ui.ctx(), |ui| {
         egui::Frame::popup(ui.style()).fill(Color32::from_rgb(0x26, 0x26, 0x26)).stroke(egui::Stroke::new(1.0, Color32::from_rgb(0x4a, 0x4a, 0x4a))).inner_margin(10.0).corner_radius(6.0).show(ui, |ui| {
             ui.set_width(340.0);
-            ui.label(RichText::new(format!("{} · {}: which Harvesta deck each controller deck drives", row.model, row.unit)).strong().color(Color32::WHITE));
+            ui.label(RichText::new(format!("{} · {}: which DECKS deck each controller deck drives", row.model, row.unit)).strong().color(Color32::WHITE));
             ui.add_space(6.0);
             for s in 0..4usize {
                 let used = p.used[s];
@@ -433,7 +433,7 @@ fn note_line(ui: &mut Ui, rows: &[TableRow]) -> bool {
     let mut learn = false;
     egui::Frame::new().fill(Color32::from_rgb(0x26, 0x26, 0x26)).inner_margin(8.0).corner_radius(4.0).show(ui, |ui| {
         ui.set_width(ui.available_width());
-        ui.label(RichText::new("Harvesta does not know this controller yet. You can still use it: set it up by learning.").color(Color32::WHITE));
+        ui.label(RichText::new("DECKS does not know this controller yet. You can still use it: set it up by learning.").color(Color32::WHITE));
         ui.horizontal_wrapped(|ui| {
             if ui.button("Set up by learning…").clicked() {
                 learn = true;
@@ -565,7 +565,7 @@ fn drv_line(ui: &mut Ui) {
             DrvUi::Idle => {}
             DrvUi::Confirm { link, file, size: sz, host, page } => {
                 ui.label(RichText::new(format!("Download {file} ({}) from {host}?", size(sz))).strong().color(Color32::WHITE));
-                ui.label(RichText::new("It is saved to the drivers folder. Harvesta does not run it.").small().color(TEXT_DIM));
+                ui.label(RichText::new("It is saved to the drivers folder. DECKS does not run it.").small().color(TEXT_DIM));
                 ui.horizontal_wrapped(|ui| {
                     if ui.button("Download").clicked() {
                         start_download(ui.ctx(), link, file.clone(), sz);
@@ -585,7 +585,7 @@ fn drv_line(ui: &mut Ui) {
             }
             DrvUi::Saved { file, size: sz, path } => {
                 ui.label(RichText::new(format!("Saved {file} ({}) to …\\Harvesta\\drivers\\", size(sz))).strong().color(Color32::WHITE));
-                ui.label(RichText::new("Harvesta has not run it and never will. Open the folder and run it yourself if you want it.").small().color(TEXT_DIM));
+                ui.label(RichText::new("DECKS has not run it and never will. Open the folder and run it yourself if you want it.").small().color(TEXT_DIM));
                 ui.horizontal_wrapped(|ui| {
                     if ui.button("Open folder").clicked() {
                         let _ = std::process::Command::new("explorer").arg(path.parent().unwrap_or(&path)).spawn();

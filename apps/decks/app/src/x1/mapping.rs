@@ -100,7 +100,7 @@ impl X1Settings {
         self.units.swap(0, 1);
     }
     pub fn to_text(&self) -> String {
-        let mut t = String::from("# Harvesta Kontrol X1 MK1 preferences v1\n");
+        let mut t = String::from("# DECKS Kontrol X1 MK1 preferences v1\n");
         t += &format!("shift={}\nhotcue={}\nled_on={}\nled_off={}\n", self.shift_mode.id(), self.hotcue_mode.id(), self.led_on, self.led_off);
         t += &format!("first={},{}\nsecond={},{}\n", self.first[0], self.first[1], self.second[0], self.second[1]);
         for (i, u) in self.units.iter().enumerate() {
@@ -556,7 +556,8 @@ impl Clash {
     }
 }
 
-pub const MAPPING_HEADER: &str = "# Harvesta Kontrol X1 MK1 mapping v1";
+pub const MAPPING_HEADER: &str = "# DECKS Kontrol X1 MK1 mapping v1";
+const LEGACY_MAPPING_HEADER: &str = "# Harvesta Kontrol X1 MK1 mapping v1";
 
 impl Mapping {
     /// Traktor's default X1 MK1 mapping (the user's Traktor 3.11.1, read control by control from
@@ -646,7 +647,7 @@ impl Mapping {
     }
     /// None when the text is not a mapping file; lines it does not understand are skipped.
     pub fn parse(text: &str) -> Option<Mapping> {
-        if !text.lines().next().is_some_and(|l| l.trim() == MAPPING_HEADER) {
+        if !text.lines().next().is_some_and(|l| matches!(l.trim(), MAPPING_HEADER | LEGACY_MAPPING_HEADER)) {
             return None;
         }
         let mut m = Mapping::default();
@@ -1640,7 +1641,7 @@ pub fn import_tsi(text: &str) -> TsiImport {
     out.first = num("DeviceIO.KontrolX1.DefaultMapping.1st").and_then(|v| PAIR_CHOICES.get(v as usize).copied());
     out.second = num("DeviceIO.KontrolX1.DefaultMapping.2nd").and_then(|v| PAIR_CHOICES.get(v as usize).copied());
     if num("DeviceIO.KontrolX1.Midi.Disable") == Some(0) {
-        out.notes.push("MIDI mode (SHIFT + HOTCUE) is on in Traktor: Harvesta has no MIDI mode for this controller, SHIFT + HOTCUE does nothing.".into());
+        out.notes.push("MIDI mode (SHIFT + HOTCUE) is on in Traktor: DECKS has no MIDI mode for this controller, SHIFT + HOTCUE does nothing.".into());
     }
     let Some(blob) = tsi_value(text, "DeviceIO.Config.Controller").and_then(base64_decode) else {
         out.notes.push("No controller mappings in the file (DeviceIO.Config.Controller).".into());
@@ -1729,7 +1730,7 @@ pub(crate) fn tsi_device(b: &[u8], notes: &mut Vec<String>) -> Option<(String, M
         }
         let Some(name) = names.get(&idx) else { continue };
         let Some(key) = tsi_control(name) else {
-            notes.push(format!("{serial}: Traktor control {name} is not known to Harvesta (command {cmd})."));
+            notes.push(format!("{serial}: Traktor control {name} is not known to DECKS (command {cmd})."));
             continue;
         };
         let row = TsiRow { cmd, f };
@@ -1765,7 +1766,7 @@ pub(crate) fn tsi_device(b: &[u8], notes: &mut Vec<String>) -> Option<(String, M
                 let want = if c.side() == LEFT { 0 } else { 2 };
                 let a = row.field(3);
                 if !job.global() && a != want && a != 0 {
-                    notes.push(format!("{serial}: {} ({}) drives another deck in Traktor (assignment {a}); Harvesta uses the half's deck.", c.name(), layer.name()));
+                    notes.push(format!("{serial}: {} ({}) drives another deck in Traktor (assignment {a}); DECKS uses the half's deck.", c.name(), layer.name()));
                 }
             }
             None => {
@@ -1779,7 +1780,7 @@ pub(crate) fn tsi_device(b: &[u8], notes: &mut Vec<String>) -> Option<(String, M
                     .collect();
                 if !cmds.is_empty() {
                     notes.push(format!(
-                        "{serial}: {} ({}): Traktor command {} has no Harvesta job; Harvesta keeps {}.",
+                        "{serial}: {} ({}): Traktor command {} has no DECKS job; DECKS keeps {}.",
                         c.name(),
                         layer.name(),
                         cmds.join(", "),

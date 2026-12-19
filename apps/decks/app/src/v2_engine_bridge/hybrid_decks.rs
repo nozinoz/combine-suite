@@ -11,6 +11,8 @@ use combine_engine::plugin_runtime::PluginHost;
 
 use crate::engine::MAX_BLOCK;
 
+use super::clock_quant::{AtomicEhClockSync, QuantGrid};
+
 /// Number of extra hybrid decks (`E`, `F`, `G`, `H`, mapped to `EngineGraph` slots `4..8`).
 pub const EH_DECKS: usize = 4;
 
@@ -136,6 +138,7 @@ pub struct V2RtShared {
     pub roll_hits_triggered: AtomicU64,
     pub crashes_triggered: AtomicU64,
     pub hybrid_peak_bits: AtomicU32,
+    pub clock_sync: AtomicEhClockSync,
 }
 
 impl V2RtShared {
@@ -158,6 +161,7 @@ impl V2RtShared {
             roll_hits_triggered: AtomicU64::new(0),
             crashes_triggered: AtomicU64::new(0),
             hybrid_peak_bits: AtomicU32::new(0.0f32.to_bits()),
+            clock_sync: AtomicEhClockSync::new(),
         })
     }
 
@@ -232,6 +236,7 @@ impl V2HybridAudio {
         aux_in: &[[f32; 2]],
     ) {
         let frames = frames.min(MAX_BLOCK);
+        shared.clock_sync.publish_master_clock(master_bpm, beat0);
         self.out_l[..frames].fill(0.0);
         self.out_r[..frames].fill(0.0);
         let fill_on = shared.drum_fill_on.load(Ordering::Relaxed);
@@ -271,6 +276,7 @@ impl V2HybridAudio {
         if frames == 0 {
             return;
         }
+        shared.clock_sync.publish_master_clock(master_bpm, beat0);
 
         // Check buildup button toggle sequence from UI/script.
         let seq = shared.drum_fill_buildup_seq.load(Ordering::Relaxed);
@@ -301,12 +307,33 @@ impl V2HybridAudio {
                     self.deck_r[d][..frames].fill(0.0);
                     continue;
                 }
+                let due_sample = shared
+                    .clock_sync
+                    .consume_due_sample_offset(idx, beat0, frames, sr, master_bpm);
+                let pending_gate = shared.clock_sync.has_pending_trigger(idx);
+                let (quant_grid, phase_locked) = shared.clock_sync.slot_quant(idx);
+                if pending_gate && due_sample.is_none() {
+                    self.deck_l[d][..frames].fill(0.0);
+                    self.deck_r[d][..frames].fill(0.0);
+                    continue;
+                }
+                let gate_start = due_sample.unwrap_or(0);
+                if due_sample.is_some() {
+                    // Phase-lock oscillator and envelope filter cleanly onto the quantized Trellis tick.
+                    self.synth_phase[idx] = 0.0;
+                    self.synth_lp[idx] = 0.0;
+                }
                 match cfg.kind {
                     DeckKind::Synth => {
                         let dt = cfg.freq_hz / sr.max(8_000.0);
                         let alpha = cfg.cutoff_norm.clamp(0.04, 1.0);
                         let g = cfg.gain;
                         for n in 0..frames {
+                            if n < gate_start {
+                                self.deck_l[d][n] = 0.0;
+                                self.deck_r[d][n] = 0.0;
+                                continue;
+                            }
                             let p = self.synth_phase[idx];
                             let raw = match cfg.osc_mode {
                                 SynthOscMode::Sine => (p * TAU).sin(),
@@ -323,18 +350,35 @@ impl V2HybridAudio {
                     }
                     DeckKind::LiveInput => {
                         for n in 0..frames {
+                            if n < gate_start {
+                                self.deck_l[d][n] = 0.0;
+                                self.deck_r[d][n] = 0.0;
+                                continue;
+                            }
                             let s = aux_in.get(n).copied().unwrap_or([0.0; 2]);
                             self.deck_l[d][n] = s[0] * cfg.gain;
                             self.deck_r[d][n] = s[1] * cfg.gain;
                         }
                     }
                     DeckKind::StemRemix => {
-                        // Harmonic stem-pulse remix voice synced to master beat clock.
-                        let _bps = master_bpm.max(40.0) / 60.0;
-                        let step_phase = (beat0 * 2.0).fract() as f32;
-                        let env = (1.0 - step_phase).powf(2.0);
+                        // Harmonic stem-pulse remix voice phase-locked to Trellis beat quantization grid.
+                        let bps = master_bpm.max(40.0) / 60.0;
+                        let step_beats = if phase_locked && quant_grid != QuantGrid::Free {
+                            quant_grid.beats().max(0.25)
+                        } else {
+                            0.5
+                        };
+                        let sr_f64 = sr.max(8_000.0) as f64;
                         let dt = cfg.freq_hz / sr.max(8_000.0);
                         for n in 0..frames {
+                            if n < gate_start {
+                                self.deck_l[d][n] = 0.0;
+                                self.deck_r[d][n] = 0.0;
+                                continue;
+                            }
+                            let beat_n = beat0 + (n as f64 / sr_f64) * bps;
+                            let step_phase = (beat_n / step_beats).rem_euclid(1.0) as f32;
+                            let env = (1.0 - step_phase).powf(2.0);
                             let p = self.synth_phase[idx];
                             let tone = ((p * TAU).sin() * 0.7 + (p * TAU * 1.5).sin() * 0.3) * env * cfg.gain;
                             self.deck_l[d][n] = tone;
@@ -468,5 +512,44 @@ fn route_from_u8(v: u8) -> DeckBusRoute {
         2 => DeckBusRoute::Muted,
         3 => DeckBusRoute::CueOnly,
         _ => DeckBusRoute::Main,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use combine_api::trellis::BeatTick;
+
+    #[test]
+    fn quantized_eh_synth_holds_until_beat_boundary_and_resets_phase() {
+        let shared = V2RtShared::new();
+        let mut audio = V2HybridAudio::new(48_000.0);
+        shared.slots[0].store(HybridSlotConfig {
+            kind: DeckKind::Synth,
+            active: true,
+            gain: 0.5,
+            freq_hz: 220.0,
+            cutoff_norm: 1.0,
+            osc_mode: SynthOscMode::Sine,
+            route: DeckBusRoute::Main,
+        });
+        shared.clock_sync.set_slot_quant(0, QuantGrid::Quarter, true);
+        let target = shared
+            .clock_sync
+            .schedule_quantized_trigger(0, BeatTick(880), QuantGrid::Quarter);
+        assert_eq!(target, BeatTick(BeatTick::TICKS_PER_BEAT));
+
+        let aux = vec![[0.0; 2]; 1024];
+        // Block at beat [0.90, 0.94] -> must remain silent while awaiting beat 1.0
+        audio.prepare_block(&shared, 1024, 48_000.0, 120.0, 0.90, &aux);
+        assert!(audio.out_l[..1024].iter().all(|&s| s == 0.0));
+        assert!(shared.clock_sync.has_pending_trigger(0));
+
+        // Block at beat [0.98, 1.02267] -> sample offset ~480 fires cleanly
+        audio.prepare_block(&shared, 1024, 48_000.0, 120.0, 0.98, &aux);
+        assert!(audio.out_l[..400].iter().all(|&s| s == 0.0));
+        assert!(audio.out_l[480..1024].iter().any(|&s| s.abs() > 0.05));
+        assert!(!shared.clock_sync.has_pending_trigger(0));
+        assert_eq!(shared.clock_sync.quantized_triggers_fired.load(Ordering::Relaxed), 1);
     }
 }

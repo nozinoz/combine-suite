@@ -800,7 +800,7 @@ impl App {
         let lr = Rect::from_center_size(pos2(m.left() + 25.0, m.top() + 60.5), vec2(40.0, 12.0));
         let lresp = ui.interact(lr, ui.scope_id().with("link"), Sense::hover());
         label(ui, lr.center(), Align2::CENTER_CENTER, "LINK", small, grey(0x55));
-        lresp.tip("Link", "Tempo sync with other Link applications. Not part of Harvesta yet.");
+        lresp.tip("Link", "Tempo sync with other Link applications. Not part of DECKS yet.");
         // (2) MASTER CLOCK tempo display; hover shows TAP, Bend, Tempo Up / Down, TICK
         // the tempo on the panel's black, no box (the hover controls appear in this area)
         let cb = Rect::from_min_max(pos2(m.left() + 63.0, m.top() + 18.0), pos2(m.left() + 177.0, m.top() + 50.0));

@@ -98,7 +98,7 @@ pub fn choose(trying: Option<&str>, good: Option<&str>, bad: Option<&str>, alive
         return Choice {
             name: next,
             note: Some(format!(
-                "Harvesta did not start with the graphics card's {} drawing; {} is turned off (Preferences > Audio Setup says how to undo that) and it now uses {}.",
+                "DECKS did not start with the graphics card's {} drawing; {} is turned off (Preferences > Audio Setup says how to undo that) and it now uses {}.",
                 label(t.name),
                 label(t.name),
                 label(next)

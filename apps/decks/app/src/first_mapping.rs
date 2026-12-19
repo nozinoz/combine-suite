@@ -22,7 +22,7 @@ impl Source {
     /// The words the user sees.
     pub fn label(self) -> &'static str {
         match self {
-            Source::Library => "ready-made mapping from Harvesta's library",
+            Source::Library => "ready-made mapping from DECKS's library",
             Source::Learned => "learned from your controller",
             Source::Community => "from community mapping (Mixxx), not checked on hardware",
         }

@@ -55,7 +55,7 @@ const ALLOW: &[(&str, &str, &str)] = &[
     ("driver_links.rs", "Xone", "matching text of the driver list's own tests"),
     ("driver_links.rs", "Kontrol", "matching text of the driver list's own tests"),
     // saved files and Traktor's own settings keys and port names, read back by the app
-    ("x1.rs", "# Harvesta Kontrol X1 MK1", "file header, parsed back"),
+    ("x1.rs", "# DECKS Kontrol X1 MK1", "file header, parsed back"),
     ("x1.rs", "DeviceIO.KontrolX1", "Traktor settings key"),
     ("x1.rs", "Traktor.Kontrol X1", "Traktor's MIDI port name"),
     ("midi.rs", "Traktor.Kontrol X1", "Traktor's MIDI port name"),

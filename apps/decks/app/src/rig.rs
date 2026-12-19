@@ -69,7 +69,7 @@ pub const KNOWN: &[Known] = &[
         midi_name: None,
         driver: Some("the controller's driver"),
         get_it: "native-instruments.com: Support > Downloads > Drivers, or Native Access",
-        setup: "Driven directly over USB with Harvesta's own Traktor-style mapping; two units control decks A+C and B+D",
+        setup: "Driven directly over USB with DECKS's own Traktor-style mapping; two units control decks A+C and B+D",
         mapping: None,
     },
     Known {
@@ -301,7 +301,7 @@ pub fn unknown_midi(midi_ports: &[String]) -> Vec<String> {
 pub fn driver_notice(f: &Found) -> Option<String> {
     (f.driver == Driver::Missing).then(|| {
         format!(
-            "{} {} is plugged in, but its driver is not installed. It needs \"{}\" from {}. Get it from {}. If you already have the installer, use \"Run an installer…\" and pick it. Harvesta never installs anything by itself.",
+            "{} {} is plugged in, but its driver is not installed. It needs \"{}\" from {}. Get it from {}. If you already have the installer, use \"Run an installer…\" and pick it. DECKS never installs anything by itself.",
             f.known.maker,
             f.known.name,
             f.known.driver.unwrap_or("its driver"),
@@ -364,7 +364,7 @@ pub fn plan_for(card: &Card) -> Plan {
         Plan {
             mixing: MixingMode::External,
             outputs,
-            note: format!("{} is a DJ mixer's sound card: Harvesta sends each deck to its own channel pair (A 1/2, C 3/4, B 5/6, D 7/8) and the mixer does the EQ, faders and cue.", card.name),
+            note: format!("{} is a DJ mixer's sound card: DECKS sends each deck to its own channel pair (A 1/2, C 3/4, B 5/6, D 7/8) and the mixer does the EQ, faders and cue.", card.name),
         }
     } else if card.outputs >= 4 {
         Plan { mixing: MixingMode::Internal, outputs, note: format!("{}: master on outputs 1/2, headphone cue on 3/4.", card.name) }
@@ -536,7 +536,8 @@ impl BufferTest {
 
 // ---- rig profiles --------------------------------------------------------------------------------
 
-const PROFILE_HEAD: &str = "# Harvesta rig profile 1";
+const PROFILE_HEAD: &str = "# DECKS rig profile 1";
+const LEGACY_PROFILE_HEAD: &str = "# Harvesta rig profile 1";
 
 /// A rig: its name, what identifies it (the sound card and the known devices) and its settings
 /// (a settings bundle of the Audio, Controller and Keyboard parts, ui_prefs2.rs).
@@ -555,8 +556,8 @@ impl Profile {
 
     pub fn parse(text: &str) -> Result<Profile, String> {
         let mut lines = text.lines();
-        if !matches!(lines.next().map(str::trim), Some(h) if h == PROFILE_HEAD || h == crate::old_names::RIG_PROFILE_HEAD) {
-            return Err("not a Harvesta rig profile".into());
+        if !matches!(lines.next().map(str::trim), Some(h) if h == PROFILE_HEAD || h == LEGACY_PROFILE_HEAD || h == crate::old_names::RIG_PROFILE_HEAD) {
+            return Err("not a DECKS rig profile".into());
         }
         let mut p = Profile { name: String::new(), card: String::new(), devices: Vec::new(), bundle: String::new() };
         let mut rest = Vec::new();
@@ -1040,7 +1041,7 @@ mod tests {
 
     #[test]
     fn profiles_round_trip_match_what_is_plugged_in_and_move_on_a_stick() {
-        let p = Profile { name: "Gig: DB2 + 2 X1".into(), card: "Xone:DB2 USB ASIO driver".into(), devices: vec!["Xone:DB2".into(), "Traktor Kontrol X1 MK1".into()], bundle: "# Harvesta settings export 1\n@@file settings.txt\nmain_device=Xone:DB2 USB ASIO driver\n".into() };
+        let p = Profile { name: "Gig: DB2 + 2 X1".into(), card: "Xone:DB2 USB ASIO driver".into(), devices: vec!["Xone:DB2".into(), "Traktor Kontrol X1 MK1".into()], bundle: "# DECKS settings export 1\n@@file settings.txt\nmain_device=Xone:DB2 USB ASIO driver\n".into() };
         let back = Profile::parse(&p.to_text()).unwrap();
         assert_eq!(back, p);
         assert!(Profile::parse("hello").is_err());
