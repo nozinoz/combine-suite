@@ -745,13 +745,14 @@ impl CrateApp {
             ui.add_space(10.0);
             ui.spacing_mut().item_spacing.x = 3.0;
             ui.label(RichText::new("TRACKS").size(10.5).color(theme::GREY));
-            let pill_max = if m.p.tracks.len() > 2 { 74.0 } else { 86.0 };
+            let pill_max = if m.p.tracks.len() > 3 { 112.0 } else { 150.0 };
             for (i, t) in m.p.tracks.iter().enumerate() {
                 let c = TRACK_COLOURS[i % TRACK_COLOURS.len()];
                 let busy = m.jobs.iter().find(|j| j.track == i).map(|j| j.state.lock().unwrap_or_else(|e| e.into_inner()).0);
                 egui::Frame::new().fill(theme::BOARD_RAISE).stroke(egui::Stroke::new(1.0, c)).corner_radius(11.0).inner_margin(egui::Margin::symmetric(6, 2)).show(ui, |ui| {
                     ui.set_max_width(pill_max);
-                    ui.add(egui::Label::new(RichText::new(format!("\u{25CF} {}", t.title)).size(11.0).color(theme::TEXT_2)).wrap_mode(egui::TextWrapMode::Truncate));
+                    ui.add(egui::Label::new(RichText::new(format!("\u{25CF} {}", t.title)).size(11.0).color(theme::TEXT_2)).wrap_mode(egui::TextWrapMode::Truncate))
+                        .on_hover_text(&t.title);
                 });
                 if let Some(p) = busy {
                     ui.label(RichText::new(format!("making stems {:.0}%", p * 100.0)).size(11.0).color(theme::WARN));

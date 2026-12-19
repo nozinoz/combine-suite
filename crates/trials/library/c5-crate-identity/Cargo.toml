@@ -6,6 +6,3 @@ description = "V2-C5: Crate track identity (crate-record.md task T4): payload re
 
 [dependencies]
 blake3 = "1.5"
-
-[profile.release]
-debug = false

@@ -217,7 +217,7 @@ pub fn render_show_control(
                 ui.add_space(6.0);
                 ui.label(RichText::new("SCENES & CHAPTERS").size(11.0).strong().color(TEXT));
                 let (cue_rect, _) = ui.allocate_exact_size(
-                    Vec2::new(ui.available_width(), 54.0),
+                    Vec2::new(ui.available_width(), 58.0),
                     egui::Sense::hover(),
                 );
                 ui.painter().rect_filled(cue_rect, 3.0, BG);
@@ -251,28 +251,40 @@ pub fn render_show_control(
                         CueKind::Action { .. } => STEM_PURPLE,
                     };
                     let y_off = if idx % 2 == 0 {
-                        cue_rect.bottom() - 18.0
+                        cue_rect.bottom() - 20.0
                     } else {
                         cue_rect.top() + 18.0
                     };
+                    let short_name: String = if cue.name.chars().count() > 14 {
+                        format!("{}\u{2026}", cue.name.chars().take(13).collect::<String>())
+                    } else {
+                        cue.name.clone()
+                    };
+                    let text_w = ui.fonts_mut(|f| {
+                        f.layout_no_wrap(short_name.clone(), FontId::proportional(8.5), col)
+                            .rect
+                            .width()
+                    });
+                    let pill_w = (text_w + 12.0).clamp(52.0, 108.0);
                     let pill_r = Rect::from_min_size(
                         Pos2::new(
-                            (x - 4.0).clamp(cue_rect.left(), cue_rect.right() - 62.0),
+                            (x + 2.0).clamp(cue_rect.left() + 2.0, (cue_rect.right() - pill_w - 2.0).max(cue_rect.left() + 2.0)),
                             y_off,
                         ),
-                        Vec2::new(58.0, 14.0),
+                        Vec2::new(pill_w, 15.0),
                     );
-                    ui.painter().rect_filled(pill_r, 2.0, col.gamma_multiply(0.22));
+                    ui.painter().rect_filled(pill_r, 2.5, PANEL_RAISE);
+                    ui.painter().rect_filled(pill_r, 2.5, col.gamma_multiply(0.18));
                     ui.painter().rect_stroke(
                         pill_r,
-                        2.0,
+                        2.5,
                         Stroke::new(1.0, col.gamma_multiply(0.75)),
                         StrokeKind::Inside,
                     );
                     ui.painter().text(
                         pill_r.center(),
                         egui::Align2::CENTER_CENTER,
-                        &cue.name.chars().take(9).collect::<String>(),
+                        &short_name,
                         FontId::proportional(8.5),
                         col,
                     );

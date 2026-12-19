@@ -297,11 +297,15 @@ try {
             $hcOut = (& $linkExe --headless-check --config $linkCfg 2>&1 | Out-String).Trim()
             Add-Result "link-headless-check" ($LASTEXITCODE -eq 0) $null "exit=$LASTEXITCODE"
 
-            # Check if binary supports --screenshot (added in Link v0.3.0+) without launching blocking GUI on v0.2.0
-            $binText = [System.Text.Encoding]::ASCII.GetString([System.IO.File]::ReadAllBytes($linkExe))
-            if ($binText -match '--screenshot') {
+            # Check binary version/strings for --screenshot support (added in Link v0.3.0+) without blocking older binaries
+            $supportsShot = $bi -match 'version=(?:[1-9]\d*\.|0\.(?:[3-9]|\d{2,})\.)'
+            if (-not $supportsShot) {
+                $binText = [System.Text.Encoding]::ASCII.GetString([System.IO.File]::ReadAllBytes($linkExe))
+                $supportsShot = ($binText -match '--screenshot')
+            }
+            if ($supportsShot) {
                 $lPng = Join-Path $OutDir "link-sync-view.png"
-                $r = Invoke-ShotProcess -ExePath $linkExe -WorkingDir $linkDir -Arguments "--screenshot `"$lPng`" --config `"$linkCfg`"" -OutPng $lPng -EnvVars @{ "COMBINE_LINK_LOOPBACK" = "1" } -MinWidth 400 -MinHeight 460
+                $r = Invoke-ShotProcess -ExePath $linkExe -WorkingDir $linkDir -Arguments "--demo --screenshot `"$lPng`" --config `"$linkCfg`"" -OutPng $lPng -EnvVars @{ "COMBINE_LINK_LOOPBACK" = "1" } -MinWidth 400 -MinHeight 460
                 Add-Result "link-sync-view" $r.Ok $lPng $r.Detail
                 Add-Result "link-geometry" $r.Ok $lPng $r.Detail
             } else {

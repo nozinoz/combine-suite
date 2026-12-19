@@ -1,6 +1,6 @@
 [package]
 name = "crate"
-version = "0.5.3"
+version = "0.5.4"
 edition = "2021"
 description = "Crate: the library and audio-file tool of the Combine suite (first runnable window)"
 
@@ -31,6 +31,3 @@ ureq = "2"
 [features]
 # test builds only: `crate --headless ...` (import, gig, export with no window); not in a normal release build
 headless-test = []
-
-[profile.release]
-debug = false

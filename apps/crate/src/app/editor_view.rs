@@ -2656,9 +2656,9 @@ if self.shot.is_some() && std::env::var_os("CRATE_SHOT_EDITOR_AUDIO").is_some() 
             .fill(theme::BOARD_PANEL)
             .stroke(egui::Stroke::new(1.0, theme::BOARD_LINE))
             .corner_radius(6.0)
-            .inner_margin(egui::Margin::symmetric(14, 10))
+            .inner_margin(egui::Margin::symmetric(14, 8))
             .show(ui, |ui| {
-                let bank_h = 224.0;
+                let bank_h = 184.0;
                 let avail_w = ui.available_width();
                 let (bank_rect, _) = ui.allocate_exact_size(egui::vec2(avail_w, bank_h), egui::Sense::hover());
 
@@ -2667,10 +2667,10 @@ if self.shot.is_some() && std::env::var_os("CRATE_SHOT_EDITOR_AUDIO").is_some() 
                 let n_faders = 11usize; // 10 EQ + 1 GAIN
                 let col_w = ((bank_rect.width() - meter_w - divider_gap - 8.0) / n_faders as f32).max(38.0);
 
-                let top_led_y = bank_rect.top() + 8.0;
-                let track_top = bank_rect.top() + 26.0;
-                let track_bot = bank_rect.bottom() - 24.0;
-                let label_y = bank_rect.bottom() - 8.0;
+                let top_led_y = bank_rect.top() + 7.0;
+                let track_top = bank_rect.top() + 22.0;
+                let track_bot = bank_rect.bottom() - 20.0;
+                let label_y = bank_rect.bottom() - 7.0;
 
                 // 1. 10 EQ Faders + divider + GAIN Fader
                 let mut x = bank_rect.left() + 4.0;

@@ -124,14 +124,14 @@ pub fn default_suite_manifest() -> Vec<ComponentRelease> {
                     "https://github.com/nozinoz/combine-suite-releases/releases/download/decks-v2.1.4/decks-v2.1.4-win64.zip".to_string(),
                 ),
                 ComponentId::Crate => (
-                    SemVer { major: 0, minor: 5, patch: 3 },
+                    SemVer { major: 0, minor: 5, patch: 4 },
                     String::new(),
-                    "https://github.com/nozinoz/combine-suite-releases/releases/download/crate-v0.5.3/crate-v0.5.3-win64.zip".to_string(),
+                    "https://github.com/nozinoz/combine-suite-releases/releases/download/crate-v0.5.4/crate-v0.5.4-win64.zip".to_string(),
                 ),
                 ComponentId::Console => (
-                    SemVer { major: 0, minor: 5, patch: 1 },
+                    SemVer { major: 0, minor: 5, patch: 2 },
                     String::new(),
-                    "https://github.com/nozinoz/combine-suite-releases/releases/download/console-v0.5.1/console-v0.5.1-win64.zip".to_string(),
+                    "https://github.com/nozinoz/combine-suite-releases/releases/download/console-v0.5.2/console-v0.5.2-win64.zip".to_string(),
                 ),
                 ComponentId::Trellis => (
                     SemVer { major: 0, minor: 3, patch: 1 },
@@ -154,9 +154,9 @@ pub fn default_suite_manifest() -> Vec<ComponentRelease> {
                     "https://github.com/nozinoz/combine-suite-releases/releases/download/link-v0.3.2/link-v0.3.2-win64.zip".to_string(),
                 ),
                 ComponentId::PackageManager => (
-                    SemVer { major: 0, minor: 5, patch: 4 },
+                    SemVer { major: 0, minor: 5, patch: 5 },
                     String::new(),
-                    "https://github.com/nozinoz/combine-suite-releases/releases/download/package-manager-v0.5.4/combine-package-manager-v0.5.4-windows-x64.zip".to_string(),
+                    "https://github.com/nozinoz/combine-suite-releases/releases/download/package-manager-v0.5.5/combine-package-manager-v0.5.5-windows-x64.zip".to_string(),
                 ),
                 ComponentId::Synth => (
                     SemVer { major: 0, minor: 3, patch: 1 },
@@ -1746,13 +1746,13 @@ mod tests {
         assert_eq!(manifest.len(), ComponentId::ALL.len());
         let expected = [
             (ComponentId::Decks, "2.1.4"),
-            (ComponentId::Crate, "0.5.3"),
-            (ComponentId::Console, "0.5.1"),
+            (ComponentId::Crate, "0.5.4"),
+            (ComponentId::Console, "0.5.2"),
             (ComponentId::Trellis, "0.3.1"),
             (ComponentId::Kit, "0.3.1"),
             (ComponentId::Assist, "0.3.1"),
             (ComponentId::Link, "0.3.2"),
-            (ComponentId::PackageManager, "0.5.4"),
+            (ComponentId::PackageManager, "0.5.5"),
             (ComponentId::Synth, "0.3.1"),
         ];
         for (id, ver_str) in expected {
@@ -1770,7 +1770,7 @@ mod tests {
             );
             assert!(entry.min_api_version <= combine_api::API_VERSION);
         }
-        assert_eq!(env!("CARGO_PKG_VERSION"), "0.5.4");
+        assert_eq!(env!("CARGO_PKG_VERSION"), "0.5.5");
     }
 
     #[test]
@@ -1814,9 +1814,9 @@ mod tests {
         assert_eq!(m[0].id, ComponentId::Decks);
         assert_eq!(m[0].version, SemVer { major: 1, minor: 3, patch: 0 });
         assert_eq!(m[0].download_url, "https://example.com/decks-win64.zip");
-        // Draft crate-v0.0.5 is ignored, so crate stays at default 0.5.3
+        // Draft crate-v0.0.5 is ignored, so crate stays at default 0.5.4
         assert_eq!(m[1].id, ComponentId::Crate);
-        assert_eq!(m[1].version, SemVer { major: 0, minor: 5, patch: 3 });
+        assert_eq!(m[1].version, SemVer { major: 0, minor: 5, patch: 4 });
     }
 
     #[test]

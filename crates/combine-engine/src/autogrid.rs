@@ -353,6 +353,7 @@ mod tests {
         d
     }
 
+    #[cfg(test)]
     fn analyse(bpm: f64, first: f64, ramp: f64, coarse: f64) -> (f64, f64) {
         let sr = 44100;
         let d = kicks(bpm, first, ramp, 70.0, sr);
@@ -361,6 +362,7 @@ mod tests {
     }
 
     /// Distance of grid `g` (seconds, within a beat) from the first click, within one beat.
+    #[cfg(test)]
     fn phase_err(g: f64, first: f64, bpm: f64) -> f64 {
         let p = 60.0 / bpm;
         ((g - first) + p / 2.0).rem_euclid(p) - p / 2.0
