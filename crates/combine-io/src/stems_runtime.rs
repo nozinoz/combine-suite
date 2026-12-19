@@ -2,21 +2,24 @@
 //! `OpenVinoOrt`), SQLite WAL incremental chunk cache, Q8_0 print storage, and
 //! playhead-prioritized chunk scheduling for Combine Crate and Combine DECKS.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use combine_engine::multitrack_ring::LinearSrc;
 use combine_engine::stems::{
-    ModelDspProfile, StemAlgorithm, collapse_six_stems_to_four, compute_rest_stem,
-    extract_blended_range, q8_0_pack, q8_0_unpack,
+    ModelDspProfile, StemAlgorithm, collapse_six_stems_to_four, complementary_cosine_fade,
+    compute_rest_stem, extract_blended_range, mix_signed_stems_clamped, q8_0_pack, q8_0_unpack,
 };
 use rusqlite::{Connection, params};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use crate::photon_ipc::{ForcedExecution, PhotonDspOptions, PhotonInstall, PhotonSession};
+use crate::photon_ipc::{
+    ForcedExecution, PhotonDspOptions, PhotonInstall, PhotonSession, PhotonStreamChunk,
+    PhotonStreamSession,
+};
 
 /// Execution backend selected for stem separation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -922,6 +925,631 @@ pub fn separate_track_with_photon_options(
     Ok(())
 }
 
+// -----------------------------------------------------------------------------
+// Rolling Lookahead Bar-Chunk Scheduler & Live VoiceEnhance Streaming Helper
+// -----------------------------------------------------------------------------
+
+/// Configuration for bar-aligned rolling lookahead stem scheduling around a live playhead.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct BarChunkSchedulerConfig {
+    pub sample_rate: u32,
+    pub bpm: f64,
+    pub beats_per_bar: usize,
+    pub bars_per_chunk: usize,
+    pub overlap_bars: usize,
+    pub lookahead_bars: usize,
+    pub behind_bars: usize,
+    pub total_frames: usize,
+    pub max_chunk_frames: usize,
+    pub background_fill_all: bool,
+}
+
+impl BarChunkSchedulerConfig {
+    pub fn new(sample_rate: u32, bpm: f64, total_frames: usize, max_chunk_frames: usize) -> Self {
+        Self {
+            sample_rate: sample_rate.max(1),
+            bpm: bpm.clamp(20.0, 300.0),
+            beats_per_bar: 4,
+            bars_per_chunk: 4,
+            overlap_bars: 1,
+            lookahead_bars: 16,
+            behind_bars: 2,
+            total_frames,
+            max_chunk_frames: max_chunk_frames.max(64),
+            background_fill_all: false,
+        }
+    }
+
+    pub fn frames_per_bar(&self) -> usize {
+        let bpm = self.bpm.clamp(20.0, 300.0);
+        let beats = self.beats_per_bar.max(1) as f64;
+        ((self.sample_rate as f64 * 60.0 / bpm) * beats).round().max(1.0) as usize
+    }
+}
+
+/// Bar-aligned chunk descriptor emitted by [`RollingLookaheadBarScheduler`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ScheduledBarChunk {
+    pub chunk_index: usize,
+    pub start_frame: usize,
+    pub frame_count: usize,
+    pub start_bar: usize,
+    pub end_bar: usize,
+    /// `0` = playhead chunk, `1` = ahead lookahead, `2` = behind safety window, `3` = background.
+    pub priority_tier: u8,
+}
+
+/// Readiness and lookahead telemetry snapshot for [`RollingLookaheadBarScheduler`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct LookaheadSchedulerStats {
+    pub total_chunks: usize,
+    pub completed_chunks: usize,
+    pub pending_lookahead_chunks: usize,
+    pub ready_horizon_frame: usize,
+    pub lookahead_coverage_bars: f64,
+}
+
+/// Rolling lookahead bar-chunk scheduler prioritizing playhead-immediate and upcoming bar
+/// chunks for live DJ stem playback via [`PhotonStreamSession`].
+#[derive(Debug, Clone)]
+pub struct RollingLookaheadBarScheduler {
+    config: BarChunkSchedulerConfig,
+    frames_per_bar: usize,
+    chunk_frames: usize,
+    overlap_frames: usize,
+    chunks: Vec<ScheduledBarChunk>,
+    completed: HashSet<usize>,
+    last_playhead_frame: usize,
+}
+
+impl RollingLookaheadBarScheduler {
+    pub fn new(config: BarChunkSchedulerConfig) -> Self {
+        let frames_per_bar = config.frames_per_bar();
+        let raw_chunk_frames = frames_per_bar.saturating_mul(config.bars_per_chunk.max(1));
+        let chunk_frames = raw_chunk_frames.min(config.max_chunk_frames).max(64);
+        let raw_overlap = frames_per_bar.saturating_mul(config.overlap_bars);
+        let overlap_frames = raw_overlap.min(chunk_frames / 2);
+        let stride = chunk_frames.saturating_sub(overlap_frames).max(1);
+
+        let mut chunks = Vec::new();
+        if config.total_frames > 0 {
+            let mut start = 0usize;
+            let mut idx = 0usize;
+            while start < config.total_frames {
+                let count = chunk_frames.min(config.total_frames - start);
+                let start_bar = start / frames_per_bar;
+                let end_bar = (start + count).div_ceil(frames_per_bar);
+                chunks.push(ScheduledBarChunk {
+                    chunk_index: idx,
+                    start_frame: start,
+                    frame_count: count,
+                    start_bar,
+                    end_bar,
+                    priority_tier: 3,
+                });
+                if start + count >= config.total_frames {
+                    break;
+                }
+                start = start.saturating_add(stride);
+                idx += 1;
+            }
+        }
+
+        Self {
+            config,
+            frames_per_bar,
+            chunk_frames,
+            overlap_frames,
+            chunks,
+            completed: HashSet::new(),
+            last_playhead_frame: 0,
+        }
+    }
+
+    pub fn chunk_frames(&self) -> usize {
+        self.chunk_frames
+    }
+
+    pub fn overlap_frames(&self) -> usize {
+        self.overlap_frames
+    }
+
+    pub fn frames_per_bar(&self) -> usize {
+        self.frames_per_bar
+    }
+
+    pub fn all_chunks(&self) -> &[ScheduledBarChunk] {
+        &self.chunks
+    }
+
+    pub fn seed_cached_indices(&mut self, cached: &HashSet<usize>) {
+        self.completed.extend(cached.iter().copied());
+    }
+
+    pub fn mark_completed(&mut self, chunk_index: usize) {
+        if chunk_index < self.chunks.len() {
+            self.completed.insert(chunk_index);
+        }
+    }
+
+    pub fn on_seek(&mut self, playhead_frame: usize) {
+        self.last_playhead_frame = playhead_frame.min(self.config.total_frames);
+    }
+
+    /// Return pending uncompleted chunks prioritized around `playhead_frame`:
+    /// playhead chunk first (`tier 0`), chronological lookahead window (`tier 1`),
+    /// behind safety window (`tier 2`), and optional background remainder (`tier 3`).
+    pub fn plan_window(&self, playhead_frame: usize) -> Vec<ScheduledBarChunk> {
+        let playhead = playhead_frame.min(self.config.total_frames);
+        let ahead_end = playhead.saturating_add(
+            self.frames_per_bar
+                .saturating_mul(self.config.lookahead_bars.max(1)),
+        );
+        let behind_start = playhead.saturating_sub(
+            self.frames_per_bar
+                .saturating_mul(self.config.behind_bars),
+        );
+
+        let mut planned: Vec<(u8, usize, ScheduledBarChunk)> = Vec::new();
+        for &c in &self.chunks {
+            if self.completed.contains(&c.chunk_index) {
+                continue;
+            }
+            let c_end = c.start_frame + c.frame_count;
+            let (tier, key) = if playhead >= c.start_frame && playhead < c_end {
+                (0u8, 0usize)
+            } else if c.start_frame < ahead_end && c_end > playhead {
+                (1u8, c.start_frame)
+            } else if c_end > behind_start && c.start_frame < playhead {
+                (2u8, playhead.saturating_sub(c_end))
+            } else if self.config.background_fill_all {
+                let center = c.start_frame + c.frame_count / 2;
+                (3u8, center.abs_diff(playhead))
+            } else {
+                continue;
+            };
+            let mut item = c;
+            item.priority_tier = tier;
+            planned.push((tier, key, item));
+        }
+
+        planned.sort_by_key(|(tier, key, item)| (*tier, *key, item.chunk_index));
+        planned.into_iter().map(|(_, _, item)| item).collect()
+    }
+
+    /// Compute the furthest frame contiguous with `playhead_frame` that has zero uncompleted gaps.
+    pub fn ready_horizon_frame(&self, playhead_frame: usize) -> usize {
+        let mut horizon = playhead_frame.min(self.config.total_frames);
+        let mut ordered: Vec<&ScheduledBarChunk> = self
+            .chunks
+            .iter()
+            .filter(|c| self.completed.contains(&c.chunk_index))
+            .collect();
+        ordered.sort_by_key(|c| c.start_frame);
+        for c in ordered {
+            let end = c.start_frame + c.frame_count;
+            if c.start_frame <= horizon && end > horizon {
+                horizon = end;
+            }
+        }
+        horizon
+    }
+
+    pub fn stats(&self, playhead_frame: usize) -> LookaheadSchedulerStats {
+        let pending = self.plan_window(playhead_frame);
+        let pending_lookahead_chunks = pending
+            .iter()
+            .filter(|c| c.priority_tier <= 1)
+            .count();
+        let horizon = self.ready_horizon_frame(playhead_frame);
+        let ahead_frames = horizon.saturating_sub(playhead_frame);
+        let lookahead_coverage_bars = ahead_frames as f64 / self.frames_per_bar.max(1) as f64;
+        LookaheadSchedulerStats {
+            total_chunks: self.chunks.len(),
+            completed_chunks: self.completed.len(),
+            pending_lookahead_chunks,
+            ready_horizon_frame: horizon,
+            lookahead_coverage_bars,
+        }
+    }
+
+    /// Advance up to `max_chunks` lookahead bar chunks through `session`, persisting completed
+    /// chunks to `cache` when provided.
+    #[allow(clippy::too_many_arguments)]
+    pub fn advance_lookahead(
+        &mut self,
+        session: &mut PhotonStreamSession,
+        mut cache: Option<&mut StemChunkCache>,
+        track_key: &str,
+        interleaved: &[f32],
+        channels: usize,
+        playhead_frame: usize,
+        max_chunks: usize,
+        cancel: &AtomicBool,
+        mut on_progress: impl FnMut(ChunkJobProgress),
+    ) -> Result<Vec<PhotonStreamChunk>, String> {
+        if channels == 0 || interleaved.is_empty() || max_chunks == 0 {
+            return Ok(Vec::new());
+        }
+        self.on_seek(playhead_frame);
+        let algo = session.config().algorithm;
+        let sr = session.config().sample_rate;
+
+        if let Some(ref c) = cache {
+            let cached = c.cached_chunk_indices(track_key, algo)?;
+            self.seed_cached_indices(&cached);
+        }
+
+        let plan = self.plan_window(playhead_frame);
+        if plan.is_empty() {
+            return Ok(Vec::new());
+        }
+
+        if let Some(ref c) = cache {
+            c.upsert_job(
+                track_key,
+                algo,
+                sr,
+                channels,
+                self.config.total_frames,
+                self.chunk_frames,
+                self.overlap_frames,
+            )?;
+        }
+
+        let total_chunks = self.chunks.len();
+        let mut produced = Vec::new();
+        for item in plan.into_iter().take(max_chunks) {
+            if cancel.load(Ordering::Acquire) {
+                return Err("cancelled by caller".to_string());
+            }
+            let s_off = item.start_frame * channels;
+            let e_off = (item.start_frame + item.frame_count) * channels;
+            if e_off > interleaved.len() {
+                return Err("interleaved audio shorter than scheduled chunk bounds".to_string());
+            }
+            let done_before = self.completed.len();
+            let chunk = session.process_chunk(
+                item.chunk_index,
+                item.start_frame,
+                &interleaved[s_off..e_off],
+                |p| {
+                    on_progress(ChunkJobProgress {
+                        completed_chunks: done_before,
+                        total_chunks,
+                        stage: p.stage,
+                        chunk_fraction: p.fraction,
+                    });
+                },
+            )?;
+            if let Some(ref mut c) = cache {
+                c.store_chunk_stems(
+                    track_key,
+                    algo,
+                    chunk.chunk_index,
+                    chunk.start_frame,
+                    chunk.frame_count,
+                    channels,
+                    &chunk.stems,
+                )?;
+            }
+            self.completed.insert(chunk.chunk_index);
+            on_progress(ChunkJobProgress {
+                completed_chunks: self.completed.len(),
+                total_chunks,
+                stage: "Lookahead bar chunk ready".to_string(),
+                chunk_fraction: 1.0,
+            });
+            produced.push(chunk);
+        }
+        Ok(produced)
+    }
+}
+
+/// Live parameters controlling [`VoiceEnhanceStreamer`] signed stem mixing.
+#[derive(Debug, Clone, PartialEq)]
+pub struct VoiceEnhanceParams {
+    /// Signed delta gain applied to the isolated `"voice"` stem (`-1.0..=2.0`, `0.0` = neutral).
+    pub voice_delta_gain: f32,
+    /// Signed delta gain applied to `"noise"` / `"reverb"` (`-1.0..=1.0`, `-0.85` attenuates 85%).
+    pub suppression_delta_gain: f32,
+    /// Dry/wet crossfade (`0.0` = dry, `1.0` = fully processed).
+    pub wet_mix: f32,
+    pub bypass: bool,
+    pub dsp_options: PhotonDspOptions,
+}
+
+impl Default for VoiceEnhanceParams {
+    fn default() -> Self {
+        Self {
+            voice_delta_gain: 0.15,
+            suppression_delta_gain: -0.85,
+            wet_mix: 1.0,
+            bypass: false,
+            dsp_options: PhotonDspOptions::default().with_voice_enhance_preset("indoor-noisy"),
+        }
+    }
+}
+
+/// Configuration for [`VoiceEnhanceStreamer`].
+#[derive(Debug, Clone)]
+pub struct VoiceEnhanceStreamConfig {
+    pub algorithm: StemAlgorithm,
+    pub sample_rate: u32,
+    pub channels: usize,
+    pub chunk_frames: usize,
+    pub overlap_frames: usize,
+}
+
+impl VoiceEnhanceStreamConfig {
+    pub fn new(sample_rate: u32, channels: usize) -> Self {
+        let sr = sample_rate.max(1);
+        let chunk_frames = ((sr as usize) / 10).max(256); // 100 ms live chunk
+        let overlap_frames = (chunk_frames / 5).max(32); // 20 ms overlap
+        Self {
+            algorithm: StemAlgorithm::VoiceEnhance,
+            sample_rate: sr,
+            channels: channels.clamp(1, 2),
+            chunk_frames,
+            overlap_frames,
+        }
+    }
+
+    pub fn with_algorithm(mut self, algorithm: StemAlgorithm) -> Self {
+        self.algorithm = algorithm;
+        self
+    }
+
+    pub fn with_window(mut self, chunk_frames: usize, overlap_frames: usize) -> Self {
+        let cf = chunk_frames.max(64);
+        let of = overlap_frames.min(cf / 2);
+        self.chunk_frames = cf;
+        self.overlap_frames = of;
+        self
+    }
+}
+
+/// Real-time / streaming `VoiceEnhance` (`ve` / `vehq` / `vehq-design`) processor using rolling
+/// overlap-add chunks over a [`PhotonStreamSession`] (live daemon or safe loopback fallback).
+pub struct VoiceEnhanceStreamer {
+    config: VoiceEnhanceStreamConfig,
+    params: VoiceEnhanceParams,
+    input_ring: Vec<f32>,
+    prev_tail: Vec<f32>,
+    output_ring: VecDeque<f32>,
+    next_chunk_index: usize,
+    frames_processed: u64,
+}
+
+impl VoiceEnhanceStreamer {
+    pub fn new(config: VoiceEnhanceStreamConfig, params: VoiceEnhanceParams) -> Result<Self, String> {
+        if !config.algorithm.supports_signed_blend() {
+            return Err(format!(
+                "algorithm '{}' does not support signed VoiceEnhance streaming",
+                config.algorithm.label()
+            ));
+        }
+        if config.channels == 0 || config.sample_rate == 0 {
+            return Err("invalid VoiceEnhanceStreamer format".to_string());
+        }
+        Ok(Self {
+            config,
+            params,
+            input_ring: Vec::new(),
+            prev_tail: Vec::new(),
+            output_ring: VecDeque::new(),
+            next_chunk_index: 0,
+            frames_processed: 0,
+        })
+    }
+
+    pub fn params(&self) -> &VoiceEnhanceParams {
+        &self.params
+    }
+
+    pub fn set_params(&mut self, params: VoiceEnhanceParams) {
+        self.params = params;
+    }
+
+    pub fn latency_frames(&self) -> usize {
+        self.config.chunk_frames
+    }
+
+    pub fn available_output_frames(&self) -> usize {
+        self.output_ring.len() / self.config.channels
+    }
+
+    pub fn frames_processed(&self) -> u64 {
+        self.frames_processed
+    }
+
+    pub fn reset(&mut self) {
+        self.input_ring.clear();
+        self.prev_tail.clear();
+        self.output_ring.clear();
+        self.next_chunk_index = 0;
+    }
+
+    /// Push interleaved `f32` audio frames into the streaming input buffer.
+    pub fn push_interleaved(&mut self, interleaved: &[f32]) {
+        let ch = self.config.channels;
+        let usable = (interleaved.len() / ch) * ch;
+        self.input_ring.extend_from_slice(&interleaved[..usable]);
+    }
+
+    /// Process all full rolling chunks currently buffered in `input_ring` through `session`,
+    /// applying signed VoiceEnhance stem blending + cosine overlap-add, and return newly
+    /// available output frame count.
+    pub fn process_available(&mut self, session: &mut PhotonStreamSession) -> Result<usize, String> {
+        let ch = self.config.channels;
+        let chunk_frames = self.config.chunk_frames;
+        let overlap_frames = self.config.overlap_frames;
+        let stride_frames = chunk_frames.saturating_sub(overlap_frames).max(1);
+        let chunk_samples = chunk_frames * ch;
+        let stride_samples = stride_frames * ch;
+        let mut produced_frames = 0usize;
+
+        while self.input_ring.len() >= chunk_samples {
+            let chunk_dry = self.input_ring[..chunk_samples].to_vec();
+            let enhanced = self.enhance_window(session, &chunk_dry, chunk_frames)?;
+            produced_frames += self.emit_overlap_added(&enhanced, chunk_frames, stride_frames);
+            self.input_ring.drain(..stride_samples);
+        }
+        Ok(produced_frames)
+    }
+
+    /// Flush any remaining buffered frames (< `chunk_frames`) at end-of-stream.
+    pub fn flush(&mut self, session: &mut PhotonStreamSession) -> Result<usize, String> {
+        let ch = self.config.channels;
+        let rem_frames = self.input_ring.len() / ch;
+        if rem_frames == 0 && self.prev_tail.is_empty() {
+            self.input_ring.clear();
+            return Ok(0);
+        }
+        let mut produced = 0usize;
+        if rem_frames > 0 {
+            let dry = self.input_ring.clone();
+            let enhanced = self.enhance_window(session, &dry, rem_frames)?;
+            let overlap_s = (self.config.overlap_frames * ch)
+                .min(enhanced.len())
+                .min(self.prev_tail.len());
+            let mut out_buf = enhanced;
+            if overlap_s > 0 {
+                let ov_f = overlap_s / ch;
+                let (fade_in, fade_out) = complementary_cosine_fade(ov_f);
+                for f in 0..ov_f {
+                    let wi = fade_in[f];
+                    let wo = fade_out[f];
+                    for c in 0..ch {
+                        let idx = f * ch + c;
+                        out_buf[idx] = self.prev_tail[idx] * wo + out_buf[idx] * wi;
+                    }
+                }
+                self.prev_tail.clear();
+            }
+            for s in out_buf {
+                self.output_ring.push_back(s);
+            }
+            produced += rem_frames;
+            self.frames_processed += rem_frames as u64;
+            self.input_ring.clear();
+        } else if !self.prev_tail.is_empty() {
+            let tail_frames = self.prev_tail.len() / ch;
+            for s in self.prev_tail.drain(..) {
+                self.output_ring.push_back(s);
+            }
+            produced += tail_frames;
+            self.frames_processed += tail_frames as u64;
+        }
+        Ok(produced)
+    }
+
+    /// Pop up to `out.len() / channels` finalized enhanced frames into `out`, returning the
+    /// number of frames popped.
+    pub fn pop_interleaved(&mut self, out: &mut [f32]) -> usize {
+        let ch = self.config.channels;
+        let max_frames = out.len() / ch;
+        let avail_frames = self.available_output_frames();
+        let take_frames = max_frames.min(avail_frames);
+        let take_samples = take_frames * ch;
+        for slot in out.iter_mut().take(take_samples) {
+            *slot = self.output_ring.pop_front().unwrap_or(0.0);
+        }
+        take_frames
+    }
+
+    fn enhance_window(
+        &mut self,
+        session: &mut PhotonStreamSession,
+        dry: &[f32],
+        frames: usize,
+    ) -> Result<Vec<f32>, String> {
+        if self.params.bypass {
+            return Ok(dry.to_vec());
+        }
+        session.set_options(self.params.dsp_options.clone());
+        let idx = self.next_chunk_index;
+        self.next_chunk_index += 1;
+        let chunk = session.process_chunk(idx, idx * frames, dry, |_| {})?;
+
+        let voice = chunk.stems.get("voice").map(Vec::as_slice);
+        let second = chunk
+            .stems
+            .get("noise")
+            .or_else(|| chunk.stems.get("reverb"))
+            .map(Vec::as_slice);
+
+        let mut enhanced = vec![0.0f32; dry.len()];
+        match (voice, second) {
+            (Some(v), Some(s)) => {
+                mix_signed_stems_clamped(
+                    dry,
+                    &[v, s],
+                    &[
+                        self.params.voice_delta_gain,
+                        self.params.suppression_delta_gain,
+                    ],
+                    &mut enhanced,
+                );
+            }
+            (Some(v), None) => {
+                mix_signed_stems_clamped(dry, &[v], &[self.params.voice_delta_gain], &mut enhanced);
+            }
+            (None, Some(s)) => {
+                mix_signed_stems_clamped(
+                    dry,
+                    &[s],
+                    &[self.params.suppression_delta_gain],
+                    &mut enhanced,
+                );
+            }
+            (None, None) => enhanced.copy_from_slice(dry),
+        }
+
+        let wet = self.params.wet_mix.clamp(0.0, 1.0);
+        if (wet - 1.0).abs() > 1e-6 {
+            let dry_g = 1.0 - wet;
+            for i in 0..enhanced.len() {
+                enhanced[i] = dry[i] * dry_g + enhanced[i] * wet;
+            }
+        }
+        Ok(enhanced)
+    }
+
+    fn emit_overlap_added(
+        &mut self,
+        enhanced: &[f32],
+        chunk_frames: usize,
+        stride_frames: usize,
+    ) -> usize {
+        let ch = self.config.channels;
+        let overlap_frames = chunk_frames.saturating_sub(stride_frames);
+        let mut blended = enhanced.to_vec();
+
+        if !self.prev_tail.is_empty() && overlap_frames > 0 {
+            let ov = overlap_frames.min(self.prev_tail.len() / ch).min(chunk_frames);
+            let (fade_in, fade_out) = complementary_cosine_fade(ov);
+            for f in 0..ov {
+                let wi = fade_in[f];
+                let wo = fade_out[f];
+                for c in 0..ch {
+                    let idx = f * ch + c;
+                    blended[idx] = self.prev_tail[idx] * wo + blended[idx] * wi;
+                }
+            }
+        }
+
+        let emit_samples = stride_frames * ch;
+        for &s in &blended[..emit_samples] {
+            self.output_ring.push_back(s);
+        }
+        self.prev_tail.clear();
+        self.prev_tail.extend_from_slice(&blended[emit_samples..]);
+        self.frames_processed += stride_frames as u64;
+        stride_frames
+    }
+}
+
 /// Encode interleaved stereo `f32` audio into 16-bit FLAC bytes.
 #[cfg(any(feature = "flac", feature = "stems"))]
 pub fn encode_flac_16bit_stereo(interleaved: &[f32], sample_rate: u32) -> Result<Vec<u8>, String> {
@@ -1444,5 +2072,137 @@ mod tests {
             let _ = std::fs::remove_file(db);
             let _ = std::fs::remove_dir_all(dest_dir);
         }
+    }
+
+    #[test]
+    fn rolling_lookahead_bar_scheduler_prioritizes_playhead_and_handles_seek() {
+        use crate::photon_ipc::PhotonStreamConfig;
+
+        // 120 BPM @ 44.1 kHz => 22,050 frames/beat => 88,200 frames/bar (4/4).
+        let total_bars = 24usize;
+        let sr = 44_100u32;
+        let frames_per_bar = 88_200usize;
+        let total_frames = total_bars * frames_per_bar;
+        let mut cfg = BarChunkSchedulerConfig::new(sr, 120.0, total_frames, 486_400);
+        cfg.bars_per_chunk = 4;
+        cfg.overlap_bars = 1;
+        cfg.lookahead_bars = 8;
+        cfg.behind_bars = 2;
+
+        let mut sched = RollingLookaheadBarScheduler::new(cfg);
+        assert_eq!(sched.frames_per_bar(), frames_per_bar);
+        assert_eq!(sched.chunk_frames(), 4 * frames_per_bar);
+        assert_eq!(sched.overlap_frames(), frames_per_bar);
+
+        // Playhead at bar 4 (frame 352,800):
+        // Chunk 0: bars 0..4, Chunk 1: bars 3..7 (contains bar 4!), Chunk 2: bars 6..10, Chunk 3: bars 9..13
+        let playhead_bar4 = 4 * frames_per_bar;
+        let plan = sched.plan_window(playhead_bar4);
+        assert!(!plan.is_empty());
+        assert_eq!(plan[0].priority_tier, 0);
+        assert_eq!(plan[0].chunk_index, 1);
+        assert_eq!(plan[1].priority_tier, 1);
+        assert_eq!(plan[1].chunk_index, 2);
+
+        // Advance 2 lookahead chunks via safe loopback PhotonStreamSession (no photon_inference.exe needed)
+        // and persist into scratch StemChunkCache.
+        let db = temp_cache_path("lookahead_bar");
+        let mut cache = StemChunkCache::open(&db).unwrap();
+        let mut session = PhotonStreamSession::connect_or_loopback(
+            None,
+            PhotonStreamConfig::new(StemAlgorithm::Music4Stems, sr, 2),
+            Duration::from_millis(50),
+        )
+        .unwrap();
+        let pcm = vec![0.15f32; total_frames * 2];
+        let cancel = AtomicBool::new(false);
+        let chunks = sched
+            .advance_lookahead(
+                &mut session,
+                Some(&mut cache),
+                "track-lookahead",
+                &pcm,
+                2,
+                playhead_bar4,
+                2,
+                &cancel,
+                |_| {},
+            )
+            .unwrap();
+        assert_eq!(chunks.len(), 2);
+        assert_eq!(chunks[0].chunk_index, 1);
+        assert_eq!(chunks[1].chunk_index, 2);
+
+        let stats = sched.stats(playhead_bar4);
+        assert_eq!(stats.completed_chunks, 2);
+        assert!(stats.ready_horizon_frame >= 10 * frames_per_bar);
+        assert!(stats.lookahead_coverage_bars >= 6.0);
+
+        // Seek forward to bar 15 -> skips already-cached chunks, prioritizes chunk covering bar 15.
+        let playhead_bar15 = 15 * frames_per_bar;
+        sched.on_seek(playhead_bar15);
+        let seek_plan = sched.plan_window(playhead_bar15);
+        assert_eq!(seek_plan[0].priority_tier, 0);
+        assert!(seek_plan[0].start_frame <= playhead_bar15);
+        assert!(seek_plan[0].start_frame + seek_plan[0].frame_count > playhead_bar15);
+
+        drop(cache);
+        let _ = std::fs::remove_file(db);
+    }
+
+    #[test]
+    fn voice_enhance_streamer_reduces_hf_noise_and_crossfades_chunks() {
+        use crate::photon_ipc::PhotonStreamConfig;
+
+        let sr = 48_000u32;
+        let stream_cfg = VoiceEnhanceStreamConfig::new(sr, 2).with_window(2048, 512);
+        let mut streamer =
+            VoiceEnhanceStreamer::new(stream_cfg, VoiceEnhanceParams::default()).unwrap();
+        let mut session = PhotonStreamSession::connect_or_loopback(
+            None,
+            PhotonStreamConfig::new(StemAlgorithm::VoiceEnhance, sr, 2),
+            Duration::from_millis(50),
+        )
+        .unwrap();
+
+        // Feed 6,144 frames of low-freq "voice" (180 Hz) + high-freq "noise" (14 kHz).
+        let total_frames = 6_144usize;
+        let mut input = Vec::with_capacity(total_frames * 2);
+        let mut dry_hf_energy = 0.0f64;
+        for f in 0..total_frames {
+            let t = f as f32 / sr as f32;
+            let voice = 0.35 * (std::f32::consts::TAU * 180.0 * t).sin();
+            let noise = 0.35 * (std::f32::consts::TAU * 14_000.0 * t).sin();
+            let s = voice + noise;
+            dry_hf_energy += (noise * noise) as f64;
+            input.push(s);
+            input.push(s);
+        }
+        let _ = dry_hf_energy;
+
+        streamer.push_interleaved(&input);
+        let produced = streamer.process_available(&mut session).unwrap();
+        assert!(produced >= 3_072);
+        let flushed = streamer.flush(&mut session).unwrap();
+        assert!(produced + flushed == total_frames);
+
+        let mut output = vec![0.0f32; total_frames * 2];
+        let popped = streamer.pop_interleaved(&mut output);
+        assert_eq!(popped, total_frames);
+
+        // Verify enhanced output attenuates total HF hiss energy relative to input while preserving
+        // finite audio without NaNs/clipping.
+        let mut in_diff_energy = 0.0f64;
+        let mut out_diff_energy = 0.0f64;
+        for f in 1..total_frames {
+            let dl_in = input[f * 2] - input[(f - 1) * 2];
+            let dl_out = output[f * 2] - output[(f - 1) * 2];
+            in_diff_energy += (dl_in * dl_in) as f64;
+            out_diff_energy += (dl_out * dl_out) as f64;
+        }
+        assert!(
+            out_diff_energy < in_diff_energy * 0.6,
+            "expected VoiceEnhanceStreamer to attenuate HF noise: in={in_diff_energy}, out={out_diff_energy}"
+        );
     }
 }

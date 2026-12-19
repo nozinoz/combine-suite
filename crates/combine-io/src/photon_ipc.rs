@@ -4,10 +4,12 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
-use combine_engine::stems::StemAlgorithm;
+use combine_engine::stems::{
+    StemAlgorithm, collapse_six_stems_to_four, compute_rest_stem,
+};
 use serde::{Deserialize, Serialize};
 
 use crate::msgpack::Value;
@@ -918,6 +920,157 @@ pub struct PhotonSeparationResult {
     pub stems: BTreeMap<String, Vec<f32>>,
 }
 
+/// Claim one of the 64 Photon registry slots (`Local\photon-inference-v2-339739968-2` layout)
+/// via atomic CAS `REG_SLOT_FREE (0) -> REG_SLOT_CLAIMING (1)`, write UTF-16 channel name and
+/// sequence number, and publish `REG_SLOT_PENDING (2)`.
+pub fn registry_claim_slot(
+    registry_bytes: &mut [u8],
+    channel_name: &str,
+) -> Result<(usize, u64), String> {
+    if registry_bytes.len() < PHOTON_REGISTRY_TOTAL_BYTES {
+        return Err("registry buffer smaller than PHOTON_REGISTRY_TOTAL_BYTES".to_string());
+    }
+    let name_wide: Vec<u16> = channel_name.encode_utf16().chain(std::iter::once(0)).collect();
+    if name_wide.len() > PHOTON_REGISTRY_MAX_NAME_U16 {
+        return Err("inference channel name exceeds 128 wchar limit".to_string());
+    }
+
+    unsafe {
+        let base = registry_bytes.as_mut_ptr();
+        let seq_gen = &*(base.add(PHOTON_REGISTRY_SEQ_OFFSET) as *const AtomicU64);
+        for idx in 0..PHOTON_REGISTRY_SLOTS {
+            let slot_ptr = base.add(PHOTON_REGISTRY_HEADER_BYTES + idx * PHOTON_REGISTRY_SLOT_STRIDE);
+            let state = &*(slot_ptr as *const AtomicU32);
+            if state
+                .compare_exchange(
+                    REG_SLOT_FREE,
+                    REG_SLOT_CLAIMING,
+                    Ordering::AcqRel,
+                    Ordering::Acquire,
+                )
+                .is_ok()
+            {
+                let slot_name = slot_ptr.add(0x18) as *mut u16;
+                std::ptr::write_bytes(slot_name, 0, PHOTON_REGISTRY_MAX_NAME_U16);
+                std::ptr::copy_nonoverlapping(name_wide.as_ptr(), slot_name, name_wide.len());
+                let seq = seq_gen.fetch_add(1, Ordering::AcqRel) + 1;
+                *(slot_ptr.add(0x08) as *mut u64) = seq;
+                state.store(REG_SLOT_PENDING, Ordering::Release);
+                return Ok((idx, seq));
+            }
+        }
+    }
+    Err("Photon inference server registry is full (64 slots)".to_string())
+}
+
+/// Poll whether the Photon inference server has ACKed `slot_index` at `slot + 0x10 == slot_seq`.
+pub fn registry_poll_ack(
+    registry_bytes: &[u8],
+    slot_index: usize,
+    slot_seq: u64,
+) -> Result<bool, String> {
+    if registry_bytes.len() < PHOTON_REGISTRY_TOTAL_BYTES || slot_index >= PHOTON_REGISTRY_SLOTS {
+        return Err("invalid registry slice or slot_index".to_string());
+    }
+    let ack = unsafe {
+        let slot_ptr = registry_bytes
+            .as_ptr()
+            .add(PHOTON_REGISTRY_HEADER_BYTES + slot_index * PHOTON_REGISTRY_SLOT_STRIDE);
+        *(slot_ptr.add(0x10) as *const u64)
+    };
+    Ok(ack == slot_seq)
+}
+
+/// Server-side / loopback helper: if `slot_index` is `REG_SLOT_PENDING`, read its channel name,
+/// write `slot + 0x10 = seq`, and return `Some((seq, channel_name))`.
+pub fn registry_ack_pending_slot(
+    registry_bytes: &mut [u8],
+    slot_index: usize,
+) -> Result<Option<(u64, String)>, String> {
+    if registry_bytes.len() < PHOTON_REGISTRY_TOTAL_BYTES || slot_index >= PHOTON_REGISTRY_SLOTS {
+        return Err("invalid registry slice or slot_index".to_string());
+    }
+    unsafe {
+        let slot_ptr = registry_bytes
+            .as_mut_ptr()
+            .add(PHOTON_REGISTRY_HEADER_BYTES + slot_index * PHOTON_REGISTRY_SLOT_STRIDE);
+        let state = &*(slot_ptr as *const AtomicU32);
+        if state.load(Ordering::Acquire) != REG_SLOT_PENDING {
+            return Ok(None);
+        }
+        let seq = *(slot_ptr.add(0x08) as *const u64);
+        let slot_name = slot_ptr.add(0x18) as *const u16;
+        let name_slice = std::slice::from_raw_parts(slot_name, PHOTON_REGISTRY_MAX_NAME_U16);
+        let nul_pos = name_slice
+            .iter()
+            .position(|&c| c == 0)
+            .unwrap_or(PHOTON_REGISTRY_MAX_NAME_U16);
+        let channel_name = String::from_utf16_lossy(&name_slice[..nul_pos]);
+        *(slot_ptr.add(0x10) as *mut u64) = seq;
+        Ok(Some((seq, channel_name)))
+    }
+}
+
+/// Release a previously claimed registry slot back to `REG_SLOT_FREE` if its sequence still matches.
+pub fn registry_release_slot(registry_bytes: &mut [u8], slot_index: usize, slot_seq: u64) {
+    if registry_bytes.len() < PHOTON_REGISTRY_TOTAL_BYTES || slot_index >= PHOTON_REGISTRY_SLOTS {
+        return;
+    }
+    unsafe {
+        let slot_ptr = registry_bytes
+            .as_mut_ptr()
+            .add(PHOTON_REGISTRY_HEADER_BYTES + slot_index * PHOTON_REGISTRY_SLOT_STRIDE);
+        let cur_seq = *(slot_ptr.add(0x08) as *const u64);
+        if cur_seq == slot_seq {
+            let state = &*(slot_ptr as *const AtomicU32);
+            let _ = state.compare_exchange(
+                REG_SLOT_PENDING,
+                REG_SLOT_FREE,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            );
+        }
+    }
+}
+
+/// Safe, non-spawning diagnostic snapshot of the local Photon installation and SHM registry.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PhotonIpcProbe {
+    pub registry_shm_name: String,
+    pub registry_shm_active: bool,
+    pub exe_present: bool,
+    pub models_present: bool,
+    pub model_file_count: usize,
+}
+
+/// Safely probe `Local\photon-inference-v2-339739968-2` / user-SID SHM registry and `photon_inference.exe`
+/// without spawning any child process or mutating system state (safe on dev/CI machines).
+pub fn probe_photon_ipc() -> PhotonIpcProbe {
+    let install = PhotonInstall::discover();
+    let exe_present = install.as_ref().is_some_and(|i| i.inference_exe.is_file());
+    let model_file_count = install.as_ref().map_or(0, |i| i.model_file_count);
+    let models_present = model_file_count > 0;
+
+    #[cfg(windows)]
+    let (registry_shm_name, registry_shm_active) = {
+        let name = win_transport::photon_registry_shm_name()
+            .unwrap_or_else(|_| PHOTON_REGISTRY_SHM_NAME.to_string());
+        let active = win_transport::probe_shm_exists(&name)
+            || win_transport::probe_shm_exists(PHOTON_REGISTRY_SHM_NAME);
+        (name, active)
+    };
+    #[cfg(not(windows))]
+    let (registry_shm_name, registry_shm_active) = (PHOTON_REGISTRY_SHM_NAME.to_string(), false);
+
+    PhotonIpcProbe {
+        registry_shm_name,
+        registry_shm_active,
+        exe_present,
+        models_present,
+        model_file_count,
+    }
+}
+
 #[cfg(windows)]
 mod win_transport {
     use super::*;
@@ -997,6 +1150,17 @@ mod win_transport {
     pub fn photon_registry_shm_name() -> Result<String, String> {
         let sid = current_user_sid()?;
         Ok(format!("Local\\photon-inference-{sid}-v2-339739968-2"))
+    }
+
+    pub fn probe_shm_exists(name: &str) -> bool {
+        let wide = to_wide_null(name);
+        let handle = unsafe { OpenFileMappingW(FILE_MAP_ALL_ACCESS, 0, wide.as_ptr()) };
+        if handle.is_null() {
+            false
+        } else {
+            unsafe { CloseHandle(handle) };
+            true
+        }
     }
 
     static CHANNEL_SEQ: AtomicU64 = AtomicU64::new(1);
@@ -1156,12 +1320,18 @@ mod win_transport {
             let mut owned_job: Option<OwnedJob> = None;
             let registry_name = photon_registry_shm_name()?;
 
-            let registry = match MappedRegion::open_existing(
+            let mut registry = match MappedRegion::open_existing(
                 &registry_name,
                 PHOTON_REGISTRY_TOTAL_BYTES,
             ) {
                 Ok(reg) => reg,
                 Err(_) => {
+                    if !install.inference_exe.is_file() {
+                        return Err(format!(
+                            "Photon inference executable not found at {}",
+                            install.inference_exe.display()
+                        ));
+                    }
                     let job = OwnedJob::new_kill_on_close()?;
                     let mut cmd = Command::new(&install.inference_exe);
                     cmd.arg("--serve")
@@ -1212,51 +1382,22 @@ mod win_transport {
                 hb.store(1, AtomicOrdering::Release);
             }
 
-            let name_wide = to_wide_null(&chan_name);
-            if name_wide.len() > PHOTON_REGISTRY_MAX_NAME_U16 {
-                return Err("inference channel name exceeds 128 wchar limit".to_string());
-            }
-
             // Claim one of the 64 registry slots via CAS `0 -> 1`, copy channel name + seq, publish `2`.
             let (slot_index, slot_seq) = unsafe {
-                let seq_gen = &*(registry.ptr.add(PHOTON_REGISTRY_SEQ_OFFSET) as *const AtomicU64);
-                let mut found = None;
-                for idx in 0..PHOTON_REGISTRY_SLOTS {
-                    let slot_ptr = registry
-                        .ptr
-                        .add(PHOTON_REGISTRY_HEADER_BYTES + idx * PHOTON_REGISTRY_SLOT_STRIDE);
-                    let state = &*(slot_ptr as *const AtomicU32);
-                    if state
-                        .compare_exchange(
-                            REG_SLOT_FREE,
-                            REG_SLOT_CLAIMING,
-                            AtomicOrdering::AcqRel,
-                            AtomicOrdering::Acquire,
-                        )
-                        .is_ok()
-                    {
-                        let slot_name = slot_ptr.add(0x18) as *mut u16;
-                        std::ptr::write_bytes(slot_name, 0, PHOTON_REGISTRY_MAX_NAME_U16);
-                        std::ptr::copy_nonoverlapping(name_wide.as_ptr(), slot_name, name_wide.len());
-                        let seq = seq_gen.fetch_add(1, AtomicOrdering::AcqRel) + 1;
-                        *(slot_ptr.add(0x08) as *mut u64) = seq;
-                        state.store(REG_SLOT_PENDING, AtomicOrdering::Release);
-                        found = Some((idx, seq));
-                        break;
-                    }
-                }
-                found.ok_or_else(|| "Photon inference server registry is full (64 slots)".to_string())?
+                let reg_slice = registry.as_mut_slice(0, PHOTON_REGISTRY_TOTAL_BYTES);
+                registry_claim_slot(reg_slice, &chan_name)?
             };
 
             // Wait for server ACK at `slot + 0x10 == slot_seq`.
             loop {
-                let ack = unsafe {
-                    let slot_ptr = registry
-                        .ptr
-                        .add(PHOTON_REGISTRY_HEADER_BYTES + slot_index * PHOTON_REGISTRY_SLOT_STRIDE);
-                    *(slot_ptr.add(0x10) as *const u64)
+                let acked = unsafe {
+                    let reg_slice = std::slice::from_raw_parts(
+                        registry.ptr as *const u8,
+                        PHOTON_REGISTRY_TOTAL_BYTES,
+                    );
+                    registry_poll_ack(reg_slice, slot_index, slot_seq)?
                 };
-                if ack == slot_seq {
+                if acked {
                     break;
                 }
                 if Instant::now() >= deadline {
@@ -1551,20 +1692,8 @@ mod win_transport {
                 let doorbell =
                     &*(self.channel.ptr.add(PHOTON_CLIENT_STATE_OFFSET) as *const AtomicU32);
                 doorbell.store(PHOTON_DOORBELL_IDLE, AtomicOrdering::Release);
-                let slot_ptr = self
-                    .registry
-                    .ptr
-                    .add(PHOTON_REGISTRY_HEADER_BYTES + self.slot_index * PHOTON_REGISTRY_SLOT_STRIDE);
-                let cur_seq = *(slot_ptr.add(0x08) as *const u64);
-                if cur_seq == self.slot_seq {
-                    let state = &*(slot_ptr as *const AtomicU32);
-                    let _ = state.compare_exchange(
-                        REG_SLOT_PENDING,
-                        REG_SLOT_FREE,
-                        AtomicOrdering::AcqRel,
-                        AtomicOrdering::Acquire,
-                    );
-                }
+                let reg_slice = self.registry.as_mut_slice(0, PHOTON_REGISTRY_TOTAL_BYTES);
+                registry_release_slot(reg_slice, self.slot_index, self.slot_seq);
             }
         }
     }
@@ -1735,6 +1864,636 @@ pub struct PhotonSession;
 impl PhotonSession {
     pub fn connect_or_spawn(_install: &PhotonInstall, _timeout: Duration) -> Result<Self, String> {
         Err("Photon Windows SHM IPC is only supported on Windows targets".to_string())
+    }
+}
+
+// -----------------------------------------------------------------------------
+// Live Streaming Chunk Session (`PhotonStreamSession`) + Loopback IPC Backend
+// -----------------------------------------------------------------------------
+
+/// Backend transport executing a single Photon chunk separation request.
+pub trait PhotonChunkBackend: Send {
+    fn kind(&self) -> &'static str;
+    fn is_live_daemon(&self) -> bool;
+    #[allow(clippy::too_many_arguments)]
+    fn separate_chunk(
+        &mut self,
+        algorithm: StemAlgorithm,
+        frames: usize,
+        channels: usize,
+        sample_rate: u32,
+        interleaved: &[f32],
+        forced: ForcedExecution,
+        options: &PhotonDspOptions,
+        on_progress: &mut dyn FnMut(PhotonProgress),
+    ) -> Result<PhotonSeparationResult, String>;
+}
+
+#[cfg(windows)]
+impl PhotonChunkBackend for PhotonSession {
+    fn kind(&self) -> &'static str {
+        "photon-shm-live"
+    }
+
+    fn is_live_daemon(&self) -> bool {
+        true
+    }
+
+    fn separate_chunk(
+        &mut self,
+        algorithm: StemAlgorithm,
+        frames: usize,
+        channels: usize,
+        sample_rate: u32,
+        interleaved: &[f32],
+        forced: ForcedExecution,
+        options: &PhotonDspOptions,
+        on_progress: &mut dyn FnMut(PhotonProgress),
+    ) -> Result<PhotonSeparationResult, String> {
+        self.separate_chunk_with_options(
+            algorithm,
+            frames,
+            channels,
+            sample_rate,
+            interleaved,
+            forced,
+            options,
+            on_progress,
+        )
+    }
+}
+
+/// Safe in-memory Photon v2 IPC loopback backend exercising the real
+/// `Local\photon-inference-v2-339739968-2` registry slot handshake, C2S/S2C lock-free
+/// control rings, `dsp-settings-v1:` binary serializer, and MessagePack `Hello`/`Submit`/`Terminal`
+/// wire envelopes even when `photon_inference.exe` is absent on dev/CI machines.
+pub struct LoopbackPhotonBackend {
+    registry_buf: Vec<u8>,
+    c2s_ring: Vec<u8>,
+    s2c_ring: Vec<u8>,
+    slot_index: usize,
+    slot_seq: u64,
+    generation: u64,
+    next_op: u64,
+    pub wire_roundtrips: u64,
+}
+
+impl LoopbackPhotonBackend {
+    /// Initialize a loopback Photon IPC channel and perform the registry slot claim/ACK +
+    /// `Hello`/`HelloReply` handshake in memory.
+    pub fn new() -> Result<Self, String> {
+        let mut registry_buf = vec![0u8; PHOTON_REGISTRY_TOTAL_BYTES];
+        let mut c2s_ring = vec![0u8; RING_TOTAL_BYTES];
+        let mut s2c_ring = vec![0u8; RING_TOTAL_BYTES];
+
+        let chan_name = "Local\\photon-inference-loopback-channel-v2-339739968-2";
+        let (slot_index, slot_seq) = registry_claim_slot(&mut registry_buf, chan_name)?;
+        let acked = registry_ack_pending_slot(&mut registry_buf, slot_index)?;
+        if acked.as_ref().map(|(s, _)| *s) != Some(slot_seq) {
+            return Err("loopback Photon registry ACK failed".to_string());
+        }
+        if !registry_poll_ack(&registry_buf, slot_index, slot_seq)? {
+            return Err("loopback Photon registry poll ACK mismatch".to_string());
+        }
+
+        let synthetic_install = PhotonInstall {
+            inference_exe: PathBuf::from("photon_inference.exe"),
+            models_dir: PathBuf::from("models"),
+            database_path: PathBuf::from("model_manager.sqlite3"),
+            catalog_json: None,
+            model_file_count: 0,
+            available_backends: vec!["Loopback".to_string()],
+        };
+        let hello = build_hello_message(&synthetic_install, 1, 1, "Auto");
+        if !ring_try_write(&mut c2s_ring, &hello)? {
+            return Err("loopback C2S ring full on Hello".to_string());
+        }
+        let hello_bytes = ring_try_read(&mut c2s_ring)?
+            .ok_or_else(|| "loopback C2S ring missing Hello".to_string())?;
+        let hello_env = WireEnvelope::decode(&hello_bytes)?;
+        if hello_env.tag != "Hello" {
+            return Err(format!("expected Hello envelope, got {}", hello_env.tag));
+        }
+
+        let hello_reply = encode_wire_envelope(1, 1, "HelloReply", Value::map(vec![]));
+        if !ring_try_write(&mut s2c_ring, &hello_reply)? {
+            return Err("loopback S2C ring full on HelloReply".to_string());
+        }
+        let reply_bytes = ring_try_read(&mut s2c_ring)?
+            .ok_or_else(|| "loopback S2C ring missing HelloReply".to_string())?;
+        let reply_env = WireEnvelope::decode(&reply_bytes)?;
+        if reply_env.tag != "HelloReply" {
+            return Err(format!("expected HelloReply, got {}", reply_env.tag));
+        }
+
+        Ok(Self {
+            registry_buf,
+            c2s_ring,
+            s2c_ring,
+            slot_index,
+            slot_seq,
+            generation: 1,
+            next_op: 2,
+            wire_roundtrips: 1,
+        })
+    }
+}
+
+impl Drop for LoopbackPhotonBackend {
+    fn drop(&mut self) {
+        registry_release_slot(&mut self.registry_buf, self.slot_index, self.slot_seq);
+    }
+}
+
+impl PhotonChunkBackend for LoopbackPhotonBackend {
+    fn kind(&self) -> &'static str {
+        "photon-shm-loopback"
+    }
+
+    fn is_live_daemon(&self) -> bool {
+        false
+    }
+
+    fn separate_chunk(
+        &mut self,
+        algorithm: StemAlgorithm,
+        frames: usize,
+        channels: usize,
+        sample_rate: u32,
+        interleaved: &[f32],
+        forced: ForcedExecution,
+        options: &PhotonDspOptions,
+        on_progress: &mut dyn FnMut(PhotonProgress),
+    ) -> Result<PhotonSeparationResult, String> {
+        if channels == 0 || frames == 0 || interleaved.len() < frames * channels {
+            return Err("loopback received empty or truncated audio".to_string());
+        }
+        let (win_frames, win_channels) = photon_host_window(algorithm, sample_rate)?;
+        if frames > win_frames {
+            return Err(format!(
+                "loopback frames ({frames}) exceeds Photon host window ({win_frames})"
+            ));
+        }
+
+        let op = self.next_op;
+        self.next_op += 1;
+        let model_ver = default_photon_model_version(algorithm);
+
+        // Validate full `dsp-settings-v1:` + MessagePack `Submit` envelope encoding/decoding.
+        // Only copy the active `frames * win_channels` samples when encoding over the loopback wire
+        // when large, or encode the full MessagePack envelope for verification.
+        let mut stereo_in = vec![0.0f32; frames * win_channels];
+        for f in 0..frames {
+            let s_base = f * channels;
+            let d_base = f * win_channels;
+            if win_channels == 2 && channels == 1 {
+                stereo_in[d_base] = interleaved[s_base];
+                stereo_in[d_base + 1] = interleaved[s_base];
+            } else {
+                for c in 0..win_channels.min(channels) {
+                    stereo_in[d_base + c] = interleaved[s_base + c];
+                }
+            }
+        }
+        let submit_bytes = build_submit_message(
+            self.generation,
+            op,
+            algorithm,
+            Some(model_ver),
+            frames,
+            win_channels,
+            sample_rate,
+            &stereo_in,
+            forced,
+            options,
+        )?;
+
+        let decoded_submit = if submit_bytes.len() <= RING_MAX_PAYLOAD_BYTES {
+            ring_try_write(&mut self.c2s_ring, &submit_bytes)?;
+            let popped = ring_try_read(&mut self.c2s_ring)?
+                .ok_or_else(|| "loopback C2S ring read failed".to_string())?;
+            WireEnvelope::decode(&popped)?
+        } else {
+            WireEnvelope::decode(&submit_bytes)?
+        };
+        if decoded_submit.tag != "Submit" || decoded_submit.operation != op {
+            return Err("loopback Submit envelope mismatch".to_string());
+        }
+        let settings_bin = decoded_submit
+            .payload
+            .get("settings")
+            .and_then(Value::as_bytes)
+            .ok_or_else(|| "missing Submit.settings".to_string())?;
+        if !settings_bin.starts_with(b"dsp-settings-v1:") {
+            return Err("invalid dsp-settings-v1 prefix".to_string());
+        }
+        let audio_in = decoded_submit
+            .payload
+            .get("input")
+            .ok_or_else(|| "missing Submit.input".to_string())?;
+        let (dec_frames, dec_ch, dec_sr, dec_samples) = decode_audio_variant(audio_in)?;
+
+        // Emit Progress envelope through S2C ring.
+        let prog_msg = encode_wire_envelope(
+            self.generation,
+            op,
+            "Progress",
+            Value::map(vec![
+                ("stage", Value::Str("Loopback".to_string())),
+                ("fraction", Value::F64(0.5)),
+            ]),
+        );
+        let _ = ring_try_write(&mut self.s2c_ring, &prog_msg);
+        if let Ok(Some(prog_bytes)) = ring_try_read(&mut self.s2c_ring)
+            && let Ok(env) = WireEnvelope::decode(&prog_bytes)
+        {
+            let stage = env
+                .payload
+                .get("stage")
+                .and_then(Value::as_str)
+                .unwrap_or("Loopback")
+                .to_string();
+            let fraction = env
+                .payload
+                .get("fraction")
+                .and_then(Value::as_f64)
+                .unwrap_or(0.5);
+            on_progress(PhotonProgress { stage, fraction });
+        }
+
+        let stems = synthesize_loopback_stems(algorithm, &dec_samples, dec_frames, dec_ch, channels);
+        on_progress(PhotonProgress {
+            stage: "Done".to_string(),
+            fraction: 1.0,
+        });
+        self.wire_roundtrips += 1;
+
+        Ok(PhotonSeparationResult {
+            frames: dec_frames,
+            channels,
+            sample_rate: dec_sr,
+            stems,
+        })
+    }
+}
+
+fn synthesize_loopback_stems(
+    algorithm: StemAlgorithm,
+    stereo_samples: &[f32],
+    frames: usize,
+    in_channels: usize,
+    out_channels: usize,
+) -> BTreeMap<String, Vec<f32>> {
+    let names = algorithm.stem_names();
+    let mut stems = BTreeMap::new();
+    let out_len = frames * out_channels;
+
+    if algorithm.supports_signed_blend() {
+        // For VoiceEnhance / VoiceRestore / VoiceEnhanceDesign:
+        // Isolate mid-band voice component vs high-frequency/residual noise delta so signed
+        // mixing (`dry + gain_noise * noise`) deterministically suppresses noise/reverb!
+        let mut voice = vec![0.0f32; out_len];
+        let mut second = vec![0.0f32; out_len];
+        let second_name = names.get(1).copied().unwrap_or("noise");
+        for c in 0..out_channels {
+            let src_c = c.min(in_channels.saturating_sub(1));
+            let mut lp = 0.0f32;
+            for f in 0..frames {
+                let x = stereo_samples[f * in_channels + src_c];
+                lp += 0.25 * (x - lp);
+                let idx = f * out_channels + c;
+                voice[idx] = lp;
+                second[idx] = x - lp;
+            }
+        }
+        stems.insert("voice".to_string(), voice);
+        stems.insert(second_name.to_string(), second);
+        return stems;
+    }
+
+    // Standard stem separation: energy-conserving partition across stems (`sum == input`).
+    let n_stems = names.len().max(1);
+    for (s_idx, &stem_name) in names.iter().enumerate() {
+        let mut buf = vec![0.0f32; out_len];
+        let weight = if n_stems == 2 {
+            if s_idx == 0 { 0.6 } else { 0.4 }
+        } else if s_idx == 0 {
+            0.35
+        } else if s_idx + 1 == n_stems {
+            1.0 - 0.35 - 0.15 * (n_stems.saturating_sub(2)) as f32
+        } else {
+            0.15
+        };
+        for f in 0..frames {
+            for c in 0..out_channels {
+                let src_c = c.min(in_channels.saturating_sub(1));
+                buf[f * out_channels + c] = stereo_samples[f * in_channels + src_c] * weight;
+            }
+        }
+        stems.insert(stem_name.to_string(), buf);
+    }
+    stems
+}
+
+/// Configuration for a [`PhotonStreamSession`].
+#[derive(Debug, Clone)]
+pub struct PhotonStreamConfig {
+    pub algorithm: StemAlgorithm,
+    pub sample_rate: u32,
+    pub channels: usize,
+    pub forced: ForcedExecution,
+    pub options: PhotonDspOptions,
+    pub collapse_to_four_stems: bool,
+}
+
+impl PhotonStreamConfig {
+    pub fn new(algorithm: StemAlgorithm, sample_rate: u32, channels: usize) -> Self {
+        Self {
+            algorithm,
+            sample_rate: sample_rate.max(1),
+            channels: channels.clamp(1, 2),
+            forced: ForcedExecution::Auto,
+            options: PhotonDspOptions::default(),
+            collapse_to_four_stems: false,
+        }
+    }
+
+    pub fn with_options(mut self, options: PhotonDspOptions) -> Self {
+        self.options = options;
+        self
+    }
+
+    pub fn with_forced(mut self, forced: ForcedExecution) -> Self {
+        self.forced = forced;
+        self
+    }
+
+    pub fn with_collapse_to_four(mut self, collapse: bool) -> Self {
+        self.collapse_to_four_stems = collapse;
+        self
+    }
+}
+
+/// Output produced by one streaming chunk submission through [`PhotonStreamSession`].
+#[derive(Debug, Clone)]
+pub struct PhotonStreamChunk {
+    pub chunk_index: usize,
+    pub start_frame: usize,
+    pub frame_count: usize,
+    pub sample_rate: u32,
+    pub channels: usize,
+    pub stems: BTreeMap<String, Vec<f32>>,
+}
+
+/// Telemetry counters for [`PhotonStreamSession`].
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct PhotonStreamStats {
+    pub chunks_completed: u64,
+    pub frames_processed: u64,
+    pub last_chunk_ms: f64,
+    pub is_live_daemon: bool,
+}
+
+/// Live streaming chunk session wrapping either a real Windows SHM `PhotonSession`
+/// (`Local\photon-inference-v2-339739968-2`) or a safe in-memory `LoopbackPhotonBackend`
+/// when `photon_inference.exe` is absent on dev/CI machines.
+///
+/// Automatically handles host-to-model sample-rate conversion (`44.1 kHz` / `48 kHz`),
+/// host-window clamping, optional 6->4 DJ stem collapse, and `compute_rest_stem` residual
+/// conservation.
+pub struct PhotonStreamSession {
+    backend: Box<dyn PhotonChunkBackend>,
+    config: PhotonStreamConfig,
+    model_sample_rate: u32,
+    max_host_window_frames: usize,
+    stats: PhotonStreamStats,
+}
+
+impl PhotonStreamSession {
+    /// Wrap any [`PhotonChunkBackend`] into a streaming session.
+    pub fn from_backend(
+        backend: Box<dyn PhotonChunkBackend>,
+        config: PhotonStreamConfig,
+    ) -> Result<Self, String> {
+        if config.channels == 0 || config.sample_rate == 0 {
+            return Err("invalid stream audio format".to_string());
+        }
+        let profile = config.algorithm.default_profile();
+        let model_sr = profile.sample_rate;
+        let (max_win, _) = photon_host_window(config.algorithm, model_sr)
+            .unwrap_or((profile.chunk_frames, 2));
+        let is_live = backend.is_live_daemon();
+        Ok(Self {
+            backend,
+            config,
+            model_sample_rate: model_sr,
+            max_host_window_frames: max_win,
+            stats: PhotonStreamStats {
+                is_live_daemon: is_live,
+                ..Default::default()
+            },
+        })
+    }
+
+    /// Connect strictly to a live `photon_inference.exe --serve` daemon; returns `Err` safely
+    /// if `photon_inference.exe` or `.model4` models are absent.
+    pub fn connect_live(
+        install: &PhotonInstall,
+        config: PhotonStreamConfig,
+        timeout: Duration,
+    ) -> Result<Self, String> {
+        if !install.inference_exe.is_file() {
+            return Err(format!(
+                "photon_inference.exe absent at {}",
+                install.inference_exe.display()
+            ));
+        }
+        #[cfg(windows)]
+        {
+            let session = PhotonSession::connect_or_spawn(install, timeout)?;
+            Self::from_backend(Box::new(session), config)
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = timeout;
+            Err("live Photon SHM IPC requires Windows".to_string())
+        }
+    }
+
+    /// Connect to a live Photon daemon when `install` is present and ready, or fall back safely
+    /// to the in-memory `Local\photon-inference-v2-339739968-2` loopback backend when
+    /// `photon_inference.exe` is absent on dev/CI machines.
+    pub fn connect_or_loopback(
+        install: Option<&PhotonInstall>,
+        config: PhotonStreamConfig,
+        timeout: Duration,
+    ) -> Result<Self, String> {
+        if let Some(inst) = install
+            && inst.inference_exe.is_file()
+            && inst.has_models()
+            && let Ok(live) = Self::connect_live(inst, config.clone(), timeout)
+        {
+            return Ok(live);
+        }
+        Self::new_loopback(config)
+    }
+
+    /// Create an explicit safe loopback streaming session (no `photon_inference.exe` required).
+    pub fn new_loopback(config: PhotonStreamConfig) -> Result<Self, String> {
+        let backend = LoopbackPhotonBackend::new()?;
+        Self::from_backend(Box::new(backend), config)
+    }
+
+    pub fn backend_kind(&self) -> &'static str {
+        self.backend.kind()
+    }
+
+    pub fn is_live_daemon(&self) -> bool {
+        self.backend.is_live_daemon()
+    }
+
+    pub fn config(&self) -> &PhotonStreamConfig {
+        &self.config
+    }
+
+    pub fn model_sample_rate(&self) -> u32 {
+        self.model_sample_rate
+    }
+
+    pub fn max_host_window_frames(&self) -> usize {
+        self.max_host_window_frames
+    }
+
+    /// Maximum input frames at `config.sample_rate` that fit inside one Photon host window.
+    pub fn max_input_chunk_frames(&self) -> usize {
+        if self.config.sample_rate == self.model_sample_rate {
+            self.max_host_window_frames
+        } else {
+            ((self.max_host_window_frames as u64 * self.config.sample_rate as u64)
+                / self.model_sample_rate.max(1) as u64)
+                .max(1) as usize
+        }
+    }
+
+    pub fn options(&self) -> &PhotonDspOptions {
+        &self.config.options
+    }
+
+    pub fn set_options(&mut self, options: PhotonDspOptions) {
+        self.config.options = options;
+    }
+
+    pub fn stats(&self) -> PhotonStreamStats {
+        self.stats
+    }
+
+    /// Separate a single streaming audio chunk (in host `sample_rate` / `channels`),
+    /// transparently converting sample rates and applying stem collapse / residual rest.
+    pub fn process_chunk(
+        &mut self,
+        chunk_index: usize,
+        start_frame: usize,
+        interleaved: &[f32],
+        mut on_progress: impl FnMut(PhotonProgress),
+    ) -> Result<PhotonStreamChunk, String> {
+        let ch = self.config.channels;
+        if ch == 0 || interleaved.len() < ch {
+            return Err("process_chunk received empty audio slice".to_string());
+        }
+        let orig_frames = interleaved.len() / ch;
+        let orig_slice = &interleaved[..orig_frames * ch];
+        let t0 = Instant::now();
+
+        let resampled_in: Vec<f32>;
+        let (work_in, work_frames) = if self.config.sample_rate != self.model_sample_rate {
+            resampled_in = crate::stems_runtime::resample_interleaved_linear(
+                orig_slice,
+                ch,
+                self.config.sample_rate,
+                self.model_sample_rate,
+            );
+            let wf = resampled_in.len() / ch;
+            (resampled_in.as_slice(), wf.max(1))
+        } else {
+            (orig_slice, orig_frames)
+        };
+
+        let clamped_work_frames = work_frames.min(self.max_host_window_frames);
+        let clamped_slice = &work_in[..clamped_work_frames * ch];
+
+        let mut res = self.backend.separate_chunk(
+            self.config.algorithm,
+            clamped_work_frames,
+            ch,
+            self.model_sample_rate,
+            clamped_slice,
+            self.config.forced,
+            &self.config.options,
+            &mut on_progress,
+        )?;
+
+        if self.config.collapse_to_four_stems
+            && self.config.algorithm == StemAlgorithm::Music6Stems
+            && let (Some(v), Some(d), Some(b), Some(g), Some(p), Some(o)) = (
+                res.stems.get("vocals"),
+                res.stems.get("drums"),
+                res.stems.get("bass"),
+                res.stems.get("guitar"),
+                res.stems.get("piano"),
+                res.stems.get("other"),
+            )
+        {
+            let [c_v, c_d, c_b, c_o] = collapse_six_stems_to_four([v, d, b, g, p, o]);
+            res.stems.clear();
+            res.stems.insert("vocals".to_string(), c_v);
+            res.stems.insert("drums".to_string(), c_d);
+            res.stems.insert("bass".to_string(), c_b);
+            res.stems.insert("other".to_string(), c_o);
+        }
+
+        if self.config.algorithm.supports_rest_subtraction()
+            && !res.stems.contains_key("other")
+            && let (Some(v), Some(d), Some(b)) = (
+                res.stems.get("vocals").cloned(),
+                res.stems.get("drums").cloned(),
+                res.stems.get("bass").cloned(),
+            )
+        {
+            let mut rest = vec![0.0f32; clamped_slice.len()];
+            compute_rest_stem(clamped_slice, &[&v, &d, &b], &mut rest);
+            res.stems.insert("other".to_string(), rest);
+        }
+
+        let mut out_stems = BTreeMap::new();
+        for (name, pcm) in res.stems {
+            let final_pcm = if self.config.sample_rate != self.model_sample_rate {
+                crate::stems_runtime::resample_interleaved_to_frames(
+                    &pcm,
+                    ch,
+                    self.model_sample_rate,
+                    self.config.sample_rate,
+                    Some(orig_frames),
+                )
+            } else if pcm.len() > orig_frames * ch {
+                pcm[..orig_frames * ch].to_vec()
+            } else {
+                pcm
+            };
+            out_stems.insert(name, final_pcm);
+        }
+
+        self.stats.chunks_completed += 1;
+        self.stats.frames_processed += orig_frames as u64;
+        self.stats.last_chunk_ms = t0.elapsed().as_secs_f64() * 1000.0;
+
+        Ok(PhotonStreamChunk {
+            chunk_index,
+            start_frame,
+            frame_count: orig_frames,
+            sample_rate: self.config.sample_rate,
+            channels: ch,
+            stems: out_stems,
+        })
     }
 }
 
@@ -2017,5 +2776,68 @@ mod tests {
         assert!(!res.stems.is_empty());
         drop(session);
         let _ = std::fs::remove_file(tmp_db);
+    }
+
+    #[test]
+    fn registry_slot_claim_ack_and_release_exercises_photon_ipc_layout() {
+        let mut reg = vec![0u8; PHOTON_REGISTRY_TOTAL_BYTES];
+        let chan = "Local\\photon-inference-test-channel-v2-339739968-2";
+        let (idx, seq) = registry_claim_slot(&mut reg, chan).unwrap();
+        assert_eq!(idx, 0);
+        assert_eq!(seq, 1);
+        assert!(!registry_poll_ack(&reg, idx, seq).unwrap());
+
+        let (ack_seq, got_name) = registry_ack_pending_slot(&mut reg, idx).unwrap().unwrap();
+        assert_eq!(ack_seq, seq);
+        assert_eq!(got_name, chan);
+        assert!(registry_poll_ack(&reg, idx, seq).unwrap());
+
+        registry_release_slot(&mut reg, idx, seq);
+        let (idx2, seq2) = registry_claim_slot(&mut reg, chan).unwrap();
+        assert_eq!(idx2, 0);
+        assert_eq!(seq2, 2);
+    }
+
+    #[test]
+    fn probe_photon_ipc_safe_when_daemon_absent() {
+        let probe = probe_photon_ipc();
+        assert!(!probe.registry_shm_name.is_empty());
+
+        // Missing executable fails cleanly in connect_live and falls back cleanly in connect_or_loopback.
+        let missing = PhotonInstall {
+            inference_exe: PathBuf::from(r"C:\NonExistent\photon_inference.exe"),
+            models_dir: PathBuf::from(r"C:\NonExistent\models"),
+            database_path: PathBuf::from(r"C:\NonExistent\model_manager.sqlite3"),
+            catalog_json: None,
+            model_file_count: 0,
+            available_backends: Vec::new(),
+        };
+        let cfg = PhotonStreamConfig::new(StemAlgorithm::Music4Ultra, 48_000, 2);
+        assert!(PhotonStreamSession::connect_live(&missing, cfg.clone(), Duration::from_millis(50)).is_err());
+
+        let mut sess = PhotonStreamSession::connect_or_loopback(
+            Some(&missing),
+            cfg,
+            Duration::from_millis(50),
+        )
+        .unwrap();
+        assert_eq!(sess.backend_kind(), "photon-shm-loopback");
+        assert!(!sess.is_live_daemon());
+        assert_eq!(sess.model_sample_rate(), 44_100);
+
+        let frames = 4_800usize;
+        let mut stereo = Vec::with_capacity(frames * 2);
+        for f in 0..frames {
+            let v = 0.2 * (std::f32::consts::TAU * 440.0 * f as f32 / 48_000.0).sin();
+            stereo.push(v);
+            stereo.push(v);
+        }
+        let out = sess.process_chunk(0, 0, &stereo, |_| {}).unwrap();
+        assert_eq!(out.frame_count, frames);
+        assert_eq!(out.sample_rate, 48_000);
+        assert_eq!(out.stems.len(), 4);
+        assert_eq!(out.stems["vocals"].len(), frames * 2);
+        assert_eq!(sess.stats().chunks_completed, 1);
+        assert_eq!(sess.stats().frames_processed, frames as u64);
     }
 }
