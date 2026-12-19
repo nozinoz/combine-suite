@@ -1,17 +1,21 @@
-<#
+﻿<#
 .SYNOPSIS
-    Audit checklist and optional opt-in stale release ZIP pruner for Combine Suite.
+    Audit checklist and optional opt-in stale release ZIP / merged swarm branch cleaner for Combine Suite.
 .DESCRIPTION
     By default (and with -DryRun), strictly read-only: reports stale release ZIPs,
-    merged crate-q* branches, and legacy worktree/hold folders without deleting anything.
+    merged crate-q* branches, swarm-* branches, stale lockfiles, and legacy worktree/hold folders
+    without deleting anything.
     When -PruneZips is passed (without -DryRun), deletes ONLY superseded [STALE] release
     ZIPs in target/release and apps/decks/runs/ while preserving at least KeepLatest
-    highest-SemVer archives per component. Never deletes dev1-hold, legacy folders,
-    git branches, or remote GitHub releases.
+    highest-SemVer archives per component.
+    When -CleanMergedSwarmBranches is passed (without -DryRun), runs safe `git branch -d`
+    ONLY on local `swarm-*` branches already merged into HEAD and not attached to any active worktree.
+    Never deletes dev1-hold, legacy folders, or remote GitHub releases.
 #>
 param(
     [switch]$DryRun,
     [switch]$PruneZips,
+    [switch]$CleanMergedSwarmBranches,
     [int]$KeepLatest = 1,
     [string]$RepoRoot = (Split-Path -Parent $PSScriptRoot),
     [string]$LegacyWtRoot = "C:\Claude\Combine\code",
@@ -60,7 +64,11 @@ function Get-FolderSizeBytes([string]$FolderPath) {
     }
 }
 
-$modeLabel = if ($DryRun) { "[DRY-RUN]" } elseif ($PruneZips) { "[PRUNE-ZIPS]" } else { "[READ-ONLY]" }
+$modeParts = @()
+if ($DryRun) { $modeParts += "DRY-RUN" }
+if ($PruneZips) { $modeParts += "PRUNE-ZIPS" }
+if ($CleanMergedSwarmBranches) { $modeParts += "CLEAN-MERGED-SWARM" }
+$modeLabel = if ($modeParts.Count -gt 0) { "[" + ($modeParts -join " + ") + "]" } else { "[READ-ONLY]" }
 Write-Host "============================================================"
 Write-Host ("Combine Suite Legacy Cleanup Audit {0}" -f $modeLabel)
 Write-Host "RepoRoot: $RepoRoot"
@@ -184,6 +192,85 @@ if ($mergedCrateQ.Count -eq 0 -and $unmergedCrateQ.Count -eq 0) {
     }
 }
 
+# 2b. Swarm branches & stale lockfiles inventory + optional non-destructive merged branch cleanup
+Write-Host ""
+Write-Host "[2b] Swarm Branches & Lockfiles Audit (swarm-*)"
+$activeWorktreeBranches = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+$mergedSwarm = @()
+$unmergedSwarm = @()
+$cleanedSwarmCount = 0
+$staleLockfiles = @()
+
+if (Test-Path $RepoRoot) {
+    $wtLines = & git -C $RepoRoot worktree list --porcelain 2>$null
+    foreach ($line in $wtLines) {
+        if ($line -match '^branch\s+refs/heads/(.+)$') {
+            [void]$activeWorktreeBranches.Add($Matches[1].Trim())
+        }
+    }
+
+    $mergedSwarmRaw = & git -C $RepoRoot branch --merged HEAD --list "swarm-*" 2>$null
+    foreach ($line in $mergedSwarmRaw) {
+        $name = $line.Trim().TrimStart('*', '+').Trim()
+        if ($name) { $mergedSwarm += $name }
+    }
+    $allSwarmRaw = & git -C $RepoRoot branch --list "swarm-*" 2>$null
+    foreach ($line in $allSwarmRaw) {
+        $name = $line.Trim().TrimStart('*', '+').Trim()
+        if ($name -and ($mergedSwarm -notcontains $name)) {
+            $unmergedSwarm += $name
+        }
+    }
+
+    $gitDir = & git -C $RepoRoot rev-parse --git-dir 2>$null
+    if ($gitDir) {
+        $resolvedGitDir = if ([System.IO.Path]::IsPathRooted($gitDir)) { $gitDir } else { Join-Path $RepoRoot $gitDir }
+        if (Test-Path $resolvedGitDir) {
+            $staleLockfiles += Get-ChildItem -Path $resolvedGitDir -Filter "*.lock" -File -ErrorAction SilentlyContinue
+        }
+    }
+    $staleLockfiles += Get-ChildItem -Path $RepoRoot -Depth 2 -Filter "*.lock.tmp" -File -ErrorAction SilentlyContinue
+}
+
+if ($mergedSwarm.Count -eq 0 -and $unmergedSwarm.Count -eq 0) {
+    Write-Host "  No local swarm-* branches found."
+} else {
+    foreach ($b in $mergedSwarm) {
+        $inUse = $activeWorktreeBranches.Contains($b)
+        $tag = if ($inUse) { "MERGED+WT" } else { "MERGED   " }
+        $note = if ($inUse) { "(attached to active worktree — keep)" } else { "(safe candidate for 'git branch -d')" }
+        Write-Host "  [$tag] $b  $note"
+    }
+    foreach ($b in $unmergedSwarm) {
+        Write-Host "  [UNMERGED ] $b  (keep — unmerged work)"
+    }
+}
+
+if ($staleLockfiles.Count -eq 0) {
+    Write-Host "  No stale git/build lockfiles found."
+} else {
+    foreach ($lf in $staleLockfiles) {
+        Write-Host ("  [LOCKFILE ] {0}  ({1})" -f $lf.FullName, $lf.LastWriteTime.ToString("yyyy-MM-dd HH:mm"))
+    }
+}
+
+$cleanCandidates = @($mergedSwarm | Where-Object { -not $activeWorktreeBranches.Contains($_) })
+if ($CleanMergedSwarmBranches -and -not $DryRun) {
+    Write-Host ""
+    Write-Host "[2c] Cleaning Merged Detached Swarm Branches (safe 'git branch -d' only)"
+    foreach ($b in $cleanCandidates) {
+        & git -C $RepoRoot branch -d $b 2>$null
+        if ($LASTEXITCODE -eq 0) {
+            $cleanedSwarmCount++
+            Write-Host "  [DELETED  ] $b"
+        } else {
+            Write-Host "  [SKIPPED  ] $b (git branch -d refused)"
+        }
+    }
+} elseif ($CleanMergedSwarmBranches -and $DryRun) {
+    Write-Host ("  [DRY-RUN] Would safely delete {0} merged detached swarm-* branch(es); 0 branches deleted." -f $cleanCandidates.Count)
+}
+
 # 3. Inventory of legacy C:\Claude\Combine\code\wt-q*
 Write-Host ""
 Write-Host "[3] Legacy Worktree Inventory ($LegacyWtRoot\wt-q*)"
@@ -228,11 +315,11 @@ if (Test-Path $DevHoldRoot) {
 
 Write-Host ""
 Write-Host "------------------------------------------------------------"
-if ($PruneZips -and -not $DryRun) {
-    Write-Host ("Mode: PRUNE-ZIPS - {0} stale ZIP(s) deleted ({1}); latest archives, dev1-hold, legacy folders, branches, and remote releases untouched." -f $prunedZipCount, (Format-ByteSize $prunedZipBytes))
+if (($PruneZips -or $CleanMergedSwarmBranches) -and -not $DryRun) {
+    Write-Host ("Mode: CLEANUP - {0} stale ZIP(s) deleted ({1}), {2} merged swarm branch(es) deleted; dev1-hold, legacy folders, unmerged branches, and remote releases untouched." -f $prunedZipCount, (Format-ByteSize $prunedZipBytes), $cleanedSwarmCount)
 } else {
     Write-Host ("Mode: READ-ONLY AUDIT{0} - 0 items deleted or modified." -f ($(if ($DryRun) { " (-DryRun)" } else { "" })))
 }
-Write-Host ("Stale ZIPs: {0} ({1}) | Pruned ZIPs: {2} ({3}) | Merged crate-q*: {4} | Legacy wt-q*: {5} ({6}) | Hold lib-*: {7} ({8})" -f $staleZipCount, (Format-ByteSize $staleZipBytes), $prunedZipCount, (Format-ByteSize $prunedZipBytes), $mergedCrateQ.Count, $wtCount, (Format-ByteSize $wtBytes), $holdCount, (Format-ByteSize $holdBytes))
+Write-Host ("Stale ZIPs: {0} ({1}) | Pruned ZIPs: {2} ({3}) | Merged crate-q*: {4} | Merged swarm-*: {5} (Deleted: {6}) | Lockfiles: {7} | Legacy wt-q*: {8} ({9}) | Hold lib-*: {10} ({11})" -f $staleZipCount, (Format-ByteSize $staleZipBytes), $prunedZipCount, (Format-ByteSize $prunedZipBytes), $mergedCrateQ.Count, $mergedSwarm.Count, $cleanedSwarmCount, $staleLockfiles.Count, $wtCount, (Format-ByteSize $wtBytes), $holdCount, (Format-ByteSize $holdBytes))
 Write-Host "------------------------------------------------------------"
 exit 0

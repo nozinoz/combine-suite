@@ -5,13 +5,76 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: always
 
 jobs:
-  core-crates:
+  workspace-build-and-test:
+    name: Workspace Crates & Apps (Windows)
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
       - uses: Swatinem/rust-cache@v2
-      - name: Test pure-Rust core & package-manager
-        run: cargo test -p combine-api -p combine-engine -p combine-package-manager -p combine-query -p combine-wave
+
+      - name: Check all workspace members (--no-default-features, ASIO-free)
+        run: cargo check --workspace --all-targets --no-default-features
+
+      - name: Test all workspace crates & apps (--no-default-features)
+        run: cargo test --workspace --no-default-features -- --test-threads=4
+
+      - name: Clippy lint check (workspace)
+        run: cargo clippy --workspace --all-targets --no-default-features -- -W clippy::all
+
+      - name: Strict clippy gate (package-manager & core crates)
+        run: >
+          cargo clippy
+          -p combine-api
+          -p combine-engine
+          -p combine-package-manager
+          -p combine-query
+          -p combine-wave
+          --all-targets --no-default-features -- -D warnings
+
+  decks-app:
+    name: DECKS Standalone App (ASIO-free CI build)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/decks/app
+
+      - name: Check DECKS (--no-default-features)
+        run: cargo check --manifest-path apps/decks/app/Cargo.toml --all-targets --no-default-features
+
+      - name: Test DECKS (--no-default-features)
+        run: cargo test --manifest-path apps/decks/app/Cargo.toml --no-default-features -- --test-threads=4
+
+      - name: Clippy lint check (DECKS)
+        run: cargo clippy --manifest-path apps/decks/app/Cargo.toml --all-targets --no-default-features -- -W clippy::all
+
+  scripts-and-installer-check:
+    name: Cleanup Audit & Installer Dry-Run
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Run legacy & swarm cleanup audit (DryRun)
+        shell: pwsh
+        run: powershell -NoProfile -File tools/audit-legacy-cleanup.ps1 -DryRun
+
+      - name: Validate unified installer recipes (DryRun)
+        shell: pwsh
+        run: powershell -NoProfile -File apps/package-manager/installer/build-installer.ps1 -DryRun

@@ -1,5 +1,14 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+use combine_package_manager::delta::{
+    apply_delta_bundle_with_health_check, create_delta_bundle, create_file_delta,
+    ensure_pre_update_backup, rollback_root_for, run_component_health_check, verify_delta_bundle,
+    verify_live_install_or_rollback, DeltaPatchBundle, HealthCheckReport,
+    HealthGuardedUpdateResult,
+};
+use combine_package_manager::diagnostics::{
+    default_diagnostic_bundle_path, export_sanitized_diagnostic_bundle, DiagnosticBundleReport,
+};
 use combine_package_manager::manifest::{
     archive_for_rollback, build_component_views, build_component_views_from_manifest,
     component_exe_name, config_path, default_suite_manifest, download_release_asset,
@@ -13,6 +22,11 @@ use combine_package_manager::manifest::{
     sign_manifest_ed25519, stems_models_dir, sync_stems_models, sync_windows_startup,
     verify_manifest_ed25519, ComponentView, PackageManagerConfig, ReleaseEntry, StemsStatus,
     DEFAULT_GITHUB_REPO, RELEASE_PUBLIC_KEY_ED25519, STEMS_MODEL_MANIFEST_URL,
+};
+use combine_package_manager::registry::{
+    community_root_for, default_community_registry_path, import_local_community_file,
+    install_community_item as install_registry_item, load_community_registry,
+    uninstall_community_item as uninstall_registry_item, CommunityItem, RegistryItemKind,
 };
 use combine_package_manager::{ComponentId, SemVer, UpdateStatus};
 use std::collections::HashSet;
@@ -285,18 +299,60 @@ async fn download_update(
         }
 
         let comp_id = ComponentId::from_slug(&slug);
-        if let Some(id) = comp_id {
-            if let Some(prev_ver) = load_installed_versions(&installed_state_path()).get(&id).copied() {
-                if install_dir_for(&slug).exists() {
-                    let _ = archive_for_rollback(&slug, &prev_ver.to_string());
-                }
-            }
-        }
+        let cfg_now = load_config(&config_path());
+        let prev_ver_str = comp_id
+            .and_then(|id| load_installed_versions(&installed_state_path()).get(&id).copied())
+            .map(|v| v.to_string());
+        let is_delta_asset = filename.to_ascii_lowercase().ends_with(".cdelta")
+            || filename.to_ascii_lowercase().ends_with(".patch.json");
 
         let target_dir = install_dir_for(&slug);
+        if is_delta_asset {
+            let raw_patch = std::fs::read_to_string(&dest)
+                .map_err(|e| format!("Failed reading delta patch {}: {e}", dest.display()))?;
+            let bundle: DeltaPatchBundle = serde_json::from_str(&raw_patch)
+                .map_err(|e| format!("Invalid delta patch JSON: {e}"))?;
+            let rb_root = rollback_root_for(&cfg_now.install_dir);
+            let res = apply_delta_bundle_with_health_check(
+                &bundle,
+                Some(&RELEASE_PUBLIC_KEY_ED25519),
+                &target_dir,
+                &rb_root,
+                |dir| {
+                    if let Some(id) = comp_id {
+                        Ok(run_component_health_check(id, dir)?.summary)
+                    } else {
+                        Ok("delta verified".to_string())
+                    }
+                },
+            )?;
+            if let Some(id) = comp_id {
+                record_installed_version(&installed_state_path(), id, bundle.to_version)?;
+                if let Some(exe) = component_exe_name(id) {
+                    let _ = ensure_start_menu_shortcut(id, &target_dir.join(exe));
+                }
+            }
+            let disp = comp_id.map(|c| c.display_name()).unwrap_or(&slug);
+            return Ok(format!(
+                "Delta-updated {disp} to v{} ({})",
+                res.new_version, res.health_check_summary
+            ));
+        }
+
+        let _ = ensure_pre_update_backup(&slug, prev_ver_str.as_deref());
+
         install_downloaded_asset(&dest, &target_dir)?;
 
         if let Some(id) = comp_id {
+            let target_ver = version
+                .as_deref()
+                .and_then(SemVer::parse)
+                .unwrap_or(SemVer {
+                    major: 0,
+                    minor: 0,
+                    patch: 0,
+                });
+            verify_live_install_or_rollback(id, prev_ver_str.as_deref(), target_ver)?;
             if let Some(ver) = version.as_deref().and_then(SemVer::parse) {
                 record_installed_version(&installed_state_path(), id, ver)?;
             }
@@ -487,6 +543,130 @@ fn import_offline_bundle(src_zip: Option<String>) -> Result<String, String> {
     read_offline_bundle(&path)
 }
 
+#[tauri::command]
+fn run_health_check(slug: String) -> Result<HealthCheckReport, String> {
+    let id = ComponentId::from_slug(&slug)
+        .ok_or_else(|| format!("Unknown component '{slug}'"))?;
+    let dir = install_dir_for(&slug);
+    run_component_health_check(id, &dir)
+}
+
+#[tauri::command]
+fn apply_delta_patch(slug: String, patch_path: String) -> Result<HealthGuardedUpdateResult, String> {
+    if load_config(&config_path()).gig_lock {
+        return Err("Gig Lock is enabled — delta updates are frozen.".to_string());
+    }
+    let id = ComponentId::from_slug(&slug)
+        .ok_or_else(|| format!("Unknown component '{slug}'"))?;
+    if id != ComponentId::PackageManager && is_component_process_running(id) {
+        return Err(format!(
+            "Please close {} before applying a delta patch.",
+            id.display_name()
+        ));
+    }
+    let raw = std::fs::read_to_string(patch_path.trim())
+        .map_err(|e| format!("Failed reading delta patch: {e}"))?;
+    let bundle: DeltaPatchBundle =
+        serde_json::from_str(&raw).map_err(|e| format!("Invalid delta patch JSON: {e}"))?;
+    if bundle.component != id {
+        return Err(format!(
+            "Delta patch is for '{}', expected '{slug}'",
+            bundle.component.slug()
+        ));
+    }
+    let cfg = load_config(&config_path());
+    let target_dir = install_dir_for(&slug);
+    let rb_root = rollback_root_for(&cfg.install_dir);
+    let res = apply_delta_bundle_with_health_check(
+        &bundle,
+        None,
+        &target_dir,
+        &rb_root,
+        |dir| Ok(run_component_health_check(id, dir)?.summary),
+    )?;
+    record_installed_version(&installed_state_path(), id, bundle.to_version)?;
+    Ok(res)
+}
+
+#[tauri::command]
+fn export_diagnostic_bundle(dest_zip: Option<String>) -> Result<DiagnosticBundleReport, String> {
+    let dest = dest_zip
+        .filter(|s| !s.trim().is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(default_diagnostic_bundle_path);
+    export_sanitized_diagnostic_bundle(&dest, None)
+}
+
+#[tauri::command]
+fn list_community_registry() -> Vec<CommunityItem> {
+    let cfg = load_config(&config_path());
+    let root = resolve_install_root(&cfg.install_dir);
+    load_community_registry(&default_community_registry_path(), &root)
+}
+
+#[tauri::command]
+fn install_community_item(
+    id: String,
+    require_signed: Option<bool>,
+) -> Result<CommunityItem, String> {
+    if load_config(&config_path()).gig_lock {
+        return Err("Gig Lock is enabled — community installs are frozen.".to_string());
+    }
+    let cfg = load_config(&config_path());
+    let root = resolve_install_root(&cfg.install_dir);
+    install_registry_item(
+        &id,
+        &default_community_registry_path(),
+        &root,
+        None,
+        require_signed.unwrap_or(false),
+    )
+}
+
+#[tauri::command]
+fn uninstall_community_item(id: String) -> Result<String, String> {
+    if load_config(&config_path()).gig_lock {
+        return Err("Gig Lock is enabled — community removals are frozen.".to_string());
+    }
+    let cfg = load_config(&config_path());
+    let root = resolve_install_root(&cfg.install_dir);
+    uninstall_registry_item(&id, &default_community_registry_path(), &root)
+}
+
+#[tauri::command]
+fn import_local_community_item(
+    src_path: String,
+    kind: RegistryItemKind,
+    target_app: String,
+    name: Option<String>,
+) -> Result<CommunityItem, String> {
+    if load_config(&config_path()).gig_lock {
+        return Err("Gig Lock is enabled — community imports are frozen.".to_string());
+    }
+    let cfg = load_config(&config_path());
+    let root = resolve_install_root(&cfg.install_dir);
+    import_local_community_file(
+        Path::new(src_path.trim()),
+        kind,
+        &target_app,
+        name.as_deref(),
+        &default_community_registry_path(),
+        &root,
+    )
+}
+
+#[tauri::command]
+fn open_community_folder() -> Result<String, String> {
+    let cfg = load_config(&config_path());
+    let dir = community_root_for(&resolve_install_root(&cfg.install_dir));
+    let _ = std::fs::create_dir_all(&dir);
+    Command::new("explorer")
+        .arg(&dir)
+        .spawn()
+        .map_err(|e| format!("Failed to open Explorer: {e}"))?;
+    Ok(format!("Opened {}", dir.display()))
+}
+
 fn try_handle_cli() -> Option<i32> {
     let args: Vec<String> = std::env::args().collect();
     if let Some(pos) = args.iter().position(|a| a == "--keygen") {
@@ -614,6 +794,131 @@ fn try_handle_cli() -> Option<i32> {
             }
         }
     }
+    if let Some(pos) = args.iter().position(|a| a == "--export-diagnostics") {
+        let dest = args
+            .get(pos + 1)
+            .filter(|a| !a.starts_with('-'))
+            .map(PathBuf::from)
+            .unwrap_or_else(default_diagnostic_bundle_path);
+        match export_sanitized_diagnostic_bundle(&dest, None) {
+            Ok(rep) => {
+                println!(
+                    "Exported sanitized diagnostics ({} files, {} redactions) to {}",
+                    rep.included_files.len(),
+                    rep.redacted_entries,
+                    rep.output_zip
+                );
+                return Some(0);
+            }
+            Err(e) => {
+                eprintln!("Diagnostics export failed: {e}");
+                return Some(1);
+            }
+        }
+    }
+    if let Some(pos) = args.iter().position(|a| a == "--verify-delta") {
+        let Some(patch_path) = args.get(pos + 1) else {
+            eprintln!("Usage: --verify-delta <patch.cdelta> [--strict]");
+            return Some(1);
+        };
+        let strict = args.iter().any(|a| a == "--strict");
+        let raw = match std::fs::read_to_string(patch_path) {
+            Ok(r) => r,
+            Err(e) => {
+                eprintln!("Failed reading {patch_path}: {e}");
+                return Some(1);
+            }
+        };
+        let bundle: DeltaPatchBundle = match serde_json::from_str(&raw) {
+            Ok(b) => b,
+            Err(e) => {
+                eprintln!("Invalid delta bundle JSON: {e}");
+                return Some(1);
+            }
+        };
+        let pk = if strict {
+            Some(RELEASE_PUBLIC_KEY_ED25519.as_slice())
+        } else {
+            None
+        };
+        match verify_delta_bundle(&bundle, pk) {
+            Ok(()) => {
+                println!(
+                    "Verified delta {} v{} -> v{} ({} files)",
+                    bundle.component.slug(),
+                    bundle.from_version,
+                    bundle.to_version,
+                    bundle.files.len()
+                );
+                return Some(0);
+            }
+            Err(e) => {
+                eprintln!("Delta verification failed: {e}");
+                return Some(1);
+            }
+        }
+    }
+    if let Some(pos) = args.iter().position(|a| a == "--create-delta") {
+        let (Some(slug), Some(from_s), Some(to_s), Some(base_f), Some(target_f), Some(out_f)) = (
+            args.get(pos + 1),
+            args.get(pos + 2),
+            args.get(pos + 3),
+            args.get(pos + 4),
+            args.get(pos + 5),
+            args.get(pos + 6),
+        ) else {
+            eprintln!("Usage: --create-delta <slug> <from_ver> <to_ver> <base_file> <target_file> <out.cdelta> [--key <key>]");
+            return Some(1);
+        };
+        let (Some(id), Some(from_v), Some(to_v)) = (
+            ComponentId::from_slug(slug),
+            SemVer::parse(from_s),
+            SemVer::parse(to_s),
+        ) else {
+            eprintln!("Invalid slug or semver in --create-delta");
+            return Some(1);
+        };
+        let base_bytes = std::fs::read(base_f).unwrap_or_default();
+        let target_bytes = std::fs::read(target_f).unwrap_or_default();
+        let rel_name = Path::new(target_f)
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("binary.bin");
+        let key_hex = args
+            .iter()
+            .position(|a| a == "--key")
+            .and_then(|i| args.get(i + 1))
+            .and_then(|k| {
+                if Path::new(k).exists() {
+                    std::fs::read_to_string(k).ok()
+                } else {
+                    std::env::var(k).ok().or_else(|| Some(k.clone()))
+                }
+            });
+        let patch = match create_file_delta(rel_name, &base_bytes, &target_bytes) {
+            Ok(p) => p,
+            Err(e) => {
+                eprintln!("{e}");
+                return Some(1);
+            }
+        };
+        let bundle = match create_delta_bundle(id, from_v, to_v, vec![patch], key_hex.as_deref()) {
+            Ok(b) => b,
+            Err(e) => {
+                eprintln!("{e}");
+                return Some(1);
+            }
+        };
+        if let Err(e) = std::fs::write(
+            out_f,
+            serde_json::to_string_pretty(&bundle).unwrap_or_default(),
+        ) {
+            eprintln!("Failed writing {out_f}: {e}");
+            return Some(1);
+        }
+        println!("Created delta bundle {out_f}");
+        return Some(0);
+    }
     None
 }
 
@@ -668,6 +973,11 @@ fn run_background_scan_and_auto_update(app: Option<&tauri::AppHandle>) -> Result
         }
         let target_dir = install_dir_for(slug);
         if install_downloaded_asset(&dest, &target_dir).is_err() {
+            continue;
+        }
+        if verify_live_install_or_rollback(view.id, view.installed_version.as_deref(), avail_ver)
+            .is_err()
+        {
             continue;
         }
         if record_installed_version(&installed_state_path(), view.id, avail_ver).is_err() {
@@ -832,7 +1142,15 @@ fn main() {
             import_offline_bundle,
             open_install_folder,
             get_stems_status,
-            install_stems_engine
+            install_stems_engine,
+            run_health_check,
+            apply_delta_patch,
+            export_diagnostic_bundle,
+            list_community_registry,
+            install_community_item,
+            uninstall_community_item,
+            import_local_community_item,
+            open_community_folder
         ])
         .run(tauri::generate_context!())
         .expect("error while running Combine Package Manager");
