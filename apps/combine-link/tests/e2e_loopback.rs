@@ -441,6 +441,7 @@ fn daemon_bridge_bus_dlive_pipe_ptt_tlt_and_companion_roundtrip() {
         pipe_name: unique_pipe.clone(),
         companion_enabled: true,
         companion_port: 0,
+        companion_bind_lan: false,
         companion_token: None,
         pilot_tone: PilotToneConfig {
             enabled: true,
@@ -938,5 +939,95 @@ fn daemon_prolink_two_players_and_follower_loopback() {
     assert!(!daemon.prolink_status().running);
 
     daemon.shutdown();
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn daemon_mdns_discovery_mobile_foh_companion_and_bidirectional_prolink_leader() {
+    use combine_sync::NowPlayingTrack;
+    use std::io::{Read, Write};
+    use std::net::TcpStream;
+
+    let root = scratch_dir("mesh-foh-prolink");
+    let (mut cfg_a, cfg_path_a) =
+        make_daemon_config(&root, "booth_a", "dev-booth-a", "Booth-Main", "314159");
+    cfg_a.stage_link.prolink_enabled = true;
+    cfg_a.stage_link.prolink_role = "Leader".to_string();
+    cfg_a.stage_link.guest_ws_enabled = true;
+    cfg_a.bridge_bus.companion_enabled = true;
+    cfg_a.bridge_bus.companion_port = 0;
+    cfg_a.bridge_bus.companion_token = Some("314159".to_string());
+    cfg_a.save(&cfg_path_a).unwrap();
+
+    let (mut cfg_b, cfg_path_b) =
+        make_daemon_config(&root, "booth_b", "dev-booth-b", "Booth-Backup", "271828");
+    cfg_b.stage_link.prolink_enabled = true;
+    cfg_b.stage_link.prolink_role = "Follower".to_string();
+    cfg_b.save(&cfg_path_b).unwrap();
+
+    let mut d_a = CombineLinkDaemon::start(cfg_a, cfg_path_a, true).unwrap();
+    let mut d_b = CombineLinkDaemon::start(cfg_b, cfg_path_b, true).unwrap();
+
+    // 1. mDNS `_combine-sync._tcp.local.` loopback discovery
+    let mdns_b = d_b.mdns_discovery_addr().expect("mDNS socket should bind");
+    d_a.add_mdns_discovery_target(mdns_b);
+    assert!(
+        poll_until(&mut d_b, Duration::from_secs(3), |d| {
+            d.online_peers().iter().any(|p| p.device_id == "dev-booth-a")
+        }),
+        "Booth-Backup should discover Booth-Main via _combine-sync._tcp.local. mDNS"
+    );
+
+    // 2. Bidirectional Pro DJ Link Leader (d_a) -> Follower (d_b)
+    let (ka_b, beat_b, st_b) = d_b.prolink_addrs().unwrap();
+    d_a.prolink_handle().add_peer_targets(ka_b, beat_b, st_b);
+    d_a.set_prolink_transport(129.0, true, 0.0, Some(1));
+    assert!(
+        poll_until(&mut d_b, Duration::from_secs(3), |d| {
+            let st = d.prolink_status();
+            st.locked && (st.locked_bpm - 129.0).abs() < 0.1 && st.beat_count >= 1
+        }),
+        "Follower daemon should lock to Leader daemon over Pro DJ Link UDP"
+    );
+
+    // 3. Mobile/Tablet HTML5 Web Companion exposes live track status, Talk Light toggle & FOH faders
+    d_a.ws_guest().unwrap().set_now_playing(NowPlayingTrack {
+        deck: "A".into(),
+        title: "Festival ID".into(),
+        artist: "Mainstage".into(),
+        bpm: Some(129.0),
+        key: "9A".into(),
+        uid_hex: "00112233445566778899aabbccddeeff".into(),
+        started_at_ms: 1_700_000_000_000,
+    });
+    d_a.poll();
+
+    let comp_addr = d_a.companion_addr().unwrap();
+    let mut s_page = TcpStream::connect(comp_addr).unwrap();
+    s_page
+        .write_all(b"GET /mobile HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
+        .unwrap();
+    let mut html = String::new();
+    s_page.read_to_string(&mut html).unwrap();
+    assert!(html.contains("Festival ID"));
+    assert!(html.contains("Wireless FOH Faders"));
+    assert!(html.contains("Toggle Talk Light"));
+
+    let fader_body = r#"{"target":"Main LR","level_db":-2.5}"#;
+    let fader_req = format!(
+        "POST /api/fader HTTP/1.1\r\nHost: localhost\r\nX-Companion-Token: 314159\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+        fader_body.len(),
+        fader_body
+    );
+    let mut s_f = TcpStream::connect(comp_addr).unwrap();
+    s_f.write_all(fader_req.as_bytes()).unwrap();
+    let mut f_resp = String::new();
+    s_f.read_to_string(&mut f_resp).unwrap();
+    assert!(f_resp.starts_with("HTTP/1.1 200 OK"));
+    assert!(f_resp.contains("\"prolink_locked\":true"));
+    assert!(f_resp.contains("-2.5"));
+
+    d_a.shutdown();
+    d_b.shutdown();
     let _ = std::fs::remove_dir_all(&root);
 }
