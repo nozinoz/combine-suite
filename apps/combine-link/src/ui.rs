@@ -157,6 +157,8 @@ pub struct CombineLinkApp {
     scene_recall_input: String,
     window_visible: bool,
     quitting: bool,
+    show_pin: bool,
+    pin_copied_at: Option<std::time::Instant>,
     shot: Option<ScreenshotCapture>,
 }
 
@@ -196,6 +198,8 @@ impl CombineLinkApp {
             scene_recall_input: "1".to_string(),
             window_visible: !minimized,
             quitting: false,
+            show_pin: false,
+            pin_copied_at: None,
             shot,
         }
     }
@@ -1416,7 +1420,7 @@ impl CombineLinkApp {
                     let picked_count = self.daemon.remote_browser.picked_uids.len();
                     ui.add_space(4.0);
                     ui.horizontal(|ui| {
-                        let copy_btn = egui::Button::new(format!("Copy Picked ({picked_count}) -> Crate"));
+                        let copy_btn = egui::Button::new(format!("Copy Picked ({picked_count}) → Crate"));
                         if ui
                             .add_enabled(picked_count > 0 && !self.daemon.remote_browser.pulling, copy_btn)
                             .clicked()
@@ -1497,8 +1501,10 @@ impl CombineLinkApp {
                         let count = self.daemon.pending_conflicts.len();
                         let badge_col = if count > 0 { WARN } else { ACCENT };
                         ui.label(
-                            RichText::new(if count > 0 {
-                                format!("{count} clash(es)")
+                            RichText::new(if count == 1 {
+                                "1 conflict".to_string()
+                            } else if count > 1 {
+                                format!("{count} conflicts")
                             } else {
                                 "In sync".to_string()
                             })
@@ -1510,16 +1516,29 @@ impl CombineLinkApp {
                 });
                 ui.add_space(4.0);
 
+                let has_conflicts = !self.daemon.pending_conflicts.is_empty();
                 ui.horizontal_wrapped(|ui| {
-                    ui.label(RichText::new("Policy:").size(11.0).color(TEXT_MUTED));
-                    for (pol, lbl) in [
-                        (SyncDeltaPolicy::LastWriteWins, "LastWriteWins"),
-                        (SyncDeltaPolicy::MasterWins, "MasterWins"),
-                        (SyncDeltaPolicy::FlagManual, "FlagManual"),
-                    ] {
-                        let sel = self.daemon.sync_policy == pol;
-                        if ui.selectable_label(sel, lbl).clicked() {
-                            self.daemon.sync_policy = pol;
+                    ui.label(
+                        RichText::new(if has_conflicts {
+                            "Policy (paused — resolve conflicts):"
+                        } else {
+                            "Policy:"
+                        })
+                        .size(11.0)
+                        .color(TEXT_MUTED),
+                    );
+                    if has_conflicts {
+                        status_pill(ui, "Manual Resolution Active", WARN);
+                    } else {
+                        for (pol, lbl) in [
+                            (SyncDeltaPolicy::LastWriteWins, "Last Write Wins"),
+                            (SyncDeltaPolicy::MasterWins, "Master Wins"),
+                            (SyncDeltaPolicy::FlagManual, "Manual Review"),
+                        ] {
+                            let sel = self.daemon.sync_policy == pol;
+                            if ui.selectable_label(sel, lbl).clicked() {
+                                self.daemon.sync_policy = pol;
+                            }
                         }
                     }
                 });
@@ -1548,7 +1567,7 @@ impl CombineLinkApp {
 
                 if self.daemon.pending_conflicts.is_empty() {
                     ui.label(
-                        RichText::new("No unresolved field-level SyncConflicts.")
+                        RichText::new("No unresolved field conflicts.")
                             .size(11.0)
                             .color(TEXT_MUTED),
                     );
@@ -1566,7 +1585,7 @@ impl CombineLinkApp {
                                     .show(ui, |ui| {
                                         ui.label(
                                             RichText::new(format!(
-                                                "{} · field {:?}",
+                                                "{} · {:?} field",
                                                 c.track_label, c.field
                                             ))
                                             .size(11.5)
@@ -2018,8 +2037,10 @@ impl CombineLinkApp {
             status_pill(ui, &tx_txt, tx_col);
             status_pill(
                 ui,
-                &if conflict_count > 0 {
-                    format!("{conflict_count} Clash")
+                &if conflict_count == 1 {
+                    "1 Conflict".to_string()
+                } else if conflict_count > 1 {
+                    format!("{conflict_count} Conflicts")
                 } else {
                     "Sync OK".to_string()
                 },
@@ -2041,18 +2062,35 @@ impl CombineLinkApp {
                 },
             );
             let (pl_txt, pl_col) = if pl_st.locked {
-                (format!("ProDJ {:.1}", pl_st.locked_bpm), ACCENT)
+                (format!("ProDJ {:.1} BPM", pl_st.locked_bpm), ACCENT)
             } else if pl_st.running {
                 ("ProDJ Listen".to_string(), WARN)
             } else {
                 ("ProDJ Off".to_string(), TEXT_MUTED)
             };
             status_pill(ui, &pl_txt, pl_col);
-            status_pill(
-                ui,
-                &format!("PIN {}", self.daemon.config.local_pairing_code),
-                ACCENT,
-            );
+            let pin_masked = if self.show_pin {
+                format!("PIN {}", self.daemon.config.local_pairing_code)
+            } else {
+                "PIN ••••••".to_string()
+            };
+            status_pill(ui, &pin_masked, ACCENT);
+            if ui
+                .small_button(if self.show_pin { "Hide PIN" } else { "Show PIN" })
+                .clicked()
+            {
+                self.show_pin = !self.show_pin;
+            }
+            let recently_copied = self
+                .pin_copied_at
+                .is_some_and(|t| t.elapsed() < std::time::Duration::from_secs(2));
+            if ui
+                .small_button(if recently_copied { "Copied!" } else { "Copy PIN" })
+                .clicked()
+            {
+                ctx.copy_text(self.daemon.config.local_pairing_code.clone());
+                self.pin_copied_at = Some(std::time::Instant::now());
+            }
         });
 
         ui.add_space(6.0);
@@ -2111,9 +2149,21 @@ impl CombineLinkApp {
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if ui.small_button("Regenerate").clicked() {
                             self.daemon.regenerate_pairing_code();
+                            self.pin_copied_at = None;
                         }
+                        if ui
+                            .small_button(if self.show_pin { "Hide" } else { "Show" })
+                            .clicked()
+                        {
+                            self.show_pin = !self.show_pin;
+                        }
+                        let pin_text = if self.show_pin {
+                            self.daemon.config.local_pairing_code.as_str()
+                        } else {
+                            "••••••"
+                        };
                         ui.label(
-                            RichText::new(&self.daemon.config.local_pairing_code)
+                            RichText::new(pin_text)
                                 .size(13.0)
                                 .strong()
                                 .color(ACCENT),
@@ -2154,17 +2204,21 @@ impl CombineLinkApp {
                     }
                 });
                 ui.add_space(4.0);
-                ui.label(
-                    RichText::new("Incoming Folder:")
-                        .size(11.0)
-                        .color(TEXT_MUTED),
+                ui.add(
+                    egui::Label::new(
+                        RichText::new("Incoming Folder:")
+                            .size(11.0)
+                            .color(TEXT_MUTED),
+                    )
+                    .wrap_mode(egui::TextWrapMode::Extend),
                 );
                 ui.horizontal(|ui| {
-                    let folder_w = (ui.available_width() - 126.0).max(80.0);
+                    let folder_w = (ui.available_width() - 134.0).max(80.0);
                     let folder_resp = ui.add_sized(
                         Vec2::new(folder_w, 24.0),
                         egui::TextEdit::singleline(&mut self.default_folder_input),
-                    );
+                    )
+                    .on_hover_text(&self.default_folder_input);
                     if folder_resp.lost_focus()
                         || (folder_resp.has_focus()
                             && ui.input(|i| i.key_pressed(egui::Key::Enter)))
@@ -2186,15 +2240,22 @@ impl CombineLinkApp {
                     }
                 });
                 ui.add_space(4.0);
-                ui.horizontal_wrapped(|ui| {
-                    ui.label(
-                        RichText::new(format!(
-                            "Crate DB: {}",
-                            self.daemon.config.library_db_path.display()
-                        ))
-                        .size(10.5)
-                        .color(TEXT_MUTED),
-                    );
+                ui.add(
+                    egui::Label::new(
+                        RichText::new("Crate DB:")
+                            .size(11.0)
+                            .color(TEXT_MUTED),
+                    )
+                    .wrap_mode(egui::TextWrapMode::Extend),
+                );
+                ui.horizontal(|ui| {
+                    let mut db_display = self.daemon.config.library_db_path.display().to_string();
+                    let db_w = (ui.available_width() - 84.0).max(80.0);
+                    ui.add_sized(
+                        Vec2::new(db_w, 24.0),
+                        egui::TextEdit::singleline(&mut db_display),
+                    )
+                    .on_hover_text(self.daemon.config.library_db_path.display().to_string());
                     if ui.small_button("Pick DB...").clicked() {
                         if let Some(db_file) = rfd::FileDialog::new()
                             .add_filter("SQLite DB", &["db"])

@@ -963,9 +963,12 @@ impl ShowRecorderEngine {
     pub fn populate_demo_state(&mut self) {
         if let Ok(mut st) = self.status.lock() {
             st.take_number = 4;
+            st.recording = true;
             st.input_sample_rate = 48_000;
             st.record_sample_rate = 48_000;
             st.armed_channels = self.config.channel_configs.iter().filter(|c| c.armed).count();
+            st.frames_recorded = 2538 * 48_000; // matches 00:42:18 at 48 kHz
+            st.take_dir = Some(PathBuf::from("ShowArchive/ArenaTour/Take_004"));
             st.mastering = MasteringTelemetry {
                 comp_gr_db: -2.4,
                 limiter_gr_db: -0.9,
@@ -976,7 +979,7 @@ impl ShowRecorderEngine {
             };
             st.dual_disk = DualDiskCopyStatus {
                 enabled: true,
-                destination: Some(PathBuf::from("SHOW SSD:\\CombineTakes\\Take_004")),
+                destination: Some(PathBuf::from("SHOW_SSD/CombineTakes/Take_004")),
                 bytes_copied: 128_450_560,
                 pending_ops: 0,
                 lag_events: 0,

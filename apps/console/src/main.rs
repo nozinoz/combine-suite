@@ -71,10 +71,17 @@ impl ConsoleApp {
         let mut show_ctrl = ShowControlEngine::new();
         let mut audio = ConsoleAudioEngine::new(ConsoleAudioConfig::default());
         let mut calibration = FohCalibrationEngine::new(audio.config.sample_rate as f32);
+        let mut ui_state = ConsoleUiState::default();
+        ui_state.active_tab = tab;
         if demo {
+            audio.populate_demo_state();
             recorder.populate_demo_state();
             show_ctrl.populate_demo_show();
             calibration.populate_demo_state();
+            ui_state.recorder_primary_dir = "ShowArchive/ArenaTour/Takes".to_string();
+            ui_state.recorder_secondary_dir = "SHOW_SSD/CombineTakes/Take_004".to_string();
+            ui_state.broadcast_vod_dir = "ShowArchive/ArenaTour/VOD".to_string();
+            ui_state.broadcast_backup_vod_dir = "SHOW_SSD/VOD_Backup".to_string();
             if let Some(ref snap) = store.snapshot {
                 let drive = derive_show_drive(
                     snap,
@@ -88,8 +95,6 @@ impl ConsoleApp {
             audio.rescan_devices();
         }
         let broadcast = BroadcastWorker::new(Arc::clone(&recorder.chapters));
-        let mut ui_state = ConsoleUiState::default();
-        ui_state.active_tab = tab;
 
         let shot = shot_path.map(|path| ShotState {
             path,
@@ -154,9 +159,10 @@ impl eframe::App for ConsoleApp {
         self.show_ctrl.poll_link_companion_actions();
         self.calibration
             .poll_soundcheck_scene_sync(&self.recorder, &self.show_ctrl);
+        self.audio.poll_stream_health();
         let audio_st = self.audio.status();
-        let audio_running = audio_st.running;
-        if audio_running {
+        let mut audio_running = audio_st.running;
+        if audio_running && !self.audio.is_demo() {
             self.calibration.set_sample_rate(audio_st.sample_rate as f32);
             self.audio.sync_from_recorder(&self.recorder);
             let drained = self
@@ -167,22 +173,31 @@ impl eframe::App for ConsoleApp {
                     .process_foh_stereo_block(&mut self.mon_l, &mut self.mon_r);
             }
             let _ = self.show_ctrl.tick_live_ltc_chase(&mut self.audio);
-            let pt_active = self.audio.poll_pilot_tone();
-            let failover_cmds = self.show_ctrl.evaluate_pilot_tone(pt_active, now_epoch_ms());
-            if self.recorder.status().recording {
-                for cmd in failover_cmds {
-                    if let DliveMessage::SceneRecall { scene_number } = cmd {
-                        self.recorder
-                            .record_scene_recall(scene_number, &format!("Failover Sc {scene_number:03}"));
+            if !self.audio.poll_stream_health() {
+                audio_running = false;
+            } else {
+                let pt_active = self.audio.poll_pilot_tone();
+                let failover_cmds = self.show_ctrl.evaluate_pilot_tone(pt_active, now_epoch_ms());
+                if !self.store.demo && self.recorder.status().recording {
+                    for cmd in failover_cmds {
+                        if let DliveMessage::SceneRecall { scene_number } = cmd {
+                            self.recorder.record_scene_recall(
+                                scene_number,
+                                &format!("Failover Sc {scene_number:03}"),
+                            );
+                        }
                     }
                 }
-            }
-            if self.show_ctrl.tc_mode == TimecodeToolMode::Generate
-                && self.audio.ltc_output_channel().is_some()
-            {
-                let mut ltc_buf = [0.0f32; 1024];
-                self.show_ctrl.ltc_encoder.encode_samples(&mut ltc_buf);
-                self.audio.push_ltc_output_samples(&ltc_buf);
+                if self.show_ctrl.tc_mode == TimecodeToolMode::Generate
+                    && self.audio.ltc_output_channel().is_some()
+                {
+                    let mut ltc_buf = [0.0f32; 1024];
+                    self.show_ctrl.ltc_encoder.encode_samples(&mut ltc_buf);
+                    self.audio.push_ltc_output_samples(&ltc_buf);
+                }
+                if !self.audio.poll_stream_health() {
+                    audio_running = false;
+                }
             }
         }
 
@@ -205,7 +220,7 @@ impl eframe::App for ConsoleApp {
                         self.foh.record_cue_marker(&format!("Deck {}", deck.id), &deck.title);
                     }
                 }
-                if self.recorder.status().recording {
+                if !self.store.demo && self.recorder.status().recording {
                     if let Some(deck) = snap.decks.iter().find(|d| d.playing && !d.title.trim().is_empty()) {
                         self.recorder.record_deck_track_change(&deck.id, &deck.title);
                     }

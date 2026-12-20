@@ -101,6 +101,8 @@ pub struct ConsoleUiState {
     pub broadcast_vod_dir: String,
     pub broadcast_backup_vod_dir: String,
     pub broadcast_key_note: Option<String>,
+    pub broadcast_status_note: Option<String>,
+    pub broadcast_error: Option<String>,
     pub cal_status_note: Option<String>,
     pub cal_manual_notch_hz: f32,
 }
@@ -142,6 +144,8 @@ impl Default for ConsoleUiState {
             broadcast_vod_dir: base_rec.join("vod-archives").to_string_lossy().into_owned(),
             broadcast_backup_vod_dir: String::new(),
             broadcast_key_note: None,
+            broadcast_status_note: None,
+            broadcast_error: None,
             cal_status_note: None,
             cal_manual_notch_hz: 1000.0,
         }
@@ -237,6 +241,24 @@ pub fn render(
                     .show(ui, |ui| {
                         ui.set_width(ui.available_width());
                         ui.label(RichText::new(warn).size(12.0).color(WARN_AMBER));
+                    });
+            }
+
+            // 2b. Audio device / live I/O fault banner (if any)
+            if let Some(ref audio_err) = audio.status().last_error {
+                egui::Frame::new()
+                    .fill(DANGER_FILL)
+                    .stroke(Stroke::new(1.0, DANGER_LINE))
+                    .corner_radius(4.0)
+                    .inner_margin(egui::Margin::symmetric(10, 6))
+                    .show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.label(
+                            RichText::new(format!("AUDIO I/O FAULT: {audio_err}"))
+                                .size(11.5)
+                                .strong()
+                                .color(DANGER_RED),
+                        );
                     });
             }
 
@@ -431,9 +453,9 @@ fn draw_top_bar(
 
                 let ws_state = snap.ws_door.to_api_state();
                 let ws_lbl = if ws_state.listening {
-                    format!("WS :{} · {} cli", ws_state.port, ws_state.connected_clients)
+                    format!("Guest QR: {} live", ws_state.connected_clients)
                 } else {
-                    "WS OFF".to_string()
+                    "Guest QR: Off".to_string()
                 };
                 let ws_btn = egui::Button::new(
                     RichText::new(ws_lbl)
@@ -454,10 +476,22 @@ fn draw_top_bar(
 
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let rec_st = recorder.status();
-                    if rec_st.recording || snap.recording {
+                    let is_recording = if store.demo {
+                        rec_st.recording
+                    } else {
+                        rec_st.recording || snap.recording
+                    };
+                    let rec_secs = if store.demo && rec_st.recording {
+                        snap.recording_secs
+                    } else if rec_st.recording {
+                        rec_st.frames_recorded / rec_st.record_sample_rate.max(1) as u64
+                    } else {
+                        snap.recording_secs
+                    };
+                    if is_recording {
                         pill(
                             ui,
-                            &format!("● REC {}", format_hms(snap.recording_secs)),
+                            &format!("● REC {}", format_hms(rec_secs)),
                             DANGER_FILL,
                             DANGER_LINE,
                             DANGER_RED,
@@ -669,9 +703,9 @@ fn draw_main_strip(
                 ui.vertical(|ui| {
                     ui.label(RichText::new("MASTER PEAK").size(10.5).color(MUTED));
                     ui.label(
-                        RichText::new(format!("{:.0}%", (snap.master_level.clamp(0.0, 1.0)) * 100.0))
+                        RichText::new(format_dbfs(snap.master_level))
                             .monospace()
-                            .size(18.0)
+                            .size(17.0)
                             .color(TEXT),
                     );
                     ui.add_space(12.0);
@@ -688,7 +722,13 @@ fn draw_main_strip(
                             .color(gr_col),
                     );
                     let gr_frac = ((-snap.limiter_gr_db).clamp(0.0, 12.0)) / 12.0;
-                    draw_level_bar(ui, "GR", gr_frac, WARN_AMBER);
+                    draw_bar_with_text(
+                        ui,
+                        "GR",
+                        gr_frac,
+                        WARN_AMBER,
+                        &format!("{:.1} dB", snap.limiter_gr_db),
+                    );
                     ui.add_space(10.0);
                     ui.label(RichText::new("LOUDNESS").size(10.5).color(MUTED));
                     let lufs_txt = match snap.lufs {
@@ -707,9 +747,13 @@ fn draw_main_strip(
                             .color(lufs_col),
                     );
                     ui.add_space(10.0);
-                    ui.label(RichText::new("SCOPE").size(10.5).color(MUTED));
+                    ui.label(RichText::new("ACCESS").size(10.5).color(MUTED));
+                    let scope_label = match CONSOLE_SCOPE {
+                        combine_api::console::Scope::Observe => "Monitor (Read-Only)",
+                        _ => "Control",
+                    };
                     ui.label(
-                        RichText::new(format!("Scope::{CONSOLE_SCOPE:?} (read-only)"))
+                        RichText::new(scope_label)
                             .size(11.5)
                             .color(ACCENT_BLUE),
                     );
@@ -724,9 +768,15 @@ fn draw_main_strip(
                         .color(MUTED),
                     );
                     ui.add_space(4.0);
+                    let playing_decks = snap
+                        .decks
+                        .iter()
+                        .take(ext_snap.active_decks as usize)
+                        .filter(|d| d.playing)
+                        .count();
                     ui.label(
                         RichText::new(format!(
-                            "Decks: {} active · Link {}p",
+                            "Decks: {playing_decks}/{} playing · Link {}p",
                             ext_snap.active_decks, ext_snap.link_peers
                         ))
                         .size(10.5)
@@ -762,6 +812,11 @@ fn draw_health_panel(
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if api_snap.overload.overloaded {
                         pill(ui, "OVERLOADED", DANGER_FILL, DANGER_LINE, DANGER_RED);
+                    } else if api_snap.overload.overload_count > 0
+                        || snap.xruns > 0
+                        || snap.late_callbacks > 0
+                    {
+                        pill(ui, "DEGRADED / OVERLOAD", WARN_FILL, WARN_LINE, WARN_AMBER);
                     } else {
                         pill(ui, "ENGINE OK", OK_FILL, OK_LINE, OK_GREEN);
                     }
@@ -836,7 +891,12 @@ fn draw_health_panel(
                         TEXT
                     },
                 );
-                kv_badge(ui, "API", &format!("v{}", snap.api_version), MUTED);
+                kv_badge(
+                    ui,
+                    "SR",
+                    &format!("{:.1} kHz", snap.sample_rate as f32 / 1000.0),
+                    MUTED,
+                );
             });
 
             ui.add_space(6.0);
@@ -880,7 +940,7 @@ fn draw_right_bottom_panel(
                     (1u8, "SHOW SYNC".to_string()),
                     (2u8, "FOH I/O".to_string()),
                     (3u8, "FOH CONTROL".to_string()),
-                    (4u8, format!("WS GUEST · {}", snap.guest_requests.len())),
+                    (4u8, format!("GUEST QR · {}", snap.guest_requests.len())),
                 ];
                 for (id, label) in tabs {
                     let active = ui_state.bottom_tab == id;
@@ -899,9 +959,9 @@ fn draw_right_bottom_panel(
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let scope_txt = if ui_state.foh_control_enabled && !snap.gig_mode {
-                        "Scope::Control"
+                        "FOH Control Active"
                     } else {
-                        "Read-only"
+                        "Monitor (Read-Only)"
                     };
                     ui.label(RichText::new(scope_txt).size(11.0).color(MUTED));
                 });
@@ -1008,13 +1068,44 @@ fn draw_right_bottom_panel(
                         });
                     });
                     ui.add_space(4.0);
+                    if lighting.config.enabled && lighting.config.midi_clock_enabled {
+                        if lighting.stats.midi_port_open {
+                            ui.label(
+                                RichText::new(format!(
+                                    "MIDI Out: {} (24 PPQN active)",
+                                    lighting
+                                        .stats
+                                        .midi_port_name
+                                        .as_deref()
+                                        .unwrap_or("WinMM MIDI")
+                                ))
+                                .size(10.5)
+                                .color(OK_GREEN),
+                            );
+                        } else {
+                            ui.label(
+                                RichText::new(
+                                    "No MIDI output port connected — virtual clock preview only",
+                                )
+                                .size(10.5)
+                                .color(WARN_AMBER),
+                            );
+                        }
+                    }
+                    let midi_status_str = if !lighting.config.enabled || !lighting.config.midi_clock_enabled {
+                        "MIDI: Off".to_string()
+                    } else if lighting.stats.midi_port_open {
+                        format!("MIDI ticks: {}", lighting.stats.midi_ticks_emitted)
+                    } else {
+                        "MIDI: Preview only (no port)".to_string()
+                    };
                     ui.label(
                         RichText::new(format!(
-                            "OSC: {} · Art-Net: {} · sACN: {} · MIDI ticks: {}",
+                            "OSC: {} · Art-Net: {} · sACN: {} · {}",
                             lighting.stats.osc_packets_sent,
                             lighting.stats.artnet_packets_sent,
                             lighting.stats.sacn_packets_sent,
-                            lighting.stats.midi_ticks_emitted
+                            midi_status_str
                         ))
                         .monospace()
                         .size(10.5)
@@ -1090,13 +1181,13 @@ fn draw_right_bottom_panel(
                     ui.add_space(6.0);
                     ui.label(
                         RichText::new(format!(
-                            "State: {} · Pipe: {} · Frames: {} · Bytes: {} · Peak L/R: {:.2} / {:.2}",
+                            "State: {} · Pipe: {} · Frames: {} · Bytes: {} · Peak L/R: {} / {}",
                             if st.active { "ACTIVE" } else { "IDLE" },
                             if st.pipe_connected { "CONNECTED" } else { "WAITING" },
                             st.frames_captured,
                             st.bytes_written,
-                            st.peak_l,
-                            st.peak_r
+                            format_dbfs(st.peak_l),
+                            format_dbfs(st.peak_r)
                         ))
                         .monospace()
                         .size(10.5)
@@ -1118,7 +1209,7 @@ fn draw_right_bottom_panel(
                         ui.add_enabled_ui(!snap.gig_mode, |ui| {
                             ui.checkbox(
                                 &mut ui_state.foh_control_enabled,
-                                RichText::new("Enable FOH Control (Scope::Control)")
+                                RichText::new("Enable FOH Control")
                                     .size(12.0)
                                     .color(TEXT),
                             );
@@ -1143,10 +1234,18 @@ fn draw_right_bottom_panel(
                             ui.add(egui::Slider::new(&mut ui_state.master_ctrl.eq_lo, 0.0..=2.0).fixed_decimals(2));
                         });
                         ui.horizontal(|ui| {
-                            ui.label(RichText::new("Comp (dB)").size(11.0).color(TEXT_2));
-                            ui.add(egui::Slider::new(&mut ui_state.master_ctrl.comp_thresh_db, -40.0..=0.0).fixed_decimals(1));
-                            ui.label(RichText::new("Lim (dB)").size(11.0).color(TEXT_2));
-                            ui.add(egui::Slider::new(&mut ui_state.master_ctrl.limiter_ceiling_db, -24.0..=0.0).fixed_decimals(1));
+                            ui.label(RichText::new("Comp").size(11.0).color(TEXT_2));
+                            ui.add(
+                                egui::Slider::new(&mut ui_state.master_ctrl.comp_thresh_db, -40.0..=0.0)
+                                    .fixed_decimals(1)
+                                    .suffix(" dB"),
+                            );
+                            ui.label(RichText::new("Lim").size(11.0).color(TEXT_2));
+                            ui.add(
+                                egui::Slider::new(&mut ui_state.master_ctrl.limiter_ceiling_db, -24.0..=0.0)
+                                    .fixed_decimals(1)
+                                    .suffix(" dB"),
+                            );
                         });
                         ui.horizontal(|ui| {
                             if ui.button("Apply to Engine").clicked() {
@@ -1179,21 +1278,22 @@ fn draw_right_bottom_panel(
                     }
                 }
                 _ => {
-                    // Tab 4: WebSocket Guest / Request Monitor + PerfCapture Export
+                    // Tab 4: Guest QR Request Monitor + PerfCapture Export
                     let ws = snap.ws_door.to_api_state();
+                    let can_ack = ui_state.foh_control_enabled && !snap.gig_mode;
                     ui.horizontal(|ui| {
                         if ws.listening {
                             pill(
                                 ui,
-                                &format!("WS LISTENING :{}", ws.port),
+                                &format!("GUEST QR LIVE :{}", ws.port),
                                 OK_FILL,
                                 OK_LINE,
                                 OK_GREEN,
                             );
                         } else {
-                            pill(ui, "WS DOOR IDLE", PANEL_RAISE, DIVIDER, MUTED);
+                            pill(ui, "GUEST QR IDLE", PANEL_RAISE, DIVIDER, MUTED);
                         }
-                        kv_badge(ui, "CLIENTS", &ws.connected_clients.to_string(), AUDIOLINK_CYAN);
+                        kv_badge(ui, "GUESTS", &ws.connected_clients.to_string(), AUDIOLINK_CYAN);
                         kv_badge(ui, "QUEUE", &snap.guest_requests.len().to_string(), TEXT);
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             if ui.button("Export Trellis / PerfCapture JSON").clicked() {
@@ -1205,7 +1305,7 @@ fn draw_right_bottom_panel(
 
                     if snap.guest_requests.is_empty() {
                         ui.label(
-                            RichText::new("No active WebSocket guest requests (waiting on ws_door)")
+                            RichText::new("No active Guest QR requests")
                                 .size(11.5)
                                 .color(MUTED),
                         );
@@ -1261,8 +1361,25 @@ fn draw_right_bottom_panel(
                                                         } else {
                                                             WARN_AMBER
                                                         };
-                                                        if !acked && ui.small_button("Ack").clicked() {
-                                                            ui_state.ws_ack_ids.push(api_req.request_id);
+                                                        if !acked {
+                                                            let ack_resp = ui.add_enabled(
+                                                                can_ack,
+                                                                egui::Button::new("Ack").small(),
+                                                            );
+                                                            let ack_resp = if !can_ack {
+                                                                ack_resp.on_disabled_hover_text(
+                                                                    if snap.gig_mode {
+                                                                        "Read-only in Gig Mode"
+                                                                    } else {
+                                                                        "Enable FOH Control to acknowledge requests"
+                                                                    },
+                                                                )
+                                                            } else {
+                                                                ack_resp
+                                                            };
+                                                            if ack_resp.clicked() {
+                                                                ui_state.ws_ack_ids.push(api_req.request_id);
+                                                            }
                                                         }
                                                         ui.label(
                                                             RichText::new(format!(
@@ -1419,13 +1536,36 @@ fn draw_bipolar_bar(ui: &mut egui::Ui, label: &str, value: f32, col: Color32) {
     });
 }
 
-fn draw_level_bar(ui: &mut egui::Ui, label: &str, value: f32, col: Color32) {
+pub(crate) fn linear_to_dbfs(level: f32) -> f32 {
+    let clamped = level.max(0.0);
+    if clamped <= 1e-4 {
+        -80.0
+    } else {
+        (20.0 * clamped.log10()).clamp(-80.0, 6.0)
+    }
+}
+
+pub(crate) fn format_dbfs(level: f32) -> String {
+    if !level.is_finite() || level <= 1e-4 {
+        "-inf dBFS".to_string()
+    } else {
+        format!("{:.1} dBFS", linear_to_dbfs(level))
+    }
+}
+
+fn draw_bar_with_text(
+    ui: &mut egui::Ui,
+    label: &str,
+    value: f32,
+    col: Color32,
+    value_text: &str,
+) {
     let v = value.clamp(0.0, 1.0);
     ui.horizontal(|ui| {
-        ui.allocate_ui(Vec2::new(46.0, 14.0), |ui| {
+        ui.allocate_ui(Vec2::new(36.0, 14.0), |ui| {
             ui.label(RichText::new(label).size(10.0).color(MUTED));
         });
-        let w = (ui.available_width() - 36.0).max(40.0);
+        let w = (ui.available_width() - 56.0).max(36.0);
         let (rect, _) = ui.allocate_exact_size(Vec2::new(w, 8.0), egui::Sense::hover());
         ui.painter().rect_filled(rect, 2.0, PANEL_RAISE);
         if v > 0.0 {
@@ -1436,7 +1576,7 @@ fn draw_level_bar(ui: &mut egui::Ui, label: &str, value: f32, col: Color32) {
             );
         }
         ui.label(
-            RichText::new(format!("{:.0}%", v * 100.0))
+            RichText::new(value_text)
                 .monospace()
                 .size(10.0)
                 .color(TEXT_2),
@@ -1444,13 +1584,33 @@ fn draw_level_bar(ui: &mut egui::Ui, label: &str, value: f32, col: Color32) {
     });
 }
 
+fn draw_level_bar(ui: &mut egui::Ui, label: &str, value: f32, col: Color32) {
+    let v = value.clamp(0.0, 1.0);
+    draw_bar_with_text(ui, label, v, col, &format!("{:.0}%", v * 100.0));
+}
+
 pub(crate) fn draw_peak_meter_horiz(ui: &mut egui::Ui, label: &str, level: f32) {
     let v = level.clamp(0.0, 1.0);
+    let dbfs_txt = format_dbfs(v);
+    draw_peak_meter_horiz_impl(ui, label, v, &dbfs_txt);
+}
+
+pub(crate) fn draw_peak_meter_horiz_dbfs(ui: &mut egui::Ui, label: &str, dbfs: f32) {
+    let norm = ((dbfs + 60.0) / 60.0).clamp(0.0, 1.0);
+    let txt = if !dbfs.is_finite() || dbfs <= -79.5 {
+        "-inf dBFS".to_string()
+    } else {
+        format!("{dbfs:.1} dBFS")
+    };
+    draw_peak_meter_horiz_impl(ui, label, norm, &txt);
+}
+
+fn draw_peak_meter_horiz_impl(ui: &mut egui::Ui, label: &str, v: f32, readout: &str) {
     ui.horizontal(|ui| {
-        ui.allocate_ui(Vec2::new(46.0, 14.0), |ui| {
+        ui.allocate_ui(Vec2::new(36.0, 14.0), |ui| {
             ui.label(RichText::new(label).size(10.0).color(MUTED));
         });
-        let w = (ui.available_width() - 36.0).max(40.0);
+        let w = (ui.available_width() - 68.0).max(36.0);
         let (rect, _) = ui.allocate_exact_size(Vec2::new(w, 10.0), egui::Sense::hover());
         ui.painter().rect_filled(rect, 2.0, BG);
         let segs = 14usize;
@@ -1474,7 +1634,7 @@ pub(crate) fn draw_peak_meter_horiz(ui: &mut egui::Ui, label: &str, level: f32) 
                 .rect_filled(sr, 1.0, if i < active { col } else { PANEL_RAISE });
         }
         ui.label(
-            RichText::new(format!("{:.0}%", v * 100.0))
+            RichText::new(readout)
                 .monospace()
                 .size(10.0)
                 .color(TEXT_2),
@@ -1571,10 +1731,15 @@ mod tests {
             let mut broadcast = BroadcastWorker::new(recorder.chapters.clone());
             let mut audio = ConsoleAudioEngine::default();
             let mut calibration = FohCalibrationEngine::default();
-            if demo {
-                calibration.populate_demo_state();
-            }
             let mut ui_state = ConsoleUiState::default();
+            if demo {
+                audio.populate_demo_state();
+                calibration.populate_demo_state();
+                ui_state.recorder_primary_dir = "ShowArchive/ArenaTour/Takes".to_string();
+                ui_state.recorder_secondary_dir = "SHOW_SSD/CombineTakes/Take_004".to_string();
+                ui_state.broadcast_vod_dir = "ShowArchive/ArenaTour/VOD".to_string();
+                ui_state.broadcast_backup_vod_dir = "SHOW_SSD/VOD_Backup".to_string();
+            }
 
             let ctx = egui::Context::default();
             install_theme(&ctx);
