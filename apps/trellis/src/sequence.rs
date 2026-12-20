@@ -57,7 +57,41 @@ impl ElementKind {
             Self::Filter => "Filter".into(),
             Self::EffectAmount => "FX Amount".into(),
             Self::EffectOnOff => "FX On/Off".into(),
-            Self::StemMute(i) => format!("Stem Mute {}", i + 1),
+            Self::StemMute(0) => "Drums".into(),
+            Self::StemMute(1) => "Bass".into(),
+            Self::StemMute(2) => "Vocals".into(),
+            Self::StemMute(3) => "Other".into(),
+            Self::StemMute(i) => format!("Stem {}", i + 1),
+        }
+    }
+
+    /// Returns `(top, mid, bottom, unit)` axis labels for plotting this lane.
+    pub fn y_axis_labels(self) -> (&'static str, &'static str, &'static str, &'static str) {
+        match self {
+            Self::Filter => ("100%", "50%", "0%", "Hz %"),
+            Self::EffectAmount => ("100%", "50%", "0%", "Wet %"),
+            Self::EffectOnOff | Self::StemMute(_) => ("ON", "—", "OFF", "State"),
+        }
+    }
+
+    /// Formats a normalized lane value with explicit units.
+    pub fn format_value(self, value: f32) -> String {
+        match self {
+            Self::Filter | Self::EffectAmount => format!("{:.0}%", (value * 100.0).clamp(0.0, 100.0)),
+            Self::EffectOnOff | Self::StemMute(_) => {
+                if value >= 0.5 {
+                    "ON".into()
+                } else {
+                    "OFF".into()
+                }
+            }
+        }
+    }
+
+    pub fn default_shape(self) -> ShapeKind {
+        match self {
+            Self::Filter | Self::EffectAmount => ShapeKind::Linear,
+            Self::EffectOnOff | Self::StemMute(_) => ShapeKind::Step,
         }
     }
 
@@ -104,6 +138,46 @@ pub struct TrellisProject {
 }
 
 impl TrellisProject {
+    pub fn empty() -> Self {
+        Self {
+            name: "Untitled Sequence".into(),
+            bpm: 124.0,
+            bars: 4,
+            lanes: Vec::new(),
+        }
+    }
+
+    pub fn blank_template() -> Self {
+        Self {
+            name: "New Sequence".into(),
+            bpm: 124.0,
+            bars: 4,
+            lanes: vec![
+                TrellisLaneDoc {
+                    id: 1,
+                    deck: 0,
+                    element: ElementKind::Filter,
+                    mode: "overlay".into(),
+                    events: Vec::new(),
+                },
+                TrellisLaneDoc {
+                    id: 2,
+                    deck: 0,
+                    element: ElementKind::EffectAmount,
+                    mode: "overlay".into(),
+                    events: Vec::new(),
+                },
+                TrellisLaneDoc {
+                    id: 3,
+                    deck: 1,
+                    element: ElementKind::StemMute(0),
+                    mode: "overlay".into(),
+                    events: Vec::new(),
+                },
+            ],
+        }
+    }
+
     #[allow(dead_code)]
     pub fn demo() -> Self {
         let b = BeatTick::TICKS_PER_BEAT;
@@ -268,6 +342,16 @@ pub struct PerfCaptureScript {
 }
 
 impl PerfCaptureScript {
+    pub fn empty() -> Self {
+        Self {
+            schema: "combine.perfcapture.v1".into(),
+            session_name: "Untitled PerfCapture".into(),
+            bpm: 124.0,
+            bars: 4,
+            events: Vec::new(),
+        }
+    }
+
     #[allow(dead_code)]
     pub fn demo() -> Self {
         let b = BeatTick::TICKS_PER_BEAT;

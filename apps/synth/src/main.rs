@@ -3,8 +3,10 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use combine_engine::clean_dsp::svf_lp_hp;
-use combine_synth::audio::{EngineMode, SynthAudioEngine};
-use combine_synth::dsp::{self, midi_note_name, PolySynth, SynthPatch, Waveform, MAX_VOICES};
+use combine_synth::audio::{AudioCommand, EngineMode, GroovePatternParams, SynthAudioEngine};
+use combine_synth::dsp::{
+    self, midi_note_name, PatchParams, SynthPatch, Waveform, MAX_VOICES,
+};
 use combine_synth::groovebox::{
     bounce_groovebox_wav, default_pad_kit, render_groovebox_to_samples, ChordVoicing,
     CscriptSummary, GroovePadSpec, GrooveboxPattern, CORE_DRUM_LANES, NUM_PADS,
@@ -52,14 +54,15 @@ impl UiTab {
     const ALL: [(Self, &'static str); 3] = [
         (Self::Groovebox, "Groovebox"),
         (Self::SynthMod, "Synth & Mod"),
-        (Self::Cscript, ".cscript"),
+        (Self::Cscript, "Cue Script"),
     ];
 
     fn from_cli(raw: Option<&str>) -> Self {
         match raw.map(str::to_ascii_lowercase).as_deref() {
             Some("poly") | Some("polysynth") | Some("synth") | Some("synthmod")
             | Some("synth-mod") | Some("synth_mod") => Self::SynthMod,
-            Some("cscript") | Some(".cscript") => Self::Cscript,
+            Some("cscript") | Some(".cscript") | Some("cuescript") | Some("cue-script")
+            | Some("cue_script") => Self::Cscript,
             _ => Self::Groovebox,
         }
     }
@@ -141,29 +144,23 @@ impl SynthApp {
         let groove_pattern = GrooveboxPattern::warehouse_techno();
         let groove_pads = default_pad_kit();
         let mut groove_step = 0usize;
-        let mut groove_running = true;
-        let mut pad_flash = [0.0f32; NUM_PADS];
+        let groove_running = true;
+        let pad_flash = [0.0f32; NUM_PADS];
 
         if cli.demo {
             seq.current_step = 4;
             groove_step = 4;
-            groove_running = true;
-            pad_flash[0] = 0.85;
-            pad_flash[4] = 0.65;
-            pad_flash[2] = 0.70;
         }
 
-        let audio = SynthAudioEngine::new(patch.clone(), seq.clone());
-        if let Ok(mut g) = audio.shared.lock() {
-            g.mode = match tab {
-                UiTab::Groovebox | UiTab::Cscript => EngineMode::Groovebox,
-                UiTab::SynthMod => EngineMode::PolySynth,
-            };
-            g.groovebox.pattern = groove_pattern.clone();
-            g.groovebox.pads = groove_pads.clone();
-            g.groovebox.running = groove_running;
-            g.groovebox.current_step = groove_step;
-        }
+        let mut audio = SynthAudioEngine::new(patch.clone(), seq.clone());
+        audio.staging_state.mode = match tab {
+            UiTab::Groovebox | UiTab::Cscript => EngineMode::Groovebox,
+            UiTab::SynthMod => EngineMode::PolySynth,
+        };
+        audio.staging_state.groovebox.pattern = groove_pattern.clone();
+        audio.staging_state.groovebox.pads = groove_pads.clone();
+        audio.staging_state.groovebox.running = groove_running;
+        audio.staging_state.groovebox.current_step = groove_step;
 
         let preview_samples = render_pattern_to_samples(&patch, &seq, 48_000, 1);
         let preview_scope = extract_scope_slice(&preview_samples, 256);
@@ -195,7 +192,7 @@ impl SynthApp {
             audio,
             preview_scope,
             groove_scope,
-            active_voices_display: if cli.demo { 4 } else { 0 },
+            active_voices_display: 0,
             selected_step: 4,
             held_note: None,
             status: Some(if cli.demo {
@@ -207,11 +204,11 @@ impl SynthApp {
                         "Synth & Mod ready: Acid FM Bass · 2-op FM, SVF filter & modulation matrix".into()
                     }
                     UiTab::Cscript => {
-                        ".cscript ready: Trellis/DECKS pattern script editor & live preview".into()
+                        "Cue Script ready: Trellis/DECKS pattern script editor & live preview".into()
                     }
                 }
             } else {
-                "Ready · Groovebox, Synth & Mod, and .cscript views".into()
+                "Ready · Groovebox, Synth & Mod, and Cue Script views".into()
             }),
             shot: cli.screenshot.clone().map(|path| ShotState {
                 path,
@@ -229,50 +226,45 @@ impl SynthApp {
     }
 
     fn sync_audio_state(&mut self) {
-        if let Ok(mut g) = self.audio.shared.lock() {
-            g.mode = match self.tab {
-                UiTab::Groovebox | UiTab::Cscript => EngineMode::Groovebox,
-                UiTab::SynthMod => EngineMode::PolySynth,
-            };
-            g.synth.patch = self.patch.clone();
-            g.sequencer.bpm = self.seq.bpm;
-            g.sequencer.gate = self.seq.gate;
-            g.sequencer.steps = self.seq.steps;
+        let mode = match self.tab {
+            UiTab::Groovebox | UiTab::Cscript => EngineMode::Groovebox,
+            UiTab::SynthMod => EngineMode::PolySynth,
+        };
+        self.audio.send_command(AudioCommand::SetMode(mode));
+        self.audio
+            .send_command(AudioCommand::SetPatch(PatchParams::from(&self.patch)));
+        self.audio.send_command(AudioCommand::SetSequencer {
+            bpm: self.seq.bpm,
+            gate: self.seq.gate,
+            running: self.seq.running,
+            steps: self.seq.steps,
+        });
+        self.audio.send_command(AudioCommand::SetGroovebox {
+            running: self.groove_running,
+            pattern: GroovePatternParams::from(&self.groove_pattern),
+        });
+        self.audio.set_pads(&self.groove_pads);
 
-            let mut tmp_synth = std::mem::replace(
-                &mut g.synth,
-                PolySynth::new(48_000.0, self.patch.clone()),
-            );
-
-            if g.sequencer.running != self.seq.running {
-                g.sequencer.set_running(self.seq.running, &mut tmp_synth);
-            }
-
-            g.groovebox.pattern = self.groove_pattern.clone();
-            g.groovebox.pads = self.groove_pads.clone();
-            if g.groovebox.running != self.groove_running {
-                g.groovebox.set_running(self.groove_running, &mut tmp_synth);
-            }
-
-            g.synth = tmp_synth;
-
-            if self.audio.running {
-                self.active_voices_display = g.active_voices;
-                match self.tab {
-                    UiTab::Groovebox | UiTab::Cscript => {
-                        self.groove_scope = g.scope_snapshot.clone();
-                        self.groove_step = g.current_step;
-                        for i in 0..NUM_PADS {
-                            self.pad_flash[i] = g.groovebox.pad_flash[i];
-                            g.groovebox.pad_flash[i] *= 0.85;
-                        }
-                    }
-                    UiTab::SynthMod => {
-                        self.preview_scope = g.scope_snapshot.clone();
-                        self.seq.current_step = g.current_step;
-                    }
+        if self.audio.running {
+            self.active_voices_display = self
+                .audio
+                .bridge
+                .active_voices
+                .load(Ordering::Relaxed);
+            let step = self.audio.bridge.current_step.load(Ordering::Relaxed);
+            match self.tab {
+                UiTab::Groovebox | UiTab::Cscript => {
+                    self.audio.bridge.read_scope_into(&mut self.groove_scope);
+                    self.groove_step = step;
+                    self.audio.bridge.read_pad_flash(&mut self.pad_flash);
+                }
+                UiTab::SynthMod => {
+                    self.audio.bridge.read_scope_into(&mut self.preview_scope);
+                    self.seq.current_step = step;
                 }
             }
+        } else {
+            self.active_voices_display = 0;
         }
     }
 
@@ -297,9 +289,10 @@ impl SynthApp {
     }
 
     fn trigger_note_on(&mut self, note: u8) {
-        if let Ok(mut g) = self.audio.shared.lock() {
-            g.synth.note_on(note, 0.92);
-            self.active_voices_display = g.synth.active_voice_count();
+        self.audio
+            .send_command(AudioCommand::NoteOn { note, velocity: 0.92 });
+        if self.audio.running {
+            self.active_voices_display = self.audio.bridge.active_voices.load(Ordering::Relaxed);
         }
         self.held_note = Some(note);
         self.status = Some(format!(
@@ -310,9 +303,9 @@ impl SynthApp {
     }
 
     fn trigger_note_off(&mut self, note: u8) {
-        if let Ok(mut g) = self.audio.shared.lock() {
-            g.synth.note_off(note);
-            self.active_voices_display = g.synth.active_voice_count();
+        self.audio.send_command(AudioCommand::NoteOff { note });
+        if self.audio.running {
+            self.active_voices_display = self.audio.bridge.active_voices.load(Ordering::Relaxed);
         }
         if self.held_note == Some(note) {
             self.held_note = None;
@@ -321,17 +314,17 @@ impl SynthApp {
 
     fn trigger_groove_pad(&mut self, pad_idx: usize) {
         self.selected_pad = pad_idx;
-        self.pad_flash[pad_idx] = 1.0;
-        if let Ok(mut g) = self.audio.shared.lock() {
-            let mut tmp_synth = std::mem::replace(
-                &mut g.synth,
-                PolySynth::new(48_000.0, self.patch.clone()),
-            );
-            g.groovebox.pads = self.groove_pads.clone();
-            g.groovebox.trigger_pad(pad_idx, 0.92, false, &mut tmp_synth);
-            let voices = tmp_synth.active_voice_count() + g.groovebox.active_drum_count();
-            g.synth = tmp_synth;
-            self.active_voices_display = voices;
+        if self.audio.running {
+            self.pad_flash[pad_idx] = 1.0;
+        }
+        self.audio.set_pads(&self.groove_pads);
+        self.audio.send_command(AudioCommand::TriggerPad {
+            pad_idx,
+            velocity: 0.92,
+            accent: false,
+        });
+        if self.audio.running {
+            self.active_voices_display = self.audio.bridge.active_voices.load(Ordering::Relaxed);
         }
         if let Some(spec) = self.groove_pads.get(pad_idx) {
             self.status = Some(format!(
@@ -422,6 +415,10 @@ impl SynthApp {
     }
 
     fn render_ui(&mut self, ui: &mut egui::Ui) {
+        if let Some(err) = self.audio.poll_stream_error() {
+            self.active_voices_display = 0;
+            self.status = Some(err);
+        }
         let mut dirty_dsp = false;
         if self.clock_receiver.enabled {
             if let Some(snap) = self.clock_receiver.poll_udp() {
@@ -432,17 +429,9 @@ impl SynthApp {
                 self.seq.running = lock.playing;
                 self.groove_step = lock.step_idx;
                 self.seq.current_step = lock.step_idx;
-                if let Ok(mut g) = self.audio.shared.lock() {
-                    let mut tmp_synth = std::mem::replace(
-                        &mut g.synth,
-                        PolySynth::new(self.audio.sample_rate as f64, self.patch.clone()),
-                    );
-                    g.sequencer.sync_to_sample_lock(&lock, &mut tmp_synth);
-                    g.groovebox.sync_to_sample_lock(&lock, &mut tmp_synth);
-                    g.synth = tmp_synth;
-                }
+                self.audio.send_command(AudioCommand::SyncToLock(lock));
                 self.status = Some(format!(
-                    "Master Clock ({}) -> Deck {} · {:.1} BPM · beat {:.2} · err {:.2}ms",
+                    "Master Clock ({}) → Deck {} · {:.1} BPM · beat {:.2} · err {:.2} ms",
                     snap.source,
                     self.target_deck.letter(),
                     lock.bpm,
@@ -544,7 +533,7 @@ impl SynthApp {
                             });
                         });
 
-                    // Compact Transport Strip (right-aligned): Play/Stop, BPM, Link, Swing
+                    // Compact Transport Strip (right-aligned, internal L->R order)
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         egui::Frame::new()
                             .fill(BG)
@@ -552,160 +541,198 @@ impl SynthApp {
                             .corner_radius(6.0)
                             .inner_margin(egui::Margin::symmetric(8, 4))
                             .show(ui, |ui| {
-                                ui.horizontal(|ui| {
-                                    ui.spacing_mut().item_spacing.x = 6.0;
+                                ui.with_layout(
+                                    egui::Layout::left_to_right(egui::Align::Center),
+                                    |ui| {
+                                        ui.spacing_mut().item_spacing.x = 6.0;
 
-                                    // Right-to-left order so visual left-to-right is: Play/Stop | BPM | Link | Swing
-                                    let mut swing_pct = self.groove_pattern.swing * 100.0;
-                                    if ui
-                                        .add(
-                                            egui::DragValue::new(&mut swing_pct)
-                                                .range(0.0..=75.0)
-                                                .speed(0.5)
-                                                .suffix("%")
-                                                .fixed_decimals(0),
+                                        // Play & Stop (distinct state: Play green when playing, Stop neutral)
+                                        let running = self.is_transport_running();
+                                        let play_btn = egui::Button::new(
+                                            RichText::new("▶ Play")
+                                                .size(11.5)
+                                                .strong()
+                                                .color(if running { BG } else { TEXT }),
                                         )
-                                        .changed()
-                                    {
-                                        self.groove_pattern.swing =
-                                            (swing_pct / 100.0).clamp(0.0, 0.75);
-                                        if self.tab == UiTab::Cscript && !self.cscript_dirty {
-                                            self.refresh_cscript_from_pattern();
-                                        }
-                                        dirty = true;
-                                    }
-                                    ui.label(RichText::new("Swing").size(11.0).color(MUTED));
-
-                                    ui.separator();
-
-                                    // Link
-                                    let link_btn = egui::Button::new(
-                                        RichText::new("Link")
-                                            .size(11.0)
-                                            .strong()
-                                            .color(if self.link_enabled { BG } else { MUTED }),
-                                    )
-                                    .fill(if self.link_enabled { CYAN } else { PANEL_RAISE })
-                                    .corner_radius(4.0)
-                                    .min_size(Vec2::new(46.0, 22.0));
-                                    if ui
-                                        .add(link_btn)
-                                        .on_hover_text(
-                                            "Link Groovebox & Poly Synth BPM + Transport",
-                                        )
-                                        .clicked()
-                                    {
-                                        self.link_enabled = !self.link_enabled;
-                                        if self.link_enabled {
-                                            let b = self.active_bpm();
-                                            let r = self.is_transport_running();
-                                            self.groove_pattern.bpm = b;
-                                            self.seq.bpm = b;
-                                            self.groove_running = r;
-                                            self.seq.running = r;
+                                        .fill(if running { OK_TEXT } else { PANEL_RAISE })
+                                        .corner_radius(4.0)
+                                        .min_size(Vec2::new(58.0, 24.0));
+                                        if ui.add(play_btn).clicked() && !running {
+                                            if self.link_enabled {
+                                                self.groove_running = true;
+                                                self.seq.running = true;
+                                            } else {
+                                                match self.tab {
+                                                    UiTab::Groovebox | UiTab::Cscript => {
+                                                        self.groove_running = true;
+                                                    }
+                                                    UiTab::SynthMod => {
+                                                        self.seq.running = true;
+                                                    }
+                                                }
+                                            }
                                             dirty = true;
-                                            self.status = Some(format!(
-                                                "Link ON · Groovebox & Poly Synth locked @ {b:.1} BPM"
-                                            ));
-                                        } else {
-                                            self.status =
-                                                Some("Link OFF · independent transport".into());
                                         }
-                                    }
 
-                                    // Master Clock Sync Receiver (CLNK / combine-link -> E-H)
-                                    let sync_on = self.clock_receiver.enabled;
-                                    let sync_btn = egui::Button::new(
-                                        RichText::new(if sync_on { "Sync RX" } else { "Sync" })
-                                            .size(11.0)
-                                            .strong()
-                                            .color(if sync_on { BG } else { MUTED }),
-                                    )
-                                    .fill(if sync_on { OK_TEXT } else { PANEL_RAISE })
-                                    .corner_radius(4.0)
-                                    .min_size(Vec2::new(56.0, 22.0));
-                                    if ui
-                                        .add(sync_btn)
-                                        .on_hover_text("Toggle master-clock beat/phase UDP receiver (CLNK port 20808)")
-                                        .clicked()
-                                    {
-                                        let next = !sync_on;
-                                        let addr = format!("0.0.0.0:{DEFAULT_STAGE_CLOCK_PORT}");
-                                        match self.clock_receiver.set_udp_enabled(next, &addr) {
-                                            Ok(()) => {
-                                                self.status = Some(if next {
-                                                    format!("Master Clock RX listening on {addr} -> Deck {}", self.target_deck.letter())
-                                                } else {
-                                                    "Master Clock RX stopped".into()
-                                                });
+                                        let stop_btn = egui::Button::new(
+                                            RichText::new("■ Stop")
+                                                .size(11.5)
+                                                .strong()
+                                                .color(if !running { TEXT } else { MUTED }),
+                                        )
+                                        .fill(PANEL_RAISE)
+                                        .stroke(Stroke::new(1.0, LINE))
+                                        .corner_radius(4.0)
+                                        .min_size(Vec2::new(58.0, 24.0));
+                                        if ui.add(stop_btn).clicked() && running {
+                                            if self.link_enabled {
+                                                self.groove_running = false;
+                                                self.seq.running = false;
+                                            } else {
+                                                match self.tab {
+                                                    UiTab::Groovebox | UiTab::Cscript => {
+                                                        self.groove_running = false;
+                                                    }
+                                                    UiTab::SynthMod => {
+                                                        self.seq.running = false;
+                                                    }
+                                                }
                                             }
-                                            Err(e) => {
-                                                // Fallback to ephemeral port if 20808 is already bound by combine-link
-                                                if next && self.clock_receiver.set_udp_enabled(true, "127.0.0.1:0").is_ok() {
-                                                    self.status = Some(format!("Master Clock RX bound ephemeral -> Deck {}", self.target_deck.letter()));
-                                                } else {
-                                                    self.status = Some(format!("Clock RX error: {e}"));
+                                            dirty = true;
+                                        }
+
+                                        ui.separator();
+
+                                        // BPM
+                                        ui.label(RichText::new("BPM").size(11.0).color(MUTED));
+                                        let link_on = self.link_enabled;
+                                        let bpm_resp = ui.add(
+                                            egui::DragValue::new(self.active_bpm_mut())
+                                                .range(40.0..=240.0)
+                                                .speed(0.4)
+                                                .fixed_decimals(1),
+                                        );
+                                        if bpm_resp.changed() {
+                                            if link_on {
+                                                let b = self.active_bpm();
+                                                self.groove_pattern.bpm = b;
+                                                self.seq.bpm = b;
+                                            }
+                                            dirty = true;
+                                        }
+
+                                        ui.separator();
+
+                                        // E F G H Deck Routing (L->R matching Console/Trellis)
+                                        for deck in EhDeckTarget::ALL {
+                                            let sel = self.target_deck == deck;
+                                            if ui
+                                                .selectable_label(
+                                                    sel,
+                                                    RichText::new(deck.letter().to_string()).size(10.5),
+                                                )
+                                                .clicked()
+                                            {
+                                                self.target_deck = deck;
+                                            }
+                                        }
+
+                                        // Master Clock Sync Receiver (CLNK / combine-link -> E-H)
+                                        let sync_on = self.clock_receiver.enabled;
+                                        let sync_btn = egui::Button::new(
+                                            RichText::new(if sync_on { "Sync RX" } else { "Sync" })
+                                                .size(11.0)
+                                                .strong()
+                                                .color(if sync_on { BG } else { MUTED }),
+                                        )
+                                        .fill(if sync_on { OK_TEXT } else { PANEL_RAISE })
+                                        .corner_radius(4.0)
+                                        .min_size(Vec2::new(56.0, 22.0));
+                                        if ui
+                                            .add(sync_btn)
+                                            .on_hover_text("Toggle master-clock beat/phase UDP receiver (CLNK port 20808)")
+                                            .clicked()
+                                        {
+                                            let next = !sync_on;
+                                            let addr = format!("0.0.0.0:{DEFAULT_STAGE_CLOCK_PORT}");
+                                            match self.clock_receiver.set_udp_enabled(next, &addr) {
+                                                Ok(()) => {
+                                                    self.status = Some(if next {
+                                                        format!("Master Clock RX listening on {addr} → Deck {}", self.target_deck.letter())
+                                                    } else {
+                                                        "Master Clock RX stopped".into()
+                                                    });
+                                                }
+                                                Err(e) => {
+                                                    if next && self.clock_receiver.set_udp_enabled(true, "127.0.0.1:0").is_ok() {
+                                                        self.status = Some(
+                                                            "LAN Sync offline (UDP 20808 in use) — local preview only".into(),
+                                                        );
+                                                    } else {
+                                                        self.status = Some(format!("Clock RX error: {e}"));
+                                                    }
                                                 }
                                             }
                                         }
-                                    }
 
-                                    for deck in EhDeckTarget::ALL {
-                                        let sel = self.target_deck == deck;
-                                        if ui.selectable_label(sel, RichText::new(deck.letter().to_string()).size(10.5)).clicked() {
-                                            self.target_deck = deck;
-                                        }
-                                    }
-
-                                    // BPM
-                                    let link_on = self.link_enabled;
-                                    let bpm_resp = ui.add(
-                                        egui::DragValue::new(self.active_bpm_mut())
-                                            .range(40.0..=240.0)
-                                            .speed(0.4)
-                                            .fixed_decimals(1),
-                                    );
-                                    if bpm_resp.changed() {
-                                        if link_on {
-                                            let b = self.active_bpm();
-                                            self.groove_pattern.bpm = b;
-                                            self.seq.bpm = b;
-                                        }
-                                        dirty = true;
-                                    }
-                                    ui.label(RichText::new("BPM").size(11.0).color(MUTED));
-
-                                    ui.separator();
-
-                                    // Play / Stop
-                                    let running = self.is_transport_running();
-                                    let play_btn = egui::Button::new(
-                                        RichText::new(if running { "■ Stop" } else { "▶ Play" })
-                                            .size(11.5)
-                                            .strong()
-                                            .color(if running { BG } else { TEXT }),
-                                    )
-                                    .fill(if running { OK_TEXT } else { PANEL_RAISE })
-                                    .corner_radius(4.0)
-                                    .min_size(Vec2::new(66.0, 24.0));
-                                    if ui.add(play_btn).clicked() {
-                                        let next = !running;
-                                        if self.link_enabled {
-                                            self.groove_running = next;
-                                            self.seq.running = next;
-                                        } else {
-                                            match self.tab {
-                                                UiTab::Groovebox | UiTab::Cscript => {
-                                                    self.groove_running = next;
-                                                }
-                                                UiTab::SynthMod => {
-                                                    self.seq.running = next;
-                                                }
+                                        // Link
+                                        let link_btn = egui::Button::new(
+                                            RichText::new("Link")
+                                                .size(11.0)
+                                                .strong()
+                                                .color(if self.link_enabled { BG } else { MUTED }),
+                                        )
+                                        .fill(if self.link_enabled { CYAN } else { PANEL_RAISE })
+                                        .corner_radius(4.0)
+                                        .min_size(Vec2::new(46.0, 22.0));
+                                        if ui
+                                            .add(link_btn)
+                                            .on_hover_text(
+                                                "Link Groovebox & Poly Synth BPM + Transport",
+                                            )
+                                            .clicked()
+                                        {
+                                            self.link_enabled = !self.link_enabled;
+                                            if self.link_enabled {
+                                                let b = self.active_bpm();
+                                                let r = self.is_transport_running();
+                                                self.groove_pattern.bpm = b;
+                                                self.seq.bpm = b;
+                                                self.groove_running = r;
+                                                self.seq.running = r;
+                                                dirty = true;
+                                                self.status = Some(format!(
+                                                    "Link ON · Groovebox & Poly Synth locked @ {b:.1} BPM"
+                                                ));
+                                            } else {
+                                                self.status =
+                                                    Some("Link OFF · independent transport".into());
                                             }
                                         }
-                                        dirty = true;
-                                    }
-                                });
+
+                                        ui.separator();
+
+                                        ui.label(RichText::new("Swing").size(11.0).color(MUTED));
+                                        let mut swing_pct = self.groove_pattern.swing * 100.0;
+                                        if ui
+                                            .add(
+                                                egui::DragValue::new(&mut swing_pct)
+                                                    .range(0.0..=75.0)
+                                                    .speed(0.5)
+                                                    .suffix("%")
+                                                    .fixed_decimals(0),
+                                            )
+                                            .changed()
+                                        {
+                                            self.groove_pattern.swing =
+                                                (swing_pct / 100.0).clamp(0.0, 0.75);
+                                            if self.tab == UiTab::Cscript && !self.cscript_dirty {
+                                                self.refresh_cscript_from_pattern();
+                                            }
+                                            dirty = true;
+                                        }
+                                    },
+                                );
                             });
                     });
                 });
@@ -722,7 +749,12 @@ impl SynthApp {
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
                     if let Some(ref st) = self.status {
-                        ui.label(RichText::new(st).size(11.0).color(CYAN));
+                        let st_col = if self.audio.last_error.is_some() && !self.audio.running {
+                            CORAL
+                        } else {
+                            CYAN
+                        };
+                        ui.label(RichText::new(st).size(11.0).color(st_col));
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if ui
@@ -750,7 +782,7 @@ impl SynthApp {
                             };
                             self.status = match bounce_res {
                                 Ok(res) => Some(format!(
-                                    "Bounced 2-bar stem ({} frames @ {} Hz, peak {:.2}) -> {}",
+                                    "Bounced 2-bar stem ({} frames @ {} Hz, peak {:.2}) → {}",
                                     res.frames,
                                     res.sample_rate,
                                     res.peak_abs,
@@ -764,31 +796,30 @@ impl SynthApp {
                             .add(egui::Button::new(RichText::new("Panic").size(11.0)))
                             .clicked()
                         {
-                            if let Ok(mut g) = self.audio.shared.lock() {
-                                g.synth.all_notes_off();
-                                self.active_voices_display = 0;
-                            }
+                            self.audio.send_command(AudioCommand::AllNotesOff);
+                            self.active_voices_display = 0;
                             self.status = Some("All notes off".into());
                         }
 
-                        let audio_lbl = if self.audio.running {
-                            "Audio: Live"
+                        let (audio_lbl, audio_fill, audio_text) = if self.audio.running {
+                            ("Audio: Live", OK_TEXT, BG)
+                        } else if self.audio.last_error.is_some() {
+                            ("Audio: Error", CORAL, BG)
                         } else {
-                            "Audio: Off"
+                            ("Audio: Off", PANEL_RAISE, TEXT)
                         };
                         let audio_btn = egui::Button::new(
-                            RichText::new(audio_lbl)
-                                .size(11.0)
-                                .color(if self.audio.running { BG } else { TEXT }),
+                            RichText::new(audio_lbl).size(11.0).color(audio_text),
                         )
-                        .fill(if self.audio.running {
-                            OK_TEXT
-                        } else {
-                            PANEL_RAISE
-                        });
-                        if ui.add(audio_btn).clicked() {
+                        .fill(audio_fill);
+                        let mut audio_resp = ui.add(audio_btn);
+                        if let Some(ref err) = self.audio.last_error {
+                            audio_resp = audio_resp.on_hover_text(err);
+                        }
+                        if audio_resp.clicked() {
                             if self.audio.running {
                                 self.audio.stop();
+                                self.active_voices_display = 0;
                                 self.status = Some("Live audio stopped".into());
                             } else {
                                 match self.audio.start() {
@@ -806,17 +837,41 @@ impl SynthApp {
 
                         ui.separator();
                         let bpm_disp = self.active_bpm();
+                        let (voice_txt, voice_col) = if self.audio.running {
+                            (
+                                format!(
+                                    "Voices: {}/{} · {} · {:.1} BPM",
+                                    self.active_voices_display,
+                                    MAX_VOICES,
+                                    self.patch.carrier_wave.label(),
+                                    bpm_disp
+                                ),
+                                OK_TEXT,
+                            )
+                        } else if self.audio.last_error.is_some() {
+                            (
+                                format!(
+                                    "Audio Error · {} · {:.1} BPM",
+                                    self.patch.carrier_wave.label(),
+                                    bpm_disp
+                                ),
+                                CORAL,
+                            )
+                        } else {
+                            (
+                                format!(
+                                    "Idle / Ready · {} · {:.1} BPM",
+                                    self.patch.carrier_wave.label(),
+                                    bpm_disp
+                                ),
+                                MUTED,
+                            )
+                        };
                         ui.label(
-                            RichText::new(format!(
-                                "Voices: {}/{} · {} · {:.1} BPM",
-                                self.active_voices_display,
-                                MAX_VOICES,
-                                self.patch.carrier_wave.label(),
-                                bpm_disp
-                            ))
-                            .monospace()
-                            .size(11.0)
-                            .color(OK_TEXT),
+                            RichText::new(voice_txt)
+                                .monospace()
+                                .size(11.0)
+                                .color(voice_col),
                         );
                     });
                 });
@@ -868,8 +923,6 @@ impl SynthApp {
                             };
                             let border_col = if is_sel {
                                 base_accent
-                            } else if step_active_here {
-                                OK_TEXT
                             } else {
                                 LINE
                             };
@@ -883,9 +936,16 @@ impl SynthApp {
                             painter.rect_stroke(
                                 rect,
                                 5.0,
-                                Stroke::new(if is_sel { 1.8 } else { 1.0 }, border_col),
+                                Stroke::new(if is_sel { 2.0 } else { 1.0 }, border_col),
                                 StrokeKind::Inside,
                             );
+                            if step_active_here {
+                                painter.circle_filled(
+                                    Pos2::new(rect.right() - 8.0, rect.bottom() - 9.0),
+                                    2.5,
+                                    OK_TEXT.gamma_multiply(0.75),
+                                );
+                            }
                             // Left color stripe
                             painter.rect_filled(
                                 Rect::from_min_size(
@@ -996,14 +1056,7 @@ impl SynthApp {
                         }
                         if ui.small_button("Reset").clicked() {
                             self.groove_step = 0;
-                            if let Ok(mut g) = self.audio.shared.lock() {
-                                let mut s = std::mem::replace(
-                                    &mut g.synth,
-                                    PolySynth::new(48_000.0, self.patch.clone()),
-                                );
-                                g.groovebox.reset_playhead(&mut s);
-                                g.synth = s;
-                            }
+                            self.audio.send_command(AudioCommand::ResetGroovebox);
                         }
                     });
                 });
@@ -1051,8 +1104,8 @@ impl SynthApp {
                             .color(WARN)
                             .strong(),
                     );
-                    dirty |= slider_row(&mut ins[0], "Tune Hz", &mut pad.base_hz, 35.0..=10_000.0, 0);
-                    dirty |= slider_row(&mut ins[0], "Decay s", &mut pad.decay_s, 0.02..=0.80, 2);
+                    dirty |= slider_row_unit(&mut ins[0], "Tune", &mut pad.base_hz, 35.0..=10_000.0, 0, " Hz");
+                    dirty |= slider_row_unit(&mut ins[0], "Decay", &mut pad.decay_s, 0.02..=0.80, 2, " s");
                     dirty |= slider_row(&mut ins[0], "Tone", &mut pad.tone, 0.0..=1.0, 2);
                     dirty |= slider_row(&mut ins[0], "Gain", &mut pad.gain, 0.0..=1.2, 2);
 
@@ -1074,7 +1127,16 @@ impl SynthApp {
                         dirty |= ui.checkbox(&mut syn_st.accent, "Accent").changed();
                         let mut note_i = syn_st.root_note as i32;
                         if ui
-                            .add(egui::DragValue::new(&mut note_i).range(24..=84).prefix("Root "))
+                            .add(
+                                egui::DragValue::new(&mut note_i)
+                                    .range(24..=84)
+                                    .prefix("Root ")
+                                    .custom_formatter(|n, _| {
+                                        let midi = n.round().clamp(0.0, 127.0) as u8;
+                                        format!("{midi} ({})", midi_note_name(midi))
+                                    }),
+                            )
+                            .on_hover_text("Root MIDI note and pitch name (e.g. 36 = C2)")
                             .changed()
                         {
                             syn_st.root_note = note_i.clamp(24, 84) as u8;
@@ -1255,13 +1317,21 @@ impl SynthApp {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = gap;
                     ui.allocate_ui(Vec2::new(label_w, 28.0), |ui| {
-                        ui.label(
-                            RichText::new("POLY SYNTH")
-                                .monospace()
-                                .size(10.5)
-                                .color(PURPLE)
-                                .strong(),
-                        );
+                        ui.vertical(|ui| {
+                            ui.spacing_mut().item_spacing.y = 0.0;
+                            ui.label(
+                                RichText::new("POLY SYNTH")
+                                    .monospace()
+                                    .size(10.0)
+                                    .color(PURPLE)
+                                    .strong(),
+                            );
+                            ui.label(
+                                RichText::new("+ = chord")
+                                    .size(9.0)
+                                    .color(MUTED),
+                            );
+                        });
                     });
                     for idx in 0..NUM_STEPS {
                         let is_play = self.groove_step % NUM_STEPS == idx;
@@ -1318,6 +1388,16 @@ impl SynthApp {
                             egui::FontId::monospace(9.5),
                             if st.active { TEXT } else { MUTED },
                         );
+                        let resp = resp.on_hover_text(if st.active {
+                            format!(
+                                "Step {:02}: {} · {} (+ indicates chord voicing)",
+                                idx + 1,
+                                midi_note_name(st.root_note),
+                                st.voicing.label()
+                            )
+                        } else {
+                            format!("Step {:02}: inactive (click to toggle)", idx + 1)
+                        });
 
                         if resp.secondary_clicked()
                             || (resp.clicked() && ui.input(|i| i.modifiers.shift))
@@ -1415,14 +1495,7 @@ impl SynthApp {
                 }
                 if ui.small_button("Reset Seq").clicked() {
                     self.seq.current_step = 0;
-                    if let Ok(mut g) = self.audio.shared.lock() {
-                        let mut s = std::mem::replace(
-                            &mut g.synth,
-                            PolySynth::new(48_000.0, self.patch.clone()),
-                        );
-                        g.sequencer.reset_playhead(&mut s);
-                        g.synth = s;
-                    }
+                    self.audio.send_command(AudioCommand::ResetSequencer);
                 }
             });
         });
@@ -1457,40 +1530,44 @@ impl SynthApp {
                     }
                 });
                 ui.add_space(6.0);
-                dirty_dsp |= slider_row(ui, "FM Ratio", &mut self.patch.fm_ratio, 0.25..=8.0, 2);
-                dirty_dsp |= slider_row(ui, "FM Depth", &mut self.patch.fm_index, 0.0..=6.0, 2);
-                dirty_dsp |= slider_row(ui, "Sub Osc", &mut self.patch.sub_mix, 0.0..=1.0, 2);
-                dirty_dsp |= slider_row(
+                dirty_dsp |= slider_row_unit(ui, "FM Ratio", &mut self.patch.fm_ratio, 0.25..=8.0, 2, "x");
+                dirty_dsp |= slider_row_unit(ui, "FM Depth", &mut self.patch.fm_index, 0.0..=6.0, 2, " rad");
+                dirty_dsp |= slider_row(&mut *ui, "Sub Osc", &mut self.patch.sub_mix, 0.0..=1.0, 2);
+                dirty_dsp |= slider_row_unit(
                     ui,
-                    "Detune ct",
+                    "Detune",
                     &mut self.patch.detune_cents,
                     -50.0..=50.0,
                     1,
+                    " ct",
                 );
                 dirty_dsp |= slider_row(ui, "Out Gain", &mut self.patch.master_gain, 0.0..=1.0, 2);
             });
 
             panel_card(&mut cols[1], "SVF LOW-PASS FILTER (clean_dsp)", 232.0, |ui| {
-                dirty_dsp |= slider_row(
+                dirty_dsp |= slider_row_unit(
                     ui,
-                    "Cutoff Hz",
+                    "Cutoff",
                     &mut self.patch.filter_cutoff_hz,
                     60.0..=16_000.0,
                     0,
+                    " Hz",
                 );
-                dirty_dsp |= slider_row(
+                dirty_dsp |= slider_row_unit(
                     ui,
-                    "Resonance Q",
+                    "Resonance",
                     &mut self.patch.filter_resonance_q,
                     0.3..=8.0,
                     2,
+                    " Q",
                 );
-                dirty_dsp |= slider_row(
+                dirty_dsp |= slider_row_unit(
                     ui,
-                    "Env Mod Hz",
+                    "Env Mod",
                     &mut self.patch.filter_env_hz,
                     0.0..=10_000.0,
                     0,
+                    " Hz",
                 );
                 ui.add_space(6.0);
                 dirty_dsp |= draw_interactive_svf_response(ui, &mut self.patch, 110.0);
@@ -1498,12 +1575,12 @@ impl SynthApp {
 
             panel_card(&mut cols[2], "ADSR & FILTER ENVELOPE", 232.0, |ui| {
                 dirty_dsp |=
-                    slider_row(ui, "Attack s", &mut self.patch.adsr.attack_s, 0.001..=1.0, 3);
+                    slider_row_unit(ui, "Attack", &mut self.patch.adsr.attack_s, 0.001..=1.0, 3, " s");
                 dirty_dsp |=
-                    slider_row(ui, "Decay s", &mut self.patch.adsr.decay_s, 0.01..=1.5, 2);
+                    slider_row_unit(ui, "Decay", &mut self.patch.adsr.decay_s, 0.01..=1.5, 2, " s");
                 dirty_dsp |= slider_row(ui, "Sustain", &mut self.patch.adsr.sustain, 0.0..=1.0, 2);
                 dirty_dsp |=
-                    slider_row(ui, "Release s", &mut self.patch.adsr.release_s, 0.01..=2.0, 2);
+                    slider_row_unit(ui, "Release", &mut self.patch.adsr.release_s, 0.01..=2.0, 2, " s");
                 ui.add_space(4.0);
                 dirty_dsp |= draw_interactive_adsr_filter(ui, &mut self.patch, 86.0);
             });
@@ -1578,7 +1655,11 @@ impl SynthApp {
                         .add(
                             egui::DragValue::new(&mut note_i)
                                 .range(24..=96)
-                                .prefix(format!("Step {:02} ", st_idx + 1)),
+                                .prefix(format!("Step {:02} ", st_idx + 1))
+                                .custom_formatter(|n, _| {
+                                    let midi = n.round().clamp(0.0, 127.0) as u8;
+                                    format!("{midi} ({})", midi_note_name(midi))
+                                }),
                         )
                         .changed()
                     {
@@ -1742,7 +1823,7 @@ impl SynthApp {
             .inner_margin(egui::Margin::symmetric(10, 6))
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new(".cscript Presets:").size(11.5).color(MUTED));
+                    ui.label(RichText::new("Cue Script Presets:").size(11.5).color(MUTED));
                     for (lbl, pat) in [
                         ("Techno 126", GrooveboxPattern::warehouse_techno()),
                         ("House 122", GrooveboxPattern::deep_house_swing()),
@@ -1757,7 +1838,7 @@ impl SynthApp {
                             self.refresh_cscript_from_pattern();
                             dirty = true;
                             self.status = Some(format!(
-                                "Loaded .cscript preset: {}",
+                                "Loaded Cue Script preset: {}",
                                 self.groove_pattern.name
                             ));
                         }
@@ -1766,7 +1847,7 @@ impl SynthApp {
                     ui.separator();
                     if ui.button("Sync from Pattern").clicked() {
                         self.refresh_cscript_from_pattern();
-                        self.status = Some("Synced .cscript editor from active Groovebox pattern".into());
+                        self.status = Some("Synced Cue Script editor from active Groovebox pattern".into());
                     }
 
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -1801,7 +1882,7 @@ impl SynthApp {
                                 }
                                 Err(e) => {
                                     self.cscript_parse = Err(e.clone());
-                                    self.status = Some(format!(".cscript error: {e}"));
+                                    self.status = Some(format!("Cue Script error: {e}"));
                                 }
                             }
                         }
@@ -1824,29 +1905,46 @@ impl SynthApp {
                                     self.cscript_parse = Ok((self.groove_pattern.clone(), summary.clone()));
                                     dirty = true;
                                     self.status = Some(format!(
-                                        "Applied .cscript '{}' ({} rules)",
+                                        "Applied Cue Script '{}' ({} rules)",
                                         self.groove_pattern.name,
                                         summary.rules.len()
                                     ));
                                 }
                                 Err(e) => {
                                     self.cscript_parse = Err(e.clone());
-                                    self.status = Some(format!(".cscript error: {e}"));
+                                    self.status = Some(format!("Cue Script error: {e}"));
                                 }
                             }
                         }
+                    });
+                });
 
-                        if ui.button("Export .cscript").clicked() {
-                            let out = Self::pattern_cscript_path();
-                            if let Some(parent) = out.parent() {
-                                let _ = std::fs::create_dir_all(parent);
-                            }
-                            self.status = match std::fs::write(&out, &self.cscript_text) {
+                ui.add_space(4.0);
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("Stem Target:").size(11.0).color(MUTED));
+                    for stem in StemChopKind::ALL {
+                        if ui.selectable_label(self.stem_chop == stem, stem.label()).clicked() {
+                            self.stem_chop = stem;
+                        }
+                    }
+
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.button("Export AudioLink Bank").clicked() {
+                            let bank = AudioLinkPresetBank::build(
+                                format!("Combine Synth Deck {} Bank", self.target_deck.letter()),
+                                self.target_deck,
+                                self.stem_chop,
+                                self.audio.sample_rate,
+                                self.bank.clone(),
+                                self.groove_pattern.clone(),
+                            );
+                            let out = std::env::temp_dir().join("combine-synth-audiolink-bank.json");
+                            self.status = match bank.save_json(&out) {
                                 Ok(()) => Some(format!(
-                                    "Exported Trellis/DECKS .cscript -> {}",
+                                    "Exported AudioLink/combine-link bank → {}",
                                     out.display()
                                 )),
-                                Err(e) => Some(format!("Failed writing .cscript: {e}")),
+                                Err(e) => Some(e),
                             };
                         }
 
@@ -1862,7 +1960,7 @@ impl SynthApp {
                                 self.stem_chop,
                             ) {
                                 Ok(()) => Some(format!(
-                                    "Exported Deck {} {} stem-chop .cscript -> {}",
+                                    "Exported Deck {} {} stem-chop .cscript → {}",
                                     self.target_deck.letter(),
                                     self.stem_chop.label(),
                                     out.display()
@@ -1871,29 +1969,18 @@ impl SynthApp {
                             };
                         }
 
-                        if ui.button("Export AudioLink Bank").clicked() {
-                            let bank = AudioLinkPresetBank::build(
-                                format!("Combine Synth Deck {} Bank", self.target_deck.letter()),
-                                self.target_deck,
-                                self.stem_chop,
-                                self.audio.sample_rate,
-                                self.bank.clone(),
-                                self.groove_pattern.clone(),
-                            );
-                            let out = std::env::temp_dir().join("combine-synth-audiolink-bank.json");
-                            self.status = match bank.save_json(&out) {
+                        if ui.button("Export .cscript").clicked() {
+                            let out = Self::pattern_cscript_path();
+                            if let Some(parent) = out.parent() {
+                                let _ = std::fs::create_dir_all(parent);
+                            }
+                            self.status = match std::fs::write(&out, &self.cscript_text) {
                                 Ok(()) => Some(format!(
-                                    "Exported AudioLink/combine-link bank -> {}",
+                                    "Exported Cue Script → {}",
                                     out.display()
                                 )),
-                                Err(e) => Some(e),
+                                Err(e) => Some(format!("Failed writing .cscript: {e}")),
                             };
-                        }
-
-                        for stem in StemChopKind::ALL {
-                            if ui.selectable_label(self.stem_chop == stem, stem.label()).clicked() {
-                                self.stem_chop = stem;
-                            }
                         }
                     });
                 });
@@ -1901,9 +1988,9 @@ impl SynthApp {
 
         ui.add_space(6.0);
 
-        // Two-column split: Full .cscript Editor (left) + Live Preview Snippet & Inspector (right)
+        // Two-column split: Full Cue Script Editor (left) + Live Preview Snippet & Inspector (right)
         ui.columns(2, |cols| {
-            panel_card(&mut cols[0], "FULL .CSCRIPT EDITOR (TRELLIS / DECKS)", 540.0, |ui| {
+            panel_card(&mut cols[0], "FULL CUE SCRIPT EDITOR (.CSCRIPT · TRELLIS / DECKS)", 505.0, |ui| {
                 ui.horizontal(|ui| {
                     let line_count = self.cscript_text.lines().count();
                     let badge_col = if self.cscript_dirty { WARN } else { OK_TEXT };
@@ -1937,7 +2024,7 @@ impl SynthApp {
                     .show(ui, |ui| {
                         egui::ScrollArea::vertical()
                             .id_salt("cscript_editor_scroll")
-                            .max_height(482.0)
+                            .max_height(446.0)
                             .show(ui, |ui| {
                                 let resp = ui.add(
                                     egui::TextEdit::multiline(&mut self.cscript_text)
@@ -1955,7 +2042,7 @@ impl SynthApp {
                     });
             });
 
-            panel_card(&mut cols[1], "LIVE PREVIEW SNIPPET & PARSED TRIGGERS", 540.0, |ui| {
+            panel_card(&mut cols[1], "LIVE PREVIEW SNIPPET & PARSED TRIGGERS", 505.0, |ui| {
                 // Validation Status Banner
                 match &self.cscript_parse {
                     Ok((parsed_pat, summary)) => {
@@ -1966,20 +2053,23 @@ impl SynthApp {
                             .inner_margin(6)
                             .show(ui, |ui| {
                                 ui.set_width(ui.available_width());
-                                ui.label(
-                                    RichText::new(format!(
-                                        "VALID · {} · {:.1} BPM · Swing {:.0}% · {} rules · {} steps ({} drum / {} synth)",
-                                        parsed_pat.name,
-                                        parsed_pat.bpm,
-                                        parsed_pat.swing * 100.0,
-                                        summary.rules.len(),
-                                        summary.active_steps,
-                                        summary.drum_hits,
-                                        summary.synth_hits
-                                    ))
-                                    .monospace()
-                                    .size(10.5)
-                                    .color(OK_TEXT),
+                                ui.add(
+                                    egui::Label::new(
+                                        RichText::new(format!(
+                                            "VALID · {} · {:.1} BPM · Swing {:.0}% · {} rules · {} steps ({} drum / {} synth)",
+                                            parsed_pat.name,
+                                            parsed_pat.bpm,
+                                            parsed_pat.swing * 100.0,
+                                            summary.rules.len(),
+                                            summary.active_steps,
+                                            summary.drum_hits,
+                                            summary.synth_hits
+                                        ))
+                                        .monospace()
+                                        .size(10.5)
+                                        .color(OK_TEXT),
+                                    )
+                                    .wrap(),
                                 );
                             });
                     }
@@ -1991,11 +2081,14 @@ impl SynthApp {
                             .inner_margin(6)
                             .show(ui, |ui| {
                                 ui.set_width(ui.available_width());
-                                ui.label(
-                                    RichText::new(format!("PARSE ERROR · {err}"))
-                                        .monospace()
-                                        .size(10.5)
-                                        .color(CORAL),
+                                ui.add(
+                                    egui::Label::new(
+                                        RichText::new(format!("PARSE ERROR · {err}"))
+                                            .monospace()
+                                            .size(10.5)
+                                            .color(CORAL),
+                                    )
+                                    .wrap(),
                                 );
                             });
                     }
@@ -2022,7 +2115,7 @@ impl SynthApp {
                         ui.set_width(ui.available_width());
                         egui::ScrollArea::vertical()
                             .id_salt("cscript_preview_scroll")
-                            .max_height(280.0)
+                            .max_height(246.0)
                             .show(ui, |ui| {
                                 for line in self.cscript_text.lines() {
                                     let t = line.trim();
@@ -2073,7 +2166,7 @@ impl SynthApp {
 
                 if let Ok((parsed_pat, _)) = &self.cscript_parse {
                     let gap = 4.0;
-                    let step_w = ((ui.available_width() - gap * 15.0) / 16.0).max(20.0);
+                    let step_w = ((ui.available_width() - gap * 15.0) / 16.0).floor().max(18.0);
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = gap;
                         for idx in 0..NUM_STEPS {
@@ -2174,14 +2267,27 @@ fn slider_row(
     range: std::ops::RangeInclusive<f32>,
     decimals: usize,
 ) -> bool {
+    slider_row_unit(ui, label, val, range, decimals, "")
+}
+
+fn slider_row_unit(
+    ui: &mut egui::Ui,
+    label: &str,
+    val: &mut f32,
+    range: std::ops::RangeInclusive<f32>,
+    decimals: usize,
+    suffix: &str,
+) -> bool {
     let mut changed = false;
     ui.horizontal(|ui| {
         ui.allocate_ui(Vec2::new(68.0, 18.0), |ui| {
             ui.label(RichText::new(label).size(11.0).color(MUTED));
         });
-        changed = ui
-            .add(egui::Slider::new(val, range).fixed_decimals(decimals))
-            .changed();
+        let mut slider = egui::Slider::new(val, range).fixed_decimals(decimals);
+        if !suffix.is_empty() {
+            slider = slider.suffix(suffix);
+        }
+        changed = ui.add(slider).changed();
     });
     changed
 }
@@ -2523,6 +2629,12 @@ mod tests {
                 app.render_ui(ui);
             });
             out.textures_delta.clear();
+            assert_eq!(app.active_voices_display, 0);
         }
+        assert_eq!(UiTab::ALL[2].1, "Cue Script");
+        assert_eq!(
+            EhDeckTarget::ALL.map(|d| d.letter()),
+            ['E', 'F', 'G', 'H']
+        );
     }
 }

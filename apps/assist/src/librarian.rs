@@ -18,6 +18,19 @@ pub struct LibraryAudit {
     pub duplicate_title_artist_groups: usize,
 }
 
+impl LibraryAudit {
+    pub fn empty() -> Self {
+        Self {
+            total_active: 0,
+            missing_bpm: 0,
+            missing_key: 0,
+            missing_genre: 0,
+            missing_cues: 0,
+            duplicate_title_artist_groups: 0,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct TrackSummary {
     pub id: i64,
@@ -35,6 +48,17 @@ pub struct GigProposal {
     pub min_bpm: f64,
     pub max_bpm: f64,
     pub tracks: Vec<TrackSummary>,
+}
+
+impl GigProposal {
+    pub fn empty(start_key: impl Into<String>, min_bpm: f64, max_bpm: f64) -> Self {
+        Self {
+            start_key: start_key.into(),
+            min_bpm,
+            max_bpm,
+            tracks: Vec::new(),
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -570,11 +594,11 @@ pub fn build_mashup_curve_preset(
     ];
 
     let name = if harmonic_score >= 0.88 && band.vocal_clash_risk < 0.30 {
-        format!("Harmonic Stem Lock ({} -> {})", short_tag(from_label), short_tag(to_label))
+        format!("Harmonic Stem Lock ({} → {})", short_tag(from_label), short_tag(to_label))
     } else if band.vocal_clash_risk >= 0.42 {
-        format!("Vocal Duck & Bass Swap ({} -> {})", short_tag(from_label), short_tag(to_label))
+        format!("Vocal Duck & Bass Swap ({} → {})", short_tag(from_label), short_tag(to_label))
     } else {
-        format!("8-Bar Low Swap ({} -> {})", short_tag(from_label), short_tag(to_label))
+        format!("8-Bar Low Swap ({} → {})", short_tag(from_label), short_tag(to_label))
     };
 
     MashupCurvePreset {
@@ -993,8 +1017,8 @@ pub fn demo_smart_set_plan() -> SmartSetPlan {
 
     SmartSetPlan {
         start_key: "8A".into(),
-        min_bpm: 120.0,
-        max_bpm: 126.0,
+        min_bpm: 122.0,
+        max_bpm: 128.0,
         tracks,
         transitions,
         average_compatibility: avg,
@@ -1115,8 +1139,8 @@ pub fn demo_audit() -> (LibraryAudit, GigProposal) {
         },
         GigProposal {
             start_key: "8A".into(),
-            min_bpm: 120.0,
-            max_bpm: 126.0,
+            min_bpm: 122.0,
+            max_bpm: 128.0,
             tracks: vec![
                 TrackSummary {
                     id: 1,
@@ -1131,7 +1155,7 @@ pub fn demo_audit() -> (LibraryAudit, GigProposal) {
                     id: 2,
                     title: "Atmosphere".into(),
                     artist: "Kerri Chandler".into(),
-                    bpm: Some(124.0),
+                    bpm: Some(125.0),
                     key_text: "9A".into(),
                     genre: "Deep House".into(),
                     cue_count: 6,
@@ -1140,7 +1164,7 @@ pub fn demo_audit() -> (LibraryAudit, GigProposal) {
                     id: 3,
                     title: "Raw Silk".into(),
                     artist: "Chris Stussy".into(),
-                    bpm: Some(126.0),
+                    bpm: Some(128.0),
                     key_text: "9B".into(),
                     genre: "Minimal / Deep Tech".into(),
                     cue_count: 5,

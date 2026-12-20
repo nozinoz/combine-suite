@@ -193,6 +193,40 @@ impl AdsrEnv {
     }
 }
 
+/// Copy-only DSP parameters of `SynthPatch` (zero heap allocation for RT audio queue).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PatchParams {
+    pub carrier_wave: Waveform,
+    pub mod_wave: Waveform,
+    pub fm_ratio: f32,
+    pub fm_index: f32,
+    pub detune_cents: f32,
+    pub sub_mix: f32,
+    pub adsr: AdsrParams,
+    pub filter_cutoff_hz: f32,
+    pub filter_resonance_q: f32,
+    pub filter_env_hz: f32,
+    pub master_gain: f32,
+}
+
+impl From<&SynthPatch> for PatchParams {
+    fn from(p: &SynthPatch) -> Self {
+        Self {
+            carrier_wave: p.carrier_wave,
+            mod_wave: p.mod_wave,
+            fm_ratio: p.fm_ratio,
+            fm_index: p.fm_index,
+            detune_cents: p.detune_cents,
+            sub_mix: p.sub_mix,
+            adsr: p.adsr,
+            filter_cutoff_hz: p.filter_cutoff_hz,
+            filter_resonance_q: p.filter_resonance_q,
+            filter_env_hz: p.filter_env_hz,
+            master_gain: p.master_gain,
+        }
+    }
+}
+
 /// Complete subtractive + 2-op FM synthesizer patch.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct SynthPatch {
@@ -208,6 +242,22 @@ pub struct SynthPatch {
     pub filter_resonance_q: f32,
     pub filter_env_hz: f32,
     pub master_gain: f32,
+}
+
+impl SynthPatch {
+    pub fn apply_params(&mut self, p: PatchParams) {
+        self.carrier_wave = p.carrier_wave;
+        self.mod_wave = p.mod_wave;
+        self.fm_ratio = p.fm_ratio;
+        self.fm_index = p.fm_index;
+        self.detune_cents = p.detune_cents;
+        self.sub_mix = p.sub_mix;
+        self.adsr = p.adsr;
+        self.filter_cutoff_hz = p.filter_cutoff_hz;
+        self.filter_resonance_q = p.filter_resonance_q;
+        self.filter_env_hz = p.filter_env_hz;
+        self.master_gain = p.master_gain;
+    }
 }
 
 impl Default for SynthPatch {

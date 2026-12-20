@@ -85,6 +85,35 @@ pub struct DraftDiffOp {
 }
 
 impl DraftDiffOp {
+    /// Human-readable action badge for the UI (without raw snake_case dev names).
+    pub fn action_display_label(&self) -> &'static str {
+        match self.action.as_str() {
+            "propose_set_slot" => "Set Slot",
+            "propose_gig_order_slot" => "Gig Order",
+            "propose_mashup_curve_preset" => "Mashup Curve",
+            "flag_phrase_boundary_gap" => "Phrase Cue Check",
+            "propose_ghost_cues_fill_empty" => "Fill Ghost Cues",
+            "flag_spectral_forensics" => "Spectral Triage",
+            "propose_trellis_lane" => "Automation Lane",
+            "diagnose_missing_track" => "Missing File",
+            "diagnose_incomplete_metadata" => "Metadata Gap",
+            _ => "Proposal",
+        }
+    }
+
+    /// Human-readable target subtitle for the UI (without raw SQLite table names).
+    pub fn target_display_label(&self) -> String {
+        let kind = match self.target_table.as_str() {
+            "gig_item" => "Set Slot",
+            "cue" => "Cue Track",
+            "record" => "Library Track",
+            "trellis_lane" => "Automation Lane",
+            "mashup_preset" => "Mashup Pair",
+            _ => "Item",
+        };
+        format!("{kind} #{}", self.target_id)
+    }
+
     /// Toggles `target` decision (`Accepted` or `Rejected`), returning to `Pending` if already selected.
     pub fn toggle_decision(&mut self, target: DraftOpDecision) -> DraftOpDecision {
         self.decision = if self.decision == target {
@@ -236,6 +265,15 @@ pub struct AssistDraftBundle {
 }
 
 impl AssistDraftBundle {
+    pub fn empty() -> Self {
+        Self {
+            schema: ASSIST_BUNDLE_SCHEMA.into(),
+            db_path: String::new(),
+            read_only_enforced: false,
+            drafts: Vec::new(),
+        }
+    }
+
     pub fn to_json_pretty(&self) -> Result<String, String> {
         serde_json::to_string_pretty(self)
             .map_err(|e| format!("Serialize Assist draft bundle failed: {e}"))
@@ -372,9 +410,22 @@ fn load_extended_tracks(db_path: &Path) -> Result<(bool, Vec<ExtendedTrackRow>),
     Ok((ro_ok, rows.filter_map(Result::ok).collect()))
 }
 
-fn phase_label(idx: usize, total: usize) -> &'static str {
+fn phase_label(idx: usize, total: usize, prev_bpm: Option<f64>, cur_bpm: Option<f64>) -> &'static str {
     if total <= 1 {
         return "Peak";
+    }
+    if total == 2 {
+        return if idx == 0 { "Warmup" } else { "Peak" };
+    }
+    if total == 3 {
+        return match idx {
+            0 => "Warmup",
+            1 => "Build",
+            _ => match (prev_bpm, cur_bpm) {
+                (Some(p), Some(c)) if c + 0.25 < p => "Cooldown",
+                _ => "Peak",
+            },
+        };
     }
     let frac = idx as f32 / (total - 1) as f32;
     if frac < 0.25 {
@@ -384,7 +435,48 @@ fn phase_label(idx: usize, total: usize) -> &'static str {
     } else if frac < 0.82 {
         "Peak"
     } else {
-        "Cooldown"
+        match (prev_bpm, cur_bpm) {
+            (Some(p), Some(c)) if c + 0.25 < p => "Cooldown",
+            _ => "Peak",
+        }
+    }
+}
+
+pub fn field_display_label(field: &str) -> String {
+    match field {
+        "slot" => "Slot".into(),
+        "energy_phase" => "Phase".into(),
+        "bpm" => "BPM".into(),
+        "key" => "Key".into(),
+        "harmonic_from_prev" => "Harmonic".into(),
+        "gig_order" => "Gig Order".into(),
+        "vocal_presence" => "Vocal".into(),
+        "bass_density" => "Bass".into(),
+        "compatibility" => "Compat".into(),
+        "eq_strategy" => "EQ Plan".into(),
+        "phrase_ready" => "Phrases".into(),
+        "cue_count" => "Cues".into(),
+        "missing_phrases" => "Missing".into(),
+        "mashup_preset" => "Preset".into(),
+        "transition_bars" => "Bars".into(),
+        "bass_swap_bar" => "Bass Swap".into(),
+        "vocal_duck_db" => "Vocal Duck".into(),
+        "hpf_sweep_hz" => "HPF Hz".into(),
+        "overall_score" => "Score".into(),
+        "vocal_clash_risk" => "Vocal Clash".into(),
+        "bass_clash_risk" => "Bass Clash".into(),
+        "triage_status" => "Status".into(),
+        "recommended_action" => "Action".into(),
+        "suggested_action" => "Action".into(),
+        "diagnostic" => "Diagnostic".into(),
+        "rule" => "Rule".into(),
+        "slots" => "Slots".into(),
+        "flags" => "Flags".into(),
+        "deck" => "Deck".into(),
+        "element" => "Lane".into(),
+        "mode" => "Mode".into(),
+        "ticks" => "Ticks".into(),
+        other => other.replace('_', " "),
     }
 }
 
@@ -403,7 +495,8 @@ pub fn generate_set_arc_draft(
     let mut arc_slots = Vec::with_capacity(total);
 
     for (idx, t) in set.tracks.iter().enumerate() {
-        let phase = phase_label(idx, total);
+        let prev_bpm = idx.checked_sub(1).and_then(|p| set.tracks.get(p)).and_then(|p| p.bpm);
+        let phase = phase_label(idx, total, prev_bpm, t.bpm);
         let prev_key = idx
             .checked_sub(1)
             .and_then(|p| set.tracks.get(p))
@@ -451,6 +544,11 @@ pub fn generate_set_arc_draft(
         }));
     }
 
+    let summary_arc = if total <= 3 {
+        "Warmup → Build → Peak"
+    } else {
+        "Warmup → Build → Peak → Cooldown"
+    };
     Ok(ReviewableDiffDraft {
         schema: ASSIST_DRAFT_SCHEMA.into(),
         draft_id: "draft-set-arc-01".into(),
@@ -458,7 +556,7 @@ pub fn generate_set_arc_draft(
         title: format!("Camelot Energy Set Arc ({start_key}, {min_bpm:.0}-{max_bpm:.0} BPM)"),
         read_only_verified: ro_ok,
         summary: format!(
-            "{} tracks ordered across Warmup/Build/Peak/Cooldown arc from {start_key}",
+            "{} tracks ordered across {summary_arc} arc from {start_key}",
             total
         ),
         operations: ops,
@@ -629,7 +727,7 @@ pub fn generate_trellis_lane_draft(
         let label = set
             .tracks
             .get(i)
-            .map(|t| format!("{} -> next (Deck {})", t.title, (b'A' + deck) as char))
+            .map(|t| format!("{} → next (Deck {})", t.title, (b'A' + deck) as char))
             .unwrap_or_else(|| format!("Transition {} (Deck {})", i + 1, (b'A' + deck) as char));
 
         ops.push(DraftDiffOp {
@@ -878,7 +976,7 @@ pub fn generate_smart_set_mashup_draft(
             op_id: format!("smart-mashup-{:02}-{}", idx + 1, preset.preset_id),
             target_table: "mashup_preset".into(),
             target_id: tr.from_id,
-            track_label: format!("{} -> {}", tr.from_label, tr.to_label),
+            track_label: format!("{} → {}", tr.from_label, tr.to_label),
             action: "propose_mashup_curve_preset".into(),
             before: json!({
                 "mashup_preset": null,
@@ -961,28 +1059,34 @@ pub fn demo_draft_bundle() -> AssistDraftBundle {
         .tracks
         .iter()
         .enumerate()
-        .map(|(idx, t)| DraftDiffOp {
-            op_id: format!("arc-slot-{:02}", idx + 1),
-            target_table: "gig_item".into(),
-            target_id: t.id,
-            track_label: format!("{} - {}", t.artist, t.title),
-            action: "propose_set_slot".into(),
-            before: json!({ "slot": null }),
-            after: json!({
-                "slot": idx + 1,
-                "energy_phase": phase_label(idx, set.tracks.len()),
-                "bpm": t.bpm,
-                "key": t.key_text,
-            }),
-            confidence: 0.94,
-            rationale: format!(
-                "{} phase slot #{} ({:.1} BPM, {})",
-                phase_label(idx, set.tracks.len()),
-                idx + 1,
-                t.bpm.unwrap_or(0.0),
-                t.key_text
-            ),
-            decision: DraftOpDecision::Pending,
+        .map(|(idx, t)| {
+            let prev_bpm = idx
+                .checked_sub(1)
+                .and_then(|p| set.tracks.get(p))
+                .and_then(|p| p.bpm);
+            let phase = phase_label(idx, set.tracks.len(), prev_bpm, t.bpm);
+            DraftDiffOp {
+                op_id: format!("arc-slot-{:02}", idx + 1),
+                target_table: "gig_item".into(),
+                target_id: t.id,
+                track_label: format!("{} - {}", t.artist, t.title),
+                action: "propose_set_slot".into(),
+                before: json!({ "slot": null }),
+                after: json!({
+                    "slot": idx + 1,
+                    "energy_phase": phase,
+                    "bpm": t.bpm,
+                    "key": t.key_text,
+                }),
+                confidence: 0.94,
+                rationale: format!(
+                    "{phase} phase slot #{} ({:.1} BPM, {})",
+                    idx + 1,
+                    t.bpm.unwrap_or(0.0),
+                    t.key_text
+                ),
+                decision: DraftOpDecision::Pending,
+            }
         })
         .collect();
 
@@ -1017,7 +1121,7 @@ pub fn demo_draft_bundle() -> AssistDraftBundle {
         op_id: "trellis-lane-01".into(),
         target_table: "trellis_lane".into(),
         target_id: 1,
-        track_label: "Roy Davis Jr. -> Kerri Chandler (Deck A)".into(),
+        track_label: "Roy Davis Jr. → Kerri Chandler (Deck A)".into(),
         action: "propose_trellis_lane".into(),
         before: json!(null),
         after: json!({ "deck": 0, "element": "Filter", "mode": "overlay", "ticks": [0, 3840, 7680] }),
@@ -1079,7 +1183,7 @@ pub fn demo_draft_bundle() -> AssistDraftBundle {
             op_id: format!("smart-mashup-{:02}-{}", idx + 1, tr.mashup_preset.preset_id),
             target_table: "mashup_preset".into(),
             target_id: tr.from_id,
-            track_label: format!("{} -> {}", tr.from_label, tr.to_label),
+            track_label: format!("{} → {}", tr.from_label, tr.to_label),
             action: "propose_mashup_curve_preset".into(),
             before: json!({
                 "mashup_preset": null,
@@ -1107,16 +1211,16 @@ pub fn demo_draft_bundle() -> AssistDraftBundle {
 
     AssistDraftBundle {
         schema: ASSIST_BUNDLE_SCHEMA.into(),
-        db_path: "preview://SQLITE_OPEN_READ_ONLY".into(),
+        db_path: "demo://library.db".into(),
         read_only_enforced: true,
         drafts: vec![
             ReviewableDiffDraft {
                 schema: ASSIST_DRAFT_SCHEMA.into(),
                 draft_id: "draft-set-arc-01".into(),
                 pipeline: DraftPipelineKind::SetArcBuilder,
-                title: "Camelot Energy Set Arc (8A, 120-126 BPM)".into(),
+                title: "Camelot Energy Set Arc (8A, 122-128 BPM)".into(),
                 read_only_verified: true,
-                summary: "3 tracks ordered across Warmup -> Peak -> Cooldown arc from 8A".into(),
+                summary: "3 tracks ordered across Warmup (122 BPM) → Build (125 BPM) → Peak (128 BPM) from 8A".into(),
                 operations: arc_ops,
                 payload: json!({ "start_key": "8A" }),
             },
@@ -1357,5 +1461,24 @@ mod tests {
         let accepted_json = bundle.accepted_summary_json().unwrap();
         assert!(accepted_json.contains("combine.assist.accepted.v1"));
         assert!(accepted_json.contains(&mashup_id));
+    }
+
+    #[test]
+    fn demo_set_arc_follows_ascending_warmup_build_peak_bpm() {
+        let bundle = demo_draft_bundle();
+        let arc = &bundle.drafts[0];
+        assert_eq!(arc.operations.len(), 3);
+        let phases: Vec<&str> = arc
+            .operations
+            .iter()
+            .filter_map(|op| op.after.get("energy_phase").and_then(|v| v.as_str()))
+            .collect();
+        let bpms: Vec<f64> = arc
+            .operations
+            .iter()
+            .filter_map(|op| op.after.get("bpm").and_then(|v| v.as_f64()))
+            .collect();
+        assert_eq!(phases, vec!["Warmup", "Build", "Peak"]);
+        assert_eq!(bpms, vec![122.0, 125.0, 128.0]);
     }
 }

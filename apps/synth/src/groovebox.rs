@@ -117,6 +117,38 @@ impl ChordVoicing {
     }
 }
 
+/// Copy-only DSP parameters for one Groovebox pad (zero heap allocation on RT thread).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PadParams {
+    pub index: usize,
+    pub kind: PadVoiceKind,
+    pub base_hz: f32,
+    pub decay_s: f32,
+    pub tone: f32,
+    pub gain: f32,
+    pub pan: f32,
+    pub choke_group: Option<u8>,
+    pub midi_root: u8,
+    pub voicing: ChordVoicing,
+}
+
+impl From<&GroovePadSpec> for PadParams {
+    fn from(s: &GroovePadSpec) -> Self {
+        Self {
+            index: s.index,
+            kind: s.kind,
+            base_hz: s.base_hz,
+            decay_s: s.decay_s,
+            tone: s.tone,
+            gain: s.gain,
+            pan: s.pan,
+            choke_group: s.choke_group,
+            midi_root: s.midi_root,
+            voicing: s.voicing,
+        }
+    }
+}
+
 /// Configuration for one of the 16 Groovebox pads.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct GroovePadSpec {
@@ -131,6 +163,21 @@ pub struct GroovePadSpec {
     pub choke_group: Option<u8>,
     pub midi_root: u8,
     pub voicing: ChordVoicing,
+}
+
+impl GroovePadSpec {
+    pub fn apply_params(&mut self, p: PadParams) {
+        self.index = p.index;
+        self.kind = p.kind;
+        self.base_hz = p.base_hz;
+        self.decay_s = p.decay_s;
+        self.tone = p.tone;
+        self.gain = p.gain;
+        self.pan = p.pan;
+        self.choke_group = p.choke_group;
+        self.midi_root = p.midi_root;
+        self.voicing = p.voicing;
+    }
 }
 
 /// Default 16-pad Maschine-style kit (12 synthesized drum pads + 4 Poly Synth bass/chord pads).
@@ -1402,7 +1449,7 @@ impl GrooveboxEngine {
 
         if spec.kind.is_drum() {
             if let Some(v) = self.voices.get_mut(pad_idx) {
-                v.spec = spec.clone();
+                v.spec.apply_params(PadParams::from(spec));
                 v.trigger(velocity, accent, self.sample_rate);
             }
         } else {
@@ -1411,9 +1458,8 @@ impl GrooveboxEngine {
             } else {
                 velocity.clamp(0.0, 1.0)
             };
-            let notes = spec.voicing.expand_notes(spec.midi_root);
-            for n in notes {
-                synth.note_on(n, vel);
+            for &iv in spec.voicing.intervals() {
+                synth.note_on(spec.midi_root.saturating_add(iv).min(127), vel);
             }
         }
     }
@@ -1424,8 +1470,8 @@ impl GrooveboxEngine {
         }
         let spec = &self.pads[pad_idx];
         if !spec.kind.is_drum() {
-            for n in spec.voicing.expand_notes(spec.midi_root) {
-                synth.note_off(n);
+            for &iv in spec.voicing.intervals() {
+                synth.note_off(spec.midi_root.saturating_add(iv).min(127));
             }
         }
     }
@@ -1457,7 +1503,8 @@ impl GrooveboxEngine {
                 } else {
                     synth_step.velocity.clamp(0.0, 1.0)
                 };
-                for n in synth_step.voicing.expand_notes(synth_step.root_note) {
+                for &iv in synth_step.voicing.intervals() {
+                    let n = synth_step.root_note.saturating_add(iv).min(127);
                     synth.note_on(n, vel);
                     self.active_synth_notes.push(n);
                 }
