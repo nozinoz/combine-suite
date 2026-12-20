@@ -248,6 +248,10 @@ impl Pre {
     /// right-justified inside `ui` so it never overflows the right edge of the window.
     pub fn bar(&mut self, ui: &mut egui::Ui) {
         self.poll(ui.ctx());
+        if let Some(err) = self.player.as_ref().and_then(Player::take_runtime_error) {
+            self.error = Some(err);
+            self.player = None;
+        }
         let locked = self.gig_lock.load(Relaxed);
         if locked {
             if let Some(p) = &self.player {
@@ -272,7 +276,13 @@ impl Pre {
             });
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.add_space(12.0);
-                ui.add(egui::Label::new(RichText::new(format!("nothing playing \u{00B7} {dev}")).size(11.0).color(theme::GREY)).truncate());
+                let idle_label = format!("nothing playing \u{00B7} {dev}");
+                let warn = crate::prelisten::output_warning(&dev);
+                let lbl = ui.add(egui::Label::new(RichText::new(idle_label).size(11.0).color(theme::GREY)).truncate());
+                if let Some(w) = warn {
+                    lbl.on_hover_text(w);
+                    ui.label(RichText::new("\u{26A0}").size(11.0).color(theme::WARN_TEXT)).on_hover_text(w);
+                }
             });
             return;
         }
@@ -309,6 +319,10 @@ impl Pre {
                     }
                     if playing {
                         ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));
+                    }
+                    if let Some(w) = p.warning.as_deref() {
+                        ui.add_space(4.0);
+                        ui.label(RichText::new("\u{26A0}").size(11.0).color(theme::WARN_TEXT)).on_hover_text(w);
                     }
                     if let Some(e) = &self.error {
                         ui.add_space(6.0);

@@ -11,7 +11,7 @@ use eframe::egui::{self, Color32, RichText};
 
 /// The seven sources of the Source card: title, subtitle, and whether Crate can read it yet.
 pub const SOURCES: [(&str, &str, bool); 7] = [
-    ("rekordbox / Pioneer CDJ USB", "E:\\ Gig stick (exFAT)", true),
+    ("rekordbox / Pioneer CDJ USB", "plug in a rekordbox USB stick", true),
     ("rekordbox on this computer", "its library on C:\\", true),
     ("Serato", "crates and library on C:\\", true),
     ("Traktor", "collection on C:\\", true),

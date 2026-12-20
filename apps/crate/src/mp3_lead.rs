@@ -3,7 +3,7 @@
 //! The lead is the one Harvesta measured against Traktor (1105 + 1152 samples on a tagged MP3, 0.3 ms median residual over 198 tracks).
 //! Read-only: only the first 256 KB of the file is read.
 use combine_library::api::ImportRecord;
-use std::io::Read;
+use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -22,8 +22,25 @@ pub fn traktor_lead(path: &Path) -> Option<(usize, u32)> {
     if !path.extension().map_or(false, |e| e.eq_ignore_ascii_case("mp3")) {
         return None;
     }
+    let mut f = std::fs::File::open(path).ok()?;
+    let mut offset = 0u64;
+    // Skip any leading ID3v2 tags (including >256 KB embedded cover-art headers) via syncsafe size.
+    for _ in 0..8 {
+        f.seek(SeekFrom::Start(offset)).ok()?;
+        let mut hdr = [0u8; 10];
+        if f.read_exact(&mut hdr).is_err() || &hdr[..3] != b"ID3" {
+            break;
+        }
+        let sz = ((hdr[6] as u64 & 0x7f) << 21)
+            | ((hdr[7] as u64 & 0x7f) << 14)
+            | ((hdr[8] as u64 & 0x7f) << 7)
+            | (hdr[9] as u64 & 0x7f);
+        let footer = if hdr[5] & 0x10 != 0 { 10 } else { 0 };
+        offset = offset.checked_add(10 + sz + footer)?;
+    }
+    f.seek(SeekFrom::Start(offset)).ok()?;
     let mut b = Vec::new();
-    std::fs::File::open(path).ok()?.take(1 << 18).read_to_end(&mut b).ok()?;
+    f.take(1 << 18).read_to_end(&mut b).ok()?;
     lead_in(&b)
 }
 
@@ -119,5 +136,27 @@ mod tests {
     #[test]
     fn a_file_with_no_tag_frame_is_not_moved() {
         assert_eq!(lead_in(&tagged(b"abcd", false, 0)), None);
+    }
+
+    #[test]
+    fn traktor_lead_skips_large_id3v2_cover_art_past_256_kb() {
+        let dir = std::env::temp_dir().join(format!("crate-mp3-lead-id3-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("big_cover.mp3");
+        // 512 KB ID3v2 payload (syncsafe 0x00, 0x20, 0x00, 0x00 = 524,288 bytes)
+        let id3_payload_len = 524_288usize;
+        let mut raw = Vec::with_capacity(10 + id3_payload_len + 4096);
+        raw.extend_from_slice(b"ID3");
+        raw.extend_from_slice(&[3, 0, 0]);
+        raw.push(((id3_payload_len >> 21) & 0x7f) as u8);
+        raw.push(((id3_payload_len >> 14) & 0x7f) as u8);
+        raw.push(((id3_payload_len >> 7) & 0x7f) as u8);
+        raw.push((id3_payload_len & 0x7f) as u8);
+        raw.resize(10 + id3_payload_len, 0x55);
+        raw.extend_from_slice(&tagged(b"Info", true, 576));
+        std::fs::write(&p, &raw).unwrap();
+        assert_eq!(traktor_lead(&p), Some((576 + 529 + 1152, 44100)));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

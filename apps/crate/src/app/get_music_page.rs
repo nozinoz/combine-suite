@@ -335,36 +335,8 @@ fn header_btn(ui: &mut egui::Ui, rect: egui::Rect, text: &str, primary: bool) ->
 }
 
 fn status_pill_colors(status: &ConnectionState, configured: bool) -> (String, Color32, Color32, Color32) {
-    match status {
-        ConnectionState::Connected { username, .. } => (
-            format!("Soulseek: Connected as {username}"),
-            theme::OK_FILL,
-            theme::OK_LINE,
-            theme::OK_TEXT,
-        ),
-        ConnectionState::Connecting => (
-            "Soulseek: Connecting\u{2026}".to_string(),
-            theme::WARN_FILL,
-            theme::WARN_LINE,
-            theme::WARN_TEXT,
-        ),
-        ConnectionState::Error(_) => (
-            "Soulseek: Error".to_string(),
-            theme::DANGER_FILL,
-            theme::DANGER_LINE,
-            theme::DANGER,
-        ),
-        ConnectionState::Disconnected => (
-            if configured {
-                "Soulseek: Disconnected".to_string()
-            } else {
-                "Soulseek: Not configured".to_string()
-            },
-            theme::BOARD_RAISE,
-            theme::LINE2,
-            theme::GREY,
-        ),
-    }
+    let (label, fill, line, ink) = super::prefs_page::soulseek_status_badge(status, configured);
+    (format!("Soulseek: {label}"), fill, line, ink)
 }
 
 fn result_folder(row: &SearchResult) -> String {
@@ -856,19 +828,6 @@ impl CrateApp {
                     if creds.auto_connect && self.shot.is_none() && !cfg!(test) {
                         client.connect(&creds.username, &creds.password);
                     }
-                } else if self.shot.is_none() && !cfg!(test) {
-                    let seed = (soulseek::now_ms() as u64) ^ (std::process::id() as u64);
-                    let u = format!("combine_{:08x}", (seed & 0xFFFF_FFFF) as u32);
-                    let p = format!("cb_{:012x}", seed ^ 0x5A5A_A5A5_1234);
-                    st.username = u.clone();
-                    st.password = p.clone();
-                    st.remember = true;
-                    let _ = soulseek::save_credentials(&soulseek::Credentials {
-                        username: u.clone(),
-                        password: p.clone(),
-                        auto_connect: true,
-                    });
-                    client.connect(&u, &p);
                 }
             }
             // Poll background streaming connection test / catalog search results
@@ -1046,19 +1005,19 @@ impl CrateApp {
             );
 
             let all_rect = egui::Rect::from_min_size(
-                egui::pos2(head.right() - 24.0 - 137.0, head.top() + 16.0),
-                egui::vec2(137.0, 32.0),
+                egui::pos2(head.right() - 24.0 - 146.0, head.top() + 16.0),
+                egui::vec2(146.0, 32.0),
             );
             let list_rect = egui::Rect::from_min_size(
-                egui::pos2(all_rect.left() - 8.0 - 151.0, head.top() + 16.0),
-                egui::vec2(151.0, 32.0),
+                egui::pos2(all_rect.left() - 8.0 - 146.0, head.top() + 16.0),
+                egui::vec2(146.0, 32.0),
             );
 
-            if header_btn(ui, list_rect, "Add a list of songs\u{2026}", false) {
+            if header_btn(ui, list_rect, "Paste track list\u{2026}", false) {
                 let mut st = gm_state().lock().unwrap();
                 st.add_list_open = true;
             }
-            if header_btn(ui, all_rect, "Search all missing", false) {
+            if header_btn(ui, all_rect, "Search want list", false) {
                 let items = {
                     let st = gm_state().lock().unwrap();
                     st.want_items.clone()
@@ -1174,13 +1133,17 @@ impl CrateApp {
 
             match self.gm_tab {
                 0 => {
-                    // Search row + live connection pill
+                    let show_status_bar = {
+                        let st = gm_state().lock().unwrap();
+                        !shot_empty && (st.login_open || !matches!(snap.status, ConnectionState::Connected { .. }))
+                    };
+                    // Search row + live connection pill (pill shown only when Connected strip is hidden, avoiding duplicate Disconnected banners)
                     let mut trigger_search = false;
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 0.0;
                         ui.add_space(24.0);
                         let vt_w = 122.0;
-                        let pill_reserve = if shot_empty { 0.0 } else { 12.0 + 160.0 };
+                        let pill_reserve = if shot_empty || show_status_bar { 0.0 } else { 12.0 + 160.0 };
                         let bw = (main.width()
                             - 24.0
                             - 24.0
@@ -1286,7 +1249,7 @@ impl CrateApp {
                             }
                         }
 
-                        if !shot_empty {
+                        if !shot_empty && !show_status_bar {
                             let pill = at(vt.right() + 12.0, 160.0, 24.0);
                             let (pill_label, fill, line, ink) = status_pill_colors(&snap.status, slsk_configured);
                             let pill_resp = ui.interact(
@@ -1330,10 +1293,6 @@ impl CrateApp {
                     }
 
                     // Compact Soulseek status pill + [Open Soulseek in Prefs] strip (replaces inline User/Pass/Connect form)
-                    let show_status_bar = {
-                        let st = gm_state().lock().unwrap();
-                        !shot_empty && (st.login_open || !matches!(snap.status, ConnectionState::Connected { .. }))
-                    };
                     if show_status_bar {
                         ui.add_space(10.0);
                         if self.draw_soulseek_status_strip(ui, main.width(), &snap.status, slsk_configured) {
@@ -2052,7 +2011,7 @@ impl CrateApp {
             ui.add_space(4.0);
             ui.label(
                 RichText::new(
-                    "Songs you did not have when you needed them. Saved to wantlist.json.",
+                    "Songs you missed in a set or want to find later.",
                 )
                 .size(11.5)
                 .color(theme::GREY),
@@ -2129,10 +2088,31 @@ impl CrateApp {
                                         ui.with_layout(
                                             egui::Layout::right_to_left(egui::Align::Center),
                                             |ui| {
-                                                if small_btn(ui, "\u{2715}", false, true) {
+                                                if ui
+                                                    .add(
+                                                        egui::Button::new(RichText::new("\u{2715}").size(11.0).color(theme::GREY))
+                                                            .fill(theme::BOARD_RAISE)
+                                                            .stroke(egui::Stroke::new(1.0, theme::LINE2))
+                                                            .corner_radius(5.0)
+                                                            .min_size(egui::vec2(22.0, 22.0)),
+                                                    )
+                                                    .on_hover_text("Remove from want list")
+                                                    .clicked()
+                                                {
                                                     remove_id = Some(item.id);
                                                 }
-                                                if small_btn(ui, "\u{1F50D}", false, true) {
+                                                ui.add_space(6.0);
+                                                if ui
+                                                    .add(
+                                                        egui::Button::new(RichText::new("\u{1F50D}").size(11.0).color(theme::ACCENT_TEXT))
+                                                            .fill(theme::ACCENT_FILL)
+                                                            .stroke(egui::Stroke::new(1.0, theme::ACCENT_LINE))
+                                                            .corner_radius(5.0)
+                                                            .min_size(egui::vec2(24.0, 22.0)),
+                                                    )
+                                                    .on_hover_text("Search Soulseek for this track")
+                                                    .clicked()
+                                                {
                                                     *want_to_search =
                                                         Some((Some(item.id), item.query.clone()));
                                                 }
@@ -2205,44 +2185,7 @@ impl CrateApp {
             }
 
             ui.add_space(14.0);
-            let (stream_conn_count, connected_names) = {
-                let st = gm_state().lock().unwrap();
-                let names: Vec<&'static str> = st
-                    .stream_cfg
-                    .accounts
-                    .iter()
-                    .filter(|a| a.connected)
-                    .map(|a| a.provider.label())
-                    .collect();
-                (names.len(), names.join(", "))
-            };
-            let stream_hdr = if stream_conn_count > 0 {
-                format!("STREAMING \u{00B7} {stream_conn_count} connected")
-            } else {
-                "STREAMING".to_string()
-            };
-            ui.label(RichText::new(stream_hdr).size(10.5).color(theme::GREY));
-            ui.add_space(4.0);
-            let stream_desc = if stream_conn_count > 0 {
-                format!("Connected: {connected_names}. Search streaming catalogs and add tracks to your Want list.")
-            } else {
-                "Connect Bandcamp, Beatport, SoundCloud or Tidal, or search public catalogs to add tracks to your Want list.".to_string()
-            };
-            ui.label(RichText::new(stream_desc).size(11.5).color(theme::GREY));
-            ui.add_space(8.0);
-            ui.horizontal(|ui| {
-                let btn_label = if stream_conn_count > 0 {
-                    "Connected"
-                } else {
-                    "Connect"
-                };
-                if small_btn(ui, btn_label, stream_conn_count > 0, true) {
-                    gm_state().lock().unwrap().stream_modal_open = true;
-                }
-                if small_btn(ui, "Search catalog", false, true) {
-                    gm_state().lock().unwrap().stream_modal_open = true;
-                }
-            });
+            draw_streaming_card(ui);
         });
     }
 
@@ -2361,7 +2304,7 @@ impl CrateApp {
                 });
                 ui.add_space(4.0);
                 ui.label(
-                    RichText::new("Saved to %LOCALAPPDATA%\\Combine\\streaming.json. Search Bandcamp or MusicBrainz publicly, or connect Beatport / SoundCloud / Tidal with your API token.")
+                    RichText::new("Tokens are encrypted on this computer. Search Bandcamp or MusicBrainz publicly, or connect Beatport / SoundCloud with your API token.")
                         .size(11.5)
                         .color(theme::GREY),
                 );
@@ -2579,7 +2522,7 @@ impl CrateApp {
                 if results.is_empty() {
                     super::empty_state::empty_box(
                         ui,
-                        "Search Bandcamp, MusicBrainz, Beatport, SoundCloud or Tidal to add tracks to your Want list",
+                        "Search Bandcamp, MusicBrainz, Beatport, or SoundCloud to add tracks to your Want list",
                     );
                 } else {
                     egui::ScrollArea::vertical()
@@ -2789,8 +2732,8 @@ impl CrateApp {
                 egui::pos2(all.left() - 8.0 - 151.0, head.top() + 16.0),
                 egui::vec2(151.0, 32.0),
             );
-            super::gigs_page::btn(ui, list, "Add a list of songs\u{2026}", false, false);
-            super::gigs_page::btn(ui, all, "Search all missing", false, false);
+            super::gigs_page::btn(ui, list, "Paste track list\u{2026}", false, false);
+            super::gigs_page::btn(ui, all, "Search want list", false, false);
 
             ui.add_space(head.bottom() + 13.0 - ui.cursor().top());
             ui.horizontal(|ui| {
@@ -3161,47 +3104,51 @@ impl CrateApp {
                 .color(theme::GREY),
             );
             ui.add_space(14.0);
-            let (stream_conn_count, connected_names) = {
-                let st = gm_state().lock().unwrap();
-                let names: Vec<&'static str> = st
-                    .stream_cfg
-                    .accounts
-                    .iter()
-                    .filter(|a| a.connected)
-                    .map(|a| a.provider.label())
-                    .collect();
-                (names.len(), names.join(", "))
-            };
-            let stream_hdr = if stream_conn_count > 0 {
-                format!("STREAMING \u{00B7} {stream_conn_count} connected")
-            } else {
-                "STREAMING".to_string()
-            };
-            ui.label(RichText::new(stream_hdr).size(10.5).color(theme::GREY));
-            ui.add_space(4.0);
-            let stream_desc = if stream_conn_count > 0 {
-                format!("Connected: {connected_names}. Search streaming catalogs and add tracks to your Want list.")
-            } else {
-                "Connect Bandcamp, Beatport, SoundCloud or Tidal, or search public catalogs to add tracks to your Want list.".to_string()
-            };
-            ui.label(RichText::new(stream_desc).size(11.5).color(theme::GREY));
-            ui.add_space(8.0);
-            ui.horizontal(|ui| {
-                let btn_label = if stream_conn_count > 0 {
-                    "Connected"
-                } else {
-                    "Connect"
-                };
-                if small_btn(ui, btn_label, stream_conn_count > 0, true) {
-                    gm_state().lock().unwrap().stream_modal_open = true;
-                }
-                if small_btn(ui, "Search catalog", false, true) {
-                    gm_state().lock().unwrap().stream_modal_open = true;
-                }
-            });
+            draw_streaming_card(ui);
         });
         ui.allocate_rect(full, egui::Sense::hover());
     }
+}
+
+fn draw_streaming_card(ui: &mut egui::Ui) {
+    let (stream_conn_count, connected_names) = {
+        let st = gm_state().lock().unwrap();
+        let names: Vec<&'static str> = st
+            .stream_cfg
+            .accounts
+            .iter()
+            .filter(|a| a.connected)
+            .map(|a| a.provider.label())
+            .collect();
+        (names.len(), names.join(", "))
+    };
+    let stream_hdr = if stream_conn_count > 0 {
+        format!("STREAMING \u{00B7} {stream_conn_count} connected")
+    } else {
+        "STREAMING & CATALOGS".to_string()
+    };
+    ui.label(RichText::new(stream_hdr).size(10.5).color(theme::GREY));
+    ui.add_space(4.0);
+    let stream_desc = if stream_conn_count > 0 {
+        format!("Connected: {connected_names}. Search Bandcamp, Beatport, SoundCloud, or MusicBrainz to add tracks to your Want list.")
+    } else {
+        "Connect Bandcamp, Beatport, or SoundCloud — or search public catalogs without an account — to add tracks to your Want list.".to_string()
+    };
+    ui.label(RichText::new(stream_desc).size(11.5).color(theme::GREY));
+    ui.add_space(8.0);
+    ui.horizontal(|ui| {
+        let btn_label = if stream_conn_count > 0 {
+            "Manage accounts"
+        } else {
+            "Connect accounts"
+        };
+        if small_btn(ui, btn_label, stream_conn_count > 0, true) {
+            gm_state().lock().unwrap().stream_modal_open = true;
+        }
+        if small_btn(ui, "Search catalogs", false, true) {
+            gm_state().lock().unwrap().stream_modal_open = true;
+        }
+    });
 }
 
 fn draw_search_row(
