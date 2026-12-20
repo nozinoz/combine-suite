@@ -14,7 +14,7 @@ param(
     [string]$YogaHost = "nozzi@192.168.0.218",
     [int]$SshPort = 22,
     [int]$SshTimeoutSec = 3,
-    [string]$DecksExe = "apps/decks/app/target/release/decks.exe",
+    [string]$DecksExe = "target/release/decks.exe",
     [string]$CrateExe = "target/release/crate.exe",
     [int]$BenchSeconds = 1,
     [switch]$Run100kMeasure,

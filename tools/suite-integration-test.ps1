@@ -4,7 +4,7 @@
     (DECKS, Console, Combine Link, EngineService IPC/TCP, and Package Manager).
 #>
 param(
-    [string]$DecksExe = "apps/decks/app/target/release/decks.exe",
+    [string]$DecksExe = "target/release/decks.exe",
     [string]$ConsoleExe = "target/release/console.exe",
     [string]$PkgMgrExe = "target/release/combine-package-manager.exe",
     [string]$LinkExe = "target/release/combine-link.exe",
