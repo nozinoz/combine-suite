@@ -289,7 +289,9 @@ fn kv(ui: &mut egui::Ui, k: &str, v: &str) {
 pub fn preview_box(ui: &mut egui::Ui, p: &Preview) {
     ui.add_space(6.0);
     egui::Frame::new().stroke(egui::Stroke::new(1.0, theme::BOARD_LINE)).corner_radius(8.0).inner_margin(12.0).show(ui, |ui| {
-        ui.set_width(ui.available_width());
+        let box_w = ui.available_width().max(80.0);
+        ui.set_width(box_w);
+        ui.set_max_width(box_w);
         ui.label(RichText::new(&p.title).size(11.5).color(theme::GREY));
         ui.add_space(8.0);
         ui.spacing_mut().item_spacing.y = 5.0;
@@ -300,7 +302,7 @@ pub fn preview_box(ui: &mut egui::Ui, p: &Preview) {
             let glyph_w = glyph_resp.rect.width();
             let gap = ui.spacing().item_spacing.x;
             // Reserve both folder glyph and trailing kind width so kind never clips to an orphan "a" (EXP-052..055).
-            let root_max = (ui.available_width() - glyph_w - kind_w - gap * 2.0 - 14.0).max(40.0);
+            let root_max = (box_w - glyph_w - kind_w - gap * 2.0 - 8.0).max(40.0);
             let mut root_job = egui::text::LayoutJob::simple_singleline(p.root.clone(), egui::FontId::proportional(12.0), theme::TEXT);
             root_job.wrap.max_width = root_max;
             root_job.wrap.max_rows = 1;
@@ -319,7 +321,7 @@ pub fn preview_box(ui: &mut egui::Ui, p: &Preview) {
                 } else {
                     ui.painter().layout_no_wrap(times.clone(), egui::FontId::proportional(11.0), theme::GREY).size().x + gap
                 };
-                let max_name_w = (ui.available_width() - glyph_r.rect.width() - times_w - gap - 8.0).max(32.0);
+                let max_name_w = (box_w - 16.0 - glyph_r.rect.width() - gap * 2.0 - times_w - 6.0).max(32.0);
                 let (shown_name, cut) = super::setup_page::ellipsize(ui.painter(), name, &egui::FontId::proportional(12.0), max_name_w);
                 let nr = ui.label(RichText::new(shown_name).size(12.0).color(theme::TEXT));
                 if cut {
@@ -526,7 +528,7 @@ impl CrateApp {
                     ui.label(RichText::new("short note → Comment").size(11.0).color(theme::GREY));
                     ui.add_space(6.0);
                     // EXP-066..068: deduped gig/project caveats (single combined Gig info & notes line)
-                    for (name, note) in [("Energy arc", ""), ("Mashup projects", "not exportable; the rendered track is")] {
+                    for (name, note) in [("Energy arc", ""), ("Mashup projects", "rendered tracks export instead")] {
                         ui.horizontal(|ui| {
                             ui.label(RichText::new("✕").size(11.0).color(Color32::from_rgb(0xE3, 0xA2, 0x4A)).weak());
                             ui.label(RichText::new(name).size(12.0).color(theme::TEXT.gamma_multiply(0.4)));

@@ -1629,7 +1629,9 @@ fn option(ui: &mut egui::Ui, title: &str, note: &str, selected: bool, enabled: b
 fn column(ui: &mut egui::Ui, w: f32, label: &str, sub: &str, body: impl FnOnce(&mut egui::Ui)) {
     ui.allocate_ui_with_layout(egui::vec2(w, 0.0), egui::Layout::top_down(egui::Align::Min), |ui| {
         egui::Frame::new().fill(theme::BOARD_PANEL).stroke(egui::Stroke::new(1.0, theme::BOARD_LINE)).corner_radius(10.0).inner_margin(16.0).show(ui, |ui| {
-            ui.set_width(w - 34.0);
+            let inner_w = (w - 34.0).max(80.0);
+            ui.set_width(inner_w);
+            ui.set_max_width(inner_w);
             // the board: the cards stretch to the page's height; the 11 px label, the 12 px line and the body are 10 px apart (4 px in the What card)
             let card_h: f32 = ui.data(|d| d.get_temp(egui::Id::unique("export-card-h"))).unwrap_or(0.0);
             ui.set_min_height((card_h - 34.0).max(0.0));
