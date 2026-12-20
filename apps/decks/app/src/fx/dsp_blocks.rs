@@ -38,26 +38,22 @@ pub(crate) fn tpt_lp1(s: &mut f32, x: f32, fc: f32, sr: f32) -> f32 {    let g =
 pub(crate) fn onepole_a(fc: f32, sr: f32) -> f32 {    1.0 - (-2.0 * PI * (fc / sr).clamp(1e-6, 0.49)).exp()
 }
 
-/// Topology-preserving state-variable filter (one channel). Returns (low, band, high).
+/// Topology-preserving state-variable filter (one channel) delegating to
+/// `combine_engine::clean_dsp::Svf`. Returns (low, band, high).
 #[derive(Clone, Copy, Default)]
-pub(crate) struct Svf {    pub(crate) ic1: f32,    pub(crate) ic2: f32,}
+pub(crate) struct Svf {
+    inner: crate::clean_dsp::Svf,
+}
 impl Svf {
     #[inline]
     pub(crate) fn tick(&mut self, x: f32, fc: f32, q: f32, sr: f32) -> (f32, f32, f32) {
-        let g = (PI * (fc / sr).clamp(1e-5, 0.49)).tan();
-        let k = 1.0 / q.max(0.05);
-        let a1 = 1.0 / (1.0 + g * (g + k));
-        let a2 = g * a1;
-        let a3 = g * a2;
-        let v3 = x - self.ic2;
-        let v1 = a1 * self.ic1 + a2 * v3;
-        let v2 = self.ic2 + a2 * self.ic1 + a3 * v3;
-        self.ic1 = 2.0 * v1 - self.ic1;
-        self.ic2 = 2.0 * v2 - self.ic2;
-        if !self.ic1.is_finite() || !self.ic2.is_finite() {
+        self.inner.set(sr as f64, fc as f64, q as f64);
+        let (lo, bp, hi) = self.inner.tick(x as f64);
+        if !lo.is_finite() || !bp.is_finite() || !hi.is_finite() {
             *self = Svf::default();
+            return (0.0, 0.0, 0.0);
         }
-        (v2, v1, x - k * v1 - v2)
+        (lo as f32, bp as f32, hi as f32)
     }
 }
 

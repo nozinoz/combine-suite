@@ -140,6 +140,12 @@ pub fn angle_at(pos: f64, sr: f64) -> f32 {
     ((pos / (sr * SECONDS_PER_TURN)).fract() as f32) * TAU
 }
 
+/// Turns of the record at `pos` frames for the selected DVS RPM mode (`33` or `45` RPM).
+pub fn angle_at_rpm(pos: f64, sr: f64, rpm_mode: combine_engine::dvs::DvsRpmMode) -> f32 {
+    let sec_per_turn = 60.0 / rpm_mode.nominal_rpm() as f64;
+    ((pos / (sr * sec_per_turn)).fract() as f32) * TAU
+}
+
 /// Frames the record moves for a hand turning it by `da` radians.
 pub fn frames_for(da: f32, sr: f64) -> f64 {
     da as f64 / TAU as f64 * sr * SECONDS_PER_TURN
@@ -259,7 +265,15 @@ impl App {
             any_playing |= deck.playing;
             let sr = track.as_ref().map(|t| t.sr as f64).unwrap_or(44100.0);
             let frames = track.as_ref().map(|t| t.frames as f64).unwrap_or(1.0);
-            let theta = if track.is_some() { angle_at(deck.pos, sr) } else { 0.0 };
+            let theta = if track.is_some() {
+                if deck.dvs_enabled {
+                    angle_at_rpm(deck.pos, sr, deck.dvs_rpm_mode)
+                } else {
+                    angle_at(deck.pos, sr)
+                }
+            } else {
+                0.0
+            };
 
             p.image(tex.id(), Rect::from_center_size(c, vec2(rad * 2.0, rad * 2.0)), Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
 
@@ -338,6 +352,53 @@ impl App {
             p.text(pos2(quad.left() + 10.0, quad.bottom() - 8.0), Align2::LEFT_BOTTOM, name, egui::FontId::proportional(13.0), grey(120));
             if !look.mixer {
                 level_meter(&p, Rect::from_min_max(pos2(quad.right() - 14.0, quad.bottom() - 60.0), pos2(quad.right() - 8.0, quad.bottom() - 8.0)), deck.meter);
+            }
+            // Live DVS Control Vinyl / CD tracking & calibration HUD (only drawn when DVS is enabled,
+            // keeping default golden visual comparisons pixel-identical).
+            if deck.dvs_enabled {
+                use crate::v2_engine_bridge::{carrier_label, direction_label, next_carrier, rpm_mode_label};
+                use combine_engine::dvs::DvsRpmMode;
+                let hud = Rect::from_min_size(pos2(quad.right() - 196.0, quad.top() + 8.0), vec2(188.0, 56.0));
+                p.rect_filled(hud, CornerRadius::from(4.0), Color32::from_rgba_unmultiplied(16, 18, 22, 220));
+                p.rect_stroke(hud, CornerRadius::from(4.0), Stroke::new(1.0, col.gamma_multiply(0.7)), egui::StrokeKind::Inside);
+
+                let dvs_out = deck.dvs_state;
+                let sq = dvs_out.signal_quality.clamp(0.0, 1.0);
+                let sq_col = if !dvs_out.signal_present {
+                    grey(110)
+                } else if sq >= 0.7 {
+                    Color32::from_rgb(0x4c, 0xc2, 0x6a)
+                } else {
+                    Color32::from_rgb(0xe8, 0xa0, 0x30)
+                };
+                p.text(
+                    pos2(hud.left() + 8.0, hud.top() + 11.0),
+                    Align2::LEFT_CENTER,
+                    format!("DVS {} {:+.1} RPM", direction_label(dvs_out.direction), dvs_out.rpm),
+                    egui::FontId::proportional(10.5),
+                    sq_col,
+                );
+                p.text(
+                    pos2(hud.left() + 8.0, hud.top() + 26.0),
+                    Align2::LEFT_CENTER,
+                    format!("SQ {:3.0}%  REL {:+.1}s", sq * 100.0, dvs_out.relative_position_sec),
+                    egui::FontId::proportional(9.5),
+                    grey(190),
+                );
+                // Carrier, RPM, and CAL buttons
+                let c_r = Rect::from_min_size(pos2(hud.left() + 6.0, hud.bottom() - 20.0), vec2(58.0, 15.0));
+                if crate::widgets::flat(ui, c_r, &format!("dvs-car-{d}"), carrier_label(deck.dvs_carrier), true, col).clicked() {
+                    deck.dvs_carrier = next_carrier(deck.dvs_carrier);
+                }
+                let rpm_r = Rect::from_min_size(pos2(c_r.right() + 4.0, hud.bottom() - 20.0), vec2(54.0, 15.0));
+                let is_45 = deck.dvs_rpm_mode == DvsRpmMode::Rpm45;
+                if crate::widgets::flat(ui, rpm_r, &format!("dvs-rpm-{d}"), rpm_mode_label(deck.dvs_rpm_mode), is_45, col).clicked() {
+                    deck.dvs_rpm_mode = if is_45 { DvsRpmMode::Rpm33 } else { DvsRpmMode::Rpm45 };
+                }
+                let cal_r = Rect::from_min_size(pos2(rpm_r.right() + 4.0, hud.bottom() - 20.0), vec2(54.0, 15.0));
+                if crate::widgets::flat(ui, cal_r, &format!("dvs-cal-{d}"), "CAL", dvs_out.signal_present, sq_col).clicked() {
+                    deck.dvs_needle_drop_reset();
+                }
             }
         }
         if look.mixer {
@@ -513,10 +574,11 @@ impl App {
                 }
                 let dk = &mut eng.decks[d];
                 label(ui, at(cx, 813.0), Align2::CENTER_CENTER, ["A", "B", "C", "D"][d], 22.0 * s, LETTER_COLOUR[d]);
-                // VMX-027: LINE reads PHONO after a click and LINE after the next; Harvesta has no phono input, so it is a label only
+                // VMX-027: LINE reads PHONO after a click and LINE after the next; PHONO also arms DVS timecode input for this deck.
                 let phono = self.mx.vmx_phono[d];
                 if lit_box(ui, Rect::from_center_size(at(cx, 852.5), vec2(95.0, 29.0) * s), &format!("vmx-src{d}"), if phono { "PHONO" } else { "LINE" }, false, DECK_BLUE, 16.0 * s).clicked() {
                     self.mx.vmx_phono[d] = !phono;
+                    dk.dvs_enabled = self.mx.vmx_phono[d];
                 }
                 for u in 0..2 {
                     let r = Rect::from_center_size(at(cx - 24.5 + 51.5 * u as f32, 896.5), vec2(46.0, 27.0) * s);

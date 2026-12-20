@@ -2327,4 +2327,135 @@ mod cmd_ring_dispatch_tests {
         assert!(e.decks[0].stem[0].mute);
         assert_eq!(e.decks[0].stem[0].gain(), 0.0);
     }
+
+    #[test]
+    fn dvs_control_vinyl_tracking_feeds_platter_velocity_and_telemetry() {
+        use combine_engine::dvs::{DvsCarrier, DvsDirection, DvsRpmMode, DvsTimecodeGenerator};
+
+        let sr = 48_000.0f32;
+        let frames = (sr * 10.0) as usize;
+        let t = Arc::new(Track {
+            title: "dvs".into(),
+            artist: String::new(),
+            sr: sr as u32,
+            data: vec![0.4f32; frames * 2],
+            frames,
+            bpm: 120.0,
+            grid_offset: 0.0,
+            auto_bpm: 120.0,
+            auto_grid: 0.0,
+            stream: None,
+            wave: Vec::new(),
+            key: None,
+        });
+
+        for (carrier, rpm_mode, expected_rpm) in [
+            (DvsCarrier::Tone1000Hz, DvsRpmMode::Rpm33, 100.0 / 3.0),
+            (DvsCarrier::Tone1200Hz, DvsRpmMode::Rpm33, 100.0 / 3.0),
+            (DvsCarrier::Tone2000Hz, DvsRpmMode::Rpm45, 45.0),
+        ] {
+            let mut e = Engine::new(sr);
+            e.decks[0].load(t.clone(), None);
+            e.decks[0].pos = sr as f64 * 2.0;
+            e.decks[0].dvs_enabled = true;
+            e.decks[0].dvs_carrier = carrier;
+            e.decks[0].dvs_rpm_mode = rpm_mode;
+
+            let (mut tx, rx) = rtrb::RingBuffer::new(32768);
+            e.dvs_rings[0] = Some(rx);
+
+            let mut tc_gen = DvsTimecodeGenerator::new(sr, carrier);
+            let blk = 512;
+            let mut l = vec![0.0f32; blk];
+            let mut r = vec![0.0f32; blk];
+            let mut out = vec![0.0f32; blk * 2];
+
+            // Forward at 1.0x speed for ~85 ms (8 blocks of 512 frames).
+            let start_pos = e.decks[0].pos;
+            for _ in 0..8 {
+                tc_gen.generate(1.0, &mut l, &mut r);
+                for i in 0..blk {
+                    let _ = tx.push(l[i]);
+                    let _ = tx.push(r[i]);
+                }
+                e.render_block(&mut out, 2);
+            }
+            let st = e.decks[0].dvs_state;
+            assert!(st.signal_present, "carrier {carrier:?} should lock");
+            assert!(st.signal_quality > 0.7, "quality {} for {carrier:?}", st.signal_quality);
+            assert_eq!(st.direction, DvsDirection::Forward);
+            assert!((st.rpm - expected_rpm).abs() < 1.5, "rpm {} vs {expected_rpm}", st.rpm);
+            assert!(e.decks[0].pos > start_pos + blk as f64 * 2.0, "platter should advance forward");
+            assert!(e.v2_shared.dvs[0].load().output.signal_present);
+
+            // Reverse at -0.8x speed moves track playhead backwards.
+            let fwd_pos = e.decks[0].pos;
+            for _ in 0..10 {
+                tc_gen.generate(-0.8, &mut l, &mut r);
+                for i in 0..blk {
+                    let _ = tx.push(l[i]);
+                    let _ = tx.push(r[i]);
+                }
+                e.render_block(&mut out, 2);
+            }
+            let st_rev = e.decks[0].dvs_state;
+            assert_eq!(st_rev.direction, DvsDirection::Reverse);
+            assert!(e.decks[0].pos < fwd_pos, "reverse vinyl should scratch backwards: {} < {fwd_pos}", e.decks[0].pos);
+
+            // Explicit needle-drop reset clears relative vinyl position.
+            e.decks[0].dvs_needle_drop_reset();
+            assert_eq!(e.decks[0].dvs_state.relative_position_sec, 0.0);
+        }
+    }
+
+    #[test]
+    fn dsp_convergence_delegates_to_combine_engine_clean_dsp_and_true_peak() {
+        use crate::clean_dsp;
+
+        for x in [0.0f32, 0.25, 0.5, 0.75, 1.0] {
+            let knee = clean_dsp::DryWetLaw::Knee { knee: 0.5, dry_pow: 2.0, wet_pow: 2.0 }.gains(x as f64);
+            assert_eq!(crate::fx::fx_dry_wet(x), (knee.0 as f32, knee.1 as f32));
+            let pow = clean_dsp::DryWetLaw::Power { dry_pow: 2.0, wet_pow: 2.0 }.gains(x as f64);
+            assert_eq!(crate::fx::fx_dry_wet_mix(x), (pow.0 as f32, pow.1 as f32));
+        }
+
+        let mut svf = crate::fx::Svf::default();
+        let mut ref_svf = clean_dsp::Svf::default();
+        ref_svf.set(48_000.0, 1200.0, 0.9);
+        for i in 0..64 {
+            let sample = ((i as f32) * 0.23).sin();
+            let got = svf.tick(sample, 1200.0, 0.9, 48_000.0);
+            let want = ref_svf.tick(sample as f64);
+            assert!((got.0 - want.0 as f32).abs() < 1e-6);
+            assert!((got.1 - want.1 as f32).abs() < 1e-6);
+            assert!((got.2 - want.2 as f32).abs() < 1e-6);
+        }
+
+        let mut e = Engine::new(48_000.0);
+        assert_eq!(e.dsp_picks, crate::dsp_pick::DEFAULT_PICKS);
+        let data: Vec<f32> = (0..48_000 * 2)
+            .map(|i| 0.5 * ((i / 2) as f32 * 0.1).sin())
+            .collect();
+        let t = Arc::new(Track {
+            title: "tp".into(),
+            artist: String::new(),
+            sr: 48_000,
+            data,
+            frames: 48_000,
+            bpm: 120.0,
+            grid_offset: 0.0,
+            auto_bpm: 120.0,
+            auto_grid: 0.0,
+            stream: None,
+            wave: Vec::new(),
+            key: None,
+        });
+        e.decks[0].load(t, None);
+        e.decks[0].playing = true;
+        e.decks[0].gain = 0.5;
+        let mut out = vec![0.0f32; 512 * 2];
+        e.render_block(&mut out, 2);
+        let tp = e.master_true_peak_reading();
+        assert!(tp.hold_peak_dbtp > -20.0 && e.master_true_peak_dbtp == tp.hold_peak_dbtp, "tp={tp:?} db={}", e.master_true_peak_dbtp);
+    }
 }

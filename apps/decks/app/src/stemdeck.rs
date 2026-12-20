@@ -16,7 +16,12 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering::Relaxed;
 use std::sync::atomic::{AtomicI16, AtomicU8};
 
-use combine_engine::stems::{DeBleedPreset, StemDebleeder};
+use combine_api::DeckId;
+use combine_api::stems::{DrumSepMix, LookaheadStemStatus, StemMode};
+use combine_engine::stems::{
+    DeBleedPreset, LookaheadStemConfig, LookaheadStemRtQueue, LookaheadStemWorkerQueue,
+    StemDebleeder, collapse_drum_sep_to_four_lanes, lookahead_stem_channel, mix_drum_sep_buffer,
+};
 use eframe::egui;
 
 use crate::engine::MAX_BLOCK;
@@ -417,6 +422,73 @@ pub struct StemLabel {
     pub color: egui::Color32,
 }
 
+/// Canonical 4-lane labels when 5-part DrumSep (`[Kick, Snare, Cymbals, Toms, Other]`)
+/// is collapsed onto DECKS's `[D][B][O][V]` stem slots via `collapse_drum_sep_to_four_lanes`.
+pub const DRUM_SEP_NAMES: [&str; 4] = ["KICK", "SNARE", "CYMBALS", "TOMS+OTH"];
+
+pub fn drum_sep_labels() -> [StemLabel; 4] {
+    std::array::from_fn(|k| StemLabel {
+        name: DRUM_SEP_NAMES[k].to_string(),
+        color: STEM_COLORS[k],
+    })
+}
+
+pub fn is_drum_sep_set(stems: &StemSet) -> bool {
+    stems[0].name == DRUM_SEP_NAMES[0] && stems[1].name == DRUM_SEP_NAMES[1]
+}
+
+/// Collapse 5-part DrumSep stereo interleaved stems `[Kick, Snare, Cymbals, Toms, Other]`
+/// onto DECKS's 4 mixer lanes (`[Kick, Snare, Cymbals, Toms+Other]`) using `combine_engine::stems`.
+pub fn stems_from_drum_sep(song: &Track, five_interleaved: [&[f32]; 5]) -> Stems {
+    let four = collapse_drum_sep_to_four_lanes(five_interleaved);
+    stems_labelled(song, four, &drum_sep_labels())
+}
+
+/// Map DECKS `[D][B][O][V]` `StemCtl` volume & mute controls onto a 5-part `DrumSepMix`.
+pub fn drum_sep_mix_from_controls(ctl: &[StemCtl; 4]) -> DrumSepMix {
+    DrumSepMix {
+        gains: [ctl[0].gain(), ctl[1].gain(), ctl[2].gain(), ctl[3].gain(), ctl[3].gain()],
+        mutes: [ctl[0].mute, ctl[1].mute, ctl[2].mute, ctl[3].mute, ctl[3].mute],
+        solo_mask: 0,
+    }
+}
+
+/// Mix 5-part DrumSep buffers directly according to DECKS's `[D][B][O][V]` controls with zero allocations.
+pub fn render_drum_sep_mix(five: [&[f32]; 5], ctl: &[StemCtl; 4], out: &mut [f32]) {
+    let mix = drum_sep_mix_from_controls(ctl);
+    mix_drum_sep_buffer(five, &mix, out);
+}
+
+/// Real-time lock-free lookahead stem stream bridge backed by `combine_engine::stems::LookaheadStemRtQueue`.
+pub struct LookaheadStemDeckStream {
+    pub rt: LookaheadStemRtQueue,
+    pub mode: StemMode,
+}
+
+impl LookaheadStemDeckStream {
+    pub fn new(deck_idx: usize, mode: StemMode, sample_rate: u32) -> (Self, LookaheadStemWorkerQueue) {
+        let cfg = LookaheadStemConfig::default_for_deck(
+            DeckId::from_index(deck_idx).unwrap_or(DeckId::A),
+            mode,
+            sample_rate,
+        );
+        let (rt, worker) = lookahead_stem_channel(cfg);
+        (Self { rt, mode }, worker)
+    }
+
+    pub fn pump(&mut self) {
+        self.rt.pump_lookahead();
+    }
+
+    pub fn seek_to(&mut self, frame: u64) {
+        self.rt.seek_to(frame);
+    }
+
+    pub fn status(&self) -> LookaheadStemStatus {
+        self.rt.status()
+    }
+}
+
 /// The names and colours of stems made here (drums, bass, other, vocals).
 pub fn default_labels() -> [StemLabel; 4] {
     std::array::from_fn(|k| StemLabel { name: STEM_NAMES[k].to_string(), color: STEM_COLORS[k] })
@@ -766,6 +838,15 @@ pub fn stems_blank(song: &Arc<Track>) -> Stems {
     let silent = |k: usize| Arc::new(StemAudio::silent(song.sr, song.frames).labelled(&l[k]));
     let (d, b, v) = (silent(0), silent(1), silent(3));
     // "other" is the song less the three: all of the song while they are silent
+    let other = Arc::new(StemAudio::remainder_of_silence(song.clone(), [d.clone(), b.clone(), v.clone()]).labelled(&l[2]));
+    Arc::new(StemSet { parts: [d, b, other, v], mastering: None })
+}
+
+/// `stems_blank` using `DRUM_SEP_NAMES` when live separation runs in `DrumSep` mode.
+pub fn stems_blank_drum_sep(song: &Arc<Track>) -> Stems {
+    let l = drum_sep_labels();
+    let silent = |k: usize| Arc::new(StemAudio::silent(song.sr, song.frames).labelled(&l[k]));
+    let (d, b, v) = (silent(0), silent(1), silent(3));
     let other = Arc::new(StemAudio::remainder_of_silence(song.clone(), [d.clone(), b.clone(), v.clone()]).labelled(&l[2]));
     Arc::new(StemSet { parts: [d, b, other, v], mastering: None })
 }

@@ -243,6 +243,15 @@ pub struct Deck {
     pub play_why: &'static str,
     /// HV-192 diagnostic: where the last PLAY press came from (the keyboard, a controller, a click), for the health log.
     pub press: &'static str,
+    /// Wave 2 DVS control vinyl / CD tracking (`combine_engine::dvs::DvsDecoder`).
+    pub dvs_enabled: bool,
+    pub dvs_carrier: combine_engine::dvs::DvsCarrier,
+    pub dvs_rpm_mode: combine_engine::dvs::DvsRpmMode,
+    pub dvs_invert: bool,
+    pub dvs_state: combine_engine::dvs::DvsOutput,
+    pub(crate) dvs_decoder: Box<combine_engine::dvs::DvsDecoder>,
+    pub(crate) dvs_platter_active: bool,
+    pub(crate) dvs_last_sr: f32,
 }
 
 /// rc.41 (test runs' script log, Reqs' item 26): a signal's level, summed on the audio thread:
@@ -423,6 +432,17 @@ impl Deck {
             diag: Default::default(),
             play_why: "",
             press: "",
+            dvs_enabled: false,
+            dvs_carrier: combine_engine::dvs::DvsCarrier::Tone1000Hz,
+            dvs_rpm_mode: combine_engine::dvs::DvsRpmMode::Rpm33,
+            dvs_invert: false,
+            dvs_state: combine_engine::dvs::DvsOutput::default(),
+            dvs_decoder: Box::new(combine_engine::dvs::DvsDecoder::new(combine_engine::dvs::DvsConfig {
+                sample_rate: sr.max(8_000.0),
+                ..Default::default()
+            })),
+            dvs_platter_active: false,
+            dvs_last_sr: sr.max(8_000.0),
         }
     }
 
@@ -636,6 +656,9 @@ impl Deck {
         self.stems = None;
         self.stem = [StemCtl::default(); 4];
         self.lib_idx = lib_idx;
+        self.dvs_platter_active = false;
+        self.dvs_decoder.reset();
+        self.dvs_state = Default::default();
         // Loops Auto-Detect Size: a track shorter than this is looped as a whole, with the
         // green loop markers at its start and end (manual 6846-6848; "%3d sec" in the dialog)
         if t.seconds() < self.autodetect_secs && t.frames > 1 {
@@ -674,6 +697,9 @@ impl Deck {
         self.hold = None;
         self.cues.clear();
         self.sel_cue = None;
+        self.dvs_platter_active = false;
+        self.dvs_decoder.reset();
+        self.dvs_state = Default::default();
     }
     pub fn remaining_secs(&self) -> f64 {
         match &self.track {
@@ -685,6 +711,59 @@ impl Deck {
         match &self.track {
             Some(t) => self.pos / t.sr as f64,
             None => 0.0,
+        }
+    }
+
+    /// Feed stereo interleaved DVS control tone samples (`1000/1200/2000 Hz`, `33/45 RPM`)
+    /// through `combine_engine::dvs::DvsDecoder` with zero heap allocations and update platter velocity.
+    pub fn process_dvs_input(
+        &mut self,
+        stereo_interleaved: &[f32],
+        out_sr: f32,
+    ) -> combine_engine::dvs::DvsOutput {
+        use combine_engine::dvs::{DvsConfig, DvsDirection};
+        let sr = out_sr.max(8_000.0);
+        let cfg = self.dvs_decoder.config();
+        if (self.dvs_last_sr - sr).abs() > 0.5
+            || cfg.carrier != self.dvs_carrier
+            || cfg.rpm_mode != self.dvs_rpm_mode
+            || cfg.invert_direction != self.dvs_invert
+        {
+            self.dvs_last_sr = sr;
+            self.dvs_decoder.set_config(DvsConfig {
+                sample_rate: sr,
+                carrier: self.dvs_carrier,
+                rpm_mode: self.dvs_rpm_mode,
+                invert_direction: self.dvs_invert,
+                ..*cfg
+            });
+        }
+        let out = self.dvs_decoder.process_interleaved(stereo_interleaved);
+        self.dvs_state = out;
+        if self.dvs_enabled {
+            self.dvs_platter_active = true;
+            self.playing = self.track.is_some()
+                && out.signal_present
+                && out.direction != DvsDirection::Stopped
+                && out.velocity.abs() > 0.0;
+        }
+        out
+    }
+
+    /// Manual calibration / needle-drop reset for relative vinyl tracking.
+    pub fn dvs_needle_drop_reset(&mut self) {
+        self.dvs_decoder.needle_drop_reset();
+        self.dvs_state = self.dvs_decoder.output();
+    }
+
+    /// Effective unsigned platter speed and direction (`reverse = true` when spinning backward).
+    #[inline]
+    pub(crate) fn effective_platter_velocity(&self) -> (f64, bool) {
+        if self.dvs_enabled && self.dvs_platter_active {
+            let v = self.dvs_state.velocity as f64;
+            (v.abs(), v < 0.0)
+        } else {
+            (self.speed(), self.reverse)
         }
     }
 
@@ -708,8 +787,9 @@ impl Deck {
             // Stop playback at end of track off: the deck keeps playing silence at the end
             s = [0.0; 2];
         }
-        let step = self.speed() * t.sr as f64 / out_sr;
-        self.advance(step, end, at_end);
+        let (spd, rev) = self.effective_platter_velocity();
+        let step = spd * t.sr as f64 / out_sr;
+        self.advance_dir(step, rev, end, at_end);
         self.latency = 0.0;
         s
     }
@@ -719,12 +799,17 @@ impl Deck {
     /// playback, so the silent simulation (`advance_silent`) goes the same way.
     #[inline]
     pub(crate) fn advance(&mut self, step: f64, end: f64, at_end: bool) {
+        self.advance_dir(step, self.reverse, end, at_end);
+    }
+
+    #[inline]
+    pub(crate) fn advance_dir(&mut self, step: f64, reverse: bool, end: f64, at_end: bool) {
         // the Flux timeline always runs forward at the playing speed
         if let Some(f) = &mut self.flux_pos {
             *f = (*f + step).min(end);
         }
         let len = self.loop_out - self.loop_in;
-        if self.reverse {
+        if reverse {
             self.pos -= step;
             if self.loop_on && len > 0.0 && self.pos < self.loop_in {
                 self.pos += len;
@@ -826,7 +911,7 @@ impl Deck {
             self.stem_pack = Some(pack);
         }
         let playing0 = self.playing;
-        let (pos0, speed) = (self.pos, self.speed());
+        let (pos0, (speed, _rev)) = (self.pos, self.effective_platter_velocity());
         let (want, key) = self.keylock_for(speed, playing0);
         let lp = LoopSpan { on: self.loop_on, start: self.loop_in, end: self.loop_out };
         // HV-099: a QUANT jump inside the block splits it: each part is one stretch of the
@@ -871,7 +956,7 @@ impl Deck {
     /// mastering (rc.40) sets one gain on both from their sum. Whether `dry` has sound.
     pub(crate) fn render_stems(&mut self, track: &Track, pack: &mut StemPack, buf: &mut Vec<[f32; 2]>, dry: &mut Vec<[f32; 2]>, frames: usize, out_sr: f64) -> bool {
         let playing0 = self.playing;
-        let (pos0, speed) = (self.pos, self.speed());
+        let (pos0, (speed, _rev)) = (self.pos, self.effective_platter_velocity());
         let (want_all, key) = self.keylock_for(speed, playing0);
         // HV-094 (overnight 15-16 Nov, the Yoga): a stem deck that came on (a load, or its real stems
         // replacing the blank ones) started all four stretchers in one callback: four primes, 20 ms of
@@ -922,9 +1007,10 @@ impl Deck {
                 let (l1, r1) = st.frame(i + 1);
                 b.push(if at_end { [0.0; 2] } else { [l0 + (l1 - l0) * fr, r0 + (r1 - r0) * fr] });
             }
-            let step = self.speed() * track.sr as f64 / out_sr;
+            let (spd, rev) = self.effective_platter_velocity();
+            let step = spd * track.sr as f64 / out_sr;
             let before = self.pos;
-            self.advance(step, end, at_end);
+            self.advance_dir(step, rev, end, at_end);
             self.latency = 0.0;
             // HV-099: a QUANT jump splits the block for the stems' key locks, as for the song
             if self.qjump_fired {

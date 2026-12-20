@@ -1702,10 +1702,10 @@ fn four_stem_slot_sources(dir: &Path, meta: &str) -> [Vec<String>; 4] {
     }
     if ["kick", "snare", "toms", "hihat", "cymbals"].iter().any(|n| has(n)) {
         return [
-            collect(&["kick", "snare", "toms", "hihat", "cymbals"]),
-            Vec::new(),
-            collect(&["other"]),
-            Vec::new(),
+            collect(&["kick"]),
+            collect(&["snare"]),
+            collect(&["cymbals", "hihat"]),
+            collect(&["toms", "other"]),
         ];
     }
     let _ = field(meta, "stems");

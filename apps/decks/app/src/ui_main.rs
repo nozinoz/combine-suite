@@ -1183,11 +1183,23 @@ impl App {
         let sr = Rect::from_min_size(pos2(r.right() - side_w - 2.0, r.top() + 3.0), vec2(side_w, r.height() - 6.0));
         ui.painter().rect_filled(sr, CornerRadius::from(2.0), grey(26));
         let hide_w = 42.0;
-        let plug_r = Rect::from_min_size(pos2(sr.left() + 4.0, sr.top() + 4.0), vec2(66.0, 18.0));
-        if flat(ui, plug_r, "v2_plugin_chain", "INSERTS", self.v2_runtime.plugins.chain_enabled, DECK_BLUE).clicked() {
+        let plug_r = Rect::from_min_size(pos2(sr.left() + 4.0, sr.top() + 4.0), vec2(44.0, 18.0));
+        let plug_resp = flat(ui, plug_r, "v2_plugin_chain", "INS", self.v2_runtime.plugins.chain_enabled, DECK_BLUE)
+            .on_hover_text("Toggle master/deck VST3 & CLAP insert chain (right-click opens Rack)");
+        if plug_resp.clicked() {
             self.v2_runtime.plugins.chain_enabled = !self.v2_runtime.plugins.chain_enabled;
         }
-        let perf_r = Rect::from_min_size(pos2(plug_r.right() + 4.0, sr.top() + 4.0), vec2(74.0, 18.0));
+        if plug_resp.secondary_clicked() {
+            self.plugin_rack_open = !self.plugin_rack_open;
+        }
+        let rack_r = Rect::from_min_size(pos2(plug_r.right() + 2.0, sr.top() + 4.0), vec2(34.0, 18.0));
+        if flat(ui, rack_r, "v2_plugin_rack", "RACK", self.plugin_rack_open, DECK_BLUE)
+            .on_hover_text("Open VST3 / CLAP Plugin Insert Rack & native HWND editors")
+            .clicked()
+        {
+            self.plugin_rack_open = !self.plugin_rack_open;
+        }
+        let perf_r = Rect::from_min_size(pos2(rack_r.right() + 4.0, sr.top() + 4.0), vec2(66.0, 18.0));
         if flat(ui, perf_r, "v2_perf_rec", if self.v2_runtime.perf.recording { "REC MIX" } else { "PERF CAP" }, self.v2_runtime.perf.recording, KILL_RED).clicked() {
             if self.v2_runtime.perf.recording {
                 self.v2_runtime.perf.stop_recording();
@@ -1233,6 +1245,93 @@ impl App {
             8.5,
             grey(165),
         );
+    }
+
+    /// Floating VST3 / CLAP plugin insert rack window for scanning bundles, attaching to Master/Decks,
+    /// bypassing, and opening/closing native Win64 HWND editor windows.
+    pub(crate) fn plugin_rack_window(&mut self, ctx: &egui::Context) {
+        if !self.plugin_rack_open {
+            return;
+        }
+        use crate::v2_engine_bridge::PluginTarget;
+        let mut open = self.plugin_rack_open;
+        egui::Window::new("VST3 / CLAP Plugin Insert Rack")
+            .open(&mut open)
+            .resizable(true)
+            .default_width(480.0)
+            .show(ctx, |ui| {
+                ui.horizontal(|ui| {
+                    let targets = [
+                        PluginTarget::Master,
+                        PluginTarget::Deck(0),
+                        PluginTarget::Deck(1),
+                        PluginTarget::Deck(2),
+                        PluginTarget::Deck(3),
+                    ];
+                    for t in targets {
+                        let sel = self.v2_runtime.plugins.selected_target == t;
+                        if ui.selectable_label(sel, t.label()).clicked() {
+                            self.v2_runtime.plugins.selected_target = t;
+                        }
+                    }
+                    ui.separator();
+                    ui.checkbox(&mut self.v2_runtime.plugins.chain_enabled, "Chain On");
+                    if ui.button("Scan VST3/CLAP").clicked() {
+                        let n = self.v2_runtime.plugins.scan_directories();
+                        self.message = format!("Discovered {n} VST3/CLAP bundle(s).");
+                    }
+                });
+                if let Some(err) = &self.v2_runtime.plugins.last_error {
+                    ui.colored_label(Color32::from_rgb(230, 90, 80), err);
+                }
+                ui.separator();
+                let target = self.v2_runtime.plugins.selected_target;
+                let slots = self.v2_runtime.plugins.target_summaries(target);
+                ui.label(format!("{} Insert Slots ({}):", target.label(), slots.len()));
+                for s in slots {
+                    ui.horizontal(|ui| {
+                        let mut active = !s.bypassed;
+                        if ui.checkbox(&mut active, "").changed() {
+                            self.v2_runtime.plugins.set_target_slot_bypass(target, s.slot_idx, !active);
+                        }
+                        ui.label(format!("#{} {} [{:?}]", s.slot_idx + 1, s.name, s.format));
+                        if s.bundle_path.is_some() {
+                            let ed_lbl = if s.editor_open { "Close UI" } else { "Open UI" };
+                            if ui.button(ed_lbl).clicked() {
+                                if s.editor_open {
+                                    self.v2_runtime.plugins.close_editor(target, s.slot_idx);
+                                } else if let Err(e) = self.v2_runtime.plugins.open_editor_for_slot(target, s.slot_idx, None, true) {
+                                    self.v2_runtime.plugins.last_error = Some(format!("Native editor unavailable: {e:?}"));
+                                }
+                            }
+                            if ui.button("Detach").clicked() {
+                                self.v2_runtime.plugins.detach_slot(target, s.slot_idx);
+                            }
+                        }
+                    });
+                }
+                ui.separator();
+                let disc_len = self.v2_runtime.plugins.discovered.len();
+                ui.label(format!("Discovered Bundles ({disc_len}):"));
+                egui::ScrollArea::vertical().max_height(180.0).show(ui, |ui| {
+                    let mut attach_idx = None;
+                    for (i, b) in self.v2_runtime.plugins.discovered.iter().enumerate() {
+                        ui.horizontal(|ui| {
+                            if ui.button("Attach").clicked() {
+                                attach_idx = Some(i);
+                            }
+                            ui.label(format!("{} ({:?})", b.name, b.format));
+                        });
+                    }
+                    if let Some(i) = attach_idx {
+                        match self.v2_runtime.plugins.attach_discovered_to_slot(target, i) {
+                            Ok(sum) => self.message = format!("Attached {} to {}.", sum.name, target.label()),
+                            Err(e) => self.message = format!("Plugin attach failed: {e:?}"),
+                        }
+                    }
+                });
+            });
+        self.plugin_rack_open = open;
     }
 
     /// Deck Header Warnings (Preferences > Global Settings): shown in the deck's header for a

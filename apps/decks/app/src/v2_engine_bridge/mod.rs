@@ -7,6 +7,7 @@
 //! - Live Master Audio Tap (`\\.\pipe\combine-pcm-tap`).
 
 pub mod clock_quant;
+pub mod dvs;
 pub mod hybrid_decks;
 pub mod macro_scripts;
 pub mod perf_export;
@@ -33,9 +34,14 @@ pub use hybrid_decks::{
     EH_DECKS, HybridSlotConfig, SynthOscMode, V2HybridAudio, V2RtShared, deck_kind_label,
     next_deck_kind,
 };
+#[allow(unused_imports)]
+pub use dvs::{
+    AtomicDvsDeckTelemetry, DvsDeckSnapshot, carrier_label, direction_label, next_carrier,
+    rpm_mode_label,
+};
 pub use macro_scripts::{LocalMacroScriptEngine, MacroScriptRuntime};
 pub use perf_export::PerfCaptureSession;
-pub use plugin_slots::PluginInsertRack;
+pub use plugin_slots::{PluginInsertRack, PluginTarget};
 #[allow(unused_imports)]
 pub use service_door::{DoorAttachClient, EngineServiceBridge, run_service_daemon};
 
@@ -199,6 +205,18 @@ impl V2AppRuntime {
         }
     }
 
+    pub fn attach_plugin_endpoints(
+        &mut self,
+        endpoints: Option<(
+            rtrb::Producer<plugin_slots::PluginSlotOp>,
+            rtrb::Consumer<Box<dyn combine_engine::plugin_runtime::PluginBlock>>,
+        )>,
+    ) {
+        if let Some(ep) = endpoints {
+            self.plugins.attach_rt_channels(ep);
+        }
+    }
+
     pub fn attach_to_door(&mut self, addr: &str) {
         self.attach_client = Some(DoorAttachClient::connect(addr));
         self.attach_mirror = None;
@@ -216,8 +234,9 @@ impl V2AppRuntime {
         for (i, slot) in self.eh_slots.iter().enumerate() {
             self.shared.slots[i].store(*slot);
         }
+        let summaries = self.plugins.summaries();
         for i in 0..2 {
-            if let Some(s) = self.plugins.host.get_slot(i) {
+            if let Some(s) = summaries.get(i) {
                 self.shared.plugin_slot_bypass[i].store(s.bypassed, Ordering::Relaxed);
             }
         }
@@ -567,5 +586,114 @@ mod tests {
         assert_eq!(vm.dispatch_trigger("fader", 0.0), vec![macro_scripts::ScriptCommand::SetCrossfader { value: 0.5 }]);
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn plugin_rack_rtrb_attach_processes_deck_and_master_and_win32_editor_lifecycle() {
+        use combine_api::plugin_host::{PluginDescriptor, PluginFormat, PluginId};
+        use combine_engine::plugin_runtime::{MockVst3IpcAdapter, Vst3BridgeTransport};
+        use combine_io::plugin_host::{EditorSize, MockPluginEditorView};
+
+        let shared = V2RtShared::new();
+        let mut audio = V2HybridAudio::new(48_000.0);
+        let mut rack = PluginInsertRack::new(48_000, 512);
+        rack.attach_rt_channels(audio.take_plugin_ui_endpoints().expect("ui endpoints available once"));
+        assert!(audio.take_plugin_ui_endpoints().is_none());
+
+        let mut deck_adapter = MockVst3IpcAdapter::default();
+        deck_adapter
+            .send_init(
+                PluginDescriptor {
+                    id: PluginId(77),
+                    format: PluginFormat::ClapAdapter,
+                    latency_samples: 0,
+                    in_process: false,
+                },
+                48_000,
+                512,
+            )
+            .unwrap();
+        let deck_sum = rack
+            .attach_transport_slot(
+                PluginTarget::Deck(0),
+                PluginId(77),
+                PluginFormat::Clap,
+                "MockDeckFx",
+                None,
+                Vec::new(),
+                Box::new(deck_adapter),
+            )
+            .unwrap();
+        assert_eq!(deck_sum.plugin_id, 77);
+        assert_eq!(rack.target_summaries(PluginTarget::Deck(0)).len(), 1);
+
+        let mut master_adapter = MockVst3IpcAdapter::default();
+        master_adapter
+            .send_init(
+                PluginDescriptor {
+                    id: PluginId(88),
+                    format: PluginFormat::Vst3Adapter,
+                    latency_samples: 0,
+                    in_process: false,
+                },
+                48_000,
+                512,
+            )
+            .unwrap();
+        let master_before = rack.target_summaries(PluginTarget::Master).len();
+        rack.attach_transport_slot(
+            PluginTarget::Master,
+            PluginId(88),
+            PluginFormat::Vst3Adapter,
+            "MockMasterFx",
+            None,
+            Vec::new(),
+            Box::new(master_adapter),
+        )
+        .unwrap();
+        assert_eq!(rack.target_summaries(PluginTarget::Master).len(), master_before + 1);
+
+        shared.plugin_chain_enabled.store(true, std::sync::atomic::Ordering::Relaxed);
+        audio.prepare_block(&shared, 256, 48_000.0, 120.0, 0.0, &[]);
+        assert!(audio.has_deck_inserts(0));
+        assert!(audio.has_master_inserts(&shared));
+
+        let mut stereo = vec![[0.25f32, -0.25f32]; 256];
+        audio.process_deck_inserts(0, &mut stereo);
+        assert!(stereo.iter().flatten().all(|s| s.is_finite()));
+
+        let mut interleaved = vec![0.1f32; 512];
+        audio.process_master_inserts_interleaved(&shared, &mut interleaved, 2, [Some(0), Some(1)]);
+        assert!(interleaved.iter().all(|s| s.is_finite()));
+
+        // Native HWND editor host open / resize / pump / close lifecycle on the UI thread.
+        let view = MockPluginEditorView::new(EditorSize { width: 480, height: 320 }, true);
+        let opened = rack
+            .open_editor_with_view(
+                PluginTarget::Deck(0),
+                0,
+                "DECKS | Deck A - MockDeckFx",
+                Box::new(view),
+                None,
+                false,
+            )
+            .unwrap();
+        assert_eq!(opened, EditorSize { width: 480, height: 320 });
+        assert_eq!(rack.open_editor_count(), 1);
+        assert!(rack.target_summaries(PluginTarget::Deck(0))[0].editor_open);
+
+        let resized = rack
+            .resize_editor(PluginTarget::Deck(0), 0, EditorSize { width: 640, height: 400 })
+            .unwrap();
+        assert_eq!(resized, EditorSize { width: 640, height: 400 });
+        rack.pump_editors();
+        assert!(rack.has_open_editor(PluginTarget::Deck(0), 0));
+
+        // Detach closes open HWND editor and returns the retired block through the trash ring off-RT.
+        assert!(rack.detach_slot(PluginTarget::Deck(0), 0));
+        assert_eq!(rack.open_editor_count(), 0);
+        audio.prepare_block(&shared, 256, 48_000.0, 120.0, 0.0, &[]);
+        assert!(!audio.has_deck_inserts(0));
+        assert_eq!(rack.drain_trash(), 1);
     }
 }

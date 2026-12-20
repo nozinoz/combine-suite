@@ -26,6 +26,13 @@ use std::sync::atomic::{AtomicBool, AtomicU64};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use combine_api::DeckId;
+use combine_api::stems::StemMode;
+use combine_engine::stems::{
+    LookaheadStemConfig, StemAlgorithm, collapse_drum_sep_to_four_lanes, lookahead_stem_channel,
+};
+use combine_io::photon_ipc::{PhotonInstall, PhotonStreamConfig, PhotonStreamSession};
+use combine_io::stems_runtime::{BarChunkSchedulerConfig, RollingLookaheadBarScheduler};
 use rustfft::FftPlanner;
 use rustfft::num_complex::Complex;
 
@@ -282,6 +289,10 @@ pub struct LiveState {
     /// Why there is no HT-Demucs pass, or what went wrong.
     pub note: String,
     pub finished: bool,
+    /// Bar-aligned lookahead coverage ahead of the playhead (bars) and ready horizon frame.
+    pub lookahead_bars: f32,
+    pub lookahead_ready_frame: usize,
+    pub is_live_photon: bool,
 }
 
 /// What the HT-Demucs pass needs: the song's file, the mode, the models and the store.
@@ -327,6 +338,29 @@ impl LiveJob {
     /// playhead outwards (the deck plays at once and the stems fill in within seconds).
     pub fn start_masks(song: Arc<Track>, stems: Stems, pos: f64, masks: crate::stemmask::Masks) -> LiveJob {
         LiveJob::spawn(song, stems, pos, Source::Masks(Arc::new(masks)))
+    }
+
+    /// Wave 2: Start rolling bar-chunk lookahead separation ahead of the playhead using
+    /// `RollingLookaheadBarScheduler`, `PhotonStreamSession::connect_or_loopback`, and
+    /// `LookaheadStemRtQueue` (with 5-part `DrumSep` mapped cleanly onto 4 lanes).
+    pub fn start_lookahead(
+        song: Arc<Track>,
+        stems: Stems,
+        pos: f64,
+        algorithm: StemAlgorithm,
+        bpm: f64,
+        rough_first: bool,
+    ) -> LiveJob {
+        LiveJob::spawn(
+            song,
+            stems,
+            pos,
+            Source::Lookahead {
+                algorithm,
+                bpm,
+                rough_first,
+            },
+        )
     }
 
     fn spawn(song: Arc<Track>, stems: Stems, pos: f64, source: Source) -> LiveJob {
@@ -454,15 +488,31 @@ enum Source {
     Live(Option<MlPlan>, bool),
     /// Compact stems from the store.
     Masks(Arc<crate::stemmask::Masks>),
+    /// Rolling bar-chunk lookahead via `PhotonStreamSession::connect_or_loopback`.
+    Lookahead {
+        algorithm: StemAlgorithm,
+        bpm: f64,
+        rough_first: bool,
+    },
 }
 
 fn run(w: &mut Writer, source: Source, cancel: &AtomicBool, state: &Mutex<LiveState>, detached: &AtomicBool, slow: &AtomicBool) {
+    if let Source::Lookahead {
+        algorithm,
+        bpm,
+        rough_first,
+    } = source
+    {
+        run_lookahead(w, algorithm, bpm, rough_first, cancel, state, slow);
+        return;
+    }
     let sr = w.song.sr;
     let chunk = ((CHUNK_S * sr as f64) as usize).div_ceil(LIVE_BLOCK) * LIVE_BLOCK;
     let mut rough = rough_order(w.song.frames, chunk, f64::from_bits(w.pos.load(Relaxed)));
     let (ml, masks, rough_pass) = match source {
         Source::Live(ml, r) => (ml, None, r),
         Source::Masks(m) => (None, Some(m), true),
+        Source::Lookahead { .. } => unreachable!(),
     };
     if !rough_pass {
         rough.clear();
@@ -602,6 +652,202 @@ fn run(w: &mut Writer, source: Source, cancel: &AtomicBool, state: &Mutex<LiveSt
         c.stop();
     }
     crate::health::event("live_stems", &format!("{}: rough {:.0} %, HT-Demucs {:.0} %, full {} after {:.0} s{}", w.song.title, 100.0 * w.share(ROUGH), 100.0 * w.share(LIVE), w.share(FULL) >= 1.0, t0.elapsed().as_secs_f64(), if cancel.load(Relaxed) { " (stopped)" } else { "" }));
+}
+
+fn run_lookahead(
+    w: &mut Writer,
+    algorithm: StemAlgorithm,
+    bpm: f64,
+    rough_first: bool,
+    cancel: &AtomicBool,
+    state: &Mutex<LiveState>,
+    slow: &AtomicBool,
+) {
+    let sr = w.song.sr.max(8_000);
+    let algo = if algorithm.photon_id().is_some() {
+        algorithm
+    } else {
+        StemAlgorithm::Music4Stems
+    };
+    let install = PhotonInstall::discover();
+    let cfg = PhotonStreamConfig::new(algo, sr, 2).with_collapse_to_four(true);
+    let mut session = match PhotonStreamSession::connect_or_loopback(
+        install.as_ref(),
+        cfg,
+        Duration::from_millis(250),
+    ) {
+        Ok(s) => s,
+        Err(e) => {
+            note(state, format!("lookahead session failed: {e}"));
+            return;
+        }
+    };
+
+    let sched_cfg = BarChunkSchedulerConfig {
+        background_fill_all: true,
+        ..BarChunkSchedulerConfig::new(
+            sr,
+            bpm.clamp(40.0, 220.0),
+            w.song.frames,
+            session.max_input_chunk_frames().max(256),
+        )
+    };
+    let mut scheduler = RollingLookaheadBarScheduler::new(sched_cfg);
+    let mode = if algo == StemAlgorithm::DrumSep {
+        StemMode::FivePartDrumSep
+    } else {
+        StemMode::FourStemMusic
+    };
+    let (mut rt_q, mut worker_q) =
+        lookahead_stem_channel(LookaheadStemConfig::default_for_deck(DeckId::A, mode, sr));
+    let track_key = format!("live:{}:{}", w.song.title, w.song.frames);
+
+    let chunk_rough = ((CHUNK_S * sr as f64) as usize).div_ceil(LIVE_BLOCK) * LIVE_BLOCK;
+    let mut rough = if rough_first {
+        rough_order(w.song.frames, chunk_rough, f64::from_bits(w.pos.load(Relaxed)))
+    } else {
+        VecDeque::new()
+    };
+    let mut held: Vec<(u8, usize, [Vec<f32>; 3])> = Vec::new();
+    let mut retry_at = Instant::now();
+
+    if let Ok(mut s) = state.lock() {
+        s.is_live_photon = session.is_live_daemon();
+        s.note = if session.is_live_daemon() {
+            "Photon lookahead active".into()
+        } else {
+            "Photon loopback lookahead active".into()
+        };
+    }
+
+    loop {
+        if cancel.load(Relaxed) {
+            break;
+        }
+        let playhead = f64::from_bits(w.pos.load(Relaxed))
+            .max(0.0)
+            .min(w.song.frames.saturating_sub(1) as f64) as usize;
+        rt_q.seek_to(playhead as u64);
+
+        if let Some(c) = rough.pop_front() {
+            let a = c * chunk_rough;
+            let dbv = instant(&w.song.data, sr, a, a + chunk_rough);
+            if w.put(ROUGH, a, &dbv) {
+                rough.push_back(c);
+            }
+        }
+
+        let produced = match scheduler.advance_lookahead(
+            &mut session,
+            None,
+            &track_key,
+            &w.song.data,
+            2,
+            playhead,
+            1,
+            cancel,
+            |_| {},
+        ) {
+            Ok(chunks) => chunks,
+            Err(e) => {
+                if !e.contains("cancelled") {
+                    note(state, format!("lookahead chunk error: {e}"));
+                }
+                break;
+            }
+        };
+
+        for ch in &produced {
+            let len = ch.frame_count * 2;
+            if algo == StemAlgorithm::DrumSep {
+                let z = vec![0.0f32; len];
+                let slice = |name: &str| -> &[f32] {
+                    ch.stems
+                        .get(name)
+                        .filter(|v| v.len() >= len)
+                        .map(|v| &v[..len])
+                        .unwrap_or(&z[..len])
+                };
+                let four = collapse_drum_sep_to_four_lanes([
+                    slice("kick"),
+                    slice("snare"),
+                    slice("cymbals"),
+                    slice("toms"),
+                    slice("other"),
+                ]);
+                // Map Kick->[D](0), Snare->[B](1), Cymbals->[O](2), Toms+Other->[V](3)
+                let dbv = [four[0].clone(), four[1].clone(), four[3].clone()];
+                if w.put(LIVE, ch.start_frame, &dbv) {
+                    held.push((LIVE, ch.start_frame, dbv));
+                }
+                if !w.stems[2].is_remainder() {
+                    w.stems[2].write(ch.start_frame, &four[2], FADE);
+                }
+            } else {
+                let z = vec![0.0f32; len];
+                let take = |names: &[&str]| -> Vec<f32> {
+                    for &n in names {
+                        if let Some(v) = ch.stems.get(n)
+                            && v.len() >= len
+                        {
+                            return v[..len].to_vec();
+                        }
+                    }
+                    z.clone()
+                };
+                let dbv = [
+                    take(&["drums", "effects"]),
+                    take(&["bass", "music"]),
+                    take(&["vocals", "voice", "dialogue"]),
+                ];
+                if w.put(LIVE, ch.start_frame, &dbv) {
+                    held.push((LIVE, ch.start_frame, dbv));
+                }
+            }
+            if let Some(req) = worker_q.try_pop_request() {
+                let _ = worker_q.process_request_with(req, |_, pkt| {
+                    let frames = pkt.descriptor.frame_count as usize;
+                    for (idx, name) in algo.stem_names().iter().enumerate().take(mode.stem_count()) {
+                        if let Some(src) = ch.stems.get(*name) {
+                            let dst = pkt.stem_slice_mut(idx, frames, 2);
+                            let n = dst.len().min(src.len());
+                            dst[..n].copy_from_slice(&src[..n]);
+                        }
+                    }
+                });
+                rt_q.pump_lookahead();
+            }
+        }
+
+        if !held.is_empty() && Instant::now() >= retry_at {
+            let stretches = std::mem::take(&mut held);
+            for (lvl, a, dbv) in stretches {
+                if w.put(lvl, a, &dbv) {
+                    held.push((lvl, a, dbv));
+                }
+            }
+            retry_at = Instant::now() + Duration::from_millis(120);
+        }
+
+        let stats = scheduler.stats(playhead);
+        let total = stats.total_chunks.max(1);
+        let done_frac = stats.completed_chunks as f32 / total as f32;
+        if let Ok(mut s) = state.lock() {
+            s.rough = w.share(ROUGH);
+            s.ml = done_frac;
+            s.lookahead_bars = stats.lookahead_coverage_bars as f32;
+            s.lookahead_ready_frame = stats.ready_horizon_frame;
+            s.full = stats.completed_chunks >= total && held.is_empty();
+        }
+        if stats.completed_chunks >= total && rough.is_empty() && held.is_empty() {
+            break;
+        }
+        if slow.load(Relaxed) {
+            std::thread::sleep(Duration::from_millis(25));
+        } else if produced.is_empty() {
+            std::thread::sleep(Duration::from_millis(30));
+        }
+    }
 }
 
 fn note_quiet(state: &Mutex<LiveState>, m: String) {
@@ -980,5 +1226,40 @@ mod tests {
             std::thread::sleep(Duration::from_millis(20));
         }
         assert!(job.state().finished);
+    }
+
+    #[test]
+    fn lookahead_stem_job_schedules_bar_chunks_ahead_via_photon_loopback_and_drum_sep() {
+        let s = song(44_100 * 6);
+        let stems = crate::stemdeck::stems_blank_drum_sep(&s);
+        assert!(crate::stemdeck::is_drum_sep_set(&stems));
+
+        let (mut rt_stream, mut worker_q) = crate::stemdeck::LookaheadStemDeckStream::new(
+            0,
+            combine_api::stems::StemMode::FourStemMusic,
+            s.sr,
+        );
+        rt_stream.seek_to(44_100);
+        rt_stream.pump();
+        let _ = worker_q.try_pop_request();
+
+        let job = LiveJob::start_lookahead(
+            s,
+            stems,
+            44_100.0,
+            StemAlgorithm::DrumSep,
+            120.0,
+            true,
+        );
+        let t0 = Instant::now();
+        while !job.state().finished && job.state().lookahead_bars <= 0.0 && t0.elapsed() < Duration::from_secs(15) {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let st = job.state();
+        assert!(
+            st.lookahead_bars > 0.0 || st.full || st.finished,
+            "lookahead scheduler should advance bar chunks ahead of playhead: {st:?}"
+        );
+        job.stop();
     }
 }

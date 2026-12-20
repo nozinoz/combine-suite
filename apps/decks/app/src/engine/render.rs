@@ -1105,6 +1105,7 @@ impl Engine {
         // HV-261 v2: the Maximizer's ceiling (linear) and release, read once per block
         let max_ceiling = mixer::ceiling_linear(self.max_ceiling_db);
         let max_rel = self.max_release.min(mixer::REL_SLOW);
+        self.master_true_peak.set_ceiling_dbtp(self.max_ceiling_db);
         let to_device = self.routing == Routing::Device && self.cue_ring.is_some();
         // External: the preview player plays when Output Preview or a headphone device takes it
         let preview_out = if ext { map.preview != outputs::NONE || to_device } else { want_cue };
@@ -1155,6 +1156,40 @@ impl Engine {
                     None => [0.0, 0.0],
                 };
                 self.ext_blk.push(pair);
+            }
+        }
+
+        // Wave 2 DVS: feed zero-alloc stereo timecode input into DvsDecoder before rendering decks.
+        for i in 0..NDECKS {
+            if self.decks[i].dvs_enabled {
+                let mut fed = false;
+                if let Some(q) = self.dvs_rings[i].as_mut() {
+                    let want = frames * 2;
+                    let avail = q.slots();
+                    if avail > 0 {
+                        self.dvs_blk.clear();
+                        let take = avail.min(want);
+                        for _ in 0..take {
+                            self.dvs_blk.push(q.pop().unwrap_or(0.0));
+                        }
+                        if self.dvs_blk.len() % 2 == 1 {
+                            self.dvs_blk.push(0.0);
+                        }
+                        self.decks[i].process_dvs_input(&self.dvs_blk, sr);
+                        fed = true;
+                    }
+                } else if !self.ext_blk.is_empty() {
+                    self.dvs_blk.clear();
+                    for pair in self.ext_blk.iter().take(frames) {
+                        self.dvs_blk.push(pair[0]);
+                        self.dvs_blk.push(pair[1]);
+                    }
+                    self.decks[i].process_dvs_input(&self.dvs_blk, sr);
+                    fed = true;
+                }
+                let _ = fed;
+                let d = &self.decks[i];
+                self.v2_shared.dvs[i].store(d.dvs_enabled, d.dvs_carrier, d.dvs_rpm_mode, d.dvs_state);
             }
         }
 
@@ -1247,6 +1282,11 @@ impl Engine {
             crate::audioprobe::stream_render(t.elapsed().as_nanos() as u64);
         }
         self.v2_audio.prepare_block(&self.v2_shared, frames, sr, master_bpm, beat0, &self.ext_blk);
+        for i in 0..NDECKS {
+            if self.decks[i].sounds() && self.v2_audio.has_deck_inserts(i) && self.deck_buf[i].len() >= frames {
+                self.v2_audio.process_deck_inserts(i, &mut self.deck_buf[i][..frames]);
+            }
+        }
 
         for n in 0..frames {
             if let Some(tgt) = self.xf_target {
@@ -1500,6 +1540,7 @@ impl Engine {
                 rec[c] = rec[c].clamp(-1.0, 1.0);
                 rmeter[c] = rmeter[c].max(rec[c].abs());
             }
+            let _ = self.master_true_peak.process_sample(main[0], main[1]);
             // headphones: preview player + cued channels, blended with the main mix
             let mut phones = [0.0f32; 2];
             if want_cue {
@@ -1568,6 +1609,10 @@ impl Engine {
                 }
             }
         }
+        if !ext && channels >= 2 && self.routing != Routing::Split && self.v2_audio.has_master_inserts(&self.v2_shared) {
+            self.v2_audio.process_master_inserts_interleaved(&self.v2_shared, out, channels, map.master);
+        }
+        self.master_true_peak_dbtp = self.master_true_peak.reading().hold_peak_dbtp;
         if self.rec_feed.is_some() {
             self.rec_frames += frames as u64;
         }

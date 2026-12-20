@@ -149,6 +149,10 @@ synced!(
         cue_phones: bool,
         xf_side: XfSide,
         meter: f32,
+        dvs_enabled: bool,
+        dvs_carrier: combine_engine::dvs::DvsCarrier,
+        dvs_rpm_mode: combine_engine::dvs::DvsRpmMode,
+        dvs_invert: bool,
     }
 );
 
@@ -219,6 +223,7 @@ synced!(
         aux_vol: f32,
         aux_meter: f32,
         level_epoch: u32,
+        master_true_peak_dbtp: f32,
     }
 );
 
@@ -309,6 +314,8 @@ pub struct Snap {
     pub lv: [(Level, [Level; 4]); NDECKS],
     /// HV-192 diagnostic: why each deck's playing flag changed, and what its stems did (counters).
     pub diag: [crate::playdiag::DeckDiag; NDECKS],
+    /// Wave 2 DVS decoded state per deck (`combine_engine::dvs::DvsOutput`).
+    pub dvs: [combine_engine::dvs::DvsOutput; NDECKS],
 }
 
 impl Snap {
@@ -325,6 +332,7 @@ impl Snap {
             pp: std::array::from_fn(|u| e.fx.units[u].pp_status()),
             lv: std::array::from_fn(|d| (e.decks[d].out_lv, e.decks[d].stem_lv)),
             diag: std::array::from_fn(|d| e.decks[d].diag),
+            dvs: std::array::from_fn(|d| e.decks[d].dvs_state),
         }
     }
 }
@@ -1125,8 +1133,9 @@ impl Link {
         while self.pending.front().is_some_and(|(i, _)| *i < s.applied) {
             self.pending.pop_front();
         }
-        for (d, v) in e.decks.iter_mut().zip(s.decks.iter()) {
+        for (d, (v, dvs_out)) in e.decks.iter_mut().zip(s.decks.iter().zip(s.dvs.iter())) {
             v.write(d);
+            d.dvs_state = *dvs_out;
         }
         s.eng.write(e);
         s.lr.write(&mut e.looprec);

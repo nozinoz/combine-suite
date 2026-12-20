@@ -21,7 +21,11 @@ use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant};
 
 use combine_engine::stems::StemAlgorithm;
-use combine_io::stems_runtime::{BackendDetection, StemBackendKind};
+use combine_io::photon_ipc::{PhotonInstall, PhotonStreamChunk, PhotonStreamConfig, PhotonStreamSession};
+use combine_io::stems_runtime::{
+    BackendDetection, BarChunkSchedulerConfig, ChunkJobProgress, RollingLookaheadBarScheduler,
+    StemBackendKind,
+};
 
 use crate::stems::{Mode, StemsBackend};
 
@@ -222,6 +226,53 @@ impl Default for StemJobs {
 }
 
 impl StemJobs {
+    /// Wave 2: build a bar-aligned rolling lookahead scheduler around a deck's track length & BPM.
+    pub fn plan_lookahead_for_track(
+        sample_rate: u32,
+        bpm: f64,
+        total_frames: usize,
+        max_chunk_frames: usize,
+    ) -> RollingLookaheadBarScheduler {
+        RollingLookaheadBarScheduler::new(BarChunkSchedulerConfig::new(
+            sample_rate,
+            bpm,
+            total_frames,
+            max_chunk_frames,
+        ))
+    }
+
+    /// Wave 2: run up to `max_chunks` lookahead bar-chunk separations via `PhotonStreamSession::connect_or_loopback`.
+    pub fn advance_lookahead_with_photon(
+        scheduler: &mut RollingLookaheadBarScheduler,
+        algorithm: StemAlgorithm,
+        sample_rate: u32,
+        track_key: &str,
+        interleaved: &[f32],
+        playhead_frame: usize,
+        max_chunks: usize,
+        cancel: &std::sync::atomic::AtomicBool,
+        on_progress: impl FnMut(ChunkJobProgress),
+    ) -> Result<Vec<PhotonStreamChunk>, String> {
+        let install = PhotonInstall::discover();
+        let cfg = PhotonStreamConfig::new(algorithm, sample_rate, 2).with_collapse_to_four(true);
+        let mut session = PhotonStreamSession::connect_or_loopback(
+            install.as_ref(),
+            cfg,
+            Duration::from_millis(250),
+        )?;
+        scheduler.advance_lookahead(
+            &mut session,
+            None,
+            track_key,
+            interleaved,
+            2,
+            playhead_frame,
+            max_chunks,
+            cancel,
+            on_progress,
+        )
+    }
+
     /// HV-139 (hold): may the front job start now? `held`: the heat guard says wait (and a job is waiting). Logs the start and the end of a wait.
     pub(crate) fn hold_gate(&mut self, held: bool, now: Instant) -> bool {
         if !held {
