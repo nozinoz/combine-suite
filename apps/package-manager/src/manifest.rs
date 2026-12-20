@@ -1095,11 +1095,10 @@ pub fn download_release_asset(url: &str, dest_path: &Path, expected_sha256: &str
     Ok(buf.len() as u64)
 }
 
-/// Parse GitHub Releases API JSON into a full `SuiteManifest` (including release dates & sizes).
-pub fn parse_github_releases_manifest(json: &str, include_prerelease: bool) -> Result<SuiteManifest, String> {
-    let releases: Vec<GitHubRelease> =
-        serde_json::from_str(json).map_err(|e| format!("Failed to parse GitHub releases JSON: {e}"))?;
-
+fn parse_github_releases_slice(
+    releases: &[GitHubRelease],
+    include_prerelease: bool,
+) -> Result<SuiteManifest, String> {
     let mut latest: HashMap<ComponentId, ComponentRelease> = HashMap::new();
     let mut release_dates: HashMap<String, String> = HashMap::new();
     let mut release_sizes: HashMap<String, u64> = HashMap::new();
@@ -1122,10 +1121,10 @@ pub fn parse_github_releases_manifest(json: &str, include_prerelease: bool) -> R
                 .find(|a| a.name.ends_with(".zip") || a.name.ends_with(".msi") || a.name.ends_with(".exe"));
             let download_url = asset
                 .map(|a| a.browser_download_url.clone())
-                .unwrap_or(rel.html_url);
+                .unwrap_or_else(|| rel.html_url.clone());
             let size = asset.map(|a| a.size).unwrap_or(0);
             let sha256 = extract_sha256_from_body(rel.body.as_deref());
-            if let Some(pub_at) = rel.published_at {
+            if let Some(pub_at) = rel.published_at.clone() {
                 release_dates.insert(id.slug().to_string(), pub_at);
             }
             if size > 0 {
@@ -1164,14 +1163,19 @@ pub fn parse_github_releases_manifest(json: &str, include_prerelease: bool) -> R
     Ok(manifest)
 }
 
+/// Parse GitHub Releases API JSON into a full `SuiteManifest` (including release dates & sizes).
+pub fn parse_github_releases_manifest(json: &str, include_prerelease: bool) -> Result<SuiteManifest, String> {
+    let releases: Vec<GitHubRelease> =
+        serde_json::from_str(json).map_err(|e| format!("Failed to parse GitHub releases JSON: {e}"))?;
+    parse_github_releases_slice(&releases, include_prerelease)
+}
+
 /// Parse GitHub Releases API JSON into the latest `ComponentRelease` per component.
 pub fn parse_github_releases_json(json: &str) -> Result<Vec<ComponentRelease>, String> {
     Ok(parse_github_releases_manifest(json, false)?.components)
 }
 
-/// Extract the browser download URL of an attached `suite-manifest.json` asset from a GitHub Releases payload.
-pub fn extract_signed_manifest_asset_url(json: &str) -> Option<String> {
-    let releases: Vec<GitHubRelease> = serde_json::from_str(json).ok()?;
+fn extract_signed_manifest_asset_url_from_releases(releases: &[GitHubRelease]) -> Option<String> {
     for rel in releases {
         if rel.draft {
             continue;
@@ -1185,6 +1189,12 @@ pub fn extract_signed_manifest_asset_url(json: &str) -> Option<String> {
         }
     }
     None
+}
+
+/// Extract the browser download URL of an attached `suite-manifest.json` asset from a GitHub Releases payload.
+pub fn extract_signed_manifest_asset_url(json: &str) -> Option<String> {
+    let releases: Vec<GitHubRelease> = serde_json::from_str(json).ok()?;
+    extract_signed_manifest_asset_url_from_releases(&releases)
 }
 
 /// Fetch and strictly verify an Ed25519-signed `suite-manifest.json` against `pub_key_bytes`.
@@ -1206,22 +1216,33 @@ pub fn fetch_and_verify_signed_manifest(
 }
 
 /// Fetch full `SuiteManifest` from GitHub Releases (`decks-v*`, `crate-v*`, etc.).
-/// When a signed `suite-manifest.json` asset is published on the feed, verifies its
-/// Ed25519 signature against `RELEASE_PUBLIC_KEY_ED25519` before applying its component table.
+/// Paginates through GitHub Releases (`per_page=100`) so component tags beyond page 1
+/// are never truncated. When a signed `suite-manifest.json` asset is published on the feed,
+/// verifies its Ed25519 signature against `RELEASE_PUBLIC_KEY_ED25519` before applying its component table.
 pub fn fetch_github_releases_manifest(repo: &str) -> Result<SuiteManifest, String> {
     let include_prerelease = load_config(&config_path()).pre_release;
-    let url = format!("https://api.github.com/repos/{repo}/releases?per_page=40");
-    let resp = ureq::get(&url)
-        .set("User-Agent", concat!("combine-package-manager/", env!("CARGO_PKG_VERSION")))
-        .set("Accept", "application/vnd.github+json")
-        .call()
-        .map_err(|e| format!("GitHub API request failed: {e}"))?;
-    let body = resp
-        .into_string()
-        .map_err(|e| format!("Failed to read GitHub API response: {e}"))?;
-    let mut manifest = parse_github_releases_manifest(&body, include_prerelease)?;
+    let mut all_releases: Vec<GitHubRelease> = Vec::new();
+    for page in 1..=10 {
+        let url = format!("https://api.github.com/repos/{repo}/releases?per_page=100&page={page}");
+        let resp = ureq::get(&url)
+            .set("User-Agent", concat!("combine-package-manager/", env!("CARGO_PKG_VERSION")))
+            .set("Accept", "application/vnd.github+json")
+            .call()
+            .map_err(|e| format!("GitHub API request failed: {e}"))?;
+        let body = resp
+            .into_string()
+            .map_err(|e| format!("Failed to read GitHub API response: {e}"))?;
+        let mut page_releases: Vec<GitHubRelease> =
+            serde_json::from_str(&body).map_err(|e| format!("Failed to parse GitHub releases JSON: {e}"))?;
+        let count = page_releases.len();
+        all_releases.append(&mut page_releases);
+        if count < 100 {
+            break;
+        }
+    }
+    let mut manifest = parse_github_releases_slice(&all_releases, include_prerelease)?;
 
-    if let Some(signed_url) = extract_signed_manifest_asset_url(&body) {
+    if let Some(signed_url) = extract_signed_manifest_asset_url_from_releases(&all_releases) {
         let signed = fetch_and_verify_signed_manifest(&signed_url, &RELEASE_PUBLIC_KEY_ED25519)?;
         for signed_rel in &signed.components {
             if let Some(dst) = manifest
@@ -1229,7 +1250,9 @@ pub fn fetch_github_releases_manifest(repo: &str) -> Result<SuiteManifest, Strin
                 .iter_mut()
                 .find(|c| c.id == signed_rel.id)
             {
-                if signed_rel.version >= dst.version {
+                if signed_rel.version > dst.version
+                    || (signed_rel.version == dst.version && !signed_rel.sha256.trim().is_empty())
+                {
                     *dst = signed_rel.clone();
                 }
             }
