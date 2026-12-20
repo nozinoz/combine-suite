@@ -347,6 +347,12 @@ pub struct Engine {
     /// DECKS v2.1.0 lock-free control/telemetry bridge for 8-deck hybrid, drum fill, & plugin inserts.
     pub v2_shared: Arc<crate::v2_engine_bridge::V2RtShared>,
     pub(crate) v2_audio: Box<crate::v2_engine_bridge::V2HybridAudio>,
+    /// Optional per-deck DVS timecode stereo input rings and zero-alloc scratch buffer.
+    pub dvs_rings: [Option<RingOut>; NDECKS],
+    pub(crate) dvs_blk: Vec<f32>,
+    /// 4x oversampled True Peak meter (`combine_engine::truepeak::TruePeakMeter`) on master output.
+    pub master_true_peak: crate::truepeak::TruePeakMeter,
+    pub master_true_peak_dbtp: f32,
 }
 
 /// Master Clock defaults and steps (**estimated**: no constants found in sub_140c04fe0).
@@ -502,7 +508,16 @@ impl Engine {
             level_seen: 0,
             v2_shared: crate::v2_engine_bridge::V2RtShared::new(),
             v2_audio: Box::new(crate::v2_engine_bridge::V2HybridAudio::new(out_sr)),
+            dvs_rings: std::array::from_fn(|_| None),
+            dvs_blk: Vec::with_capacity(MAX_BLOCK * 2),
+            master_true_peak: crate::truepeak::TruePeakMeter::new(mixer::DEFAULT_CEILING_DB),
+            master_true_peak_dbtp: -120.0,
         }
+    }
+
+    /// Current 4x oversampled True Peak reading on the master bus (`combine_engine::truepeak`).
+    pub fn master_true_peak_reading(&self) -> crate::truepeak::TruePeakReading {
+        self.master_true_peak.reading()
     }
 
 }

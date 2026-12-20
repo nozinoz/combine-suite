@@ -7,11 +7,13 @@ use std::sync::Arc;
 use combine_engine::deck_dsp::DeckKind;
 use combine_engine::drum_fill::{BuildupState, DrumFillEngine, RollDivision};
 use combine_engine::graph::{DeckBusRoute, EngineGraph, MAX_DECKS};
-use combine_engine::plugin_runtime::PluginHost;
+use combine_engine::plugin_runtime::{DeckInsertBank, PluginBlock};
 
 use crate::engine::MAX_BLOCK;
 
 use super::clock_quant::{AtomicEhClockSync, QuantGrid};
+use super::dvs::AtomicDvsDeckTelemetry;
+use super::plugin_slots::{PluginSlotOp, PluginTarget};
 
 /// Number of extra hybrid decks (`E`, `F`, `G`, `H`, mapped to `EngineGraph` slots `4..8`).
 pub const EH_DECKS: usize = 4;
@@ -139,6 +141,7 @@ pub struct V2RtShared {
     pub crashes_triggered: AtomicU64,
     pub hybrid_peak_bits: AtomicU32,
     pub clock_sync: AtomicEhClockSync,
+    pub dvs: [AtomicDvsDeckTelemetry; 4],
 }
 
 impl V2RtShared {
@@ -162,6 +165,12 @@ impl V2RtShared {
             crashes_triggered: AtomicU64::new(0),
             hybrid_peak_bits: AtomicU32::new(0.0f32.to_bits()),
             clock_sync: AtomicEhClockSync::new(),
+            dvs: [
+                AtomicDvsDeckTelemetry::new(),
+                AtomicDvsDeckTelemetry::new(),
+                AtomicDvsDeckTelemetry::new(),
+                AtomicDvsDeckTelemetry::new(),
+            ],
         })
     }
 
@@ -170,13 +179,16 @@ impl V2RtShared {
     }
 }
 
-/// Pre-allocated audio-thread DSP state for E-H hybrid decks, `DrumFillEngine`, and `PluginHost`.
+/// Pre-allocated audio-thread DSP state for E-H hybrid decks, `DrumFillEngine`, and `DeckInsertBank`.
 ///
 /// Every scratch buffer has fixed size `MAX_BLOCK` so steady-state `process_block` never allocates.
 pub struct V2HybridAudio {
     pub graph: EngineGraph,
     pub drum_fill: DrumFillEngine,
-    pub plugin_host: PluginHost,
+    pub insert_bank: DeckInsertBank,
+    plugin_op_rx: rtrb::Consumer<PluginSlotOp>,
+    plugin_trash_tx: rtrb::Producer<Box<dyn PluginBlock>>,
+    ui_plugin_endpoints: Option<(rtrb::Producer<PluginSlotOp>, rtrb::Consumer<Box<dyn PluginBlock>>)>,
     synth_phase: [f32; EH_DECKS],
     synth_lp: [f32; EH_DECKS],
     last_buildup_seq: u64,
@@ -202,10 +214,17 @@ impl V2HybridAudio {
             let _ = graph.set_deck_kind(d, DeckKind::Synth);
             let _ = graph.set_deck_route(d, DeckBusRoute::Main);
         }
+        let mut insert_bank = DeckInsertBank::new(sample_rate.max(8_000.0) as u32, MAX_BLOCK as u32);
+        insert_bank.master = super::plugin_slots::build_default_insert_host(sample_rate.max(8_000.0) as u32, MAX_BLOCK as u32);
+        let (plugin_op_tx, plugin_op_rx) = rtrb::RingBuffer::new(64);
+        let (plugin_trash_tx, plugin_trash_rx) = rtrb::RingBuffer::new(64);
         Self {
             graph,
             drum_fill: DrumFillEngine::new(sample_rate, 124.0),
-            plugin_host: super::plugin_slots::build_default_insert_host(sample_rate.max(8_000.0) as u32, MAX_BLOCK as u32),
+            insert_bank,
+            plugin_op_rx,
+            plugin_trash_tx,
+            ui_plugin_endpoints: Some((plugin_op_tx, plugin_trash_rx)),
             synth_phase: [0.0; EH_DECKS],
             synth_lp: [0.0; EH_DECKS],
             last_buildup_seq: 0,
@@ -225,6 +244,188 @@ impl V2HybridAudio {
         }
     }
 
+    /// Take the UI-side `rtrb` endpoints once at startup to connect [`PluginInsertRack`].
+    pub fn take_plugin_ui_endpoints(
+        &mut self,
+    ) -> Option<(rtrb::Producer<PluginSlotOp>, rtrb::Consumer<Box<dyn PluginBlock>>)> {
+        self.ui_plugin_endpoints.take()
+    }
+
+    /// Drain pending UI plugin slot mutations without blocking or allocating.
+    pub fn drain_plugin_ops(&mut self) {
+        while let Ok(op) = self.plugin_op_rx.pop() {
+            match op {
+                PluginSlotOp::Attach { target, block } => {
+                    match target {
+                        PluginTarget::Master => {
+                            self.insert_bank.master.insert_block(block);
+                        }
+                        PluginTarget::Deck(d) => {
+                            let _ = self.insert_bank.insert_deck_block(d, block);
+                        }
+                    }
+                }
+                PluginSlotOp::Detach { target, slot_idx } => {
+                    let removed = match target {
+                        PluginTarget::Master => self.insert_bank.master.remove_slot(slot_idx),
+                        PluginTarget::Deck(d) => self
+                            .insert_bank
+                            .deck_mut(d)
+                            .and_then(|h| h.remove_slot(slot_idx)),
+                    };
+                    if let Some(slot) = removed {
+                        let _ = self.plugin_trash_tx.push(slot.block);
+                    }
+                }
+                PluginSlotOp::SetBypass {
+                    target,
+                    slot_idx,
+                    bypassed,
+                } => match target {
+                    PluginTarget::Master => {
+                        let _ = self.insert_bank.master.set_bypass(slot_idx, bypassed);
+                    }
+                    PluginTarget::Deck(d) => {
+                        if let Some(h) = self.insert_bank.deck_mut(d) {
+                            let _ = h.set_bypass(slot_idx, bypassed);
+                        }
+                    }
+                },
+                PluginSlotOp::QueueParam {
+                    target,
+                    plugin_id,
+                    param_id,
+                    value,
+                    ramp_samples,
+                } => match target {
+                    PluginTarget::Master => {
+                        let _ = self.insert_bank.master.queue_parameter(
+                            plugin_id,
+                            param_id,
+                            value,
+                            ramp_samples,
+                        );
+                    }
+                    PluginTarget::Deck(d) => {
+                        let _ = self.insert_bank.queue_deck_parameter(
+                            d,
+                            plugin_id,
+                            param_id,
+                            value,
+                            ramp_samples,
+                        );
+                    }
+                },
+            }
+        }
+    }
+
+    /// True if deck `deck` has at least one active (non-bypassed) insert plugin slot.
+    pub fn has_deck_inserts(&self, deck: usize) -> bool {
+        self.insert_bank
+            .deck(deck)
+            .is_some_and(|h| h.slots().iter().any(|s| !s.bypassed))
+    }
+
+    /// Process per-deck insert plugin slots on interleaved stereo `buf` zero-alloc.
+    pub fn process_deck_inserts(&mut self, deck: usize, buf: &mut [[f32; 2]]) {
+        let frames = buf.len().min(MAX_BLOCK);
+        if frames == 0 || !self.has_deck_inserts(deck) {
+            return;
+        }
+        let d_slot = deck.min(MAX_DECKS - 1);
+        for n in 0..frames {
+            self.deck_l[d_slot][n] = buf[n][0];
+            self.deck_r[d_slot][n] = buf[n][1];
+        }
+        self.insert_bank.process_deck(
+            deck,
+            &mut self.deck_l[d_slot][..frames],
+            &mut self.deck_r[d_slot][..frames],
+        );
+        for n in 0..frames {
+            buf[n][0] = self.deck_l[d_slot][n];
+            buf[n][1] = self.deck_r[d_slot][n];
+        }
+    }
+
+    /// Process master insert plugin slots on interleaved stereo `buf` zero-alloc.
+    pub fn process_master_inserts(&mut self, shared: &V2RtShared, buf: &mut [[f32; 2]]) {
+        let frames = buf.len().min(MAX_BLOCK);
+        if frames == 0 || !shared.plugin_chain_enabled.load(Ordering::Relaxed) {
+            return;
+        }
+        for idx in 0..2 {
+            let _ = self
+                .insert_bank
+                .master
+                .set_bypass(idx, shared.plugin_slot_bypass[idx].load(Ordering::Relaxed));
+        }
+        for n in 0..frames {
+            self.master_l[n] = buf[n][0];
+            self.master_r[n] = buf[n][1];
+        }
+        self.insert_bank
+            .process_master(&mut self.master_l[..frames], &mut self.master_r[..frames]);
+        for n in 0..frames {
+            buf[n][0] = self.master_l[n];
+            buf[n][1] = self.master_r[n];
+        }
+    }
+
+    /// True if master insert chain is active and has non-bypassed slots.
+    pub fn has_master_inserts(&self, shared: &V2RtShared) -> bool {
+        shared.plugin_chain_enabled.load(Ordering::Relaxed)
+            && self
+                .insert_bank
+                .master
+                .slots()
+                .iter()
+                .any(|s| !s.bypassed)
+    }
+
+    /// Process master insert plugin slots directly on interleaved output pair `pair` zero-alloc.
+    pub fn process_master_inserts_interleaved(
+        &mut self,
+        shared: &V2RtShared,
+        out: &mut [f32],
+        channels: usize,
+        pair: [Option<u8>; 2],
+    ) {
+        if channels < 2 || !shared.plugin_chain_enabled.load(Ordering::Relaxed) {
+            return;
+        }
+        let (Some(l_ch), Some(r_ch)) = (pair[0].map(|c| c as usize), pair[1].map(|c| c as usize))
+        else {
+            return;
+        };
+        if l_ch >= channels || r_ch >= channels {
+            return;
+        }
+        let frames = (out.len() / channels).min(MAX_BLOCK);
+        if frames == 0 {
+            return;
+        }
+        for idx in 0..2 {
+            let _ = self
+                .insert_bank
+                .master
+                .set_bypass(idx, shared.plugin_slot_bypass[idx].load(Ordering::Relaxed));
+        }
+        for n in 0..frames {
+            let base = n * channels;
+            self.master_l[n] = out[base + l_ch];
+            self.master_r[n] = out[base + r_ch];
+        }
+        self.insert_bank
+            .process_master(&mut self.master_l[..frames], &mut self.master_r[..frames]);
+        for n in 0..frames {
+            let base = n * channels;
+            out[base + l_ch] = self.master_l[n];
+            out[base + r_ch] = self.master_r[n];
+        }
+    }
+
     /// Pre-render active E-H slots and `DrumFillEngine` into `self.out_l` / `self.out_r` zero-alloc.
     pub fn prepare_block(
         &mut self,
@@ -235,6 +436,7 @@ impl V2HybridAudio {
         beat0: f64,
         aux_in: &[[f32; 2]],
     ) {
+        self.drain_plugin_ops();
         let frames = frames.min(MAX_BLOCK);
         shared.clock_sync.publish_master_clock(master_bpm, beat0);
         self.out_l[..frames].fill(0.0);
@@ -251,7 +453,7 @@ impl V2HybridAudio {
         let mut wr = std::mem::take(&mut self.work_r);
         wl[..frames].fill(0.0);
         wr[..frames].fill(0.0);
-        self.process_hybrid_and_fills(shared, frames, sr, master_bpm, beat0, aux_in, &mut wl[..frames], &mut wr[..frames]);
+        self.process_hybrid_and_fills_inner(shared, frames, sr, master_bpm, beat0, aux_in, &mut wl[..frames], &mut wr[..frames], false);
         self.out_l[..frames].copy_from_slice(&wl[..frames]);
         self.out_r[..frames].copy_from_slice(&wr[..frames]);
         self.work_l = wl;
@@ -271,6 +473,33 @@ impl V2HybridAudio {
         aux_in: &[[f32; 2]],
         mix_l: &mut [f32],
         mix_r: &mut [f32],
+    ) {
+        self.drain_plugin_ops();
+        self.process_hybrid_and_fills_inner(
+            shared,
+            frames,
+            sr,
+            master_bpm,
+            beat0,
+            aux_in,
+            mix_l,
+            mix_r,
+            true,
+        );
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn process_hybrid_and_fills_inner(
+        &mut self,
+        shared: &V2RtShared,
+        frames: usize,
+        sr: f32,
+        master_bpm: f64,
+        beat0: f64,
+        aux_in: &[[f32; 2]],
+        mix_l: &mut [f32],
+        mix_r: &mut [f32],
+        run_master_inserts: bool,
     ) {
         let frames = frames.min(MAX_BLOCK).min(mix_l.len()).min(mix_r.len());
         if frames == 0 {
@@ -452,11 +681,15 @@ impl V2HybridAudio {
         shared.crashes_triggered.store(self.drum_fill.crashes_triggered, Ordering::Relaxed);
 
         // Optional PluginHost insert chain on master mix.
-        if plugin_on {
+        if run_master_inserts && plugin_on {
             for idx in 0..2 {
-                let _ = self.plugin_host.set_bypass(idx, shared.plugin_slot_bypass[idx].load(Ordering::Relaxed));
+                let _ = self
+                    .insert_bank
+                    .master
+                    .set_bypass(idx, shared.plugin_slot_bypass[idx].load(Ordering::Relaxed));
             }
-            self.plugin_host.process_chain(&mut mix_l[..frames], &mut mix_r[..frames]);
+            self.insert_bank
+                .process_master(&mut mix_l[..frames], &mut mix_r[..frames]);
         }
     }
 }

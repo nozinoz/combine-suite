@@ -275,6 +275,13 @@ fn main() -> eframe::Result<()> {
         println!("{}", build_info::line());
         std::process::exit(0);
     }
+    if args.iter().any(|a| a == "--plugin-worker") {
+        if let Err(e) = combine_io::plugin_host::run_plugin_worker_stdio() {
+            eprintln!("DECKS plugin worker failed: {e}");
+            std::process::exit(1);
+        }
+        return Ok(());
+    }
     // 1.1.0 gate: the update check's HTTPS runs here, in a short-lived child (update.rs), so the TLS handles never stay in the app;
     // it takes no run right and starts nothing else
     if let Some(i) = args.iter().position(|a| a == "--update-check") {

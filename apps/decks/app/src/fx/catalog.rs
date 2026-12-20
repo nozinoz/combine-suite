@@ -312,19 +312,25 @@ pub fn delay_loop_gain(k: f32) -> f32 {
     10f32.powf(knots(k, &[0.0, 0.25, 0.5, 0.75, 1.0], &[0.0, 0.6, 1.75, 2.0, 2.2]) / 20.0)
 }
 /// D/W law of an FX unit, measured on Traktor 4.4.1 (HV-059, Delay with one unity repeat):
-/// the dry stays at full level up to the centre and then falls to nothing, while the wet rises
-/// as 1 - (1 - x)^2 (dry, wet at 25 %: -0.2, -7.3 dB; 50 %: 0, -2.7 dB; 75 %: -12.0, -0.7 dB).
+/// delegates to `combine_engine::clean_dsp::DryWetLaw::Knee`.
 pub fn fx_dry_wet(x: f32) -> (f32, f32) {
-    let x = x.clamp(0.0, 1.0);
-    let d = if x <= 0.5 { 1.0 } else { (2.0 * (1.0 - x)).powi(2) };
-    (d, 1.0 - (1.0 - x) * (1.0 - x))
+    let (d, w) = crate::clean_dsp::DryWetLaw::Knee {
+        knee: 0.5,
+        dry_pow: 2.0,
+        wet_pow: 2.0,
+    }
+    .gains(x as f64);
+    (d as f32, w as f32)
 }
 /// D/W law of the other effects (Filter, Gater, Flanger ...), measured on Traktor 4.4.1 (HV-059):
-/// the same wet curve, the dry falling as (1 - x)^2 (Filter at 50 %: dry -12 dB; Gater at 50 %:
-/// -2.6 dB on noise).
+/// delegates to `combine_engine::clean_dsp::DryWetLaw::Power`.
 pub fn fx_dry_wet_mix(x: f32) -> (f32, f32) {
-    let x = x.clamp(0.0, 1.0);
-    ((1.0 - x) * (1.0 - x), 1.0 - (1.0 - x) * (1.0 - x))
+    let (d, w) = crate::clean_dsp::DryWetLaw::Power {
+        dry_pow: 2.0,
+        wet_pow: 2.0,
+    }
+    .gains(x as f64);
+    (d as f32, w as f32)
 }
 /// Delay T3 / Ramp Delay FILTER, fitted to Traktor 4.4.1 (HV-059 part 3): fully left a steep
 /// low-pass (three poles at 100 Hz and a 2-pole at 360 Hz, Q 2.5) with the output 12 dB up;

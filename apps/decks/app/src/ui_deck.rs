@@ -2523,31 +2523,61 @@ fn short_stem_name(n: &str) -> String {
     n.trim().to_uppercase().chars().take(8).collect()
 }
 
-/// Returns `true` when the deck is in Acapella solo state (only Vocals unmuted).
+/// True when the deck currently holds collapsed 5-part `DrumSep` stems (`[Kick, Snare, Cymbals, Toms+Other]`).
+pub fn is_drum_sep_stems(deck: &Deck) -> bool {
+    deck.stems
+        .as_ref()
+        .is_some_and(|s| crate::stemdeck::is_drum_sep_set(s))
+}
+
+/// Returns `true` when the deck is in Acapella solo state (only Vocals unmuted, or Kick+Snare in DrumSep).
 pub fn is_aca(deck: &Deck) -> bool {
-    deck.stem[0].mute && deck.stem[1].mute && deck.stem[2].mute && !deck.stem[3].mute
-}
-
-/// Returns `true` when the deck is in Instrumental state (Drums/Bass/Other unmuted, Vocals muted).
-pub fn is_inst(deck: &Deck) -> bool {
-    !deck.stem[0].mute && !deck.stem[1].mute && !deck.stem[2].mute && deck.stem[3].mute
-}
-
-/// Toggles Vocals solo (ACA): mutes Drums/Bass/Other and unmutes Vocals; if already in ACA state,
-/// restores all four stems unmuted.
-pub fn toggle_aca(deck: &mut Deck) {
-    let restore = is_aca(deck);
-    for (k, st) in deck.stem.iter_mut().enumerate() {
-        st.mute = if restore { false } else { k != 3 };
+    if is_drum_sep_stems(deck) {
+        !deck.stem[0].mute && !deck.stem[1].mute && deck.stem[2].mute && deck.stem[3].mute
+    } else {
+        deck.stem[0].mute && deck.stem[1].mute && deck.stem[2].mute && !deck.stem[3].mute
     }
 }
 
-/// Toggles Instrumental (INST): mutes Vocals and unmutes Drums/Bass/Other; if already in INST
-/// state, restores all four stems unmuted.
+/// Returns `true` when the deck is in Instrumental state (Drums/Bass/Other unmuted, Vocals muted,
+/// or Cymbals+Toms/Other in DrumSep).
+pub fn is_inst(deck: &Deck) -> bool {
+    if is_drum_sep_stems(deck) {
+        deck.stem[0].mute && deck.stem[1].mute && !deck.stem[2].mute && !deck.stem[3].mute
+    } else {
+        !deck.stem[0].mute && !deck.stem[1].mute && !deck.stem[2].mute && deck.stem[3].mute
+    }
+}
+
+/// Toggles Vocals solo (ACA): mutes Drums/Bass/Other and unmutes Vocals (or Kick+Snare in DrumSep);
+/// if already in ACA state, restores all four stems unmuted.
+pub fn toggle_aca(deck: &mut Deck) {
+    let restore = is_aca(deck);
+    let drum_sep = is_drum_sep_stems(deck);
+    for (k, st) in deck.stem.iter_mut().enumerate() {
+        st.mute = if restore {
+            false
+        } else if drum_sep {
+            k >= 2
+        } else {
+            k != 3
+        };
+    }
+}
+
+/// Toggles Instrumental (INST): mutes Vocals and unmutes Drums/Bass/Other (or Cymbals+Toms+Other in DrumSep);
+/// if already in INST state, restores all four stems unmuted.
 pub fn toggle_inst(deck: &mut Deck) {
     let restore = is_inst(deck);
+    let drum_sep = is_drum_sep_stems(deck);
     for (k, st) in deck.stem.iter_mut().enumerate() {
-        st.mute = if restore { false } else { k == 3 };
+        st.mute = if restore {
+            false
+        } else if drum_sep {
+            k < 2
+        } else {
+            k == 3
+        };
     }
 }
 
@@ -2602,12 +2632,15 @@ fn stem_controls(ui: &mut Ui, r: Rect, d: usize, deck: &mut Deck, hidden: &mut b
     let avail = (cr.height() - 14.0).max(0.0);
     let pill_h = if *hidden { ((avail - 6.0) / 4.2).clamp(9.0, 13.0) } else { ((avail - 4.0) / 2.2).clamp(10.0, 14.0) };
     let pill_w = (rail_w - 4.0).max(8.0);
+    let drum_sep = is_drum_sep_stems(deck);
+    let aca_tip = if drum_sep { "DrumSep Shells (Kick + Snare only)" } else { "Acapella solo (Vocals only)" };
+    let inst_tip = if drum_sep { "DrumSep Tops (Cymbals + Toms/Other)" } else { "Instrumental (Drums + Bass + Other)" };
     let aca_r = Rect::from_min_size(pos2(cr.left() + 2.0, cr.top() + 13.0), vec2(pill_w, pill_h));
-    if aca_r.bottom() <= cr.bottom() && stem_pill(ui, aca_r, ("staca", d), "ACA", is_aca(deck), STEM_COLORS[3], 7.5, "Acapella solo (Vocals only)") {
+    if aca_r.bottom() <= cr.bottom() && stem_pill(ui, aca_r, ("staca", d), "ACA", is_aca(deck), STEM_COLORS[3], 7.5, aca_tip) {
         toggle_aca(deck);
     }
     let inst_r = Rect::from_min_size(pos2(cr.left() + 2.0, aca_r.bottom() + 2.0), vec2(pill_w, pill_h));
-    if inst_r.bottom() <= cr.bottom() && stem_pill(ui, inst_r, ("stinst", d), "INST", is_inst(deck), DECK_BLUE, 7.5, "Instrumental (Drums + Bass + Other)") {
+    if inst_r.bottom() <= cr.bottom() && stem_pill(ui, inst_r, ("stinst", d), "INST", is_inst(deck), DECK_BLUE, 7.5, inst_tip) {
         toggle_inst(deck);
     }
     if *hidden {
@@ -2897,5 +2930,69 @@ mod stem_quick_toggle_tests {
 
         toggle_aca(d);
         assert_eq!(mutes(d), [true, true, true, false]);
+    }
+
+    #[test]
+    fn drum_sep_five_part_maps_cleanly_onto_deck_controls_and_aca_inst() {
+        let frames = 64usize;
+        let sr = 44_100u32;
+        let t = std::sync::Arc::new(crate::track::Track {
+            title: "drumsep".into(),
+            artist: String::new(),
+            sr,
+            data: vec![0.0f32; frames * 2],
+            frames,
+            bpm: 120.0,
+            grid_offset: 0.0,
+            auto_bpm: 120.0,
+            auto_grid: 0.0,
+            stream: None,
+            wave: Vec::new(),
+            key: None,
+        });
+        let kick = vec![0.4f32; frames * 2];
+        let snare = vec![0.2f32; frames * 2];
+        let cymbals = vec![0.1f32; frames * 2];
+        let toms = vec![0.05f32; frames * 2];
+        let other = vec![0.03f32; frames * 2];
+        let stems = crate::stemdeck::stems_from_drum_sep(
+            &t,
+            [&kick, &snare, &cymbals, &toms, &other],
+        );
+        let mut e = Engine::new(sr as f32);
+        let d = &mut e.decks[0];
+        d.load(t, None);
+        d.stems = Some(stems.clone());
+
+        assert!(is_drum_sep_stems(d));
+        assert_eq!(stems[0].name, "KICK");
+        assert_eq!(stems[1].name, "SNARE");
+        assert_eq!(stems[2].name, "CYMBALS");
+        assert_eq!(stems[3].name, "TOMS+OTH");
+        assert!((stems[3].frame(0).0 - 0.08).abs() < 1e-4);
+
+        // ACA isolates Kick+Snare [0, 1]; INST isolates Cymbals+Toms/Other [2, 3].
+        toggle_aca(d);
+        assert!(is_aca(d));
+        assert_eq!(mutes(d), [false, false, true, true]);
+
+        let mut mix = vec![0.0f32; frames * 2];
+        crate::stemdeck::render_drum_sep_mix(
+            [&kick, &snare, &cymbals, &toms, &other],
+            &d.stem,
+            &mut mix,
+        );
+        assert!((mix[0] - 0.6).abs() < 1e-4, "expected kick+snare = 0.6, got {}", mix[0]);
+
+        toggle_inst(d);
+        assert!(is_inst(d));
+        assert_eq!(mutes(d), [true, true, false, false]);
+
+        crate::stemdeck::render_drum_sep_mix(
+            [&kick, &snare, &cymbals, &toms, &other],
+            &d.stem,
+            &mut mix,
+        );
+        assert!((mix[0] - 0.18).abs() < 1e-4, "expected cymbals+toms+other = 0.18, got {}", mix[0]);
     }
 }

@@ -1821,6 +1821,52 @@ impl App {
                 crate::health::event("live_stems", &format!("deck {}: {}: speed instant: rough stems now, the full stems follow from the background job", deck_name(d), song.title));
             }
         }
+        // Wave 2: Photon lookahead bar-chunk separation ahead of the playhead (when Photon is ready,
+        // backend is Photon, or DrumSep is chosen and ONNX live isn't overriding it).
+        let algo = self.prefs.effective_stem_algorithm();
+        let use_photon_lookahead = speed != StemSpeed::Wait
+            && (crate::stems::photon_ready()
+                || self.prefs.stems_backend == crate::stems::StemsBackend::Photon
+                || algo == combine_engine::stems::StemAlgorithm::DrumSep);
+        if use_photon_lookahead {
+            let stems = if algo == combine_engine::stems::StemAlgorithm::DrumSep {
+                crate::stemdeck::stems_blank_drum_sep(&song)
+            } else {
+                crate::stemdeck::stems_blank(&song)
+            };
+            eng.decks[d].stems = Some(stems.clone());
+            if let Some(f) = file.as_ref() {
+                self.stem_jobs.skip.remove(f);
+            }
+            self.stem_jobs.preempt_library();
+            let bpm = eng.decks[d].track_bpm().unwrap_or(song.bpm).max(40.0);
+            crate::health::event(
+                "live_stems",
+                &format!(
+                    "deck {}: {}: Photon lookahead bar-chunk separation started ({:?}, {:.1} BPM)",
+                    deck_name(d),
+                    song.title,
+                    algo,
+                    bpm
+                ),
+            );
+            self.message = format!(
+                "Deck {}: lookahead bar-chunk stems started for \"{}\" ({}).",
+                deck_name(d),
+                song.title,
+                algo.label()
+            );
+            self.live_files[d] = file;
+            self.live_stems[d] = Some(crate::livestems::LiveJob::start_lookahead(
+                song,
+                stems,
+                eng.decks[d].pos,
+                algo,
+                bpm,
+                rough,
+            ));
+            return;
+        }
         // Live separation (`--separate-live`) uses ONNX models; if only Photon is installed, queue the job via `StemJobs` (`--separate-photon`) while playing the full mix.
         if !crate::stems::onnx_models_ready() && crate::stems::can_separate() {
             if let Some(f) = file.clone() {
@@ -2287,6 +2333,7 @@ impl App {
     /// polls headless `EngineService` / `TcpDoorServer` actions & hot-reloadable macro scripts,
     /// and stamps `PerfCapture` events when live performance capture is active.
     pub(crate) fn step_v2_runtime(&mut self, eng: &mut Engine, run_dt: f64) {
+        self.v2_runtime.plugins.pump_editors();
         self.sync_attached_door(eng);
         self.v2_runtime.push_rt_controls(
             self.deck_bank_eh,
@@ -2474,18 +2521,38 @@ impl App {
                     }
                 }
                 DoorAction::PluginParam {
-                    deck: _,
+                    deck,
                     plugin_id,
                     param_id,
                     value,
                     ramp_samples,
                 } => {
-                    let _ = self.v2_runtime.plugins.host.queue_parameter(
-                        combine_api::plugin_host::PluginId(plugin_id),
-                        combine_api::plugin_host::ParameterId(param_id),
-                        combine_api::plugin_host::ParameterValue(value),
-                        ramp_samples,
-                    );
+                    let target = if deck < NDECKS {
+                        crate::v2_engine_bridge::PluginTarget::Deck(deck)
+                    } else {
+                        crate::v2_engine_bridge::PluginTarget::Master
+                    };
+                    if let Some(slot) = self
+                        .v2_runtime
+                        .plugins
+                        .target_summaries(target)
+                        .iter()
+                        .find(|s| s.plugin_id == plugin_id)
+                    {
+                        let _ = self.v2_runtime.plugins.queue_target_slot_param(
+                            target,
+                            slot.slot_idx,
+                            param_id,
+                            value,
+                        );
+                    } else {
+                        let _ = self.v2_runtime.plugins.host.queue_parameter(
+                            combine_api::plugin_host::PluginId(plugin_id),
+                            combine_api::plugin_host::ParameterId(param_id),
+                            combine_api::plugin_host::ParameterValue(value),
+                            ramp_samples,
+                        );
+                    }
                 }
             }
         }

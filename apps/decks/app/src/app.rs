@@ -270,6 +270,8 @@ pub struct App {
     /// Context-collapsible UI state for the E-H hybrid / Inserts / PerfCap / Macro strip.
     pub hybrid_bar_open: bool,
     pub hybrid_collapsed: bool,
+    /// Native VST3/CLAP plugin insert rack drawer/window open flag.
+    pub plugin_rack_open: bool,
     /// Part 1 #6 UI prep: beat-locked drum fill trigger & controls.
     pub drum_fill_on: bool,
     pub drum_fill_density: f32,
@@ -321,8 +323,9 @@ impl App {
         let rate = audio::probe_rate(settings.main_device.as_deref());
         let sr = rate.unwrap_or(audio::FALLBACK_SR);
         // the audio thread's engine and the user interface's copy start out the same
-        let rt_eng = Engine::new(sr);
+        let mut rt_eng = Engine::new(sr);
         let shared = rt_eng.v2_shared.clone();
+        let plugin_endpoints = rt_eng.v2_audio.take_plugin_ui_endpoints();
         let (link, rt) = crate::rt::pair(rt_eng);
         let audio_sys = audio::AudioSystem::start(rt);
         if !screenshot {
@@ -539,6 +542,7 @@ impl App {
             deck_bank_eh: false,
             hybrid_bar_open: false,
             hybrid_collapsed: false,
+            plugin_rack_open: false,
             drum_fill_on: false,
             drum_fill_density: 0.5,
             drum_fill_div: 2,
@@ -551,6 +555,7 @@ impl App {
                 (!screenshot).then(|| crate::library::data_dir().join("scripts")),
             )),
         };
+        app.v2_runtime.attach_plugin_endpoints(plugin_endpoints);
         // First start (no saved preferences yet): open Preferences > Audio Setup so the shop
         // speakers can be chosen, the way the reference picture shows the original.
         let first_start = screenshot || Settings::file().map(|f| !f.exists()).unwrap_or(true);
@@ -974,6 +979,8 @@ impl eframe::App for App {
         self.master_windows(&ctx, &mut eng);
         // Help > Devices and the pre-gig check (HV-046, HV-049)
         self.devices_window(&ctx, &mut eng);
+        // External VST3/CLAP insert rack & native HWND editor launcher
+        self.plugin_rack_window(&ctx);
         // the sound card is lost or not responding (non-blocking)
         self.audio_banner(&ctx);
         // HV-088: on battery, the idle close's countdown, the close-other-apps list
