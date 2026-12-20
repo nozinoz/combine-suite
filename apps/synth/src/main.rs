@@ -2498,7 +2498,7 @@ mod tests {
     fn build_info_reports_version_and_app() {
         assert_eq!(
             BUILD_INFO,
-            "app=combine-synth version=0.3.1 scope=standalone transport=cpal+wav+cscript"
+            concat!("app=combine-synth version=", env!("CARGO_PKG_VERSION"), " scope=standalone transport=cpal+wav+cscript")
         );
     }
 

@@ -429,12 +429,23 @@ fn level_meter(p: &egui::Painter, r: Rect, level: f32) {
 /// at the right edge. Per channel: LINE/PHONO, FX1 / FX2, HI, MID, a large VOLUME dial with its level arc, CUE. Framed like hardware, in
 /// Harvesta's own knob, cue and meter style. No faders and no crossfader. LINE/PHONO, the isolator and FX RETURN are drawings for the look (no
 /// engine behind them yet).
-/// The mock-up's panel is 637 x 1395 px; the whole panel is drawn at this scale so it fits the screen height.
+/// The mock-up's panel is 637 x 1395 px; at 1920x1080 the full `MIX_SCALE` (`0.73`) fits inside
+/// `full`, and on shorter windows (e.g. 1280x990) it scales uniformly so `EFFECTS` at top and
+/// the bottom PFL rings never clip off the viewport.
 const MIX_SCALE: f32 = 0.73;
+
+fn mix_scale_for(full: Rect) -> f32 {
+    let max_h = 1395.0 * MIX_SCALE;
+    if full.height() >= max_h + 2.0 {
+        MIX_SCALE
+    } else {
+        ((full.height() - 8.0).max(400.0) / 1395.0).min(MIX_SCALE)
+    }
+}
 
 /// The rectangle of the panel, in the middle of the screen.
 fn mixer_rect(full: Rect, _n: usize) -> Rect {
-    Rect::from_center_size(full.center(), vec2(637.0, 1395.0) * MIX_SCALE)
+    Rect::from_center_size(full.center(), vec2(637.0, 1395.0) * mix_scale_for(full))
 }
 
 /// The channel level ring (option R4): 16 slim segments in a thin arc round the dial, 7 o'clock clockwise to 5 o'clock, green, amber from
@@ -483,7 +494,7 @@ impl App {
     fn vinyl_mixer(&mut self, ui: &mut Ui, eng: &mut Engine, m: Rect, n: usize) {
         use crate::widgets::{DECK_BLUE, HOTCUE_BLUE, KNOB_ARC, icon_toggle, knob, label, lit_box};
         let p = ui.painter().clone();
-        let s = MIX_SCALE;
+        let s = m.height() / 1395.0;
         // the held peaks of the channel rings
         let dt = ui.input(|i| i.stable_dt).clamp(0.0, 0.1);
         for d in 0..4 {
@@ -602,8 +613,8 @@ impl App {
                 }
             });
             if !live {
-                // greyed: muted colours, no input
-                p.rect_filled(col.shrink(1.0), CornerRadius::from(3.0), Color32::from_rgba_unmultiplied(26, 26, 26, 170));
+                // greyed: muted colours, no input, while keeping channel labels legible
+                p.rect_filled(col.shrink(1.0), CornerRadius::from(3.0), Color32::from_rgba_unmultiplied(26, 26, 26, 115));
             }
         }
     }

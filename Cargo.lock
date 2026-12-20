@@ -1035,7 +1035,7 @@ version = "0.1.0"
 
 [[package]]
 name = "combine-assist"
-version = "0.3.1"
+version = "0.4.0"
 dependencies = [
  "combine-api",
  "eframe",
@@ -1047,7 +1047,7 @@ dependencies = [
 
 [[package]]
 name = "combine-console"
-version = "0.5.2"
+version = "0.6.0"
 dependencies = [
  "combine-api",
  "combine-engine",
@@ -1098,7 +1098,7 @@ dependencies = [
 
 [[package]]
 name = "combine-kit"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "combine-api",
  "combine-engine",
@@ -1111,7 +1111,7 @@ dependencies = [
 
 [[package]]
 name = "combine-link"
-version = "0.3.2"
+version = "0.4.0"
 dependencies = [
  "combine-engine",
  "combine-sync",
@@ -1124,7 +1124,7 @@ dependencies = [
 
 [[package]]
 name = "combine-package-manager"
-version = "0.5.5"
+version = "0.6.0"
 dependencies = [
  "combine-api",
  "ring",
@@ -1159,7 +1159,7 @@ dependencies = [
 
 [[package]]
 name = "combine-synth"
-version = "0.3.1"
+version = "0.4.0"
 dependencies = [
  "combine-api",
  "combine-engine",
@@ -1368,7 +1368,7 @@ dependencies = [
 
 [[package]]
 name = "crate"
-version = "0.5.4"
+version = "0.6.0"
 dependencies = [
  "aes",
  "cbc",
@@ -1570,7 +1570,7 @@ dependencies = [
 
 [[package]]
 name = "decks"
-version = "2.1.4"
+version = "2.2.0"
 dependencies = [
  "cc",
  "combine-api",
@@ -6974,7 +6974,7 @@ dependencies = [
 
 [[package]]
 name = "trellis"
-version = "0.3.1"
+version = "0.4.0"
 dependencies = [
  "combine-api",
  "combine-engine",

@@ -915,7 +915,12 @@ if self.shot.is_some() && std::env::var_os("CRATE_SHOT_EDITOR_AUDIO").is_some() 
                 let r = egui::Rect::from_min_max(egui::pos2(x_of(t1), inner.top()), inner.right_bottom());
                 p.rect_filled(r, 0.0, Color32::from_black_alpha(150));
                 p.vline(r.left(), r.y_range(), egui::Stroke::new(1.5, RED));
-                p.text(egui::pos2(r.left() - 4.0, inner.top() + 2.0), egui::Align2::RIGHT_TOP, format!("end {}", clock(t1).split('.').next().unwrap_or("")), egui::FontId::proportional(9.0), theme::TEXT_2);
+                let end_str = format!("end {}", clock(t1).split('.').next().unwrap_or(""));
+                let end_gal = p.layout_no_wrap(end_str, egui::FontId::proportional(9.5), theme::TEXT);
+                let end_pos = egui::pos2(r.left() - 6.0 - end_gal.size().x, inner.top() + 3.0);
+                let end_bg = egui::Rect::from_min_size(end_pos - egui::vec2(4.0, 1.0), end_gal.size() + egui::vec2(8.0, 2.0));
+                p.rect_filled(end_bg, egui::CornerRadius::same(3), egui::Color32::from_rgba_unmultiplied(18, 20, 25, 225));
+                p.galley(end_pos, end_gal, theme::TEXT);
             }
             // ---- bar ruler (16 px)
             let (ru, _) = ui.allocate_exact_size(egui::vec2(w, 16.0), egui::Sense::hover());

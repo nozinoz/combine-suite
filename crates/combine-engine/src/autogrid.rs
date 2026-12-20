@@ -293,6 +293,7 @@ pub fn test_kicks(bpm: f64, first: f64, ramp: f64, secs: f64, sr: u32) -> Vec<f3
 
 #[cfg(any(test, feature = "testkit"))]
 mod tests {
+    #[cfg_attr(not(test), allow(unused_imports))]
     use super::*;
 
     #[test]

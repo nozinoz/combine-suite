@@ -490,7 +490,7 @@ mod tests {
     fn build_info_reports_version_and_app() {
         assert_eq!(
             BUILD_INFO,
-            "app=combine-kit version=0.3.1 scope=bench transport=offline"
+            concat!("app=combine-kit version=", env!("CARGO_PKG_VERSION"), " scope=bench transport=offline")
         );
     }
 

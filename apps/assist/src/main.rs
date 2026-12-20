@@ -992,7 +992,7 @@ mod tests {
     fn set_json_export_and_build_info_work() {
         assert_eq!(
             BUILD_INFO,
-            "app=combine-assist version=0.3.1 scope=read-only transport=mcp+sqlite"
+            concat!("app=combine-assist version=", env!("CARGO_PKG_VERSION"), " scope=read-only transport=mcp+sqlite")
         );
         let cli = Cli {
             set_json: true,

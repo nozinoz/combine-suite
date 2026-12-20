@@ -784,7 +784,7 @@ mod tests {
     fn build_info_reports_v030() {
         assert_eq!(
             BUILD_INFO,
-            "app=trellis version=0.3.1 scope=authoring transport=json"
+            concat!("app=trellis version=", env!("CARGO_PKG_VERSION"), " scope=authoring transport=json")
         );
     }
 

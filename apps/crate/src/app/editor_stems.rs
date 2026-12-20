@@ -1810,15 +1810,30 @@ pub fn tab(ui: &mut egui::Ui, ctx: &egui::Context, lib_dir: Option<&Path>, song_
                         .map(|s| (s.name.as_str(), s.color))
                         .unwrap_or_else(|| (NAMES[k.min(3)], COLOURS[k.min(3)]));
                     ui.label(RichText::new(format!("{sel_name} tune:")).size(11.0).color(sel_col));
-                    ui.spacing_mut().slider_width = 56.0;
                     for (di, dlabel) in [(0usize, "HP"), (1, "LP"), (2, "Gate"), (3, "Level")] {
-                        let mut val = st.dials[k][di] as f32;
-                        ui.label(RichText::new(dlabel).size(10.5).color(theme::GREY));
-                        if ui.add(egui::Slider::new(&mut val, 0.0..=100.0).step_by(1.0).show_value(false)).changed() {
-                            st.dials[k][di] = val as u32;
-                            act = TabAct::MixChanged;
-                        }
-                        ui.label(RichText::new(format!("{}", st.dials[k][di])).size(10.5).color(theme::TEXT_2));
+                        egui::Frame::new()
+                            .fill(theme::BOARD_PANEL)
+                            .stroke(egui::Stroke::new(1.0, theme::LINE2))
+                            .corner_radius(4.0)
+                            .inner_margin(egui::Margin::symmetric(5, 2))
+                            .show(ui, |ui| {
+                                ui.spacing_mut().item_spacing.x = 4.0;
+                                ui.spacing_mut().slider_width = 50.0;
+                                let mut val = st.dials[k][di] as f32;
+                                ui.label(RichText::new(dlabel).size(10.5).color(theme::GREY));
+                                if ui.add(egui::Slider::new(&mut val, 0.0..=100.0).step_by(1.0).show_value(false)).changed() {
+                                    st.dials[k][di] = val as u32;
+                                    act = TabAct::MixChanged;
+                                }
+                                ui.add_sized(
+                                    [24.0, 14.0],
+                                    egui::Label::new(
+                                        RichText::new(format!("{:>3}", st.dials[k][di]))
+                                            .size(10.5)
+                                            .color(theme::TEXT_2),
+                                    ),
+                                );
+                            });
                     }
                     ui.separator();
                     let adv_open = PHOTON_EXT.with(|cell| cell.borrow().show_advanced_dsp);
