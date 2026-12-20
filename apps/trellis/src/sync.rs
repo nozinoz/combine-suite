@@ -60,7 +60,7 @@ pub enum StemChopKind {
 }
 
 impl StemChopKind {
-    pub const ALL: [Self; 4] = [Self::Vocals, Self::Drums, Self::Bass, Self::Other];
+    pub const ALL: [Self; 4] = [Self::Drums, Self::Bass, Self::Vocals, Self::Other];
 
     #[inline]
     pub const fn as_str(self) -> &'static str {

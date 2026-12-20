@@ -6,6 +6,94 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
+/// Discovers the installed DECKS (or legacy Harvesta) executable in priority order:
+/// 1. `CRATE_DECKS_EXE` / `CRATE_HARVESTA_EXE` environment overrides
+/// 2. `%LOCALAPPDATA%\Combine\bin\decks\decks.exe`
+/// 3. `%LOCALAPPDATA%\Combine\apps\decks\decks.exe`
+/// 4. `decks.exe` adjacent to the running Crate executable
+/// 5. `C:\DECKS` and `%LOCALAPPDATA%\Programs\DECKS`
+/// 6. Legacy `C:\Harvesta-portable` and `%LOCALAPPDATA%\Programs\Harvesta`
+pub fn find_decks_exe() -> Option<PathBuf> {
+    if let Some(p) = std::env::var_os("CRATE_DECKS_EXE").or_else(|| std::env::var_os("CRATE_HARVESTA_EXE")) {
+        if !p.is_empty() {
+            return Some(PathBuf::from(p));
+        }
+    }
+    let local_appdata = std::env::var_os("LOCALAPPDATA").map(PathBuf::from);
+    let current_exe_dir = std::env::current_exe().ok().and_then(|p| p.parent().map(Path::to_path_buf));
+    find_decks_exe_in(
+        local_appdata.as_deref(),
+        current_exe_dir.as_deref(),
+        Path::new(r"C:\DECKS"),
+        Path::new(r"C:\Harvesta-portable"),
+    )
+}
+
+fn find_exe_in_dir(dir: &Path, prefixes: &[&str]) -> Option<PathBuf> {
+    let mut found: Vec<PathBuf> = std::fs::read_dir(dir)
+        .ok()?
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| {
+            p.is_file()
+                && p.extension().is_some_and(|e| e.eq_ignore_ascii_case("exe"))
+                && p.file_name().is_some_and(|n| {
+                    let lo = n.to_string_lossy().to_ascii_lowercase();
+                    prefixes.iter().any(|pfx| lo.starts_with(pfx))
+                })
+        })
+        .collect();
+    found.sort_by_key(|p| {
+        let is_exact_decks = p.file_name().is_some_and(|n| n.to_string_lossy().eq_ignore_ascii_case("decks.exe"));
+        let mtime = std::fs::metadata(p).and_then(|m| m.modified()).ok();
+        (is_exact_decks, mtime)
+    });
+    found.pop()
+}
+
+pub fn find_decks_exe_in(
+    local_appdata: Option<&Path>,
+    current_exe_dir: Option<&Path>,
+    system_decks_dir: &Path,
+    legacy_portable_dir: &Path,
+) -> Option<PathBuf> {
+    if let Some(la) = local_appdata {
+        let suite_bin = la.join("Combine").join("bin").join("decks").join("decks.exe");
+        if suite_bin.is_file() {
+            return Some(suite_bin);
+        }
+        let suite_apps = la.join("Combine").join("apps").join("decks").join("decks.exe");
+        if suite_apps.is_file() {
+            return Some(suite_apps);
+        }
+    }
+    if let Some(dir) = current_exe_dir {
+        let adj = dir.join("decks.exe");
+        if adj.is_file() {
+            return Some(adj);
+        }
+    }
+    if let Some(hit) = find_exe_in_dir(system_decks_dir, &["decks"]) {
+        return Some(hit);
+    }
+    if let Some(la) = local_appdata {
+        let prog_decks = la.join("Programs").join("DECKS");
+        if let Some(hit) = find_exe_in_dir(&prog_decks, &["decks"]) {
+            return Some(hit);
+        }
+    }
+    if let Some(hit) = find_exe_in_dir(legacy_portable_dir, &["decks", "harvesta"]) {
+        return Some(hit);
+    }
+    if let Some(la) = local_appdata {
+        let prog_harvesta = la.join("Programs").join("Harvesta");
+        if let Some(hit) = find_exe_in_dir(&prog_harvesta, &["decks", "harvesta"]) {
+            return Some(hit);
+        }
+    }
+    None
+}
+
 /// The copy journal's finished files: old path to new path (only what was copied and verified).
 pub fn moved(lib_dir: &Path) -> HashMap<String, String> {
     std::fs::read_to_string(lib_dir.join("setup-copy.txt"))
@@ -225,6 +313,39 @@ mod tests {
         assert_eq!(moved(&lib).get("C:\\a.mp3").map(String::as_str), Some("C:\\CrateLibrary\\a.mp3"));
         let src = include_str!("setup_apps.rs").split("#[cfg(test)]").next().unwrap().to_string();
         assert!(!src.contains("remove_") && !src.contains("rename("), "nothing is deleted or renamed");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn find_decks_exe_in_prioritizes_combine_bin_over_adjacent_and_legacy() {
+        let d = std::env::temp_dir().join(format!("crate-find-decks-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        let la = d.join("LocalAppData");
+        let adj = d.join("CurrentExe");
+        let sys = d.join("SysDecks");
+        let leg = d.join("LegacyHarvesta");
+        for dir in [
+            la.join("Combine").join("bin").join("decks"),
+            la.join("Programs").join("DECKS"),
+            la.join("Programs").join("Harvesta"),
+            adj.clone(),
+            sys.clone(),
+            leg.clone(),
+        ] {
+            std::fs::create_dir_all(&dir).unwrap();
+        }
+        let legacy_exe = leg.join("harvesta_pro.exe");
+        let prog_decks_exe = la.join("Programs").join("DECKS").join("decks.exe");
+        let adj_exe = adj.join("decks.exe");
+        let bin_exe = la.join("Combine").join("bin").join("decks").join("decks.exe");
+        std::fs::write(&legacy_exe, b"exe").unwrap();
+        assert_eq!(find_decks_exe_in(Some(&la), Some(&adj), &sys, &leg), Some(legacy_exe));
+        std::fs::write(&prog_decks_exe, b"exe").unwrap();
+        assert_eq!(find_decks_exe_in(Some(&la), Some(&adj), &sys, &leg), Some(prog_decks_exe));
+        std::fs::write(&adj_exe, b"exe").unwrap();
+        assert_eq!(find_decks_exe_in(Some(&la), Some(&adj), &sys, &leg), Some(adj_exe));
+        std::fs::write(&bin_exe, b"exe").unwrap();
+        assert_eq!(find_decks_exe_in(Some(&la), Some(&adj), &sys, &leg), Some(bin_exe));
         let _ = std::fs::remove_dir_all(&d);
     }
 }

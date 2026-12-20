@@ -66,6 +66,14 @@ fn probe_matches(probe: &bench::ProbeResult, filter: &ProbeFilter, query: &str) 
         || probe.summary.to_ascii_lowercase().contains(&q)
 }
 
+fn format_duration_us(duration_us: u64) -> String {
+    if duration_us < 100 {
+        "< 0.1 ms".to_string()
+    } else {
+        format!("{:.1} ms", duration_us as f64 / 1000.0)
+    }
+}
+
 fn filter_pill_button(
     ui: &mut egui::Ui,
     label: &str,
@@ -214,14 +222,14 @@ impl eframe::App for KitApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         egui::CentralPanel::default()
-            .frame(egui::Frame::new().fill(BG).inner_margin(24))
+            .frame(egui::Frame::new().fill(BG).inner_margin(16))
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
                     ui.vertical(|ui| {
                         ui.label(RichText::new("Combine : Kit").size(22.0).color(TEXT).strong());
                         ui.label(
                             RichText::new(format!(
-                                "Clean-room DSP, Stems & Engine IPC Verification Bench · {}",
+                                "Diagnostics & Verification Bench · Clean-room DSP, Stems & Engine IPC · {}",
                                 self.report.engine_picks
                             ))
                             .size(12.5)
@@ -241,7 +249,7 @@ impl eframe::App for KitApp {
                         }
                     });
                 });
-                ui.add_space(16.0);
+                ui.add_space(10.0);
                 let visible_indices: Vec<usize> = self
                     .report
                     .probes
@@ -323,13 +331,23 @@ impl eframe::App for KitApp {
                     for cat in &self.categories {
                         let is_active =
                             matches!(&self.filter, ProbeFilter::Category(selected) if selected == cat);
-                        if filter_pill_button(ui, cat, is_active, ACCENT).clicked() {
+                        let cat_count = self
+                            .report
+                            .probes
+                            .iter()
+                            .filter(|p| &p.category == cat)
+                            .count();
+                        if filter_pill_button(ui, &format!("{cat} ({cat_count})"), is_active, ACCENT)
+                            .clicked()
+                        {
                             self.filter = ProbeFilter::Category(cat.clone());
                         }
                     }
                 });
-                ui.add_space(12.0);
-                egui::ScrollArea::vertical().show(ui, |ui| {
+                ui.add_space(8.0);
+                egui::ScrollArea::vertical()
+                    .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible)
+                    .show(ui, |ui| {
                     if visible_indices.is_empty() {
                         egui::Frame::new()
                             .fill(PANEL)
@@ -374,7 +392,7 @@ impl eframe::App for KitApp {
                             .fill(PANEL)
                             .stroke(egui::Stroke::new(1.0, LINE))
                             .corner_radius(7.0)
-                            .inner_margin(egui::Margin::symmetric(12, 8))
+                            .inner_margin(egui::Margin::symmetric(12, 6))
                             .show(ui, |ui| {
                                 ui.set_width(ui.available_width());
                                 ui.horizontal(|ui| {
@@ -396,27 +414,24 @@ impl eframe::App for KitApp {
                                             status_badge(ui, p.passed);
                                             ui.add_space(6.0);
                                             ui.allocate_ui_with_layout(
-                                                egui::vec2(84.0, 20.0),
+                                                egui::vec2(84.0, 18.0),
                                                 egui::Layout::right_to_left(egui::Align::Center),
                                                 |ui| {
                                                     ui.label(
-                                                        RichText::new(format!(
-                                                            "{:>6} us",
-                                                            p.duration_us
-                                                        ))
-                                                        .monospace()
-                                                        .size(11.5)
-                                                        .color(MUTED),
+                                                        RichText::new(format_duration_us(p.duration_us))
+                                                            .monospace()
+                                                            .size(11.5)
+                                                            .color(MUTED),
                                                     );
                                                 },
                                             );
                                         },
                                     );
                                 });
-                                ui.add_space(2.0);
+                                ui.add_space(1.0);
                                 ui.label(RichText::new(&p.summary).size(11.5).color(MUTED));
                             });
-                        ui.add_space(5.0);
+                        ui.add_space(3.0);
                     }
                 });
             });
@@ -437,11 +452,11 @@ fn main() -> eframe::Result<()> {
         } else {
             for p in &report.probes {
                 println!(
-                    "[{}] {} {} ({}us): {}",
+                    "[{}] {} {} ({}): {}",
                     if p.passed { "PASS" } else { "FAIL" },
                     p.id,
                     p.title,
-                    p.duration_us,
+                    format_duration_us(p.duration_us),
                     p.summary
                 );
             }
@@ -453,9 +468,9 @@ fn main() -> eframe::Result<()> {
     }
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_title("Combine : Kit")
-            .with_inner_size([1120.0, 790.0])
-            .with_min_inner_size([920.0, 600.0]),
+            .with_title("Combine : Kit — Diagnostics & Verification Bench")
+            .with_inner_size([1120.0, 820.0])
+            .with_min_inner_size([920.0, 620.0]),
         ..Default::default()
     };
     let shot_path = cli.screenshot;
@@ -540,5 +555,9 @@ mod tests {
             &ProbeFilter::Category("DSP Cutover".into()),
             "pipe"
         ));
+        assert_eq!(format_duration_us(0), "< 0.1 ms");
+        assert_eq!(format_duration_us(99), "< 0.1 ms");
+        assert_eq!(format_duration_us(100), "0.1 ms");
+        assert_eq!(format_duration_us(5200), "5.2 ms");
     }
 }

@@ -1,10 +1,112 @@
 //! Non-RT Lighting & Show Sync fan-out (`OSC`, `MIDI Clock`, `Art-Net DMX`, `sACN E1.31`).
-//! Switchable and OFF by default (zero sockets created when disabled).
+//! Switchable and OFF by default (zero sockets or MIDI ports opened when disabled).
 //! Strictly read-only consumer of `TelemetrySnapshot` + `ShowControlEngine` state (`Scope::Observe`).
 
 use crate::telemetry::TelemetrySnapshot;
 use combine_engine::timecode::Timecode;
 use std::net::UdpSocket;
+
+#[cfg(windows)]
+mod winmm_midi {
+    pub type HMidiOut = isize;
+    pub const MMSYSERR_NOERROR: u32 = 0;
+
+    #[repr(C)]
+    pub struct MidiOutCapsW {
+        pub w_mid: u16,
+        pub w_pid: u16,
+        pub v_driver_version: u32,
+        pub sz_pname: [u16; 32],
+        pub w_technology: u16,
+        pub w_voices: u16,
+        pub w_notes: u16,
+        pub w_channel_mask: u16,
+        pub dw_support: u32,
+    }
+
+    #[link(name = "winmm")]
+    unsafe extern "system" {
+        pub fn midiOutGetNumDevs() -> u32;
+        pub fn midiOutGetDevCapsW(
+            u_device_id: usize,
+            pmoc: *mut MidiOutCapsW,
+            cbmoc: u32,
+        ) -> u32;
+        pub fn midiOutOpen(
+            phmo: *mut HMidiOut,
+            u_device_id: u32,
+            dw_callback: usize,
+            dw_instance: usize,
+            fdw_open: u32,
+        ) -> u32;
+        pub fn midiOutClose(hmo: HMidiOut) -> u32;
+        pub fn midiOutShortMsg(hmo: HMidiOut, dw_msg: u32) -> u32;
+    }
+
+    pub fn list_ports() -> Vec<(u32, String)> {
+        let count = unsafe { midiOutGetNumDevs() };
+        let mut out = Vec::new();
+        for idx in 0..count {
+            let mut caps = MidiOutCapsW {
+                w_mid: 0,
+                w_pid: 0,
+                v_driver_version: 0,
+                sz_pname: [0u16; 32],
+                w_technology: 0,
+                w_voices: 0,
+                w_notes: 0,
+                w_channel_mask: 0,
+                dw_support: 0,
+            };
+            let rc = unsafe {
+                midiOutGetDevCapsW(
+                    idx as usize,
+                    &mut caps,
+                    std::mem::size_of::<MidiOutCapsW>() as u32,
+                )
+            };
+            let name = if rc == MMSYSERR_NOERROR {
+                let end = caps
+                    .sz_pname
+                    .iter()
+                    .position(|&c| c == 0)
+                    .unwrap_or(caps.sz_pname.len());
+                String::from_utf16_lossy(&caps.sz_pname[..end]).trim().to_string()
+            } else {
+                format!("MIDI Output #{idx}")
+            };
+            out.push((idx, name));
+        }
+        out
+    }
+
+    pub fn open_port(device_id: u32) -> Result<HMidiOut, u32> {
+        let mut handle: HMidiOut = 0;
+        let rc = unsafe { midiOutOpen(&mut handle, device_id, 0, 0, 0) };
+        if rc == MMSYSERR_NOERROR && handle != 0 {
+            Ok(handle)
+        } else {
+            Err(rc)
+        }
+    }
+
+    pub fn send_short_byte(handle: HMidiOut, status_byte: u8) -> Result<(), u32> {
+        let rc = unsafe { midiOutShortMsg(handle, status_byte as u32) };
+        if rc == MMSYSERR_NOERROR {
+            Ok(())
+        } else {
+            Err(rc)
+        }
+    }
+
+    pub fn close_port(handle: HMidiOut) {
+        if handle != 0 {
+            unsafe {
+                let _ = midiOutClose(handle);
+            }
+        }
+    }
+}
 
 /// Standard MIDI Real-Time Clock bytes.
 pub const MIDI_CLOCK_TICK: u8 = 0xF8;
@@ -28,6 +130,7 @@ pub struct LightingConfig {
     pub osc_enabled: bool,
     pub osc_target: String,
     pub midi_clock_enabled: bool,
+    pub midi_port_index: Option<u32>,
     pub artnet_enabled: bool,
     pub artnet_target: String,
     pub artnet_universe: u16,
@@ -44,6 +147,7 @@ impl Default for LightingConfig {
             osc_enabled: false,
             osc_target: "127.0.0.1:9000".to_string(),
             midi_clock_enabled: false,
+            midi_port_index: None,
             artnet_enabled: false,
             artnet_target: "127.0.0.1:6454".to_string(),
             artnet_universe: 0,
@@ -61,6 +165,9 @@ pub struct LightingStats {
     pub artnet_packets_sent: u64,
     pub sacn_packets_sent: u64,
     pub midi_ticks_emitted: u64,
+    pub midi_port_open: bool,
+    pub midi_port_name: Option<String>,
+    pub midi_available_ports: Vec<(u32, String)>,
     pub last_midi_bytes: Vec<u8>,
     pub last_dmx_preview: [u8; 16],
     pub last_error: Option<String>,
@@ -73,6 +180,9 @@ impl Default for LightingStats {
             artnet_packets_sent: 0,
             sacn_packets_sent: 0,
             midi_ticks_emitted: 0,
+            midi_port_open: false,
+            midi_port_name: None,
+            midi_available_ports: Vec::new(),
             last_midi_bytes: Vec::new(),
             last_dmx_preview: [0u8; 16],
             last_error: None,
@@ -309,11 +419,21 @@ pub struct LightingEngine {
     was_playing: bool,
     midi_phase_acc: f64,
     last_emit_ms: u64,
+    #[cfg(windows)]
+    midi_out_handle: Option<winmm_midi::HMidiOut>,
+    #[cfg(windows)]
+    midi_opened_port: Option<u32>,
 }
 
 impl Default for LightingEngine {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+impl Drop for LightingEngine {
+    fn drop(&mut self) {
+        self.close_midi_port();
     }
 }
 
@@ -329,11 +449,116 @@ impl LightingEngine {
             was_playing: false,
             midi_phase_acc: 0.0,
             last_emit_ms: 0,
+            #[cfg(windows)]
+            midi_out_handle: None,
+            #[cfg(windows)]
+            midi_opened_port: None,
+        }
+    }
+
+    pub fn close_midi_port(&mut self) {
+        #[cfg(windows)]
+        if let Some(h) = self.midi_out_handle.take() {
+            winmm_midi::close_port(h);
+        }
+        #[cfg(windows)]
+        {
+            self.midi_opened_port = None;
+        }
+        self.stats.midi_port_open = false;
+        self.stats.midi_port_name = None;
+    }
+
+    #[allow(dead_code)]
+    pub fn refresh_midi_ports(&mut self) {
+        #[cfg(windows)]
+        {
+            self.stats.midi_available_ports = winmm_midi::list_ports();
+        }
+        #[cfg(not(windows))]
+        {
+            self.stats.midi_available_ports.clear();
+        }
+    }
+
+    fn ensure_midi_port(&mut self) {
+        #[cfg(windows)]
+        {
+            let ports = winmm_midi::list_ports();
+            self.stats.midi_available_ports = ports.clone();
+            if ports.is_empty() {
+                self.close_midi_port();
+                return;
+            }
+            let target_idx = self
+                .config
+                .midi_port_index
+                .and_then(|idx| ports.iter().find(|(i, _)| *i == idx).map(|(i, _)| *i))
+                .or_else(|| {
+                    ports
+                        .iter()
+                        .find(|(_, name)| !name.to_ascii_lowercase().contains("wavetable"))
+                        .map(|(i, _)| *i)
+                });
+            let Some(port_idx) = target_idx else {
+                // Only software GS Wavetable Synth exists (not a real external MIDI clock port)
+                // unless explicitly selected by user via `midi_port_index`.
+                self.close_midi_port();
+                return;
+            };
+            if self.midi_out_handle.is_some() && self.midi_opened_port == Some(port_idx) {
+                return;
+            }
+            self.close_midi_port();
+            match winmm_midi::open_port(port_idx) {
+                Ok(h) => {
+                    self.midi_out_handle = Some(h);
+                    self.midi_opened_port = Some(port_idx);
+                    self.stats.midi_port_open = true;
+                    self.stats.midi_port_name = ports
+                        .into_iter()
+                        .find(|(i, _)| *i == port_idx)
+                        .map(|(_, n)| n);
+                }
+                Err(code) => {
+                    self.stats.midi_port_open = false;
+                    self.stats.midi_port_name = None;
+                    self.stats.last_error = Some(format!("WinMM midiOutOpen failed (code {code})"));
+                }
+            }
+        }
+        #[cfg(not(windows))]
+        {
+            self.close_midi_port();
+        }
+    }
+
+    fn send_midi_bytes(&mut self, bytes: &[u8]) -> Option<String> {
+        #[cfg(windows)]
+        {
+            let Some(handle) = self.midi_out_handle else {
+                return None;
+            };
+            for &b in bytes {
+                if let Err(code) = winmm_midi::send_short_byte(handle, b) {
+                    self.close_midi_port();
+                    return Some(format!("WinMM midiOutShortMsg failed (code {code})"));
+                }
+                if b == MIDI_CLOCK_TICK {
+                    self.stats.midi_ticks_emitted += 1;
+                }
+            }
+            None
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = bytes;
+            None
         }
     }
 
     /// Emits non-RT OSC, MIDI Clock, Art-Net, and sACN E1.31 packets driven by telemetry + Show Control.
-    /// Zero sockets are opened when `config.enabled` is false.
+    /// Zero sockets or MIDI ports are opened when `config.enabled` is false.
     pub fn process_show_frame(
         &mut self,
         snap: &TelemetrySnapshot,
@@ -345,6 +570,7 @@ impl LightingEngine {
 
         if !self.config.enabled {
             self.socket = None;
+            self.close_midi_port();
             self.was_playing = false;
             self.midi_phase_acc = 0.0;
             self.last_emit_ms = now_ms;
@@ -358,7 +584,10 @@ impl LightingEngine {
         };
         self.last_emit_ms = now_ms;
 
+        let mut frame_error: Option<String> = None;
+
         if self.config.midi_clock_enabled {
+            self.ensure_midi_port();
             let any_playing = snap.decks.iter().any(|d| d.playing);
             let bytes = advance_midi_clock(
                 snap.master_bpm,
@@ -368,16 +597,26 @@ impl LightingEngine {
                 dt_ms,
             );
             if !bytes.is_empty() {
-                self.stats.midi_ticks_emitted +=
-                    bytes.iter().filter(|&&b| b == MIDI_CLOCK_TICK).count() as u64;
+                if self.stats.midi_port_open {
+                    if let Some(err) = self.send_midi_bytes(&bytes) {
+                        frame_error = Some(err);
+                    }
+                }
                 self.stats.last_midi_bytes = bytes;
             }
+        } else {
+            self.close_midi_port();
+            self.was_playing = false;
+            self.midi_phase_acc = 0.0;
         }
 
         let need_udp =
             self.config.osc_enabled || self.config.artnet_enabled || self.config.sacn_enabled;
         if !need_udp {
             self.socket = None;
+            if frame_error.is_some() {
+                self.stats.last_error = frame_error;
+            }
             return;
         }
 
@@ -399,6 +638,8 @@ impl LightingEngine {
             return;
         };
 
+        let mut any_udp_ok = false;
+
         if self.config.osc_enabled {
             let pkt_bpm = encode_osc_f32("/combine/clock/bpm", snap.master_bpm);
             let pkt_lvl = encode_osc_f32("/combine/master/level", snap.master_level);
@@ -408,9 +649,10 @@ impl LightingEngine {
                 match sock.send_to(pkt, &self.config.osc_target) {
                     Ok(_) => {
                         self.stats.osc_packets_sent += 1;
+                        any_udp_ok = true;
                     }
                     Err(e) => {
-                        self.stats.last_error = Some(format!("OSC send failed: {e}"));
+                        frame_error = Some(format!("OSC send failed: {e}"));
                     }
                 }
             }
@@ -422,9 +664,10 @@ impl LightingEngine {
             match sock.send_to(&pkt, &self.config.artnet_target) {
                 Ok(_) => {
                     self.stats.artnet_packets_sent += 1;
+                    any_udp_ok = true;
                 }
                 Err(e) => {
-                    self.stats.last_error = Some(format!("Art-Net send failed: {e}"));
+                    frame_error = Some(format!("Art-Net send failed: {e}"));
                 }
             }
         }
@@ -442,11 +685,18 @@ impl LightingEngine {
             match sock.send_to(&pkt, &self.config.sacn_target) {
                 Ok(_) => {
                     self.stats.sacn_packets_sent += 1;
+                    any_udp_ok = true;
                 }
                 Err(e) => {
-                    self.stats.last_error = Some(format!("sACN send failed: {e}"));
+                    frame_error = Some(format!("sACN send failed: {e}"));
                 }
             }
+        }
+
+        if let Some(err) = frame_error {
+            self.stats.last_error = Some(err);
+        } else if any_udp_ok {
+            self.stats.last_error = None;
         }
     }
 
@@ -533,6 +783,7 @@ mod tests {
             osc_enabled: true,
             osc_target: osc_rx.local_addr().unwrap().to_string(),
             midi_clock_enabled: true,
+            midi_port_index: None,
             artnet_enabled: true,
             artnet_target: art_rx.local_addr().unwrap().to_string(),
             artnet_universe: 1,
@@ -604,5 +855,35 @@ mod tests {
         assert_eq!(buf[125], 0); // DMX start code
         assert_eq!(buf[126 + 6], 22); // Scene channel
         assert_eq!(buf[126 + 7], 34); // TC seconds channel
+    }
+
+    #[test]
+    fn udp_send_success_clears_previous_last_error() {
+        use std::time::Duration;
+
+        let osc_rx = UdpSocket::bind("127.0.0.1:0").unwrap();
+        osc_rx
+            .set_read_timeout(Some(Duration::from_secs(1)))
+            .unwrap();
+
+        let mut engine = LightingEngine::new();
+        engine.config = LightingConfig {
+            enabled: true,
+            osc_enabled: true,
+            osc_target: "invalid-address-not-a-port".to_string(),
+            ..Default::default()
+        };
+        let snap = demo_snapshot(10_000);
+        engine.process_snapshot(&snap, 10_000);
+        assert!(engine.stats.last_error.is_some());
+
+        engine.config.osc_target = osc_rx.local_addr().unwrap().to_string();
+        engine.process_snapshot(&snap, 10_200);
+        assert!(
+            engine.stats.last_error.is_none(),
+            "subsequent successful UDP send_to must clear last_error, got {:?}",
+            engine.stats.last_error
+        );
+        assert_eq!(engine.stats.osc_packets_sent, 3);
     }
 }

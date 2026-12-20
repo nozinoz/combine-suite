@@ -64,6 +64,16 @@ fn spawn_dup_scan(
 
 fn specs_line(e: &DuplicateEntry) -> String {
     let mut parts = vec![e.format.clone()];
+    if let Some(br) = e.bitrate_kbps {
+        parts.push(format!("{br} kbps"));
+    }
+    if let Some(sr) = e.sample_rate_hz {
+        if sr % 1000 == 0 {
+            parts.push(format!("{} kHz", sr / 1000));
+        } else {
+            parts.push(format!("{:.1} kHz", sr as f64 / 1000.0));
+        }
+    }
     if let Some(sz) = e.size_bytes {
         parts.push(inbox::size_text(sz));
     }
@@ -75,6 +85,16 @@ fn specs_line(e: &DuplicateEntry) -> String {
     if let Some(bpm) = e.bpm.filter(|&b| b > 0.0) {
         parts.push(format!("{bpm:.1} BPM"));
     }
+    parts.push(if e.cue_count == 1 {
+        "1 cue".into()
+    } else {
+        format!("{} cues", e.cue_count)
+    });
+    parts.push(if e.playlist_count == 1 {
+        "1 playlist".into()
+    } else {
+        format!("{} playlists", e.playlist_count)
+    });
     if !e.file_exists {
         parts.push("Missing on disk".into());
     }
@@ -203,17 +223,29 @@ impl CrateApp {
                     ui.add_space(8.0);
 
                     if let Some((group_key, target)) = dlg.confirm_target.clone() {
+                        let is_best = target.recommended_keep;
                         egui::Frame::new()
-                            .fill(Color32::from_rgb(0x28, 0x1D, 0x12))
-                            .stroke(egui::Stroke::new(1.0, Color32::from_rgb(0xE3, 0xA2, 0x4A)))
+                            .fill(if is_best { Color32::from_rgb(0x32, 0x1A, 0x1A) } else { Color32::from_rgb(0x28, 0x1D, 0x12) })
+                            .stroke(egui::Stroke::new(1.0, if is_best { Color32::from_rgb(0xF2, 0x8B, 0x82) } else { Color32::from_rgb(0xE3, 0xA2, 0x4A) }))
                             .corner_radius(8.0)
                             .inner_margin(12)
                             .show(ui, |ui| {
                                 ui.label(
-                                    RichText::new("Confirm safe archive")
-                                        .size(13.0)
-                                        .color(Color32::from_rgb(0xF7, 0xD2, 0x8F)),
+                                    RichText::new(if is_best {
+                                        "Confirm archiving Best copy"
+                                    } else {
+                                        "Confirm safe archive"
+                                    })
+                                    .size(13.0)
+                                    .color(if is_best { Color32::from_rgb(0xF2, 0x8B, 0x82) } else { Color32::from_rgb(0xF7, 0xD2, 0x8F) }),
                                 );
+                                if is_best {
+                                    ui.label(
+                                        RichText::new("Warning: This track is marked as the Best copy in its group (highest quality / cues / playlists). Are you sure you want to archive it instead of a lower-ranked copy?")
+                                            .size(11.5)
+                                            .color(Color32::from_rgb(0xF2, 0x8B, 0x82)),
+                                    );
+                                }
                                 ui.label(
                                     RichText::new(format!(
                                         "Move '{}' out of Crate's active library into {}?",
@@ -225,10 +257,15 @@ impl CrateApp {
                                 );
                                 ui.add_space(6.0);
                                 ui.horizontal(|ui| {
+                                    let btn_lbl = if is_best {
+                                        "Yes, archive Best copy"
+                                    } else {
+                                        "Archive duplicate copy"
+                                    };
                                     if ui
                                         .add(
-                                            egui::Button::new("Archive duplicate copy")
-                                                .fill(theme::ACCENT)
+                                            egui::Button::new(RichText::new(btn_lbl).color(Color32::from_rgb(0x12, 0x12, 0x14)))
+                                                .fill(if is_best { Color32::from_rgb(0xF2, 0x8B, 0x82) } else { theme::ACCENT })
                                                 .stroke(egui::Stroke::NONE),
                                         )
                                         .clicked()
@@ -337,7 +374,7 @@ impl CrateApp {
                                                                 .inner_margin(egui::Margin::symmetric(6, 1))
                                                                 .show(ui, |ui| {
                                                                     ui.label(
-                                                                        RichText::new("Keep best copy")
+                                                                        RichText::new("Best copy")
                                                                             .size(10.0)
                                                                             .color(theme::OK_TEXT),
                                                                     );

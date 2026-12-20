@@ -1219,13 +1219,29 @@ impl CrateApp {
         let lib_dir = self.dir.display().to_string();
         egui::Panel::top("top").exact_size(40.0).frame(egui::Frame::new().fill(theme::BOARD_BAR).inner_margin(egui::Margin::symmetric(8, 2))).show(ui, |ui| {
             ui.horizontal_centered(|ui| {
-                // placeholder until the user supplies the Crate mark (his own file, unchanged)
-                // the mark placeholder: a 14 px dashed square
-                let (r, _) = ui.allocate_exact_size(egui::vec2(14.0, 14.0), egui::Sense::hover());
-                let st = egui::Stroke::new(1.0, theme::GREY);
-                for pts in [[r.left_top(), r.right_top()], [r.right_top(), r.right_bottom()], [r.right_bottom(), r.left_bottom()], [r.left_bottom(), r.left_top()]] {
-                    ui.painter().extend(egui::Shape::dashed_line(&pts, st, 3.0, 2.0));
-                }
+                // Crate brand mark: compact vector crate icon
+                let (r, _) = ui.allocate_exact_size(egui::vec2(16.0, 16.0), egui::Sense::hover());
+                let p = ui.painter();
+                p.rect(
+                    r,
+                    3.0,
+                    theme::ACCENT_FILL,
+                    egui::Stroke::new(1.0, theme::ACCENT_LINE),
+                    egui::StrokeKind::Inside,
+                );
+                p.line_segment(
+                    [egui::pos2(r.left() + 3.0, r.top() + 5.5), egui::pos2(r.right() - 3.0, r.top() + 5.5)],
+                    egui::Stroke::new(1.2, theme::ACCENT),
+                );
+                p.line_segment(
+                    [egui::pos2(r.left() + 3.0, r.top() + 10.5), egui::pos2(r.right() - 3.0, r.top() + 10.5)],
+                    egui::Stroke::new(1.2, theme::ACCENT_TEXT),
+                );
+                p.rect_filled(
+                    egui::Rect::from_center_size(r.center(), egui::vec2(4.0, 2.5)),
+                    1.0,
+                    theme::ACCENT,
+                );
                 {
                     // the board's wordmark: weight 300, 15 px, 0.2 px letter spacing
                     let mut job = egui::text::LayoutJob::default();
@@ -1239,7 +1255,7 @@ impl CrateApp {
                     if ui.add(egui::Button::new(RichText::new("Open DECKS").size(12.0)).corner_radius(8.0)).clicked() {
                         launch_decks();
                     }
-                    ui.label(RichText::new(format!("This laptop \u{00B7} {lib_dir}")).size(11.0).color(theme::GREY))
+                    ui.label(RichText::new(format!("Library \u{00B7} {lib_dir}")).size(11.0).color(theme::GREY))
                         .on_hover_text("Current library folder (change in Prefs)");
                     if let Some(Some(rec_path)) = ui.ctx().data_mut(|d| d.get_temp::<Option<std::path::PathBuf>>(egui::Id::unique("crate_open_recording"))) {
                         ui.ctx().data_mut(|d| d.remove_temp::<Option<std::path::PathBuf>>(egui::Id::unique("crate_open_recording")));
@@ -1291,12 +1307,34 @@ impl CrateApp {
                 unv = 14;
                 sample_stamp = true; // the board's sample date is a fixed text, not this machine's time zone (GET-006)
             }
+            let total_records = self
+                .library
+                .as_ref()
+                .ok()
+                .and_then(|l| l.handle.status().ok())
+                .map(|s| s.records.max(0) as u64)
+                .unwrap_or(0);
+            let sync_txt = self
+                .library
+                .as_ref()
+                .ok()
+                .map(|l| crate::sync_bridge::sync_status(&l.dir, crate::sync_bridge::current_seq()))
+                .unwrap_or_default();
             let (l1, l2) = match li {
                 Some(li) => (
                     format!("Import done: {} of {} tracks, {} skipped, {} marked unverified", thousands(li.done), thousands(li.of), li.skipped, unv),
                     if li.backup { format!("Backup made before import \u{00B7} {}", if sample_stamp { "27 Nov 13:02".to_string() } else { crate::last_import::stamp(li.finished_ms) }) } else { String::new() },
                 ),
-                None => (format!("No import yet  \u{00B7}  {}", self.library.as_ref().ok().map(|l| crate::sync_bridge::sync_status(&l.dir, crate::sync_bridge::current_seq())).unwrap_or_default()), String::new()),
+                None if total_records > 0 => (
+                    format!(
+                        "{} {} in library  \u{00B7}  {}",
+                        thousands(total_records),
+                        if total_records == 1 { "track" } else { "tracks" },
+                        sync_txt
+                    ),
+                    String::new(),
+                ),
+                None => (format!("No import yet  \u{00B7}  {sync_txt}"), String::new()),
             };
             self.footer = Some((std::time::Instant::now(), l1, l2));
         }
@@ -1942,41 +1980,42 @@ impl CrateApp {
                 let text = format!("{} of {}", thousands(n), thousands(all));
                 ui.painter().text(r.rect.right_center() - egui::vec2(8.0, 0.0), egui::Align2::RIGHT_CENTER, text, egui::FontId::proportional(11.0), theme::GREY);
             }
-            // "Library view": flat underline tabs instead of a boxed segmented frame
+            // Labeled segmented view controls (List | Columns | Covers | Grouped)
             ui.add_space(10.0);
-            let h = 30.0;
+            ui.label(RichText::new("View").size(11.0).color(theme::GREY));
+            ui.add_space(4.0);
+            egui::Frame::new()
+                .fill(theme::BOARD_BAR)
+                .stroke(egui::Stroke::new(1.0, theme::LINE2))
+                .corner_radius(7.0)
+                .inner_margin(2.0)
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 2.0;
+                        for v in crate::views::ALL.iter() {
+                            let on = self.view == *v;
+                            let text = RichText::new(v.title())
+                                .size(12.0)
+                                .color(if on { theme::TEXT } else { theme::GREY });
+                            let resp = ui.add(
+                                egui::Button::new(text)
+                                    .fill(if on { theme::SEL } else { egui::Color32::TRANSPARENT })
+                                    .stroke(if on {
+                                        egui::Stroke::new(1.0, theme::ACCENT_LINE)
+                                    } else {
+                                        egui::Stroke::NONE
+                                    })
+                                    .corner_radius(5.0)
+                                    .min_size(egui::vec2(0.0, 26.0)),
+                            );
+                            if resp.clicked() && !on {
+                                self.view = *v;
+                                let _ = crate::views::save(&self.dir, *v);
+                            }
+                        }
+                    });
+                });
             let gap = ui.spacing().item_spacing.x;
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 2.0;
-                for v in crate::views::ALL.iter() {
-                    let on = self.view == *v;
-                    let text = RichText::new(v.title())
-                        .size(12.5)
-                        .color(if on { theme::TEXT } else { theme::GREY });
-                    let resp = ui.add(
-                        egui::Button::new(text)
-                            .min_size(egui::vec2(0.0, h))
-                            .frame(false),
-                    );
-                    if on {
-                        ui.painter().hline(
-                            resp.rect.left() + 6.0..=resp.rect.right() - 6.0,
-                            resp.rect.bottom() - 1.0,
-                            egui::Stroke::new(2.0, theme::ACCENT),
-                        );
-                    } else if resp.hovered() {
-                        ui.painter().hline(
-                            resp.rect.left() + 6.0..=resp.rect.right() - 6.0,
-                            resp.rect.bottom() - 1.0,
-                            egui::Stroke::new(1.0, theme::LINE2),
-                        );
-                    }
-                    if resp.clicked() && !on {
-                        self.view = *v;
-                        let _ = crate::views::save(&self.dir, *v);
-                    }
-                }
-            });
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.spacing_mut().item_spacing.x = 4.0;
                 // show or hide the bottom track dock
@@ -2005,7 +2044,7 @@ impl CrateApp {
                     }
                 });
                 picker.response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Column picker"));
-                let hunt_btn = egui::Button::new(RichText::new("Hunt All Unmatched").size(11.5).color(theme::TEXT_2))
+                let hunt_btn = egui::Button::new(RichText::new("Match Metadata").size(11.5).color(theme::TEXT_2))
                     .fill(theme::BOARD_RAISE)
                     .stroke(egui::Stroke::new(1.0, theme::LINE2))
                     .corner_radius(6.0);
@@ -2050,6 +2089,47 @@ impl CrateApp {
         }
         self.lookup_banner_ui(ui);
         self.apply_inbox_hide_filter();
+        // Drag-and-drop audio files or folders directly onto the Library page
+        let dropped: Vec<std::path::PathBuf> = ui
+            .ctx()
+            .input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).filter(|p| !p.as_os_str().is_empty()).collect());
+        if !dropped.is_empty() {
+            self.import_dropped_paths(dropped, ui.ctx());
+        }
+        // Poll active folder/drop import job if running
+        let drop_id = egui::Id::unique("lib-drop-import-rx");
+        if let Some(rx) = ui.ctx().data_mut(|d| {
+            d.get_temp::<std::sync::Arc<std::sync::Mutex<Option<std::sync::mpsc::Receiver<Result<usize, String>>>>>>(drop_id)
+        }) {
+            if let Ok(mut g) = rx.lock() {
+                if let Some(inner_rx) = g.as_ref() {
+                    match inner_rx.try_recv() {
+                        Ok(res) => {
+                            *g = None;
+                            ui.ctx().data_mut(|d| d.remove::<std::sync::Arc<std::sync::Mutex<Option<std::sync::mpsc::Receiver<Result<usize, String>>>>>>(drop_id));
+                            match res {
+                                Ok(added) => {
+                                    if let Some(src) = self.source.as_ref() {
+                                        self.table.reset(src.as_ref());
+                                    }
+                                    self.footer = None;
+                                    self.quick_counts = None;
+                                    self.all_total = None;
+                                    self.link_notice = Some((std::time::Instant::now(), format!("Added {added} track(s) to Library")));
+                                }
+                                Err(e) => self.table.error = Some(e),
+                            }
+                        }
+                        Err(std::sync::mpsc::TryRecvError::Empty) => {
+                            ui.ctx().request_repaint_after(std::time::Duration::from_millis(80));
+                        }
+                        Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                            *g = None;
+                        }
+                    }
+                }
+            }
+        }
         let Some(src) = self.source.as_ref() else { return };
         let src = src.as_ref();
         if self.view == crate::views::View::Covers {
@@ -2171,6 +2251,78 @@ impl CrateApp {
         let mut stop_play = false;
         // edits asked for in this frame, done after the table is drawn
         let mut act: Option<Act> = None;
+        if n == 0 && !more && self.table.search.trim().is_empty() && self.selected.is_none() && self.quick == 0 && self.table.col_terms.is_empty() {
+            let mut pick_folder = false;
+            let mut go_import = false;
+            let mut go_setup = false;
+            let hovering_files = ui.ctx().input(|i| !i.raw.hovered_files.is_empty());
+            ui.add_space(28.0);
+            ui.vertical_centered(|ui| {
+                let card_w = ui.available_width().min(520.0);
+                let stroke_col = if hovering_files { theme::ACCENT } else { theme::LINE2 };
+                egui::Frame::new()
+                    .fill(theme::BOARD_PANEL)
+                    .stroke(egui::Stroke::new(1.0, stroke_col))
+                    .corner_radius(10.0)
+                    .inner_margin(24.0)
+                    .show(ui, |ui| {
+                        ui.set_width(card_w - 48.0);
+                        ui.vertical_centered(|ui| {
+                            ui.label(RichText::new("Your library is empty").font(theme::semibold(17.0)).color(theme::TEXT));
+                            ui.add_space(6.0);
+                            ui.add(
+                                egui::Label::new(
+                                    RichText::new("Import a music folder, drop audio files or folders here, or bring in your collection from Traktor, Serato, rekordbox, or Mixxx.")
+                                        .size(12.5)
+                                        .color(theme::GREY),
+                                )
+                                .wrap(),
+                            );
+                            ui.add_space(16.0);
+                            ui.horizontal(|ui| {
+                                let imp_folder_btn = egui::Button::new(RichText::new("Import folder\u{2026}").font(theme::semibold(12.5)).color(theme::ACCENT_TEXT))
+                                    .fill(theme::ACCENT_FILL)
+                                    .stroke(egui::Stroke::new(1.0, theme::ACCENT_LINE))
+                                    .corner_radius(7.0)
+                                    .min_size(egui::vec2(128.0, 32.0));
+                                if ui.add(imp_folder_btn).clicked() {
+                                    pick_folder = true;
+                                }
+                                let imp_app_btn = egui::Button::new(RichText::new("Import from DJ app").size(12.5).color(theme::TEXT))
+                                    .fill(theme::BOARD_RAISE)
+                                    .stroke(egui::Stroke::new(1.0, theme::LINE2))
+                                    .corner_radius(7.0)
+                                    .min_size(egui::vec2(138.0, 32.0));
+                                if ui.add(imp_app_btn).clicked() {
+                                    go_import = true;
+                                }
+                                let setup_btn = egui::Button::new(RichText::new("Setup guide").size(12.5).color(theme::TEXT_2))
+                                    .fill(theme::BOARD_RAISE)
+                                    .stroke(egui::Stroke::new(1.0, theme::LINE2))
+                                    .corner_radius(7.0)
+                                    .min_size(egui::vec2(96.0, 32.0));
+                                if ui.add(setup_btn).clicked() {
+                                    go_setup = true;
+                                }
+                            });
+                            if hovering_files {
+                                ui.add_space(10.0);
+                                ui.label(RichText::new("Drop files or folders to add them to Crate").size(12.0).color(theme::ACCENT_TEXT));
+                            }
+                        });
+                    });
+            });
+            if pick_folder {
+                if let Some(folder) = rfd::FileDialog::new().pick_folder() {
+                    self.import_dropped_paths(vec![folder], ui.ctx());
+                }
+            } else if go_import {
+                self.page = Page::Import;
+            } else if go_setup {
+                self.page = Page::Setup;
+            }
+            return;
+        }
         // one horizontal scroll over the header and the rows together, so a wide column set scrolls sideways instead of being cut off
         egui::ScrollArea::horizontal().auto_shrink([false, false]).show(ui, |ui| {
             ui.set_min_width(total_w);
@@ -2406,6 +2558,69 @@ impl CrateApp {
             ui.label(RichText::new(e).color(egui::Color32::from_rgb(0xE3, 0xA2, 0x4A)));
         }
         self.apply_inbox_hide_filter();
+    }
+
+    fn import_dropped_paths(&mut self, paths: Vec<std::path::PathBuf>, ctx: &egui::Context) {
+        let Ok(lib) = &self.library else { return };
+        let h = lib.handle.clone();
+        let (tx, rx) = std::sync::mpsc::channel::<Result<usize, String>>();
+        let ctx_bg = ctx.clone();
+        let drop_id = egui::Id::unique("lib-drop-import-rx");
+        ctx.data_mut(|d| {
+            d.insert_temp(drop_id, std::sync::Arc::new(std::sync::Mutex::new(Some(rx))));
+        });
+        std::thread::spawn(move || {
+            let res = (|| -> Result<usize, String> {
+                let cancel = std::sync::atomic::AtomicBool::new(false);
+                let mut audio_files: Vec<std::path::PathBuf> = Vec::new();
+                for p in paths {
+                    if p.is_dir() {
+                        for f in crate::setup_scan::scan(&p, 32, &cancel) {
+                            if !f.unreadable && !f.online_only {
+                                audio_files.push(f.path);
+                            }
+                        }
+                    } else if p.is_file()
+                        && p.extension()
+                            .and_then(|e| e.to_str())
+                            .is_some_and(|e| crate::setup_scan::AUDIO.contains(&e.to_ascii_lowercase().as_str()))
+                    {
+                        audio_files.push(p);
+                    }
+                }
+                if audio_files.is_empty() {
+                    return Err("No supported audio files found in selection.".to_string());
+                }
+                let mut records: Vec<combine_library::api::ImportRecord> = Vec::with_capacity(audio_files.len());
+                for path in audio_files {
+                    let tags = crate::setup_scan::tags_of(&path);
+                    let fallback_title = path.file_stem().and_then(|s| s.to_str()).unwrap_or("Track").to_string();
+                    let length_s = lofty::probe::Probe::open(&path)
+                        .and_then(|p| p.read())
+                        .ok()
+                        .map(|f| {
+                            use lofty::file::AudioFile;
+                            f.properties().duration().as_secs_f64()
+                        })
+                        .filter(|d| *d > 0.0);
+                    records.push(combine_library::api::ImportRecord {
+                        title: if tags.title.is_empty() { fallback_title } else { tags.title },
+                        artist: tags.artist,
+                        album: tags.album,
+                        length_s,
+                        path: path.to_string_lossy().into_owned(),
+                        ..Default::default()
+                    });
+                }
+                let n = records.len();
+                let run = h.begin_import(combine_library::Role::Prep, "folder", "Library import").map_err(|e| format!("{e:?}"))?;
+                h.import_records(combine_library::Role::Prep, run, records).map_err(|e| format!("{e:?}"))?;
+                let _ = h.finish_import(combine_library::Role::Prep, run, "{}");
+                Ok(n)
+            })();
+            let _ = tx.send(res);
+            ctx_bg.request_repaint();
+        });
     }
 
     fn inbox_triage_ui(&mut self, ui: &mut egui::Ui) {
@@ -2747,11 +2962,8 @@ pub(super) fn is_decks_or_legacy_process_name(name: &str) -> bool {
 
 pub(super) fn launch_decks() {
     let candidates: Vec<std::path::PathBuf> = [
-        std::env::var_os("LOCALAPPDATA").map(|d| std::path::PathBuf::from(d).join("Combine").join("bin").join("decks").join("decks.exe")),
-        std::env::var_os("LOCALAPPDATA").map(|d| std::path::PathBuf::from(d).join("Combine").join("apps").join("decks").join("decks.exe")),
-        std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.join("decks.exe"))),
+        crate::setup_apps::find_decks_exe(),
         Some(std::path::PathBuf::from("apps/decks/app/target/release/decks.exe")),
-        mashup_page::decks_exe(),
         Some(std::path::PathBuf::from("decks.exe")),
     ]
     .into_iter()

@@ -6,7 +6,7 @@
 //! `<library>/Archive/Duplicates/` after verifying SHA-256 integrity before soft-removing
 //! the duplicate library record via `LibraryHandle::remove_records`.
 
-use combine_library::api::{Column, ColumnSet, Dir, Filter, ListQuery, Uid, Visibility, PAGE_MAX};
+use combine_library::api::{Column, ColumnSet, Dir, Filter, ListQuery, PlaylistKind, Uid, Visibility, PAGE_MAX};
 use combine_library::{LibraryHandle, Role};
 use std::collections::HashMap;
 use std::fs;
@@ -22,6 +22,10 @@ pub struct DuplicateEntry {
     pub size_bytes: Option<u64>,
     pub duration_s: Option<f64>,
     pub bpm: Option<f64>,
+    pub bitrate_kbps: Option<u32>,
+    pub sample_rate_hz: Option<u32>,
+    pub cue_count: usize,
+    pub playlist_count: usize,
     pub file_exists: bool,
     pub sha256: Option<String>,
     pub quality_score: i64,
@@ -84,17 +88,72 @@ fn score_entry(entry: &DuplicateEntry) -> i64 {
     if entry.file_exists {
         score += 10_000_000_000;
     }
+    if let Some(br) = entry.bitrate_kbps {
+        score += (br as i64) * 1_000;
+    }
+    if let Some(sr) = entry.sample_rate_hz {
+        score += sr as i64;
+    }
     if let Some(sz) = entry.size_bytes {
         score += (sz / 1024).min(900_000_000) as i64;
     }
     if entry.bpm.is_some_and(|b| b > 0.0) {
         score += 50_000;
     }
+    score += (entry.cue_count as i64) * 100_000;
+    score += (entry.playlist_count as i64) * 100_000;
     score
+}
+
+fn collect_playlist_counts(handle: &LibraryHandle) -> HashMap<Uid, usize> {
+    let mut counts: HashMap<Uid, usize> = HashMap::new();
+    let Ok(nodes) = handle.playlist_tree() else {
+        return counts;
+    };
+    for node in nodes {
+        if node.kind != PlaylistKind::List {
+            continue;
+        }
+        let mut after = None;
+        loop {
+            let Ok(page) = handle.list_page(ListQuery {
+                sort: SortKeyForDupScan::sort_key(),
+                dir: Dir::Asc,
+                after: after.take(),
+                limit: Some(PAGE_MAX),
+                filter: Filter {
+                    visibility: Visibility::Visible,
+                    playlist: Some(node.id),
+                    ..Default::default()
+                },
+                columns: ColumnSet(vec![Column::Title]),
+            }) else {
+                break;
+            };
+            for r in &page.rows {
+                *counts.entry(r.uid).or_insert(0) += 1;
+            }
+            after = page.next;
+            if after.is_none() {
+                break;
+            }
+        }
+    }
+    counts
+}
+
+fn probe_audio_props(path: &Path) -> (Option<u32>, Option<u32>) {
+    use lofty::file::AudioFile;
+    let Ok(f) = lofty::probe::Probe::open(path).and_then(|p| p.read()) else {
+        return (None, None);
+    };
+    let props = f.properties();
+    (props.audio_bitrate().filter(|&b| b > 0), props.sample_rate().filter(|&r| r > 0))
 }
 
 /// Lists all visible library tracks via `LibraryHandle` and builds candidate entries.
 pub fn collect_visible_tracks(handle: &LibraryHandle) -> Result<Vec<DuplicateEntry>, String> {
+    let playlist_counts = collect_playlist_counts(handle);
     let mut out = Vec::new();
     let mut after = None;
     loop {
@@ -114,6 +173,7 @@ pub fn collect_visible_tracks(handle: &LibraryHandle) -> Result<Vec<DuplicateEnt
                     Column::Path,
                     Column::Length,
                     Column::Bpm,
+                    Column::Cues,
                 ]),
             })
             .map_err(|r| r.plain)?;
@@ -134,6 +194,10 @@ pub fn collect_visible_tracks(handle: &LibraryHandle) -> Result<Vec<DuplicateEnt
                 size_bytes: meta.as_ref().map(|m| m.len()),
                 duration_s: row.length_s,
                 bpm: row.bpm,
+                bitrate_kbps: None,
+                sample_rate_hz: None,
+                cue_count: row.cues.unwrap_or(0) as usize,
+                playlist_count: playlist_counts.get(&row.uid).copied().unwrap_or(0),
                 file_exists: meta.is_some(),
                 sha256: None,
                 quality_score: 0,
@@ -295,7 +359,19 @@ fn format_group_label(e: &DuplicateEntry) -> String {
 
 pub fn scan_library_duplicates(handle: &LibraryHandle) -> Result<Vec<DuplicateGroup>, String> {
     let tracks = collect_visible_tracks(handle)?;
-    Ok(find_duplicate_groups(tracks))
+    let mut groups = find_duplicate_groups(tracks);
+    for g in &mut groups {
+        for e in &mut g.entries {
+            if e.file_exists && (e.bitrate_kbps.is_none() || e.sample_rate_hz.is_none()) {
+                let (br, sr) = probe_audio_props(Path::new(&e.path));
+                e.bitrate_kbps = br;
+                e.sample_rate_hz = sr;
+                e.quality_score = score_entry(e);
+            }
+        }
+        sort_and_mark_keep(&mut g.entries);
+    }
+    Ok(groups)
 }
 
 fn uid_short_hex(uid: Uid) -> String {
@@ -397,6 +473,10 @@ pub fn sample_groups_for_shot() -> Vec<DuplicateGroup> {
                     size_bytes: Some(48_234_496),
                     duration_s: Some(438.0),
                     bpm: Some(124.0),
+                    bitrate_kbps: Some(920),
+                    sample_rate_hz: Some(44100),
+                    cue_count: 4,
+                    playlist_count: 2,
                     file_exists: true,
                     sha256: Some("abc123".into()),
                     quality_score: 14_047_104,
@@ -411,6 +491,10 @@ pub fn sample_groups_for_shot() -> Vec<DuplicateGroup> {
                     size_bytes: Some(48_234_496),
                     duration_s: Some(438.0),
                     bpm: None,
+                    bitrate_kbps: Some(920),
+                    sample_rate_hz: Some(44100),
+                    cue_count: 0,
+                    playlist_count: 0,
                     file_exists: true,
                     sha256: Some("abc123".into()),
                     quality_score: 14_047_000,
@@ -433,6 +517,10 @@ pub fn sample_groups_for_shot() -> Vec<DuplicateGroup> {
                     size_bytes: Some(42_910_000),
                     duration_s: Some(412.0),
                     bpm: Some(123.0),
+                    bitrate_kbps: Some(895),
+                    sample_rate_hz: Some(44100),
+                    cue_count: 3,
+                    playlist_count: 1,
                     file_exists: true,
                     sha256: None,
                     quality_score: 14_041_900,
@@ -447,6 +535,10 @@ pub fn sample_groups_for_shot() -> Vec<DuplicateGroup> {
                     size_bytes: Some(11_420_000),
                     duration_s: Some(411.5),
                     bpm: Some(123.0),
+                    bitrate_kbps: Some(320),
+                    sample_rate_hz: Some(44100),
+                    cue_count: 1,
+                    playlist_count: 0,
                     file_exists: true,
                     sha256: None,
                     quality_score: 11_011_150,

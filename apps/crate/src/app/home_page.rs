@@ -119,7 +119,6 @@ impl CrateApp {
             ui.data_mut(|d| d.insert_temp(stamp, std::time::Instant::now()));
         }
 
-        let dir = self.library.as_ref().ok().map(|l| l.dir.display().to_string());
         let records = self.library.as_ref().ok().and_then(|l| l.handle.status().ok()).map(|s| s.records);
         let next = self
             .gig_list
@@ -196,22 +195,12 @@ impl CrateApp {
                     // Hero Header
                     ui.horizontal(|ui| {
                         ui.vertical(|ui| {
-                            ui.horizontal(|ui| {
-                                egui::Frame::new()
-                                    .fill(theme::OK_FILL)
-                                    .stroke(egui::Stroke::new(1.0, theme::OK_LINE))
-                                    .corner_radius(4.0)
-                                    .inner_margin(egui::Margin::symmetric(8, 2))
-                                    .show(ui, |ui| {
-                                        ui.label(RichText::new("\u{25CF} LIBRARY ONLINE").size(10.5).color(theme::OK_TEXT));
-                                    });
-                                if let Some(d) = &dir {
-                                    ui.add_space(6.0);
-                                    ui.label(RichText::new(d).size(11.5).monospace().color(theme::GREY));
-                                }
-                            });
-                            ui.add_space(6.0);
-                            ui.label(RichText::new("Welcome back to Combine Crate").font(theme::semibold(22.0)).color(theme::TEXT));
+                            let welcome = if empty_library {
+                                "Welcome to Combine Crate"
+                            } else {
+                                "Welcome back to Combine Crate"
+                            };
+                            ui.label(RichText::new(welcome).font(theme::semibold(22.0)).color(theme::TEXT));
                             let hero_sub = if empty_library {
                                 "Set up your library in three quick steps, or launch DECKS to mix."
                             } else {
@@ -228,19 +217,18 @@ impl CrateApp {
                             if ui.add(open_btn).clicked() {
                                 go = Some(Page::Library);
                             }
-                            ui.add_space(8.0);
-                            let sync_txt = match &last_import {
-                                Some(li) => format!("Last import: {}", crate::last_import::stamp(li.finished_ms)),
-                                None => "No import yet".to_string(),
-                            };
-                            egui::Frame::new()
-                                .fill(theme::PANEL)
-                                .stroke(egui::Stroke::new(1.0, theme::BOARD_LINE))
-                                .corner_radius(6.0)
-                                .inner_margin(egui::Margin::symmetric(10, 6))
-                                .show(ui, |ui| {
-                                    ui.label(RichText::new(sync_txt).size(11.5).monospace().color(theme::TEXT_2));
-                                });
+                            if let Some(li) = &last_import {
+                                ui.add_space(8.0);
+                                let sync_txt = format!("Last import: {}", crate::last_import::stamp(li.finished_ms));
+                                egui::Frame::new()
+                                    .fill(theme::PANEL)
+                                    .stroke(egui::Stroke::new(1.0, theme::BOARD_LINE))
+                                    .corner_radius(6.0)
+                                    .inner_margin(egui::Margin::symmetric(10, 6))
+                                    .show(ui, |ui| {
+                                        ui.label(RichText::new(sync_txt).size(11.5).monospace().color(theme::TEXT_2));
+                                    });
+                            }
                         });
                     });
 
@@ -251,7 +239,7 @@ impl CrateApp {
                         let sticks = crate::drives::sticks();
                         let peers = crate::lan_peers::discovered_peers();
                         let dev_pill = if sticks.is_empty() && peers.is_empty() {
-                            "Devices: This laptop only".to_string()
+                            "Devices: This computer only".to_string()
                         } else {
                             format!("Devices: {} USB, {} LAN", sticks.len(), peers.len())
                         };
@@ -265,7 +253,7 @@ impl CrateApp {
                             });
                         let slsk_pill = match &slsk_user {
                             Some(u) => format!("Soulseek: {u}"),
-                            None => "Soulseek: Not configured".to_string(),
+                            None => "Soulseek: Not signed in".to_string(),
                         };
                         let gigs_n = self.gig_list.iter().filter(|g| g.shadow_of.is_none()).count();
                         let arr_n = arrivals.len();
@@ -408,7 +396,7 @@ impl CrateApp {
                                 ui.add_space(4.0);
                                 ui.add(
                                     egui::Label::new(
-                                        RichText::new("Organize setlist slots with Gig Check, or open DECKS on this shared library.")
+                                        RichText::new("Organise setlist slots with Gig Check, or open DECKS on this shared library.")
                                             .size(12.0)
                                             .color(theme::GREY),
                                     )
@@ -645,7 +633,7 @@ impl CrateApp {
                                 });
                                 ui.add_space(10.0);
                                 ui.label(RichText::new("No upcoming gig scheduled").font(theme::semibold(17.0)).color(theme::TEXT));
-                                ui.label(RichText::new("Create a gig to organize time slots, run Gig Check, and export to USB.").size(12.0).color(theme::GREY));
+                                ui.label(RichText::new("Create a gig to organise time slots, run Gig Check, and export to USB.").size(12.0).color(theme::GREY));
                             }
                         });
 
@@ -705,7 +693,7 @@ impl CrateApp {
                                 let dev_txt = if board {
                                     "Devices: 3 of 4 online".to_string()
                                 } else if sticks.is_empty() && peers.is_empty() {
-                                    "Devices: This laptop only".to_string()
+                                    "Devices: This computer only".to_string()
                                 } else {
                                     format!("Devices: {} USB, {} LAN", sticks.len(), peers.len())
                                 };

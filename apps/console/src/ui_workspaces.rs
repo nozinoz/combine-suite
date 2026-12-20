@@ -16,14 +16,14 @@ use crate::show_control::{
 use crate::show_recorder::{ChapterKind, RecorderConfig, ShowRecorderEngine};
 use crate::telemetry::{TelemetrySnapshot, TelemetryStore};
 use crate::ui::{
-    draw_peak_meter_horiz, kv_badge, pill, ConsoleUiState, ShowInspectorTab, ACCENT_BLUE,
-    AUDIOLINK_CYAN, BG, DANGER_FILL, DANGER_LINE, DANGER_RED, DIVIDER, GOLD, INFO_FILL, INFO_LINE,
-    MUTED, OK_FILL, OK_GREEN, OK_LINE, PANEL, PANEL_RAISE, STEM_PURPLE, TEXT, TEXT_2, WARN_AMBER,
-    WARN_FILL, WARN_LINE,
+    draw_peak_meter_horiz, draw_peak_meter_horiz_dbfs, kv_badge, pill, ConsoleUiState,
+    ShowInspectorTab, ACCENT_BLUE, AUDIOLINK_CYAN, BG, DANGER_FILL, DANGER_LINE, DANGER_RED,
+    DIVIDER, GOLD, INFO_FILL, INFO_LINE, MUTED, OK_FILL, OK_GREEN, OK_LINE, PANEL, PANEL_RAISE,
+    STEM_PURPLE, TEXT, TEXT_2, WARN_AMBER, WARN_FILL, WARN_LINE,
 };
 use combine_engine::console_protocols::ConsoleProtocol;
 use combine_engine::dlive_midi::{DliveMessage, DliveTarget};
-use combine_engine::show_automation::{CueEvent, CueKind, ShowMode, SnapMode};
+use combine_engine::show_automation::{AutomationTarget, CueEvent, CueKind, ShowMode, SnapMode};
 use combine_engine::timecode::{LtcLockState, Timecode, TimecodeRate};
 use eframe::egui::{self, Color32, FontId, Pos2, Rect, RichText, Stroke, StrokeKind, Vec2};
 use std::net::SocketAddr;
@@ -79,10 +79,15 @@ pub fn render_show_control(
 
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let panic_btn = egui::Button::new(
-                        RichText::new("PANIC").strong().size(11.5).color(DANGER_RED),
+                        RichText::new("PANIC")
+                            .strong()
+                            .size(12.0)
+                            .color(Color32::WHITE),
                     )
-                    .fill(DANGER_FILL)
-                    .stroke(Stroke::new(1.0, DANGER_LINE));
+                    .min_size(Vec2::new(78.0, 26.0))
+                    .fill(Color32::from_rgb(0xB9, 0x1C, 0x1C))
+                    .stroke(Stroke::new(1.5, Color32::from_rgb(0xF8, 0x71, 0x71)))
+                    .corner_radius(4.0);
                     if ui.add(panic_btn).clicked() {
                         ctrl.trigger_panic();
                     }
@@ -233,12 +238,14 @@ pub fn render_show_control(
                     Stroke::new(1.0, DIVIDER),
                     StrokeKind::Inside,
                 );
+                let px = cue_rect.left() + playhead_frac * cue_rect.width();
+                let chapter_band_top = cue_rect.top() + 16.0;
                 for ch in &ctrl.project.chapters {
                     let frac = (ch.start_frame as f32 / max_frames).clamp(0.0, 1.0);
                     let x = cue_rect.left() + frac * cue_rect.width();
                     let col = Color32::from_rgb(ch.color_rgb[0], ch.color_rgb[1], ch.color_rgb[2]);
                     ui.painter()
-                        .vline(x, cue_rect.y_range(), Stroke::new(1.5, col));
+                        .vline(x, chapter_band_top..=cue_rect.bottom(), Stroke::new(1.5, col));
                     ui.painter().text(
                         Pos2::new(x + 4.0, cue_rect.top() + 8.0),
                         egui::Align2::LEFT_CENTER,
@@ -247,9 +254,9 @@ pub fn render_show_control(
                         col,
                     );
                 }
-                let px = cue_rect.left() + playhead_frac * cue_rect.width();
+                // Draw playhead line below the chapter label band so chapter names are never cut through
                 ui.painter()
-                    .vline(px, cue_rect.y_range(), Stroke::new(1.5, GOLD));
+                    .vline(px, chapter_band_top..=cue_rect.bottom(), Stroke::new(1.5, GOLD));
                 for (idx, cue) in ctrl.project.cues.iter().enumerate() {
                     let frac = (cue.frame as f32 / max_frames).clamp(0.0, 1.0);
                     let x = cue_rect.left() + frac * cue_rect.width();
@@ -334,8 +341,13 @@ pub fn render_show_control(
                                     pill(ui, "DISARM", PANEL_RAISE, DIVIDER, MUTED);
                                 }
                                 if let Some(v) = val {
+                                    let unit = match lane.target {
+                                        AutomationTarget::Fader(_)
+                                        | AutomationTarget::SendLevel { .. } => " dB",
+                                        AutomationTarget::HpfFreq(_) => " Hz",
+                                    };
                                     ui.label(
-                                        RichText::new(format!("{v:.1}"))
+                                        RichText::new(format!("{v:.1}{unit}"))
                                             .monospace()
                                             .size(11.0)
                                             .color(ACCENT_BLUE),
@@ -658,7 +670,7 @@ pub fn render_show_control(
                                 ui.add_space(4.0);
                                 ui.label(
                                     RichText::new(format!(
-                                        "Art-Net U{} -> {}  ·  sACN U{} -> {}",
+                                        "Art-Net U{} → {}  ·  sACN U{} → {}",
                                         lighting.config.artnet_universe,
                                         lighting.config.artnet_target,
                                         lighting.config.sacn_universe,
@@ -1017,7 +1029,7 @@ pub fn render_show_recorder(
                     ui,
                     "RATE",
                     &format!(
-                        "{:.1} -> {:.1} kHz",
+                        "{:.1} → {:.1} kHz",
                         st.input_sample_rate as f32 / 1000.0,
                         st.record_sample_rate as f32 / 1000.0
                     ),
@@ -1315,64 +1327,72 @@ pub fn render_show_recorder(
                     ui.add_space(4.0);
                 }
 
-                egui::ScrollArea::vertical()
-                    .id_salt("show-rec-channels")
-                    .show(ui, |ui| {
-                        let ch_len = rec.config.channel_configs.len();
-                        let mut toggled: Option<(usize, bool)> = None;
-                        let mut strip_update: Option<(usize, bool, bool, combine_engine::channel_strip::ChannelStripSettings)> = None;
-                        let mut last_group = String::new();
-                        for idx in 0..ch_len {
-                            let cfg = rec.config.channel_configs[idx].clone();
-                            if cfg.group != last_group {
-                                last_group = cfg.group.clone();
-                                ui.add_space(4.0);
-                                ui.label(RichText::new(&last_group).size(10.0).strong().color(GOLD));
-                            }
-                            let rec_pk = st.channel_peaks.get(idx).copied().unwrap_or(0.0);
-                            let pk = if audio_st.running {
-                                rec_pk.max(audio.input_peak(idx))
-                            } else {
-                                rec_pk
-                            };
-                            ui.horizontal(|ui| {
-                                let mut armed = cfg.armed;
-                                if ui.checkbox(&mut armed, "").changed() {
-                                    toggled = Some((idx, armed));
+                let ch_scroll_h = ui.available_height().max(140.0);
+                ui.scope(|ui| {
+                    ui.style_mut().spacing.scroll = egui::style::ScrollStyle::solid();
+                    ui.style_mut().visuals.widgets.inactive.bg_fill = DIVIDER;
+                    egui::ScrollArea::vertical()
+                        .id_salt("show-rec-channels")
+                        .max_height(ch_scroll_h)
+                        .auto_shrink([false, false])
+                        .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible)
+                        .show(ui, |ui| {
+                            let ch_len = rec.config.channel_configs.len();
+                            let mut toggled: Option<(usize, bool)> = None;
+                            let mut strip_update: Option<(usize, bool, bool, combine_engine::channel_strip::ChannelStripSettings)> = None;
+                            let mut last_group = String::new();
+                            for idx in 0..ch_len {
+                                let cfg = rec.config.channel_configs[idx].clone();
+                                if cfg.group != last_group {
+                                    last_group = cfg.group.clone();
+                                    ui.add_space(4.0);
+                                    ui.label(RichText::new(&last_group).size(10.0).strong().color(GOLD));
                                 }
-                                let is_sel = ui_state.recorder_selected_ch == idx;
-                                if ui
-                                    .selectable_label(
-                                        is_sel,
-                                        RichText::new(format!("{:02} {}", idx + 1, cfg.name))
-                                            .size(11.0)
-                                            .color(if armed { TEXT } else { MUTED }),
-                                    )
-                                    .clicked()
-                                {
-                                    ui_state.recorder_selected_ch = idx;
-                                }
-                                let mut m = cfg.mute;
-                                if ui.toggle_value(&mut m, "M").changed() {
-                                    strip_update = Some((idx, m, cfg.solo, cfg.strip));
-                                }
-                                let mut s = cfg.solo;
-                                if ui.toggle_value(&mut s, "S").changed() {
-                                    strip_update = Some((idx, cfg.mute, s, cfg.strip));
-                                }
-                                ui.allocate_ui(Vec2::new(66.0, 16.0), |ui| {
-                                    ui.label(RichText::new(&cfg.input_patch).size(10.0).color(MUTED));
+                                let rec_pk = st.channel_peaks.get(idx).copied().unwrap_or(0.0);
+                                let pk = if audio_st.running {
+                                    rec_pk.max(audio.input_peak(idx))
+                                } else {
+                                    rec_pk
+                                };
+                                ui.horizontal(|ui| {
+                                    let mut armed = cfg.armed;
+                                    if ui.checkbox(&mut armed, "").changed() {
+                                        toggled = Some((idx, armed));
+                                    }
+                                    let is_sel = ui_state.recorder_selected_ch == idx;
+                                    if ui
+                                        .selectable_label(
+                                            is_sel,
+                                            RichText::new(format!("{:02} {}", idx + 1, cfg.name))
+                                                .size(11.0)
+                                                .color(if armed { TEXT } else { MUTED }),
+                                        )
+                                        .clicked()
+                                    {
+                                        ui_state.recorder_selected_ch = idx;
+                                    }
+                                    let mut m = cfg.mute;
+                                    if ui.toggle_value(&mut m, "M").changed() {
+                                        strip_update = Some((idx, m, cfg.solo, cfg.strip));
+                                    }
+                                    let mut s = cfg.solo;
+                                    if ui.toggle_value(&mut s, "S").changed() {
+                                        strip_update = Some((idx, cfg.mute, s, cfg.strip));
+                                    }
+                                    ui.allocate_ui(Vec2::new(66.0, 16.0), |ui| {
+                                        ui.label(RichText::new(&cfg.input_patch).size(10.0).color(MUTED));
+                                    });
+                                    draw_peak_meter_horiz(ui, "LVL", pk);
                                 });
-                                draw_peak_meter_horiz(ui, "LVL", pk);
-                            });
-                        }
-                        if let Some((idx, armed)) = toggled {
-                            rec.set_channel_armed(idx, armed);
-                        }
-                        if let Some((idx, m, s, stp)) = strip_update {
-                            rec.update_channel_strip(idx, m, s, stp);
-                        }
-                    });
+                            }
+                            if let Some((idx, armed)) = toggled {
+                                rec.set_channel_armed(idx, armed);
+                            }
+                            if let Some((idx, m, s, stp)) = strip_update {
+                                rec.update_channel_strip(idx, m, s, stp);
+                            }
+                        });
+                });
             });
     });
 
@@ -1408,7 +1428,7 @@ pub fn render_show_recorder(
                         ui.horizontal(|ui| {
                             ui.checkbox(
                                 &mut ui_state.recorder_use_src_96_48,
-                                "SRC 96 kHz -> 48 kHz",
+                                "SRC 96 kHz → 48 kHz",
                             );
                             ui.checkbox(
                                 &mut ui_state.loop_virtual_soundcheck,
@@ -1453,13 +1473,21 @@ pub fn render_show_recorder(
                         ui.horizontal(|ui| {
                             ui.label(RichText::new("Thresh").size(10.5).color(MUTED));
                             changed |= ui
-                                .add(egui::Slider::new(&mut m_cfg.comp_threshold_db, -36.0..=0.0).fixed_decimals(1))
+                                .add(
+                                    egui::Slider::new(&mut m_cfg.comp_threshold_db, -36.0..=0.0)
+                                        .fixed_decimals(1)
+                                        .suffix(" dB"),
+                                )
                                 .changed();
                         });
                         ui.horizontal(|ui| {
                             ui.label(RichText::new("Ceiling").size(10.5).color(MUTED));
                             changed |= ui
-                                .add(egui::Slider::new(&mut m_cfg.limiter_ceiling_dbtp, -12.0..=0.0).fixed_decimals(1))
+                                .add(
+                                    egui::Slider::new(&mut m_cfg.limiter_ceiling_dbtp, -12.0..=0.0)
+                                        .fixed_decimals(1)
+                                        .suffix(" dBTP"),
+                                )
                                 .changed();
                         });
                         if changed {
@@ -1478,7 +1506,7 @@ pub fn render_show_recorder(
                         );
                         ui.label(
                             RichText::new(format!(
-                                "LUFS M: {:.1} · S: {:.1} · I: {:.1}",
+                                "LUFS M: {:.1} · S: {:.1} · I: {:.1} LUFS",
                                 st.mastering.lufs_momentary,
                                 st.mastering.lufs_short_term,
                                 st.mastering.lufs_integrated
@@ -1665,8 +1693,7 @@ pub fn render_timecode_and_bridges(
                     }
                 });
                 ui.add_space(3.0);
-                let norm_lvl = ((ltc_t.input_rms_dbfs + 60.0) / 60.0).clamp(0.0, 1.0);
-                draw_peak_meter_horiz(ui, "LTC dB", norm_lvl);
+                draw_peak_meter_horiz_dbfs(ui, "LTC dB", ltc_t.input_rms_dbfs);
                 ui.horizontal(|ui| {
                     kv_badge(ui, "SIGNAL", &format!("{:.1} dBFS", ltc_t.input_rms_dbfs), TEXT_2);
                     kv_badge(
@@ -1701,6 +1728,9 @@ pub fn render_timecode_and_bridges(
                         ctrl.ltc_decoder.reset();
                     }
                 });
+                if let Some(ref err) = audio_st.last_error {
+                    ui.label(RichText::new(format!("Audio I/O Error: {err}")).size(10.0).color(DANGER_RED));
+                }
                 if let Some(ref note) = ctrl.ltc_render_note {
                     ui.label(RichText::new(note).size(10.0).color(MUTED));
                 }
@@ -2020,6 +2050,8 @@ pub fn render_timecode_and_bridges(
                     if bst.active {
                         if ui.button("Stop Offload").clicked() {
                             broadcast.stop();
+                            ui_state.broadcast_error = None;
+                            ui_state.broadcast_status_note = Some("Broadcast & VOD offload stopped".into());
                         }
                     } else if ui.button("Start Stream + VOD Archive").clicked() {
                         broadcast.config.tcp_fallback_addr =
@@ -2029,7 +2061,15 @@ pub fn render_timecode_and_bridges(
                         let bd = ui_state.broadcast_backup_vod_dir.trim();
                         broadcast.config.vod_backup_dir =
                             (!bd.is_empty()).then(|| PathBuf::from(bd));
-                        let _ = broadcast.start(rec.master_tap_ring.clone());
+                        match broadcast.start(rec.master_tap_ring.clone()) {
+                            Ok(()) => {
+                                ui_state.broadcast_error = None;
+                                ui_state.broadcast_status_note = Some("Broadcast & VOD offload active".into());
+                            }
+                            Err(e) => {
+                                ui_state.broadcast_error = Some(e);
+                            }
+                        }
                     }
                     if ui.button("Export YouTube Chapters (.txt + .cue)").clicked() {
                         let vd = ui_state.broadcast_vod_dir.trim();
@@ -2038,7 +2078,16 @@ pub fn render_timecode_and_bridges(
                         } else {
                             PathBuf::from(vd)
                         };
-                        let _ = broadcast.export_chapters_manifest(&dir);
+                        match broadcast.export_chapters_manifest(&dir) {
+                            Ok((chap_path, _meta_path)) => {
+                                ui_state.broadcast_error = None;
+                                ui_state.broadcast_status_note =
+                                    Some(format!("Chapters exported → {}", chap_path.display()));
+                            }
+                            Err(e) => {
+                                ui_state.broadcast_error = Some(e);
+                            }
+                        }
                     }
                 });
 
@@ -2057,6 +2106,12 @@ pub fn render_timecode_and_bridges(
                     .size(10.5)
                     .color(TEXT_2),
                 );
+                if let Some(ref berr) = ui_state.broadcast_error {
+                    ui.label(RichText::new(format!("Broadcast error: {berr}")).size(10.5).color(DANGER_RED));
+                }
+                if let Some(ref bnote) = ui_state.broadcast_status_note {
+                    ui.label(RichText::new(bnote).size(10.0).color(OK_GREEN));
+                }
                 if let Some(ref knote) = ui_state.broadcast_key_note {
                     ui.label(RichText::new(knote).size(10.0).color(OK_GREEN));
                 }
@@ -2680,18 +2735,30 @@ pub fn render_foh_calibration(
                         });
                         ui.horizontal(|ui| {
                             ui.label(RichText::new("Target LUFS").size(10.5).color(MUTED));
-                            ui.add(egui::Slider::new(&mut cal.target_lufs, -24.0..=-6.0).fixed_decimals(1));
+                            ui.add(
+                                egui::Slider::new(&mut cal.target_lufs, -24.0..=-6.0)
+                                    .fixed_decimals(1)
+                                    .suffix(" LUFS"),
+                            );
                         });
                         ui.horizontal(|ui| {
                             ui.label(RichText::new("Ceiling dBTP").size(10.5).color(MUTED));
                             m_dirty |= ui
-                                .add(egui::Slider::new(&mut m.limiter_ceiling_dbtp, -12.0..=0.0).fixed_decimals(1))
+                                .add(
+                                    egui::Slider::new(&mut m.limiter_ceiling_dbtp, -12.0..=0.0)
+                                        .fixed_decimals(1)
+                                        .suffix(" dBTP"),
+                                )
                                 .changed();
                         });
                         ui.horizontal(|ui| {
                             ui.label(RichText::new("Comp Thresh").size(10.5).color(MUTED));
                             m_dirty |= ui
-                                .add(egui::Slider::new(&mut m.comp_threshold_db, -36.0..=0.0).fixed_decimals(1))
+                                .add(
+                                    egui::Slider::new(&mut m.comp_threshold_db, -36.0..=0.0)
+                                        .fixed_decimals(1)
+                                        .suffix(" dB"),
+                                )
                                 .changed();
                         });
                         if m_dirty {
@@ -2820,7 +2887,7 @@ pub fn render_foh_calibration(
                         });
                         ui.checkbox(
                             &mut cal.ab_sync.auto_sync_chapter_scenes,
-                            "Auto-sync playback chapter scene recalls -> dLive",
+                            "Auto-sync playback chapter scene recalls → dLive",
                         );
 
                         let is_a = cal.ab_sync.active_slot == SoundcheckAbSlot::LiveA;
@@ -2846,7 +2913,7 @@ pub fn render_foh_calibration(
                                     take.as_deref(),
                                     ui_state.loop_virtual_soundcheck,
                                 ) {
-                                    Ok(sc) => ui_state.cal_status_note = Some(format!("Switched A (Live) -> dLive Sc {sc:03}")),
+                                    Ok(sc) => ui_state.cal_status_note = Some(format!("Switched A (Live) → dLive Sc {sc:03}")),
                                     Err(e) => ui_state.cal_status_note = Some(e),
                                 }
                             }
@@ -2872,7 +2939,7 @@ pub fn render_foh_calibration(
                                     take.as_deref(),
                                     ui_state.loop_virtual_soundcheck,
                                 ) {
-                                    Ok(sc) => ui_state.cal_status_note = Some(format!("Switched B (Soundcheck) -> dLive Sc {sc:03}")),
+                                    Ok(sc) => ui_state.cal_status_note = Some(format!("Switched B (Soundcheck) → dLive Sc {sc:03}")),
                                     Err(e) => ui_state.cal_status_note = Some(e),
                                 }
                             }

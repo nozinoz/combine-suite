@@ -114,7 +114,8 @@ fn seed_demo_state(daemon: &mut CombineLinkDaemon, temp_root: &std::path::Path) 
         daemon.prolink_handle().ingest_packet(&p2_status.encode_bytes(), from_p2);
     }
 
-    daemon.last_sync_status = Some("Synced delta rev 42 · 1 clash waiting review".to_string());
+    daemon.sync_policy = combine_sync::SyncDeltaPolicy::FlagManual;
+    daemon.last_sync_status = Some("Synced delta rev 42 · 1 conflict awaiting review".to_string());
     daemon.activities.push(TransferActivity {
         transfer_id: "demo-tx-1".to_string(),
         sender_name: "Gig-Laptop".to_string(),
@@ -145,7 +146,7 @@ fn seed_demo_state(daemon: &mut CombineLinkDaemon, temp_root: &std::path::Path) 
             machine_name: daemon.config.device_name.clone(),
             updated_at_ms: now_ms,
         },
-        remote_value: SyncFieldValue::Text("Skip Breakdown -> Drop 2".to_string()),
+        remote_value: SyncFieldValue::Text("Skip Breakdown → Drop 2".to_string()),
         remote_origin: SyncEditOrigin {
             user: "StageDJ".to_string(),
             machine_id: "dev-gig-laptop".to_string(),

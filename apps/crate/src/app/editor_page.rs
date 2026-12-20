@@ -342,12 +342,6 @@ impl CrateApp {
                 ui.painter().rect_filled(screen, 0.0, egui::Color32::from_black_alpha(140));
                 ui.allocate_rect(screen, egui::Sense::click_and_drag());
             });
-            // EDF-005 / EDF-010: the caption chip and window open at fixed coordinates (112 / 150)
-            egui::Area::new(egui::Id::unique("editor-chip")).order(egui::Order::Foreground).fixed_pos(egui::pos2(screen.left() + 240.0, screen.top() + 112.0)).show(ctx, |ui| {
-                egui::Frame::new().fill(theme::BOARD_BAR.gamma_multiply(0.92)).stroke(egui::Stroke::new(1.0, theme::LINE2)).corner_radius(14.0).inner_margin(egui::Margin::symmetric(12, 4)).show(ui, |ui| {
-                    ui.label(RichText::new("Opened from Edit grid and cues \u{00B7} floats over the library \u{00B7} Esc or Done closes it").size(12.0).color(theme::TEXT_2));
-                });
-            });
             let lower_max_h = (screen.height() - 150.0 - 44.0 - 28.0 - 265.0).max(160.0);
             egui::Area::new(egui::Id::unique("editor-window")).order(egui::Order::Foreground).fixed_pos(egui::pos2(screen.left() + 240.0, screen.top() + 150.0)).show(ctx, |ui| {
                 egui::Frame::new().fill(egui::Color32::from_rgb(0x11, 0x13, 0x17)).stroke(egui::Stroke::new(1.0, egui::Color32::from_rgb(0x3A, 0x3F, 0x48))).corner_radius(12.0).shadow(egui::Shadow { offset: [0, 8], blur: 24, spread: 0, color: egui::Color32::from_black_alpha(160) }).inner_margin(14.0).show(ui, |ui| {
@@ -393,12 +387,14 @@ impl CrateApp {
         aud_act: &mut Option<super::editor_audio::HeaderAct>,
         aud_start: &mut bool,
     ) {
-        // the header: one 38 px row, a grab bar, the song's lines, then the buttons at the right
+        // the header: one 38 px row, the song's lines, then the buttons at the right
         let (hr, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 38.0), egui::Sense::hover());
         let cy = hr.center().y;
-        ui.painter().rect_filled(egui::Rect::from_center_size(egui::pos2(hr.left() + 16.0, cy), egui::vec2(32.0, 4.0)), 2.0, egui::Color32::from_rgb(0x3A, 0x3F, 0x48));
-        let mut x = hr.left() + 32.0 + 12.0;
+        let mut x = hr.left() + 4.0;
         let mut put = |text: String, size: f32, col: egui::Color32| {
+            if text.is_empty() {
+                return;
+            }
             // a leading dot is drawn amber, the words after it in the given colour (EDT-004)
             let g = if let Some(rest) = text.strip_prefix("\u{25CF} ") {
                 let mut job = egui::text::LayoutJob::default();
@@ -431,16 +427,17 @@ impl CrateApp {
         }
         let _ = aud_start;
         // buttons: 28 px tall, 6 px corners
-        let button = |ui: &mut egui::Ui, right: f32, w: f32, text: &str, solid: bool| -> (f32, bool) {
+        let button = |ui: &mut egui::Ui, right: f32, w: f32, text: &str, solid: bool, tip: &str| -> (f32, bool) {
             let rect = egui::Rect::from_min_size(egui::pos2(right - w, cy - 14.0), egui::vec2(w, 28.0));
-            let resp = ui.interact(rect, ui.scope_id().with(text), egui::Sense::click());
+            let resp = ui.interact(rect, ui.scope_id().with(text), egui::Sense::click()).on_hover_text(tip);
             let (fill, stroke, col) = if solid {
-                (egui::Color32::from_rgb(0x2F, 0x6F, 0xDB), egui::Stroke::NONE, egui::Color32::WHITE)
+                (theme::ACCENT, egui::Stroke::NONE, egui::Color32::from_rgb(0x12, 0x12, 0x14))
             } else {
                 (theme::BOARD_RAISE, egui::Stroke::new(1.0, theme::LINE2), theme::TEXT)
             };
+            let font = if solid { theme::semibold(12.0) } else { egui::FontId::proportional(12.0) };
             ui.painter().rect(rect, 6.0, fill, stroke, egui::StrokeKind::Inside);
-            ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, text, egui::FontId::proportional(12.0), col);
+            ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, text, font, col);
             (rect.left() - 6.0, resp.clicked())
         };
         // Small pop-out / dock-back icon button to the right of Done
@@ -477,7 +474,7 @@ impl CrateApp {
             *dock_toggle = true;
         }
         let r0 = pop_rect.left() - 6.0;
-        let (_r1, clicked) = button(ui, r0, 64.0, "Done", true);
+        let (_r1, clicked) = button(ui, r0, 64.0, "Done", true, "Close Track Editor (Esc)");
         if clicked {
             *done = true;
         }
@@ -523,11 +520,8 @@ impl CrateApp {
     ) {
         self.ed_stage_subpanels(ui, uid);
         ui.add_space(6.0);
-        // the bottom tabs (6 non-stem tabs as single clean mode axis; Stems tab left untouched)
+        // the bottom tabs (all 7 tabs consistently visible in the tab bar)
         ui.horizontal(|ui| {
-            let show_stems_tab = self.shot.is_none()
-                || matches!(super::editor_stems::mode(), super::editor_stems::Mode::On | super::editor_stems::Mode::Off)
-                || self.editor_tab == Tab::Stems;
             for (t, name) in [
                 (Tab::Info, "Track info"),
                 (Tab::Grid, "Beat grid"),
@@ -536,10 +530,7 @@ impl CrateApp {
                 (Tab::Audio, "Edit audio"),
                 (Tab::Stems, "Stems"),
                 (Tab::Format, "Format"),
-            ]
-                .into_iter()
-                .filter(|(t, _)| *t != Tab::Stems || show_stems_tab)
-            {
+            ] {
                 let on = self.editor_tab == t;
                 let b = egui::Button::new(RichText::new(name).size(12.0).color(if on { theme::TEXT } else { theme::GREY })).fill(if on { theme::BOARD_RAISE } else { egui::Color32::TRANSPARENT }).corner_radius(6.0);
                 if ui.add(b).clicked() {

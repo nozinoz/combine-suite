@@ -37,8 +37,8 @@ use combine_api::plugin_host::{
 use combine_engine::deck_dsp::{DeckDsp, DeckInsertSlotRef};
 use combine_engine::plugin_runtime::{
     ClapGainBlock, DeckInsertBank, OutOfProcessPlugin, OutOfProcessVst3Plugin, ParamUpdateTx,
-    ParameterSpec, PluginBlock, PluginCatalogEntry, PluginHost, PluginRegistry, StreamVst3Bridge,
-    Vst3BridgeTransport, Vst3IpcCodec, Vst3IpcOp,
+    ParameterSpec, PluginBlock, PluginCatalogEntry, PluginHost, PluginRegistry, Vst3BridgeTransport,
+    Vst3IpcCodec, Vst3IpcOp,
 };
 
 // -----------------------------------------------------------------------------
@@ -3937,6 +3937,177 @@ impl Drop for LockFreePluginRingStream {
 /// Environment variables configuring the optional Win32 shared-memory audio ring.
 pub const ENV_PLUGIN_SHM_RATE: &str = "COMBINE_PLUGIN_SHM_RATE";
 
+/// Environment variable opting an isolated worker (without a `plugin_path`) into a synthetic
+/// test gain block (`ClapGainBlock`) for IPC/SHM transport tests.
+pub const ENV_PLUGIN_ALLOW_SYNTHETIC_BLOCK: &str = "COMBINE_PLUGIN_ALLOW_SYNTHETIC_BLOCK";
+
+const VST3_UNSUPPORTED_DSP_MSG: &str =
+    "Real VST3 DSP hosting requires native IAudioProcessor adapter — use CLAP or native DECKS FX";
+const WORKER_INIT_ERR_PREFIX: &[u8] = b"ERR:";
+
+fn encode_worker_init_error(err: PluginBoundaryError, message: &str) -> Vec<u8> {
+    let tag = match err {
+        PluginBoundaryError::NotFound => "NotFound",
+        PluginBoundaryError::UnsupportedFormat => "UnsupportedFormat",
+        PluginBoundaryError::OutOfProcessCrashed => "OutOfProcessCrashed",
+        PluginBoundaryError::InvalidParameter => "InvalidParameter",
+        PluginBoundaryError::LoadFailed => "LoadFailed",
+        PluginBoundaryError::GuiUnavailable => "GuiUnavailable",
+        PluginBoundaryError::InvalidBounds => "InvalidBounds",
+    };
+    let mut out = Vec::with_capacity(WORKER_INIT_ERR_PREFIX.len() + tag.len() + 1 + message.len());
+    out.extend_from_slice(WORKER_INIT_ERR_PREFIX);
+    out.extend_from_slice(tag.as_bytes());
+    out.push(b':');
+    out.extend_from_slice(message.as_bytes());
+    out
+}
+
+fn decode_worker_init_error(payload: &[u8]) -> Option<(PluginBoundaryError, String)> {
+    let rest = payload.strip_prefix(WORKER_INIT_ERR_PREFIX)?;
+    let text = std::str::from_utf8(rest).ok()?;
+    let (tag, msg) = match text.split_once(':') {
+        Some((t, m)) => (t, m.to_string()),
+        None => (text, String::new()),
+    };
+    let err = match tag {
+        "NotFound" => PluginBoundaryError::NotFound,
+        "UnsupportedFormat" => PluginBoundaryError::UnsupportedFormat,
+        "OutOfProcessCrashed" => PluginBoundaryError::OutOfProcessCrashed,
+        "InvalidParameter" => PluginBoundaryError::InvalidParameter,
+        "LoadFailed" => PluginBoundaryError::LoadFailed,
+        "GuiUnavailable" => PluginBoundaryError::GuiUnavailable,
+        "InvalidBounds" => PluginBoundaryError::InvalidBounds,
+        _ => return None,
+    };
+    Some((err, msg))
+}
+
+struct WorkerIpcStream {
+    reader: BufReader<TcpStream>,
+    writer: TcpStream,
+    alive: bool,
+}
+
+impl WorkerIpcStream {
+    fn new(reader: BufReader<TcpStream>, writer: TcpStream) -> Self {
+        Self {
+            reader,
+            writer,
+            alive: true,
+        }
+    }
+
+    fn send_init_with_path(
+        &mut self,
+        descriptor: PluginDescriptor,
+        sample_rate: u32,
+        max_block_frames: u32,
+        plugin_path: Option<&str>,
+    ) -> Result<(), (PluginBoundaryError, Option<String>)> {
+        if Vst3IpcCodec::write_frame(
+            &mut self.writer,
+            Vst3IpcOp::Init,
+            &Vst3IpcCodec::encode_init_payload(
+                descriptor,
+                sample_rate,
+                max_block_frames,
+                plugin_path,
+            ),
+        )
+        .is_err()
+        {
+            self.alive = false;
+            return Err((PluginBoundaryError::OutOfProcessCrashed, None));
+        }
+        match Vst3IpcCodec::read_frame(&mut self.reader) {
+            Ok((Vst3IpcOp::Ack, _)) => Ok(()),
+            Ok((Vst3IpcOp::ProbeReply, payload)) => {
+                if let Some((err, msg)) = decode_worker_init_error(&payload) {
+                    Err((err, Some(msg)))
+                } else {
+                    self.alive = false;
+                    Err((PluginBoundaryError::OutOfProcessCrashed, None))
+                }
+            }
+            _ => {
+                self.alive = false;
+                Err((PluginBoundaryError::OutOfProcessCrashed, None))
+            }
+        }
+    }
+
+    fn send_param(
+        &mut self,
+        id: ParameterId,
+        value: ParameterValue,
+    ) -> Result<(), PluginBoundaryError> {
+        let mut payload = [0u8; 8];
+        payload[0..4].copy_from_slice(&id.0.to_le_bytes());
+        payload[4..8].copy_from_slice(&value.0.to_le_bytes());
+        if Vst3IpcCodec::write_frame(&mut self.writer, Vst3IpcOp::SetParam, &payload).is_err() {
+            self.alive = false;
+            return Err(PluginBoundaryError::OutOfProcessCrashed);
+        }
+        match Vst3IpcCodec::read_frame(&mut self.reader) {
+            Ok((Vst3IpcOp::Ack, _)) => Ok(()),
+            _ => {
+                self.alive = false;
+                Err(PluginBoundaryError::OutOfProcessCrashed)
+            }
+        }
+    }
+
+    fn process_audio(
+        &mut self,
+        left: &mut [f32],
+        right: &mut [f32],
+    ) -> Result<(), PluginBoundaryError> {
+        let payload = Vst3IpcCodec::encode_audio_block(left, right);
+        if Vst3IpcCodec::write_frame(&mut self.writer, Vst3IpcOp::ProcessBlock, &payload).is_err() {
+            self.alive = false;
+            return Err(PluginBoundaryError::OutOfProcessCrashed);
+        }
+        match Vst3IpcCodec::read_frame(&mut self.reader) {
+            Ok((Vst3IpcOp::AudioReply, reply)) => {
+                Vst3IpcCodec::decode_audio_block(&reply, left, right)?;
+                Ok(())
+            }
+            _ => {
+                self.alive = false;
+                Err(PluginBoundaryError::OutOfProcessCrashed)
+            }
+        }
+    }
+
+    fn send_reset(&mut self) -> Result<(), PluginBoundaryError> {
+        if Vst3IpcCodec::write_frame(&mut self.writer, Vst3IpcOp::Reset, &[]).is_err() {
+            self.alive = false;
+            return Err(PluginBoundaryError::OutOfProcessCrashed);
+        }
+        match Vst3IpcCodec::read_frame(&mut self.reader) {
+            Ok((Vst3IpcOp::Ack, _)) => Ok(()),
+            _ => {
+                self.alive = false;
+                Err(PluginBoundaryError::OutOfProcessCrashed)
+            }
+        }
+    }
+
+    fn send_shutdown(&mut self) -> Result<(), PluginBoundaryError> {
+        if !self.alive {
+            return Ok(());
+        }
+        let _ = Vst3IpcCodec::write_frame(&mut self.writer, Vst3IpcOp::Shutdown, &[]);
+        self.alive = false;
+        Ok(())
+    }
+
+    fn is_alive(&self) -> bool {
+        self.alive
+    }
+}
+
 /// Launch specification for spawning an out-of-process VST3/CLAP plugin worker.
 #[derive(Debug, Clone)]
 pub struct WorkerLaunchSpec {
@@ -3991,6 +4162,20 @@ impl WorkerLaunchSpec {
         ));
         self
     }
+
+    /// Explicitly opt an in-worker synthetic gain block (`ClapGainBlock`) into IPC/SHM transport
+    /// tests when no `plugin_path` is provided.
+    ///
+    /// Never enables fallback for real `.vst3`/`.clap` paths (`with_plugin_path`).
+    pub fn with_synthetic_test_block(mut self, allow: bool) -> Self {
+        self.env
+            .retain(|(k, _)| k != ENV_PLUGIN_ALLOW_SYNTHETIC_BLOCK);
+        if allow {
+            self.env
+                .push((ENV_PLUGIN_ALLOW_SYNTHETIC_BLOCK.to_string(), "1".to_string()));
+        }
+        self
+    }
 }
 
 /// Environment variable carrying the loopback IPC socket address for an isolated plugin worker.
@@ -4005,13 +4190,14 @@ pub const ENV_PLUGIN_WORKER_ADDR: &str = "COMBINE_PLUGIN_WORKER_ADDR";
 pub struct SubprocessPluginBridge {
     spec: WorkerLaunchSpec,
     child: Option<Child>,
-    stream: Option<StreamVst3Bridge<BufReader<TcpStream>, TcpStream>>,
+    stream: Option<WorkerIpcStream>,
     shm_ring: Option<SharedAudioRing>,
     shm_seq: u64,
     pub shm_blocks_exchanged: u64,
     pub shm_frames_exchanged: u64,
     pub spawn_count: u32,
     crash_flag: Arc<AtomicBool>,
+    last_init_error: Option<String>,
 }
 
 impl SubprocessPluginBridge {
@@ -4026,9 +4212,14 @@ impl SubprocessPluginBridge {
             shm_frames_exchanged: 0,
             spawn_count: 0,
             crash_flag: Arc::new(AtomicBool::new(false)),
+            last_init_error: None,
         };
         bridge.spawn_child()?;
         Ok(bridge)
+    }
+
+    pub fn last_init_error(&self) -> Option<&str> {
+        self.last_init_error.as_deref()
     }
 
     pub fn crash_handle(&self) -> Arc<AtomicBool> {
@@ -4120,9 +4311,10 @@ impl SubprocessPluginBridge {
             .map_err(|_| PluginBoundaryError::LoadFailed)?;
 
         self.child = Some(child);
-        self.stream = Some(StreamVst3Bridge::new(BufReader::new(socket), writer));
+        self.stream = Some(WorkerIpcStream::new(BufReader::new(socket), writer));
         self.shm_ring = shm_ring;
         self.crash_flag.store(false, Ordering::Relaxed);
+        self.last_init_error = None;
         self.spawn_count = self.spawn_count.saturating_add(1);
         Ok(())
     }
@@ -4197,12 +4389,21 @@ impl Vst3BridgeTransport for SubprocessPluginBridge {
         let Some(ref mut stream) = self.stream else {
             return Err(PluginBoundaryError::OutOfProcessCrashed);
         };
-        stream.send_init_with_path(
+        match stream.send_init_with_path(
             descriptor,
             sample_rate,
             max_block_frames,
             self.spec.plugin_path.as_deref().and_then(|p| p.to_str()),
-        )
+        ) {
+            Ok(()) => {
+                self.last_init_error = None;
+                Ok(())
+            }
+            Err((err, msg)) => {
+                self.last_init_error = msg;
+                Err(err)
+            }
+        }
     }
 
     fn send_param(
@@ -4336,7 +4537,7 @@ impl Vst3BridgeTransport for SubprocessPluginBridge {
 
     fn is_alive(&self) -> bool {
         !self.crash_flag.load(Ordering::Relaxed)
-            && self.stream.as_ref().is_some_and(Vst3BridgeTransport::is_alive)
+            && self.stream.as_ref().is_some_and(WorkerIpcStream::is_alive)
             && self.child.is_some()
     }
 
@@ -4482,14 +4683,91 @@ pub fn serve_plugin_worker<R: Read, W: Write>(reader: R, writer: W) -> io::Resul
     serve_plugin_worker_with_shm(reader, writer, None)
 }
 
+fn resolve_worker_init_block(
+    id: PluginId,
+    format: PluginFormat,
+    sample_rate: u32,
+    max_frames: u32,
+    path_opt: Option<&str>,
+    allow_synthetic: bool,
+) -> Result<Box<dyn PluginBlock>, (PluginBoundaryError, String)> {
+    if let Some(p) = path_opt {
+        let path = Path::new(p);
+        if !path.is_file() {
+            if format == PluginFormat::Vst3Adapter && path.is_dir() {
+                return Err((
+                    PluginBoundaryError::UnsupportedFormat,
+                    VST3_UNSUPPORTED_DSP_MSG.to_string(),
+                ));
+            }
+            return Err((
+                PluginBoundaryError::NotFound,
+                format!("Plugin binary not found: {}", path.display()),
+            ));
+        }
+
+        let lib = LoadedPluginLibrary::open(path).map_err(|err| {
+            (
+                err,
+                format!("Failed to load plugin library {}: {err:?}", path.display()),
+            )
+        })?;
+        match lib.instantiate_clap(id, format, sample_rate, max_frames) {
+            Ok(native_clap) => Ok(Box::new(native_clap)),
+            Err((mut lib_back, err)) => {
+                let probe = lib_back.probe_abi(format).ok();
+                drop(lib_back);
+                let is_vst3_target = format == PluginFormat::Vst3Adapter
+                    || probe
+                        .as_ref()
+                        .is_some_and(|pr| pr.has_vst3_factory && !pr.has_clap_entry)
+                    || path
+                        .extension()
+                        .and_then(|e| e.to_str())
+                        .is_some_and(|ext| ext.eq_ignore_ascii_case("vst3"));
+                if is_vst3_target {
+                    Err((
+                        PluginBoundaryError::UnsupportedFormat,
+                        VST3_UNSUPPORTED_DSP_MSG.to_string(),
+                    ))
+                } else {
+                    Err((
+                        err,
+                        format!(
+                            "Failed to instantiate CLAP plugin {}: {err:?}",
+                            path.display()
+                        ),
+                    ))
+                }
+            }
+        }
+    } else if format == PluginFormat::DevKit {
+        Ok(Box::new(ClapGainBlock::new(id, "DevKitWorkerBlock")))
+    } else if allow_synthetic {
+        Ok(Box::new(ClapGainBlock::new(id, "SyntheticWorkerBlock")))
+    } else if format == PluginFormat::Vst3Adapter {
+        Err((
+            PluginBoundaryError::UnsupportedFormat,
+            VST3_UNSUPPORTED_DSP_MSG.to_string(),
+        ))
+    } else {
+        Err((
+            PluginBoundaryError::NotFound,
+            "No plugin binary path supplied for CLAP worker".to_string(),
+        ))
+    }
+}
+
 /// Worker-side server loop with optional Win32 shared-memory audio ring [`SharedAudioRing`].
 pub fn serve_plugin_worker_with_shm<R: Read, W: Write>(
     mut reader: R,
     mut writer: W,
     shm_ring: Option<SharedAudioRing>,
 ) -> io::Result<u64> {
-    let mut fallback_lib: Option<LoadedPluginLibrary> = None;
+    let allow_synthetic =
+        std::env::var(ENV_PLUGIN_ALLOW_SYNTHETIC_BLOCK).as_deref() == Ok("1");
     let mut block: Option<Box<dyn PluginBlock>> = None;
+    let mut initialized = false;
     let mut shm_worker = shm_ring.map(ShmWorkerThread::spawn);
     let mut scratch_l = Vec::<f32>::new();
     let mut scratch_r = Vec::<f32>::new();
@@ -4518,45 +4796,40 @@ pub fn serve_plugin_worker_with_shm<R: Read, W: Write>(
                 } else {
                     drop(block.take());
                 }
-                drop(fallback_lib.take());
+                initialized = false;
 
                 let max_n = (max_frames as usize).clamp(16, 16_384);
                 scratch_l.resize(max_n, 0.0);
                 scratch_r.resize(max_n, 0.0);
 
-                let mut loaded_block: Option<Box<dyn PluginBlock>> = None;
-                if let Some(ref p) = path_opt {
-                    let path = Path::new(p);
-                    if path.is_file()
-                        && let Ok(lib) = LoadedPluginLibrary::open(path)
-                    {
-                        match lib.instantiate_clap(id, format, sr, max_n as u32) {
-                            Ok(native_clap) => {
-                                loaded_block = Some(Box::new(native_clap));
-                            }
-                            Err((mut lib_back, _err)) => {
-                                let _ = lib_back.probe_abi(format);
-                                fallback_lib = Some(lib_back);
-                            }
+                match resolve_worker_init_block(
+                    id,
+                    format,
+                    sr,
+                    max_n as u32,
+                    path_opt.as_deref(),
+                    allow_synthetic,
+                ) {
+                    Ok(loaded_block) => {
+                        if let Some(ref sw) = shm_worker {
+                            let (tx, rx) = mpsc::sync_channel(1);
+                            let _ = sw.cmd_tx.send(ShmWorkerCmd::SetBlock(loaded_block, tx));
+                            let _ = rx.recv_timeout(Duration::from_secs(2));
+                        } else {
+                            block = Some(loaded_block);
                         }
+                        initialized = true;
+                        Vst3IpcCodec::write_frame(&mut writer, Vst3IpcOp::Ack, &[])?;
+                    }
+                    Err((err, msg)) => {
+                        let err_payload = encode_worker_init_error(err, &msg);
+                        Vst3IpcCodec::write_frame(
+                            &mut writer,
+                            Vst3IpcOp::ProbeReply,
+                            &err_payload,
+                        )?;
                     }
                 }
-
-                if loaded_block.is_none() {
-                    let _ = fallback_lib.as_ref();
-                    loaded_block = Some(Box::new(ClapGainBlock::new(id, "WorkerBlock")));
-                }
-
-                if let Some(ref sw) = shm_worker {
-                    if let Some(blk) = loaded_block {
-                        let (tx, rx) = mpsc::sync_channel(1);
-                        let _ = sw.cmd_tx.send(ShmWorkerCmd::SetBlock(blk, tx));
-                        let _ = rx.recv_timeout(Duration::from_secs(2));
-                    }
-                } else {
-                    block = loaded_block;
-                }
-                Vst3IpcCodec::write_frame(&mut writer, Vst3IpcOp::Ack, &[])?;
             }
             Vst3IpcOp::SetParam => {
                 if payload.len() < 8 {
@@ -4590,6 +4863,14 @@ pub fn serve_plugin_worker_with_shm<R: Read, W: Write>(
                 .is_err()
                 {
                     break;
+                }
+                if !initialized {
+                    let err_payload = encode_worker_init_error(
+                        PluginBoundaryError::LoadFailed,
+                        "Plugin worker has no active initialized plugin block",
+                    );
+                    Vst3IpcCodec::write_frame(&mut writer, Vst3IpcOp::ProbeReply, &err_payload)?;
+                    continue;
                 }
                 if let Some(ref mut blk) = block {
                     blk.process_block(&mut scratch_l[..frames], &mut scratch_r[..frames]);
@@ -4829,7 +5110,8 @@ mod tests {
         let exe = std::env::current_exe().expect("current_exe");
         let spec = WorkerLaunchSpec::new(exe)
             .with_args(["plugin_host::tests::worker_child_entry", "--nocapture"])
-            .with_env("COMBINE_PLUGIN_WORKER_TEST", "1");
+            .with_env("COMBINE_PLUGIN_WORKER_TEST", "1")
+            .with_synthetic_test_block(true);
 
         let bridge = SubprocessPluginBridge::spawn(spec).expect("spawn isolated worker");
         assert!(bridge.is_alive());
@@ -4880,7 +5162,8 @@ mod tests {
         let exe_r = std::env::current_exe().expect("current_exe");
         let spec_r = WorkerLaunchSpec::new(exe_r)
             .with_args(["plugin_host::tests::worker_child_entry", "--nocapture"])
-            .with_env("COMBINE_PLUGIN_WORKER_TEST", "1");
+            .with_env("COMBINE_PLUGIN_WORKER_TEST", "1")
+            .with_synthetic_test_block(true);
         let bridge_r = SubprocessPluginBridge::spawn(spec_r).expect("spawn recovery worker");
         let crash_r = bridge_r.crash_handle();
         let mut oop = OutOfProcessPlugin::with_format(
@@ -4911,7 +5194,8 @@ mod tests {
         let exe2 = std::env::current_exe().expect("current_exe");
         let spec2 = WorkerLaunchSpec::new(exe2)
             .with_args(["plugin_host::tests::worker_child_entry", "--nocapture"])
-            .with_env("COMBINE_PLUGIN_WORKER_TEST", "1");
+            .with_env("COMBINE_PLUGIN_WORKER_TEST", "1")
+            .with_synthetic_test_block(true);
         let bridge2 = SubprocessPluginBridge::spawn(spec2).expect("spawn worker 2");
         let slot_idx = mount_worker_into_deck_insert(
             &mut inserts,
@@ -5619,6 +5903,7 @@ pub static clap_entry: ClapPluginEntry = ClapPluginEntry {
         let spec = WorkerLaunchSpec::new(exe)
             .with_args(["plugin_host::tests::worker_child_entry", "--nocapture"])
             .with_env("COMBINE_PLUGIN_WORKER_TEST", "1")
+            .with_synthetic_test_block(true)
             .with_shm_audio_ring(8, 256, 48_000);
 
         let mut bridge = SubprocessPluginBridge::spawn(spec).expect("spawn SHM worker");
@@ -6237,5 +6522,233 @@ pub static clap_entry: ClapPluginEntry = ClapPluginEntry {
         drop(session);
         drop(blk);
         let _ = fs::remove_dir_all(&scratch);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn vst3_worker_rejects_real_vst3_dll_without_silent_gain_substitution() {
+        let scratch = std::env::temp_dir().join(format!(
+            "combine_vst3_reject_test_{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&scratch);
+        fs::create_dir_all(&scratch).unwrap();
+
+        let src_path = scratch.join("test_vst3_only.rs");
+        let vst3_path = scratch.join("test_vst3_only.vst3");
+        let fixture_src = r##"
+use std::ffi::c_void;
+use std::ptr;
+
+#[no_mangle]
+pub unsafe extern "system" fn InitDll() -> bool { true }
+
+#[no_mangle]
+pub unsafe extern "system" fn ExitDll() -> bool { true }
+
+#[no_mangle]
+pub unsafe extern "system" fn GetPluginFactory() -> *mut c_void {
+    ptr::null_mut()
+}
+"##;
+        fs::write(&src_path, fixture_src).unwrap();
+        let compile = Command::new("rustc")
+            .args([
+                "--edition",
+                "2021",
+                "--crate-type",
+                "cdylib",
+                src_path.to_str().unwrap(),
+                "-o",
+                vst3_path.to_str().unwrap(),
+            ])
+            .output()
+            .expect("compile test_vst3_only.vst3");
+        assert!(
+            compile.status.success(),
+            "rustc failed: {}",
+            String::from_utf8_lossy(&compile.stderr)
+        );
+        assert!(vst3_path.is_file());
+
+        {
+            let mut lib = LoadedPluginLibrary::open(&vst3_path).expect("LoadLibraryW .vst3");
+            let probe = lib.probe_abi(PluginFormat::Vst3Adapter).unwrap();
+            assert!(probe.has_vst3_factory);
+            assert!(probe.has_vst3_init_dll);
+            assert!(probe.has_vst3_exit_dll);
+            assert!(!probe.has_clap_entry);
+        }
+
+        // Default worker attach for a real .vst3 bundle MUST fail with UnsupportedFormat,
+        // never silently substituting ClapGainBlock + Ack.
+        let exe = std::env::current_exe().expect("current_exe");
+        let spec = WorkerLaunchSpec::new(&exe)
+            .with_args(["plugin_host::tests::worker_child_entry", "--nocapture"])
+            .with_env("COMBINE_PLUGIN_WORKER_TEST", "1")
+            .with_plugin_path(&vst3_path);
+        let mut bridge = SubprocessPluginBridge::spawn(spec).expect("spawn VST3 worker");
+        let init_res = bridge.send_init(
+            PluginDescriptor {
+                id: PluginId(990),
+                format: PluginFormat::Vst3Adapter,
+                latency_samples: 0,
+                in_process: false,
+            },
+            48_000,
+            256,
+        );
+        assert_eq!(init_res, Err(PluginBoundaryError::UnsupportedFormat));
+        assert!(
+            bridge
+                .last_init_error()
+                .is_some_and(|m| m.contains("IAudioProcessor")),
+            "unexpected init error: {:?}",
+            bridge.last_init_error()
+        );
+        drop(bridge);
+
+        // Even if synthetic test block opt-in is set, a real .vst3 plugin_path must NEVER fall back.
+        let spec2 = WorkerLaunchSpec::new(&exe)
+            .with_args(["plugin_host::tests::worker_child_entry", "--nocapture"])
+            .with_env("COMBINE_PLUGIN_WORKER_TEST", "1")
+            .with_synthetic_test_block(true)
+            .with_plugin_path(&vst3_path);
+        let bridge2 = SubprocessPluginBridge::spawn(spec2).expect("spawn VST3 worker 2");
+        let oop_res = OutOfProcessPlugin::with_format(
+            PluginId(991),
+            PluginFormat::Vst3Adapter,
+            "RealVst3Bundle",
+            0,
+            vec![ParameterSpec::new(0, "Gain", 0.5, 0.0, 2.0)],
+            Box::new(bridge2),
+            48_000,
+            256,
+        );
+        assert!(matches!(oop_res, Err(PluginBoundaryError::UnsupportedFormat)));
+
+        let _ = fs::remove_dir_all(&scratch);
+    }
+
+    #[test]
+    fn worker_rejects_unconfigured_formats_and_allows_explicit_devkit() {
+        let mut req_wire = Vec::new();
+        // 1. Vst3Adapter with no path and no synthetic opt-in -> UnsupportedFormat
+        let vst3_init = Vst3IpcCodec::encode_init_payload(
+            PluginDescriptor {
+                id: PluginId(1001),
+                format: PluginFormat::Vst3Adapter,
+                latency_samples: 0,
+                in_process: false,
+            },
+            48_000,
+            128,
+            None,
+        );
+        Vst3IpcCodec::write_frame(&mut req_wire, Vst3IpcOp::Init, &vst3_init).unwrap();
+
+        // 2. ProcessBlock after rejected Init -> rejected (never silently runs dummy gain/dry)
+        let audio_in = Vst3IpcCodec::encode_audio_block(&[0.5, -0.5], &[0.5, -0.5]);
+        Vst3IpcCodec::write_frame(&mut req_wire, Vst3IpcOp::ProcessBlock, &audio_in).unwrap();
+
+        // 3. ClapAdapter with no path -> NotFound
+        let clap_none_init = Vst3IpcCodec::encode_init_payload(
+            PluginDescriptor {
+                id: PluginId(1002),
+                format: PluginFormat::ClapAdapter,
+                latency_samples: 0,
+                in_process: false,
+            },
+            48_000,
+            128,
+            None,
+        );
+        Vst3IpcCodec::write_frame(&mut req_wire, Vst3IpcOp::Init, &clap_none_init).unwrap();
+
+        // 4. ClapAdapter with non-existent file path -> NotFound
+        let clap_missing_init = Vst3IpcCodec::encode_init_payload(
+            PluginDescriptor {
+                id: PluginId(1003),
+                format: PluginFormat::ClapAdapter,
+                latency_samples: 0,
+                in_process: false,
+            },
+            48_000,
+            128,
+            Some(r"C:\NonExistent\MissingPlugin.clap"),
+        );
+        Vst3IpcCodec::write_frame(&mut req_wire, Vst3IpcOp::Init, &clap_missing_init).unwrap();
+
+        // 5. Explicit DevKit without path -> Ack + ClapGainBlock DSP
+        let devkit_init = Vst3IpcCodec::encode_init_payload(
+            PluginDescriptor {
+                id: PluginId(1004),
+                format: PluginFormat::DevKit,
+                latency_samples: 0,
+                in_process: true,
+            },
+            48_000,
+            128,
+            None,
+        );
+        Vst3IpcCodec::write_frame(&mut req_wire, Vst3IpcOp::Init, &devkit_init).unwrap();
+        let mut param_payload = [0u8; 8];
+        param_payload[0..4].copy_from_slice(&0u32.to_le_bytes());
+        param_payload[4..8].copy_from_slice(&0.75f32.to_le_bytes()); // 1.5x gain
+        Vst3IpcCodec::write_frame(&mut req_wire, Vst3IpcOp::SetParam, &param_payload).unwrap();
+        let devkit_audio = Vst3IpcCodec::encode_audio_block(&[0.4, -0.4], &[0.2, -0.2]);
+        Vst3IpcCodec::write_frame(&mut req_wire, Vst3IpcOp::ProcessBlock, &devkit_audio).unwrap();
+        Vst3IpcCodec::write_frame(&mut req_wire, Vst3IpcOp::Shutdown, &[]).unwrap();
+
+        let mut resp_wire = Vec::new();
+        let processed =
+            serve_plugin_worker(io::Cursor::new(req_wire), &mut resp_wire).expect("serve worker");
+        assert_eq!(processed, 1);
+
+        let mut resp = io::Cursor::new(resp_wire);
+        let (op1, p1) = Vst3IpcCodec::read_frame(&mut resp).unwrap();
+        assert_eq!(op1, Vst3IpcOp::ProbeReply);
+        assert_eq!(
+            decode_worker_init_error(&p1).map(|(e, _)| e),
+            Some(PluginBoundaryError::UnsupportedFormat)
+        );
+
+        let (op2, p2) = Vst3IpcCodec::read_frame(&mut resp).unwrap();
+        assert_eq!(op2, Vst3IpcOp::ProbeReply);
+        assert_eq!(
+            decode_worker_init_error(&p2).map(|(e, _)| e),
+            Some(PluginBoundaryError::LoadFailed)
+        );
+
+        let (op3, p3) = Vst3IpcCodec::read_frame(&mut resp).unwrap();
+        assert_eq!(op3, Vst3IpcOp::ProbeReply);
+        assert_eq!(
+            decode_worker_init_error(&p3).map(|(e, _)| e),
+            Some(PluginBoundaryError::NotFound)
+        );
+
+        let (op4, p4) = Vst3IpcCodec::read_frame(&mut resp).unwrap();
+        assert_eq!(op4, Vst3IpcOp::ProbeReply);
+        assert_eq!(
+            decode_worker_init_error(&p4).map(|(e, _)| e),
+            Some(PluginBoundaryError::NotFound)
+        );
+
+        let (op5, _) = Vst3IpcCodec::read_frame(&mut resp).unwrap();
+        assert_eq!(op5, Vst3IpcOp::Ack);
+
+        let (op6, _) = Vst3IpcCodec::read_frame(&mut resp).unwrap();
+        assert_eq!(op6, Vst3IpcOp::Ack);
+
+        let (op7, audio_out) = Vst3IpcCodec::read_frame(&mut resp).unwrap();
+        assert_eq!(op7, Vst3IpcOp::AudioReply);
+        let mut out_l = [0.0f32; 2];
+        let mut out_r = [0.0f32; 2];
+        Vst3IpcCodec::decode_audio_block(&audio_out, &mut out_l, &mut out_r).unwrap();
+        assert!((out_l[0] - 0.6).abs() < 1e-4, "out_l[0]={}", out_l[0]);
+        assert!((out_r[0] - 0.3).abs() < 1e-4, "out_r[0]={}", out_r[0]);
+
+        let (op8, _) = Vst3IpcCodec::read_frame(&mut resp).unwrap();
+        assert_eq!(op8, Vst3IpcOp::Ack);
     }
 }

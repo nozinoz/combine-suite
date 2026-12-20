@@ -78,6 +78,8 @@ struct Aud {
     effect: &'static str,
     p: Params,
     menu: Option<egui::Pos2>,
+    ext_menu: Option<egui::Pos2>,
+    track_path: Option<String>,
     note: Option<String>,
     /// the waveform before the first edit, put back when everything is undone
     orig_wave: Option<(f64, Vec<[f32; 6]>, u32)>,
@@ -145,6 +147,9 @@ pub fn forget() {
 pub enum HeaderAct {
     Discard,
     SaveMenu(egui::Pos2),
+    OpenExternal(String, String),
+    ExternalPicker(egui::Pos2),
+    NoExternalEditor(egui::Pos2),
 }
 
 fn clock3(ms: f64) -> String {
@@ -198,7 +203,7 @@ impl CrateApp {
             return;
         }
         let decode: Decode = Arc::new(Mutex::new(None));
-        let mut a = Aud { uid, on: true, ses: None, decode: None, sel: None, tool: SelTool::Range, snap: true, follow: true, effect: "Tempo", p: Params::default(), menu: None, note: None, orig_wave: None, rev: 0, played_rev: u64::MAX, play_end: None, looping: false, wave_job: None, save_job: None, pcm_cache: None, text: (String::new(), String::new(), u64::MAX), title };
+        let mut a = Aud { uid, on: true, ses: None, decode: None, sel: None, tool: SelTool::Range, snap: true, follow: true, effect: "Tempo", p: Params::default(), menu: None, ext_menu: None, track_path: path.clone(), note: None, orig_wave: None, rev: 0, played_rev: u64::MAX, play_end: None, looping: false, wave_job: None, save_job: None, pcm_cache: None, text: (String::new(), String::new(), u64::MAX), title };
         if self.shot.is_some() && std::env::var_os("CRATE_SHOT_EDITOR_AUDIO").is_some() {
             // test render only: a song of 365 s kept at 100 frames a second, with the board's four steps done
             let data: Vec<f32> = (0..36_500).flat_map(|i| [((i as f32) * 0.05).sin() * 0.3, ((i as f32) * 0.05).sin() * 0.3]).collect();
@@ -230,10 +235,44 @@ impl CrateApp {
         AUD.with(|s| *s.borrow_mut() = Some(a));
     }
 
-    /// Inline header row inside the bottom Edit audio tab (`Editing audio · N changes | Open in Audacity ▾ | Discard | Save as new file ▾`).
+    /// Inline header row inside the bottom Edit audio tab (`Editing audio · N changes | Open in <Editor> ▾ | Discard | Save as new file ▾`).
     pub(super) fn aud_inline_header(&mut self, ui: &mut egui::Ui) -> Option<HeaderAct> {
         let mut act = None;
         let n = unsaved();
+        let detected = cached_detected_editors(ui.ctx());
+        let prefs = crate::prefs_store::Prefs::load(&self.dir);
+        let pref_name = prefs.get("external_editor", "").trim().to_string();
+        let pref_path = prefs.get("external_editor_path", "").trim().to_string();
+        let resolved: Option<(String, String)> = if !pref_path.is_empty() && std::path::Path::new(&pref_path).is_file() {
+            let nm = if pref_name.is_empty() {
+                std::path::Path::new(&pref_path)
+                    .file_stem()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("External Editor")
+                    .to_string()
+            } else {
+                pref_name.clone()
+            };
+            Some((nm, pref_path.clone()))
+        } else if !pref_name.is_empty() {
+            detected
+                .iter()
+                .find(|(nm, _)| nm.eq_ignore_ascii_case(&pref_name))
+                .map(|(nm, p)| (nm.clone(), p.clone()))
+        } else if detected.len() == 1 {
+            Some(detected[0].clone())
+        } else {
+            None
+        };
+        let btn_label = match &resolved {
+            Some((nm, _)) => format!("Open in {nm} \u{25BE}"),
+            None => "Open in Audacity \u{25BE}".to_string(),
+        };
+        let tip = match &resolved {
+            Some((nm, _)) => format!("Open track in {nm} (click \u{25BE} or right-click to switch external editor)"),
+            None if detected.len() > 1 => "Multiple editors detected — click to pick your external editor".to_string(),
+            None => "Your chosen external editor, set in Preferences (none detected yet — click to browse)".to_string(),
+        };
         ui.horizontal(|ui| {
             let text = format!("Editing audio \u{00B7} {n} change{} not saved", if n == 1 { "" } else { "s" });
             egui::Frame::new().fill(theme::ACCENT_FILL).stroke(egui::Stroke::new(1.0, theme::ACCENT_LINE)).corner_radius(10.0).inner_margin(egui::Margin::symmetric(8, 2)).show(ui, |ui| {
@@ -241,8 +280,8 @@ impl CrateApp {
             });
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let save_btn = ui.add(
-                    egui::Button::new(RichText::new("Save as new file \u{25BE}").size(11.5).color(Color32::WHITE))
-                        .fill(BLUE)
+                    egui::Button::new(RichText::new("Save as new file \u{25BE}").font(theme::semibold(11.5)).color(Color32::from_rgb(0x12, 0x12, 0x14)))
+                        .fill(theme::ACCENT)
                         .corner_radius(5.0),
                 );
                 if save_btn.clicked() {
@@ -251,19 +290,34 @@ impl CrateApp {
                 if ui.add_enabled(n > 0, egui::Button::new(RichText::new("Discard").size(11.5)).corner_radius(5.0)).clicked() {
                     act = Some(HeaderAct::Discard);
                 }
-                let tip = "Your chosen external editor, set in Preferences";
                 let aud_btn = ui.add(
-                    egui::Button::new(RichText::new("Open in Audacity \u{25BE}").size(11.5).color(theme::TEXT))
+                    egui::Button::new(RichText::new(&btn_label).size(11.5).color(theme::TEXT))
                         .fill(theme::BOARD_RAISE)
                         .stroke(egui::Stroke::new(1.0, theme::LINE2))
                         .corner_radius(5.0),
                 );
                 let brect = aud_btn.rect;
+                if aud_btn.secondary_clicked() {
+                    act = Some(HeaderAct::ExternalPicker(egui::pos2(brect.left(), brect.bottom() + 4.0)));
+                } else if aud_btn.clicked() {
+                    if let Some((nm, exe)) = &resolved {
+                        if detected.len() > 1 && pref_path.is_empty() && pref_name.is_empty() {
+                            act = Some(HeaderAct::ExternalPicker(egui::pos2(brect.left(), brect.bottom() + 4.0)));
+                        } else {
+                            act = Some(HeaderAct::OpenExternal(nm.clone(), exe.clone()));
+                        }
+                    } else if detected.len() > 1 {
+                        act = Some(HeaderAct::ExternalPicker(egui::pos2(brect.left(), brect.bottom() + 4.0)));
+                    } else {
+                        act = Some(HeaderAct::NoExternalEditor(egui::pos2(brect.left(), brect.bottom() + 4.0)));
+                    }
+                }
                 let _ = aud_btn.on_hover_text(tip);
                 let show_audacity_tip = std::env::var_os("CRATE_SHOT_EDITOR_TIP").is_some()
                     || matches!(std::env::var("CRATE_SHOT_HOVER").ok().as_deref(), Some("audacity" | "EDT-006"));
                 if show_audacity_tip {
-                    let g = ui.painter().layout_no_wrap(tip.to_string(), egui::FontId::proportional(12.0), theme::TEXT);
+                    let shot_tip = "Your chosen external editor, set in Preferences";
+                    let g = ui.painter().layout_no_wrap(shot_tip.to_string(), egui::FontId::proportional(12.0), theme::TEXT);
                     let tw = g.size().x + 16.0;
                     let x = brect.left().clamp(8.0, (ui.ctx().content_rect().right() - tw - 8.0).max(8.0));
                     // Anchor above the header button so the tooltip never obscures the toolbar hint row below.
@@ -279,7 +333,7 @@ impl CrateApp {
                                 .corner_radius(4.0)
                                 .inner_margin(egui::Margin::symmetric(8, 5))
                                 .show(ui, |ui| {
-                                    ui.label(RichText::new(tip).size(12.0).color(theme::TEXT));
+                                    ui.label(RichText::new(shot_tip).size(12.0).color(theme::TEXT));
                                 });
                         });
                 }
@@ -310,12 +364,124 @@ impl CrateApp {
                     l.reset_spec();
                 }
             }
-            HeaderAct::SaveMenu(p) => with(|a| a.menu = if a.menu.is_some() { None } else { Some(p) }).unwrap_or(()),
+            HeaderAct::SaveMenu(p) => with(|a| {
+                a.ext_menu = None;
+                a.menu = if a.menu.is_some() { None } else { Some(p) };
+            })
+            .unwrap_or(()),
+            HeaderAct::ExternalPicker(p) => with(|a| {
+                a.menu = None;
+                a.ext_menu = if a.ext_menu.is_some() { None } else { Some(p) };
+            })
+            .unwrap_or(()),
+            HeaderAct::OpenExternal(name, exe) => {
+                self.launch_external_editor(&name, &exe);
+            }
+            HeaderAct::NoExternalEditor(p) => with(|a| {
+                a.menu = None;
+                a.ext_menu = Some(p);
+                a.note = Some("No external audio editor detected (Audacity, REAPER, ocenaudio). Choose an editor executable or install one.".to_string());
+            })
+            .unwrap_or(()),
         }
     }
 
-    /// The small menu under "Save as new file ▾" and the work it starts.
+    fn launch_external_editor(&mut self, name: &str, exe: &str) {
+        let track_path = with(|a| a.track_path.clone())
+            .flatten()
+            .or_else(|| {
+                with(|a| a.uid).and_then(|uid| {
+                    self.table
+                        .rows
+                        .iter()
+                        .find(|r| r.uid == uid)
+                        .and_then(|r| r.path.clone())
+                })
+            })
+            .filter(|p| !p.trim().is_empty());
+        let Some(track_path) = track_path else {
+            with(|a| a.note = Some("This track has no audio file on disk to open.".to_string()));
+            return;
+        };
+        match std::process::Command::new(exe).arg(&track_path).spawn() {
+            Ok(_) => {
+                let file_name = std::path::Path::new(&track_path)
+                    .file_name()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or(&track_path);
+                with(|a| {
+                    a.ext_menu = None;
+                    a.note = Some(format!("Opened {file_name} in {name}."));
+                });
+            }
+            Err(e) => {
+                with(|a| a.note = Some(format!("Could not launch {name}: {e}")));
+            }
+        }
+    }
+
+    /// The small menu under "Save as new file ▾" and external editor picker menu.
     pub(super) fn aud_menu(&mut self, ctx: &egui::Context) {
+        if let Some(pos) = with(|a| a.ext_menu).flatten() {
+            let detected = cached_detected_editors(ctx);
+            let mut pick_editor: Option<(String, String)> = None;
+            let mut browse_custom = false;
+            let mut rescan = false;
+            let area = egui::Area::new(egui::Id::unique("aud-ext-menu")).order(egui::Order::Tooltip).fixed_pos(pos).show(ctx, |ui| {
+                egui::Frame::new().fill(theme::BOARD_RAISE).stroke(egui::Stroke::new(1.0, theme::LINE2)).corner_radius(8.0).inner_margin(6.0).show(ui, |ui| {
+                    ui.set_width(236.0);
+                    ui.label(RichText::new("External audio editor").size(11.0).color(theme::GREY));
+                    ui.add_space(4.0);
+                    if detected.is_empty() {
+                        ui.label(RichText::new("No editors found automatically.").size(11.5).color(theme::WARN_TEXT));
+                        ui.label(RichText::new("Install Audacity / REAPER or pick an executable below.").size(10.5).color(theme::GREY));
+                    } else {
+                        for (name, path) in &detected {
+                            if ui.add(egui::Button::new(RichText::new(format!("Open in {name}")).size(12.0)).fill(Color32::TRANSPARENT).min_size(egui::vec2(224.0, 26.0))).clicked() {
+                                pick_editor = Some((name.clone(), path.clone()));
+                            }
+                        }
+                    }
+                    ui.separator();
+                    if ui.add(egui::Button::new(RichText::new("Choose executable\u{2026}").size(12.0)).fill(Color32::TRANSPARENT).min_size(egui::vec2(224.0, 24.0))).clicked() {
+                        browse_custom = true;
+                    }
+                    if ui.add(egui::Button::new(RichText::new("Re-scan installed editors").size(11.5).color(theme::GREY)).fill(Color32::TRANSPARENT).min_size(egui::vec2(224.0, 22.0))).clicked() {
+                        rescan = true;
+                    }
+                });
+            });
+            if let Some((name, path)) = pick_editor {
+                let mut prefs = crate::prefs_store::Prefs::load(&self.dir);
+                prefs.set("external_editor", &name);
+                prefs.set("external_editor_path", &path);
+                with(|a| a.ext_menu = None);
+                self.launch_external_editor(&name, &path);
+            } else if browse_custom {
+                with(|a| a.ext_menu = None);
+                if let Some(p) = rfd::FileDialog::new()
+                    .set_title("Choose external audio editor")
+                    .add_filter("Programs", &["exe"])
+                    .pick_file()
+                {
+                    let name = p
+                        .file_stem()
+                        .and_then(|s| s.to_str())
+                        .unwrap_or("External Editor")
+                        .to_string();
+                    let path_str = p.display().to_string();
+                    let mut prefs = crate::prefs_store::Prefs::load(&self.dir);
+                    prefs.set("external_editor", &name);
+                    prefs.set("external_editor_path", &path_str);
+                    ctx.data_mut(|d| d.remove::<Vec<(String, String)>>(egui::Id::unique("aud-detected-editors")));
+                    self.launch_external_editor(&name, &path_str);
+                }
+            } else if rescan {
+                ctx.data_mut(|d| d.remove::<Vec<(String, String)>>(egui::Id::unique("aud-detected-editors")));
+            } else if ctx.input(|i| i.pointer.any_click()) && !area.response.rect.contains(ctx.input(|i| i.pointer.interact_pos()).unwrap_or_default()) {
+                with(|a| a.ext_menu = None);
+            }
+        }
         let Some(pos) = with(|a| a.menu).flatten() else { return };
         let mut chosen: Option<SaveFmt> = None;
         let busy = with(|a| a.save_job.is_some()).unwrap_or(false);
@@ -1107,7 +1273,7 @@ impl CrateApp {
         let mut apply = false;
         ui.horizontal(|ui| {
             preview = ui.add(egui::Button::new(RichText::new("\u{25B6} Preview").size(12.0)).min_size(egui::vec2(84.0, 28.0))).clicked();
-            apply = ui.add(egui::Button::new(RichText::new("Apply to selection").size(12.0).color(Color32::WHITE)).fill(egui::Color32::from_rgb(0x2F, 0x6F, 0xDB)).min_size(egui::vec2(140.0, 28.0))).clicked();
+            apply = ui.add(egui::Button::new(RichText::new("Apply to selection").font(theme::semibold(12.0)).color(Color32::from_rgb(0x12, 0x12, 0x14))).fill(theme::ACCENT).min_size(egui::vec2(140.0, 28.0))).clicked();
             ui.label(RichText::new("Applies to the selection, or the whole track if nothing is selected").size(10.5).color(theme::GREY));
         });
         if apply {
@@ -1485,4 +1651,17 @@ fn mp3_bytes_320(sr: u32, data: &[f32]) -> Result<Vec<u8>, String> {
     out.reserve(7200);
     enc.flush_to_vec::<FlushNoGap>(&mut out).map_err(|e| format!("{e:?}"))?;
     Ok(out)
+}
+
+fn cached_detected_editors(ctx: &egui::Context) -> Vec<(String, String)> {
+    let id = egui::Id::unique("aud-detected-editors");
+    if let Some(v) = ctx.data(|d| d.get_temp::<Vec<(String, String)>>(id)) {
+        return v;
+    }
+    let found: Vec<(String, String)> = crate::prefs_store::find_editors()
+        .into_iter()
+        .map(|(n, p)| (n.to_string(), p))
+        .collect();
+    ctx.data_mut(|d| d.insert_temp(id, found.clone()));
+    found
 }

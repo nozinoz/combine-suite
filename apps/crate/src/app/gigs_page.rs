@@ -325,11 +325,8 @@ impl CrateApp {
         let cur: String = ui.ctx().data(|d| d.get_temp(egui::Id::unique("gigs-filter"))).unwrap_or_default();
         let cur = if cur.is_empty() { "all".to_string() } else { cur };
         let mut set: Option<String> = None;
-        let sample = gigs::sample_library();
         let n_all = n_up + n_past + n_draft;
-        if sample {
-            groups = vec![("Weddings".to_string(), 6), ("Club nights".to_string(), 7), ("Private parties".to_string(), 3)];
-        }
+        let _sample = gigs::sample_library();
         let rows: [(&str, &str, &str, u64); 5] = [("all", "\u{25B6}", "All gigs", n_all), ("upcoming", "\u{25F7}", "Upcoming", n_up), ("past", "\u{2713}", "Past", n_past), ("drafts", "\u{270E}", "Drafts", n_draft), ("templates", "\u{2261}", "Templates", n_tpl)];
         for (key, icon, name, n) in rows {
             if super::tree_row(ui, cur == key, icon, name, Some(n), 0, None) {
@@ -498,7 +495,8 @@ impl CrateApp {
         }
         let area = ui.available_rect_before_wrap().shrink2(egui::vec2(24.0, 0.0));
         let area = egui::Rect::from_min_max(egui::pos2(area.left(), area.top() + 10.0), area.max);
-        let card_w = ((area.width() - CARD_GAP * 3.0) / 4.0).max(160.0);
+        let grid_cols = ((area.width() + CARD_GAP) / (230.0 + CARD_GAP)).floor().clamp(1.0, 4.0) as usize;
+        let card_w = ((area.width() - CARD_GAP * (grid_cols.saturating_sub(1) as f32)) / grid_cols as f32).max(160.0);
         // GIG-022/023: the state pill of an upcoming card, from the real Gig check (worked out again every few seconds): "N to fix" amber, "ready" green;
         // a gig with no tracks has nothing to check and shows no pill
         let pills: std::collections::HashMap<i64, usize> = {
@@ -539,9 +537,9 @@ impl CrateApp {
             egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
                 let mut draw_gigs = |ui: &mut egui::Ui, list: &[&Gig], is_past: bool, extra_new: bool| {
                     let slots_n = list.len() + extra_new as usize;
-                    let rows = slots_n.div_ceil(4);
+                    let rows = slots_n.div_ceil(grid_cols);
                     let (block, _) = ui.allocate_exact_size(egui::vec2(area.width(), (rows as f32 * (CARD_H + CARD_GAP) - CARD_GAP).max(0.0)), egui::Sense::hover());
-                    let cell = |i: usize| egui::Rect::from_min_size(block.min + egui::vec2((i % 4) as f32 * (card_w + CARD_GAP), (i / 4) as f32 * (CARD_H + CARD_GAP)), egui::vec2(card_w, CARD_H));
+                    let cell = |i: usize| egui::Rect::from_min_size(block.min + egui::vec2((i % grid_cols) as f32 * (card_w + CARD_GAP), (i / grid_cols) as f32 * (CARD_H + CARD_GAP)), egui::vec2(card_w, CARD_H));
                     {
                         for (gi, g) in list.iter().enumerate() {
                             let rect = cell(gi);
@@ -591,14 +589,24 @@ impl CrateApp {
                                 let pr = egui::Rect::from_min_size(egui::pos2(rect.left() + 15.0, rect.bottom() - 15.0 - 24.0), egui::vec2(tw + 18.0, 22.0));
                                 ui.painter().rect_filled(pr, 11.0, col.gamma_multiply(0.18));
                                 ui.painter().text(pr.center(), egui::Align2::CENTER_CENTER, txt, egui::FontId::proportional(12.0), col);
+                                if *n > 0 {
+                                    ui.interact(pr, ui.scope_id().with(("gig-fix-pill", g.id)), egui::Sense::hover())
+                                        .on_hover_text(format!("{n} readiness check{} need attention — open this gig to review in Gig Check", if *n == 1 { "" } else { "s" }));
+                                }
                             }
                             if is_past {
-                                // GIG-026..029: the green "N songs played" pill; there is no play log yet, so it is drawn dimmed with a dash for N (no source data yet)
+                                // GIG-026..029: the green "N songs played" pill; compacts cleanly to "N played" only if card width is ultra-narrow
                                 let sample_pill = gigs::sample_library().then(|| gigs::sample_card(&g.name)).flatten().and_then(|x| x.1);
-                                let txt = sample_pill.unwrap_or("\u{2013} played");
+                                let full_txt = sample_pill.unwrap_or("\u{2013} played");
                                 let max_pw = (open.left() - (rect.left() + 15.0) - 6.0).max(40.0);
+                                let full_w = ui.painter().layout_no_wrap(full_txt.to_string(), egui::FontId::proportional(11.5), theme::OK_TEXT).size().x + 14.0;
+                                let shown_txt = if full_w > max_pw {
+                                    full_txt.replace(" songs played", " played")
+                                } else {
+                                    full_txt.to_string()
+                                };
                                 let col = theme::OK_TEXT.gamma_multiply(if sample_pill.is_some() { 1.0 } else { 0.5 });
-                                let mut pj = egui::text::LayoutJob::simple_singleline(txt.to_string(), egui::FontId::proportional(11.5), col);
+                                let mut pj = egui::text::LayoutJob::simple_singleline(shown_txt.clone(), egui::FontId::proportional(11.5), col);
                                 pj.wrap.max_width = (max_pw - 14.0).max(20.0);
                                 pj.wrap.max_rows = 1;
                                 pj.wrap.break_anywhere = true;
@@ -608,6 +616,10 @@ impl CrateApp {
                                 let pr = egui::Rect::from_min_size(egui::pos2(rect.left() + 15.0, rect.bottom() - 15.0 - 24.0), egui::vec2(pw, 22.0));
                                 ui.painter().rect_filled(pr, 11.0, theme::OK_TEXT.gamma_multiply(if sample_pill.is_some() { 0.18 } else { 0.08 }));
                                 ui.painter().galley(egui::pos2(pr.left() + 7.0, pr.center().y - pg.size().y / 2.0), pg, col);
+                                if shown_txt != full_txt {
+                                    ui.interact(pr, ui.scope_id().with(("gig-played-pill", g.id)), egui::Sense::hover())
+                                        .on_hover_text(full_txt);
+                                }
                             }
                             if btn(ui, open, "Open", false, true) {
                                 open_gig = Some(g.id);
@@ -785,13 +797,13 @@ impl CrateApp {
                         }
                         max_rows = max_rows.max(rows);
                     }
-                    (45.0 + max_rows as f32 * 28.0 + 62.0).max(CARD_H)
+                    (45.0 + max_rows as f32 * 28.0 + 68.0).max(CARD_H)
                 };
-                let t_rows = templates.len().div_ceil(4);
+                let t_rows = templates.len().div_ceil(grid_cols);
                 let (t_block, _) = ui.allocate_exact_size(egui::vec2(area.width(), (t_rows as f32 * (t_card_h + CARD_GAP) - CARD_GAP).max(0.0)), egui::Sense::hover());
                 {
                     for (ti, t) in templates.iter().enumerate() {
-                        let rect = egui::Rect::from_min_size(t_block.min + egui::vec2((ti % 4) as f32 * (card_w + CARD_GAP), (ti / 4) as f32 * (t_card_h + CARD_GAP)), egui::vec2(card_w, t_card_h));
+                        let rect = egui::Rect::from_min_size(t_block.min + egui::vec2((ti % grid_cols) as f32 * (card_w + CARD_GAP), (ti / grid_cols) as f32 * (t_card_h + CARD_GAP)), egui::vec2(card_w, t_card_h));
                         dashed(ui.painter(), rect, theme::LINE2);
                         let p = ui.painter();
                         // the board's template card: 17 px in, the 15 px name, 22 px slot chips (12 px text, 6 px apart, wrapping), the facts line 6 px under the chips, the buttons at the bottom
@@ -831,9 +843,13 @@ impl CrateApp {
                         let lg = ui.painter().layout_job(lj);
                         ui.painter().galley(egui::pos2(rect.left() + 17.0, facts_y), lg, theme::GREY);
                         let btn_y = rect.bottom() - 15.0 - 26.0;
-                        let use_b = egui::Rect::from_min_size(egui::pos2(rect.left() + 17.0, btn_y), egui::vec2(97.0, 26.0));
-                        let edit_b = egui::Rect::from_min_size(egui::pos2(use_b.right() + 8.0, btn_y), egui::vec2(43.0, 26.0));
-                        if btn(ui, use_b, "Use template", true, true) {
+                        let avail_btn_w = (rect.width() - 34.0).max(80.0);
+                        let edit_w = 43.0_f32.min(avail_btn_w * 0.34);
+                        let use_w = (avail_btn_w - edit_w - 8.0).min(102.0).max(48.0);
+                        let use_lbl = if use_w >= 88.0 { "Use template" } else { "Use" };
+                        let use_b = egui::Rect::from_min_size(egui::pos2(rect.left() + 17.0, btn_y), egui::vec2(use_w, 26.0));
+                        let edit_b = egui::Rect::from_min_size(egui::pos2(use_b.right() + 8.0, btn_y), egui::vec2(edit_w, 26.0));
+                        if btn(ui, use_b, use_lbl, true, true) {
                             make = Some(t.clone());
                         }
                         if btn(ui, edit_b, "Edit", false, true) {
@@ -1130,7 +1146,8 @@ impl CrateApp {
                     self.toggle_panel();
                 }
                 if to_fix > 0 {
-                    ui.label(RichText::new(format!("{to_fix} to fix")).size(12.0).color(Color32::from_rgb(0xE3, 0xA2, 0x4A)));
+                    ui.label(RichText::new(format!("{to_fix} to fix")).size(12.0).color(Color32::from_rgb(0xE3, 0xA2, 0x4A)))
+                        .on_hover_text("Readiness checks needing attention below (missing files, uncued tracks, or duplicate slots)");
                 }
             });
         });
@@ -1953,6 +1970,14 @@ impl CrateApp {
                 let w = g1.size().x.max(g2.size().x);
                 ui.painter().galley(egui::pos2(bx, t + 16.0), g1, col);
                 ui.painter().galley(egui::pos2(bx, t + 40.0), g2, theme::GREY);
+                if cap == "to fix" && big != "0" {
+                    let hit = egui::Rect::from_min_size(egui::pos2(bx - 4.0, t + 12.0), egui::vec2(w + 8.0, 44.0));
+                    let resp = ui.interact(hit, ui.scope_id().with("strip-to-fix"), egui::Sense::click())
+                        .on_hover_text("Checks needing attention (missing files, uncued tracks, or duplicate slots) — click to show Gig Check");
+                    if resp.clicked() {
+                        self.panel_open = true;
+                    }
+                }
                 bx += w + 40.0;
             }
             // GVW-016..021: "Energy across the night, slot by slot" at the right of the figures row, then one group per real slot (its name and times, its colour,

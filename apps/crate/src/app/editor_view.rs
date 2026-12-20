@@ -1449,7 +1449,10 @@ if self.shot.is_some() && std::env::var_os("CRATE_SHOT_EDITOR_AUDIO").is_some() 
         // DECKS beat/loop size strip: < | 1 | 2 | 4 | 8 | 16 | 32 | 64 | >
         let cur_sz = self.ed.loop_i.min(DECK_LOOP_SIZES.len() - 1);
         let loop_on = self.ed.loop_in.zip(self.ed.loop_out).is_some_and(|(a, z)| z > a);
-        if tool_btn(ui, "<", false, true, 22.0).on_hover_text("Beat jump back by selected size").clicked() {
+        if tool_btn(ui, "<", false, true, 22.0)
+            .on_hover_text(format!("Jump back {} beats", DECK_LOOP_SIZES[cur_sz] as u32))
+            .clicked()
+        {
             let jump_ms = DECK_LOOP_SIZES[cur_sz] * beat_ms;
             let h = (self.ed.head_ms - jump_ms).max(0.0);
             self.ed_seek(h);
@@ -1457,7 +1460,7 @@ if self.shot.is_some() && std::env::var_os("CRATE_SHOT_EDITOR_AUDIO").is_some() 
         for (i, sz) in DECK_LOOP_SIZES.iter().enumerate() {
             let active_sz = cur_sz == i && loop_on;
             if tool_btn(ui, &format!("{}", *sz as u32), active_sz, true, 26.0)
-                .on_hover_text(format!("Start / toggle {}-beat loop", *sz as u32))
+                .on_hover_text(format!("Toggle {}-beat loop at playhead", *sz as u32))
                 .clicked()
             {
                 if cur_sz == i && loop_on {
@@ -1476,7 +1479,10 @@ if self.shot.is_some() && std::env::var_os("CRATE_SHOT_EDITOR_AUDIO").is_some() 
                 self.pre.set_loop(self.ed.loop_in, self.ed.loop_out);
             }
         }
-        if tool_btn(ui, ">", false, true, 22.0).on_hover_text("Beat jump forward by selected size").clicked() {
+        if tool_btn(ui, ">", false, true, 22.0)
+            .on_hover_text(format!("Jump forward {} beats", DECK_LOOP_SIZES[cur_sz] as u32))
+            .clicked()
+        {
             let jump_ms = DECK_LOOP_SIZES[cur_sz] * beat_ms;
             let h = self.ed.head_ms + jump_ms;
             self.ed_seek(h);
@@ -1507,10 +1513,10 @@ if self.shot.is_some() && std::env::var_os("CRATE_SHOT_EDITOR_AUDIO").is_some() 
             }
             self.pre.set_loop(self.ed.loop_in, self.ed.loop_out);
         }
-        // Right side: Spectral, Color Mode, STEM
+        // Right side: Spectrogram, Color Mode, STEM
         let mut stem_act = super::editor_stems::ButtonAct::None;
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if tool_btn(ui, "Spectral", self.ed.spectral, true, 58.0).on_hover_text("Spectral view: frequency over time").clicked() {
+            if tool_btn(ui, "Spectrogram", self.ed.spectral, true, 84.0).on_hover_text("Spectrogram view: frequency over time").clicked() {
                 self.ed.spectral = !self.ed.spectral;
                 if self.ed.spectral {
                     if let Some(w) = self.editor_wave.as_ref() {
@@ -1519,15 +1525,15 @@ if self.shot.is_some() && std::env::var_os("CRATE_SHOT_EDITOR_AUDIO").is_some() 
                 }
             }
             let mode_lbl = match self.ed.wave_color {
-                combine_deck_ui::DeckWaveColorMode::Spectrum => "Spectrum",
+                combine_deck_ui::DeckWaveColorMode::Spectrum => "Spectrum (RTA)",
                 combine_deck_ui::DeckWaveColorMode::ThreeBand => "3-Band",
                 combine_deck_ui::DeckWaveColorMode::Ultraviolet => "UV",
                 combine_deck_ui::DeckWaveColorMode::Infrared => "IR",
                 combine_deck_ui::DeckWaveColorMode::XRay => "X-Ray",
                 combine_deck_ui::DeckWaveColorMode::Monochrome => "Mono",
             };
-            if tool_btn(ui, mode_lbl, self.ed.wave_color != combine_deck_ui::DeckWaveColorMode::Spectrum, true, 62.0)
-                .on_hover_text("Cycle waveform colour mode (Spectrum / 3-Band / UV / IR / X-Ray / Mono)")
+            if tool_btn(ui, mode_lbl, self.ed.wave_color != combine_deck_ui::DeckWaveColorMode::Spectrum, true, 96.0)
+                .on_hover_text("Cycle waveform colour mode (Spectrum (RTA) / 3-Band / UV / IR / X-Ray / Mono)")
                 .clicked()
             {
                 self.ed.wave_color = next_deck_wave_color_mode(self.ed.wave_color);
@@ -1650,21 +1656,21 @@ if self.shot.is_some() && std::env::var_os("CRATE_SHOT_EDITOR_AUDIO").is_some() 
             self.ed.name_buf = sel.as_ref().map(|c| c.name.clone()).unwrap_or_default();
         }
         ui.horizontal(|ui| {
-            if tool_btn(ui, "\u{25C0}\u{25BC}", false, !sorted.is_empty(), 32.0).on_hover_text("Previous stored cue").clicked() {
+            if tool_btn(ui, "\u{25C0}\u{25BC}", false, !sorted.is_empty(), 32.0).on_hover_text("Jump to previous cue point").clicked() {
                 let target = sorted.iter().rev().find(|c| c.pos_ms < self.ed.head_ms - 50.0).or_else(|| sorted.last());
                 if let Some(c) = target {
                     self.ed.pad = c.slot.unwrap_or(self.ed.pad);
                     self.ed_seek(c.pos_ms);
                 }
             }
-            if tool_btn(ui, "\u{25BC}\u{25B6}", false, !sorted.is_empty(), 32.0).on_hover_text("Next stored cue").clicked() {
+            if tool_btn(ui, "\u{25BC}\u{25B6}", false, !sorted.is_empty(), 32.0).on_hover_text("Jump to next cue point").clicked() {
                 let target = sorted.iter().find(|c| c.pos_ms > self.ed.head_ms + 50.0).or_else(|| sorted.first());
                 if let Some(c) = target {
                     self.ed.pad = c.slot.unwrap_or(self.ed.pad);
                     self.ed_seek(c.pos_ms);
                 }
             }
-            let pos_txt = sel.as_ref().map(|c| fmt_msms(c.pos_ms / 1000.0)).unwrap_or_else(|| "---".into());
+            let pos_txt = sel.as_ref().map(|c| clock(c.pos_ms)).unwrap_or_else(|| "---".into());
             ui.label(RichText::new(format!("{} {pos_txt}", self.ed.pad + 1)).size(11.5).color(theme::TEXT));
             let te = ui.add_enabled(sel.is_some(), egui::TextEdit::singleline(&mut self.ed.name_buf).hint_text("Cue name").desired_width(110.0));
             if te.lost_focus() {
@@ -1676,7 +1682,7 @@ if self.shot.is_some() && std::env::var_os("CRATE_SHOT_EDITOR_AUDIO").is_some() 
                 }
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if tool_btn(ui, "MAP", self.ed.map_mode, sel.is_some(), 40.0).on_hover_text("Map selected cue to next hotcue clicked").clicked() {
+                if tool_btn(ui, "MAP", self.ed.map_mode, sel.is_some(), 40.0).on_hover_text("Remap selected cue to another hotcue slot (click target pad 1\u{2013}8)").clicked() {
                     self.ed.map_mode = !self.ed.map_mode;
                 }
                 if tool_btn(ui, "\u{1F5D1}", false, sel.is_some(), 26.0).on_hover_text("Delete selected cue").clicked() {
@@ -1874,7 +1880,7 @@ if self.shot.is_some() && std::env::var_os("CRATE_SHOT_EDITOR_AUDIO").is_some() 
                     }
                 });
             });
-            if ui.add_enabled(can_init, egui::Button::new(RichText::new("TAP").size(12.0)).fill(theme::BOARD_RAISE).stroke(egui::Stroke::new(1.0, theme::LINE2)).corner_radius(5.0).min_size(egui::vec2(44.0, 54.0))).clicked() {
+            if ui.add_enabled(can_init, egui::Button::new(RichText::new("TAP").size(12.0)).fill(theme::BOARD_RAISE).stroke(egui::Stroke::new(1.0, theme::LINE2)).corner_radius(5.0).min_size(egui::vec2(44.0, 54.0))).on_hover_text("Tap tempo repeatedly to set BPM").clicked() {
                 let t = self.ed.started.elapsed().as_secs_f64();
                 if self.ed.taps.last().is_some_and(|l| t - l > 2.0) {
                     self.ed.taps.clear();
@@ -1943,7 +1949,7 @@ if self.shot.is_some() && std::env::var_os("CRATE_SHOT_EDITOR_AUDIO").is_some() 
             ui.ctx().request_repaint_after(std::time::Duration::from_millis(60));
         }
         ui.horizontal(|ui| {
-            if tool_btn(ui, "Set Start @ Head", false, true, 114.0).clicked() {
+            if tool_btn(ui, "Set Start @ Head", false, true, 114.0).on_hover_text("Set trim start at playhead").clicked() {
                 let snapped = snap_head(head);
                 self.ed.trim_undo.push((t0, t1));
                 let nt0 = Some(snapped);
@@ -1951,8 +1957,8 @@ if self.shot.is_some() && std::env::var_os("CRATE_SHOT_EDITOR_AUDIO").is_some() 
                 self.ed.extras.trim = (nt0, nt1);
                 self.ed_store(uid, Set::Trim(nt0, nt1));
             }
-            ui.label(RichText::new(t0.map(|m| fmt_msms(m / 1000.0)).unwrap_or_else(|| "00:00:000".into())).size(11.5).color(theme::TEXT));
-            if tool_btn(ui, "Set End @ Head", false, true, 110.0).clicked() {
+            ui.label(RichText::new(t0.map(clock).unwrap_or_else(|| "0:00.0".into())).size(11.5).color(theme::TEXT));
+            if tool_btn(ui, "Set End @ Head", false, true, 110.0).on_hover_text("Set trim end at playhead").clicked() {
                 let snapped = snap_head(head);
                 self.ed.trim_undo.push((t0, t1));
                 let nt0 = t0.filter(|s| *s < snapped);
@@ -1960,15 +1966,16 @@ if self.shot.is_some() && std::env::var_os("CRATE_SHOT_EDITOR_AUDIO").is_some() 
                 self.ed.extras.trim = (nt0, nt1);
                 self.ed_store(uid, Set::Trim(nt0, nt1));
             }
-            ui.label(RichText::new(t1.map(|m| fmt_msms(m / 1000.0)).unwrap_or_else(|| "End".into())).size(11.5).color(theme::TEXT));
-            ui.checkbox(&mut self.ed.trim_zc_snap, RichText::new("ZC Snap").size(11.0).color(theme::GREY));
+            ui.label(RichText::new(t1.map(clock).unwrap_or_else(|| "End".into())).size(11.5).color(theme::TEXT));
+            ui.checkbox(&mut self.ed.trim_zc_snap, RichText::new("ZC Snap").size(11.0).color(theme::GREY))
+                .on_hover_text("Snap trim markers to nearest zero-crossing");
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if tool_btn(ui, "Clear", false, t0.is_some() || t1.is_some(), 50.0).clicked() {
+                if tool_btn(ui, "Clear", false, t0.is_some() || t1.is_some(), 50.0).on_hover_text("Clear trim start and end markers").clicked() {
                     self.ed.trim_undo.push((t0, t1));
                     self.ed.extras.trim = (None, None);
                     self.ed_store(uid, Set::Trim(None, None));
                 }
-                if tool_btn(ui, "\u{21B6} Undo", false, !self.ed.trim_undo.is_empty(), 62.0).clicked() {
+                if tool_btn(ui, "\u{21B6} Undo", false, !self.ed.trim_undo.is_empty(), 62.0).on_hover_text("Undo last trim change").clicked() {
                     if let Some((pt0, pt1)) = self.ed.trim_undo.pop() {
                         self.ed.extras.trim = (pt0, pt1);
                         self.ed_store(uid, Set::Trim(pt0, pt1));
@@ -1976,7 +1983,7 @@ if self.shot.is_some() && std::env::var_os("CRATE_SHOT_EDITOR_AUDIO").is_some() 
                 }
                 let row_opt = self.table.rows.iter().find(|r| r.uid == uid).cloned();
                 let has_file = row_opt.as_ref().and_then(|r| r.path.as_ref()).is_some_and(|p| !p.is_empty());
-                if tool_btn(ui, if trim_busy { "Trimming\u{2026}" } else { "Apply Trim to Copy\u{2026}" }, false, !trim_busy && has_file && (t0.is_some() || t1.is_some()), 138.0).clicked() {
+                if tool_btn(ui, if trim_busy { "Trimming\u{2026}" } else { "Apply Trim to Copy\u{2026}" }, false, !trim_busy && has_file && (t0.is_some() || t1.is_some()), 138.0).on_hover_text("Render trimmed 16-bit WAV copy to Edited/ (original untouched)").clicked() {
                     if let Some(row) = row_opt {
                         let src_path = std::path::PathBuf::from(row.path.clone().unwrap_or_default());
                         let edited_dir = self.dir.join("Edited");
@@ -2518,7 +2525,7 @@ if self.shot.is_some() && std::env::var_os("CRATE_SHOT_EDITOR_AUDIO").is_some() 
                     });
                 }
             }
-            if tool_btn(ui, "0 dB", false, true, 42.0).clicked() {
+            if tool_btn(ui, "0 dB", false, gain_edit.abs() > 0.05, 42.0).on_hover_text("Reset track gain to 0.0 dB").clicked() {
                 self.ed.gain_buf = "+0.0 dB".into();
                 gain_edit = 0.0;
             }
@@ -2529,15 +2536,23 @@ if self.shot.is_some() && std::env::var_os("CRATE_SHOT_EDITOR_AUDIO").is_some() 
                 ("Sub Trim", [-6.0, -3.0, -1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]),
             ];
             let cur_p = self.ed.eq_preset.min(PRESETS.len() - 1);
-            egui::ComboBox::from_id_salt("ed-eq-preset").selected_text(PRESETS[cur_p].0).width(96.0).show_ui(ui, |ui| {
+            let matches_preset = self
+                .ed
+                .eq_bands
+                .iter()
+                .zip(PRESETS[cur_p].1.iter())
+                .all(|(a, b)| (a - b).abs() < 0.05);
+            let preset_text = if matches_preset { PRESETS[cur_p].0 } else { "Custom" };
+            egui::ComboBox::from_id_salt("ed-eq-preset").selected_text(preset_text).width(96.0).show_ui(ui, |ui| {
                 for (idx, (name, vals)) in PRESETS.iter().enumerate() {
-                    if ui.selectable_label(cur_p == idx, *name).clicked() {
+                    if ui.selectable_label(matches_preset && cur_p == idx, *name).clicked() {
                         self.ed.eq_preset = idx;
                         self.ed.eq_bands = *vals;
                     }
                 }
-            });
-            if tool_btn(ui, "Flat", false, true, 42.0).clicked() {
+            }).response.on_hover_text("Choose a 10-band EQ preset");
+            let eq_is_flat = self.ed.eq_bands.iter().all(|b| b.abs() < 0.05);
+            if tool_btn(ui, "Reset EQ", false, !eq_is_flat, 64.0).on_hover_text("Reset all 10 EQ bands to 0.0 dB (Flat)").clicked() {
                 self.ed.eq_bands = [0.0; 10];
                 self.ed.eq_preset = 0;
             }
@@ -2547,11 +2562,11 @@ if self.shot.is_some() && std::env::var_os("CRATE_SHOT_EDITOR_AUDIO").is_some() 
                 .ctx()
                 .data(|d| d.get_temp::<bool>(mode_id))
                 .unwrap_or_else(|| std::env::var_os("CRATE_SHOT_GAIN_EQ_CURVE").is_some());
-            if tool_btn(ui, "Faders", !visual_mode, true, 54.0).clicked() {
+            if tool_btn(ui, "Faders", !visual_mode, true, 54.0).on_hover_text("Console 10-band fader bank").clicked() {
                 visual_mode = false;
                 ui.ctx().data_mut(|d| d.insert_temp(mode_id, visual_mode));
             }
-            if tool_btn(ui, "Curve", visual_mode, true, 52.0).clicked() {
+            if tool_btn(ui, "Curve", visual_mode, true, 52.0).on_hover_text("Interactive EQ response curve & spectrum").clicked() {
                 visual_mode = true;
                 ui.ctx().data_mut(|d| d.insert_temp(mode_id, visual_mode));
             }
@@ -2562,15 +2577,29 @@ if self.shot.is_some() && std::env::var_os("CRATE_SHOT_EDITOR_AUDIO").is_some() 
                 if geq_busy {
                     ui.ctx().request_repaint_after(std::time::Duration::from_millis(60));
                 }
-                if tool_btn(ui, "Save Gain & EQ", true, true, 108.0).clicked() {
+                let saved_g = self.ed.extras.gain_db.unwrap_or(0.0) as f32;
+                let dirty_gain_eq = (gain_edit - saved_g).abs() >= 0.05
+                    || self.ed.eq_bands.iter().zip(self.ed.extras.eq_bands.iter()).any(|(a, b)| (a - b).abs() >= 0.05);
+                let save_lbl = if dirty_gain_eq { "Save to Library" } else { "Saved \u{2713}" };
+                let save_btn = egui::Button::new(
+                    RichText::new(save_lbl)
+                        .size(12.0)
+                        .color(if dirty_gain_eq { Color32::from_rgb(0x12, 0x12, 0x14) } else { theme::OK_TEXT }),
+                )
+                .fill(if dirty_gain_eq { theme::ACCENT } else { theme::BOARD_RAISE })
+                .stroke(egui::Stroke::new(1.0, if dirty_gain_eq { theme::ACCENT } else { theme::OK_LINE }))
+                .corner_radius(5.0)
+                .min_size(egui::vec2(106.0, 26.0));
+                if ui.add(save_btn).on_hover_text("Save Gain & EQ settings to Crate library metadata (original audio file untouched; Done closes the editor)").clicked() {
                     self.ed.gain_eq_undo.push((self.ed.extras.gain_db, self.ed.extras.eq_bands));
                     let v = self.ed.gain_buf.trim().trim_end_matches("dB").trim().parse::<f64>().ok().map(|g| (g * 10.0).round() / 10.0);
                     let eq = self.ed.eq_bands;
                     self.ed.extras.gain_db = v;
                     self.ed.extras.eq_bands = eq;
                     self.ed_store(uid, Set::GainEq(v, eq));
+                    self.ed.gain_eq_msg = Some("Gain & EQ saved to library metadata.".into());
                 }
-                if tool_btn(ui, if geq_busy { "Rendering\u{2026}" } else { "Apply Gain & EQ to Copy\u{2026}" }, false, !geq_busy && has_file, 174.0).clicked() {
+                if tool_btn(ui, if geq_busy { "Rendering\u{2026}" } else { "Render New Copy\u{2026}" }, false, !geq_busy && has_file, 130.0).on_hover_text("Render a new WAV copy in Edited/ with Gain & EQ baked in (original file untouched)").clicked() {
                     if let Some(row) = row_opt {
                         let src_path = std::path::PathBuf::from(row.path.clone().unwrap_or_default());
                         let edited_dir = self.dir.join("Edited");
@@ -2668,7 +2697,7 @@ if self.shot.is_some() && std::env::var_os("CRATE_SHOT_EDITOR_AUDIO").is_some() 
             .corner_radius(6.0)
             .inner_margin(egui::Margin::symmetric(12, 6))
             .show(ui, |ui| {
-                let bank_h = 132.0;
+                let bank_h = 142.0;
                 let avail_w = ui.available_width();
                 let (bank_rect, _) = ui.allocate_exact_size(egui::vec2(avail_w, bank_h), egui::Sense::hover());
 
@@ -2679,8 +2708,8 @@ if self.shot.is_some() && std::env::var_os("CRATE_SHOT_EDITOR_AUDIO").is_some() 
 
                 let top_led_y = bank_rect.top() + 5.0;
                 let track_top = bank_rect.top() + 14.0;
-                let track_bot = bank_rect.bottom() - 16.0;
-                let label_y = bank_rect.bottom() - 6.0;
+                let track_bot = bank_rect.bottom() - 28.0;
+                let label_y = bank_rect.bottom() - 5.0;
 
                 // 1. 10 EQ Faders + divider + GAIN Fader
                 let mut x = bank_rect.left() + 4.0;
@@ -3026,7 +3055,7 @@ fn spectrum_for(ctx: &egui::Context, path: &str) -> Option<Vec<f32>> {
                     ui.ctx().request_repaint_after(std::time::Duration::from_millis(80));
                 }
 
-                if ui.add_enabled(!running, egui::Button::new(RichText::new(if running { "Converting\u{2026}" } else { "Convert in background" }).size(12.0).color(Color32::WHITE)).fill(Color32::from_rgb(0x2F, 0x6F, 0xDB)).stroke(egui::Stroke::NONE).corner_radius(6.0).min_size(egui::vec2(160.0, 26.0))).clicked() {
+                if ui.add_enabled(!running, egui::Button::new(RichText::new(if running { "Converting\u{2026}" } else { "Convert in background" }).font(theme::semibold(12.0)).color(Color32::from_rgb(0x12, 0x12, 0x14))).fill(theme::ACCENT).stroke(egui::Stroke::NONE).corner_radius(6.0).min_size(egui::vec2(160.0, 26.0))).clicked() {
                     let target_sr = if cur == 4 { Some(if c_rate == 1 { 48_000 } else { 44_100 }) } else { None };
                     let conv_fmt = match cur {
                         0 => Some(ConvFormat::Aiff16 { target_sr: None }),
@@ -3529,12 +3558,22 @@ fn draw_console_fader(
     p.hline(cap.left() + 2.0..=cap.right() - 2.0, cap.center().y, egui::Stroke::new(1.5, Color32::from_rgb(0x12, 0x13, 0x17)));
     p.hline(cap.left() + 2.0..=cap.right() - 2.0, cap.center().y + 1.2, egui::Stroke::new(1.0, cap_hi.gamma_multiply(0.55)));
 
-    // 5. Bottom channel label
+    // 5. Numeric dB readout + bottom channel label
+    let val_y = label_y - 11.0;
+    let val_txt = if val.abs() < 0.05 { "0.0".to_string() } else { format!("{:+.1}", *val) };
+    let val_col = if val.abs() >= 0.05 { theme::ACCENT_TEXT } else { theme::GREY };
+    p.text(
+        egui::pos2(slot_x, val_y),
+        egui::Align2::CENTER_CENTER,
+        val_txt,
+        egui::FontId::monospace(8.5),
+        val_col,
+    );
     p.text(
         egui::pos2(slot_x, label_y),
         egui::Align2::CENTER_CENTER,
         label,
-        egui::FontId::proportional(10.5),
+        egui::FontId::proportional(10.0),
         theme::TEXT_2,
     );
 
@@ -3936,14 +3975,6 @@ fn dashed_round(p: &egui::Painter, rect: egui::Rect, r: f32, stroke: egui::Strok
     path.extend(corner(egui::pos2(inner.left() + r, inner.bottom() - r), 90.0));
     path.push(path[0]);
     p.extend(egui::Shape::dashed_line(&path, stroke, 4.0, 3.0));
-}
-
-fn fmt_msms(s: f64) -> String {
-    let s = s.max(0.0);
-    let m = (s / 60.0).floor() as u64;
-    let sec = (s - m as f64 * 60.0).floor() as u64;
-    let ms = ((s - s.floor()) * 1000.0).floor() as u64;
-    format!("{m:02}:{sec:02}:{ms:03}")
 }
 
 fn deck_wave_color(mode: combine_deck_ui::DeckWaveColorMode, lo: f32, mid: f32, hi: f32) -> Color32 {

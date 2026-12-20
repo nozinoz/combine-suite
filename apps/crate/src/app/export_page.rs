@@ -1410,6 +1410,7 @@ impl ExportState {
         if let Ok(t) = std::fs::read_to_string(dir.join(FILE)) {
             let mut l = t.lines();
             s.format = l.next().and_then(|v| v.trim().parse::<usize>().ok()).filter(|f| *f < FORMATS.len()).unwrap_or(FIRST);
+            s.how.pioneer = s.format == REKORDBOX;
             s.folder = l.next().map(str::trim).filter(|p| !p.is_empty()).map(PathBuf::from);
             if let Some(w) = l.next().and_then(where_from_str) {
                 s.loc = w;
@@ -1508,7 +1509,7 @@ impl ExportState {
         self.what.playlists = p.playlists.iter().copied().collect();
         self.what.gig_lists = p.gig_lists.iter().copied().collect();
         let b = p.how;
-        self.how = How { copy: b[0], convert: b[1], aiff: b[2], cues: b[3], mp3fix: b[4], stems: b[5], tag: b[6], pioneer: false };
+        self.how = How { copy: b[0], convert: b[1], aiff: b[2], cues: b[3], mp3fix: b[4], stems: b[5], tag: b[6], pioneer: self.format == REKORDBOX };
         self.loc_explicit = true;
         self.save();
     }
@@ -1558,6 +1559,7 @@ impl ExportState {
 
     pub fn choose_format(&mut self, f: usize) {
         self.format = f;
+        self.how.pioneer = f == REKORDBOX;
         self.loc = default_where(f, !self.sticks.is_empty());
         self.loc_explicit = false;
         self.save();
@@ -1719,6 +1721,21 @@ fn check_row(ui: &mut egui::Ui, on: bool, text: &str) -> bool {
     let (r, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), g.size().y.max(16.0)), egui::Sense::click());
     // the 16 px box, 8 px, then the text: both centred on the row
     mark(ui.painter(), egui::pos2(r.left() + 8.0, r.center().y), on as u8, 16.0, &|c| c);
+    ui.painter().galley(egui::pos2(r.left() + 32.0, r.center().y - g.size().y / 2.0), g, theme::TEXT);
+    resp.clicked()
+}
+
+/// A radio control of the How list for mutually exclusive choices; true when clicked.
+fn radio_row(ui: &mut egui::Ui, on: bool, text: &str) -> bool {
+    let g = ui.painter().layout(text.to_string(), egui::FontId::proportional(12.0), theme::TEXT, (ui.available_width() - 36.0).max(40.0));
+    let (r, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), g.size().y.max(18.0)), egui::Sense::click());
+    let c = egui::pos2(r.left() + 8.0, r.center().y);
+    if on {
+        ui.painter().circle(c, 7.5, theme::ACCENT_FILL, egui::Stroke::new(1.5, theme::ACCENT));
+        ui.painter().circle_filled(c, 3.5, theme::ACCENT_TEXT);
+    } else {
+        ui.painter().circle(c, 7.5, theme::BG, egui::Stroke::new(1.2, theme::LINE2));
+    }
     ui.painter().galley(egui::pos2(r.left() + 32.0, r.center().y - g.size().y / 2.0), g, theme::TEXT);
     resp.clicked()
 }
@@ -1956,6 +1973,30 @@ impl CrateApp {
                                     ui.selectable_value(&mut self.export.stick, i, l.as_str());
                                 }
                             });
+                            if self.export.sticks.get(self.export.stick).is_some_and(Stick::is_ntfs) {
+                                ui.add_space(4.0);
+                                egui::Frame::new()
+                                    .fill(theme::WARN_FILL)
+                                    .stroke(egui::Stroke::new(1.0, theme::WARN_LINE))
+                                    .corner_radius(8.0)
+                                    .inner_margin(10.0)
+                                    .show(ui, |ui| {
+                                        ui.set_width(ui.available_width());
+                                        let is_cdj = self.export.format == REKORDBOX || self.export.how.pioneer;
+                                        let head_w = if is_cdj {
+                                            "NTFS drive \u{2014} CDJs require FAT32 or exFAT"
+                                        } else {
+                                            "NTFS drive detected"
+                                        };
+                                        let body_w = if is_cdj {
+                                            "Pioneer CDJs and XDJs cannot read NTFS USB drives. Reformat as FAT32 or exFAT for booth use."
+                                        } else {
+                                            "Windows reads NTFS, but macOS (read-only) and standalone DJ players require FAT32 or exFAT."
+                                        };
+                                        ui.label(RichText::new(head_w).font(theme::semibold(11.5)).color(theme::WARN_TEXT));
+                                        ui.label(RichText::new(body_w).size(11.0).color(theme::WARN_TEXT));
+                                    });
+                            }
                         }
                         if matches!(self.export.loc, Where::Folder | Where::Both) {
                             field_label(ui, "Folder");
@@ -2028,7 +2069,7 @@ impl CrateApp {
                                 if open {
                                     for (i, l) in g.lists.iter().enumerate() {
                                         let on = wh.gig_lists.contains(&l.id);
-                                        let (m2, r2) = what_row(ui, 34.0, None, on as u8, Some(&format!("{:02}", i + 1)), &l.name, "", &l.times);
+                                        let (m2, r2) = what_row(ui, 34.0, None, on as u8, Some(&format!("{:02}", i + 1)), &l.name, &l.times, "");
                                         if m2 || r2 {
                                             if on {
                                                 wh.gig_lists.remove(&l.id);
@@ -2084,11 +2125,11 @@ impl CrateApp {
                     column(ui, w, "4. How", "", |ui| {
                         ui.spacing_mut().item_spacing.y = 10.0;
                         let h = &mut self.export.how;
-                        // two square tick boxes, one of them ticked: picking the other swaps them
-                        if check_row(ui, h.copy, "Copy the music files with it (a self-contained export pack)") {
+                        // Mutually exclusive radio controls for copy vs reference-in-place
+                        if radio_row(ui, h.copy, "Copy the music files with it (a self-contained export pack)") {
                             h.copy = true;
                         }
-                        if check_row(ui, !h.copy, "Point at the files where they are (collection file only)") {
+                        if radio_row(ui, !h.copy, "Point at the files where they are (collection file only)") {
                             h.copy = false;
                         }
                         if check_row(ui, h.convert, "Convert files the target cannot play") {
@@ -2557,9 +2598,9 @@ mod tests {
         let mut s = ExportState::default();
         s.sticks = vec![Stick { root: "E:\\".into(), label: "Gig stick".into(), fs: "exFAT".into(), free: 18 << 30 }];
         s.choose_format(REKORDBOX);
-        assert_eq!((s.format, s.loc), (REKORDBOX, Where::Both));
+        assert_eq!((s.format, s.loc, s.how.pioneer), (REKORDBOX, Where::Both, true));
         s.choose_format(1);
-        assert_eq!((s.format, s.loc), (1, Where::Stick));
+        assert_eq!((s.format, s.loc, s.how.pioneer), (1, Where::Stick, false));
     }
 
     #[test]

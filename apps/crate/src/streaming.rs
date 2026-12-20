@@ -137,6 +137,128 @@ pub fn load_config() -> StreamingConfig {
     load_config_from(&streaming_config_path())
 }
 
+#[cfg(windows)]
+mod dpapi {
+    use std::ffi::c_void;
+
+    const CRYPTPROTECT_UI_FORBIDDEN: u32 = 0x1;
+
+    #[repr(C)]
+    struct CryptDataBlob {
+        cb_data: u32,
+        pb_data: *mut u8,
+    }
+
+    #[link(name = "crypt32")]
+    unsafe extern "system" {
+        fn CryptProtectData(
+            data_in: *const CryptDataBlob,
+            data_descr: *const u16,
+            optional_entropy: *const CryptDataBlob,
+            reserved: *mut c_void,
+            prompt_struct: *mut c_void,
+            flags: u32,
+            data_out: *mut CryptDataBlob,
+        ) -> i32;
+        fn CryptUnprotectData(
+            data_in: *const CryptDataBlob,
+            data_descr: *mut *mut u16,
+            optional_entropy: *const CryptDataBlob,
+            reserved: *mut c_void,
+            prompt_struct: *mut c_void,
+            flags: u32,
+            data_out: *mut CryptDataBlob,
+        ) -> i32;
+    }
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn LocalFree(hmem: *mut c_void) -> *mut c_void;
+    }
+
+    pub fn encrypt(plain: &[u8]) -> Result<String, String> {
+        let mut raw = plain.to_vec();
+        let in_blob = CryptDataBlob {
+            cb_data: raw.len() as u32,
+            pb_data: if raw.is_empty() { std::ptr::null_mut() } else { raw.as_mut_ptr() },
+        };
+        let mut out_blob = CryptDataBlob {
+            cb_data: 0,
+            pb_data: std::ptr::null_mut(),
+        };
+        let ok = unsafe {
+            CryptProtectData(
+                &in_blob,
+                std::ptr::null(),
+                std::ptr::null(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                CRYPTPROTECT_UI_FORBIDDEN,
+                &mut out_blob,
+            )
+        };
+        if ok == 0 || out_blob.pb_data.is_null() {
+            return Err(format!("DPAPI protect failed ({})", std::io::Error::last_os_error()));
+        }
+        let bytes = unsafe { std::slice::from_raw_parts(out_blob.pb_data, out_blob.cb_data as usize) };
+        let mut hex = String::with_capacity(bytes.len() * 2);
+        for b in bytes {
+            use std::fmt::Write;
+            let _ = write!(&mut hex, "{b:02x}");
+        }
+        unsafe {
+            LocalFree(out_blob.pb_data.cast());
+        }
+        Ok(hex)
+    }
+
+    pub fn decrypt(hex: &str) -> Result<String, String> {
+        let hex = hex.trim();
+        if hex.len() % 2 != 0 {
+            return Err("Invalid DPAPI blob length".into());
+        }
+        let mut cipher = Vec::with_capacity(hex.len() / 2);
+        for i in (0..hex.len()).step_by(2) {
+            let b = u8::from_str_radix(&hex[i..i + 2], 16)
+                .map_err(|_| "Invalid DPAPI hex encoding".to_string())?;
+            cipher.push(b);
+        }
+        let mut in_blob = CryptDataBlob {
+            cb_data: cipher.len() as u32,
+            pb_data: if cipher.is_empty() { std::ptr::null_mut() } else { cipher.as_mut_ptr() },
+        };
+        let mut out_blob = CryptDataBlob {
+            cb_data: 0,
+            pb_data: std::ptr::null_mut(),
+        };
+        let ok = unsafe {
+            CryptUnprotectData(
+                &mut in_blob,
+                std::ptr::null_mut(),
+                std::ptr::null(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                CRYPTPROTECT_UI_FORBIDDEN,
+                &mut out_blob,
+            )
+        };
+        if ok == 0 {
+            return Err(format!("DPAPI unprotect failed ({})", std::io::Error::last_os_error()));
+        }
+        let plain = if out_blob.pb_data.is_null() || out_blob.cb_data == 0 {
+            String::new()
+        } else {
+            let bytes = unsafe { std::slice::from_raw_parts(out_blob.pb_data, out_blob.cb_data as usize) };
+            let s = String::from_utf8_lossy(bytes).into_owned();
+            unsafe {
+                LocalFree(out_blob.pb_data.cast());
+            }
+            s
+        };
+        Ok(plain)
+    }
+}
+
 pub fn load_config_from(path: &Path) -> StreamingConfig {
     let mut cfg = StreamingConfig::default();
     let Ok(raw) = fs::read_to_string(path) else {
@@ -165,11 +287,27 @@ pub fn load_config_from(path: &Path) -> StreamingConfig {
             .and_then(|v| v.as_str())
             .unwrap_or("")
             .to_string();
-        acc.token_or_key = po
-            .get("token_or_key")
-            .and_then(|v| v.as_str())
-            .unwrap_or("")
-            .to_string();
+        acc.token_or_key = {
+            let dpapi_blob = po
+                .get("token_or_key_dpapi")
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+            if !dpapi_blob.is_empty() {
+                #[cfg(windows)]
+                {
+                    dpapi::decrypt(dpapi_blob).unwrap_or_default()
+                }
+                #[cfg(not(windows))]
+                {
+                    String::new()
+                }
+            } else {
+                po.get("token_or_key")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_string()
+            }
+        };
         acc.connected = po
             .get("connected")
             .and_then(|v| v.as_bool())
@@ -200,11 +338,22 @@ pub fn save_config_to(path: &Path, cfg: &StreamingConfig) -> Result<(), String> 
             .last_error
             .as_deref()
             .map_or_else(|| "null".to_string(), soulseek::json_escape);
+        #[cfg(windows)]
+        let secret_pair = {
+            let enc = if a.token_or_key.is_empty() {
+                String::new()
+            } else {
+                dpapi::encrypt(a.token_or_key.as_bytes())?
+            };
+            format!("\"token_or_key_dpapi\": {}", soulseek::json_escape(&enc))
+        };
+        #[cfg(not(windows))]
+        let secret_pair = format!("\"token_or_key\": {}", soulseek::json_escape(&a.token_or_key));
         out.push_str(&format!(
-            "    {{\"provider\": {}, \"account_name\": {}, \"token_or_key\": {}, \"connected\": {}, \"last_checked_ms\": {}, \"last_error\": {}}}",
+            "    {{\"provider\": {}, \"account_name\": {}, {}, \"connected\": {}, \"last_checked_ms\": {}, \"last_error\": {}}}",
             soulseek::json_escape(a.provider.id()),
             soulseek::json_escape(&a.account_name),
-            soulseek::json_escape(&a.token_or_key),
+            secret_pair,
             a.connected,
             last_ms,
             last_err
@@ -862,9 +1011,25 @@ mod tests {
         bp.last_error = Some("HTTP 401".into());
 
         save_config_to(&cfg_path, &cfg).unwrap();
+        let raw_json = fs::read_to_string(&cfg_path).unwrap();
+        #[cfg(windows)]
+        {
+            assert!(raw_json.contains("\"token_or_key_dpapi\":"), "expected DPAPI field in JSON: {raw_json}");
+            assert!(!raw_json.contains("tok\\\"123\\\\abc"), "must never store plaintext token: {raw_json}");
+        }
         let loaded = load_config_from(&cfg_path);
         assert_eq!(loaded, cfg);
         assert_eq!(loaded.connected_count(), 1);
+
+        // Corrupt DPAPI blob falls back cleanly for token_or_key while keeping non-secret fields
+        let bad_json = r#"{"providers":[{"provider":"beatport","account_name":"dj_bp","token_or_key_dpapi":"deadbeef","connected":false,"last_checked_ms":123,"last_error":"expired"}]}"#;
+        fs::write(&cfg_path, bad_json).unwrap();
+        let fallback = load_config_from(&cfg_path);
+        let fbp = fallback.get(Provider::Beatport);
+        assert_eq!(fbp.account_name, "dj_bp");
+        assert_eq!(fbp.token_or_key, "");
+        assert_eq!(fbp.last_error.as_deref(), Some("expired"));
+
         let _ = fs::remove_dir_all(&dir);
     }
 

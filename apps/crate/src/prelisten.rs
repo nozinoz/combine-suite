@@ -3,6 +3,7 @@
 //! tested without a sound device.
 use combine_engine::clean_dsp::Biquad;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+use cpal::{FromSample, SizedSample};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::{Acquire, Relaxed, Release}};
 use std::sync::{Arc, Mutex};
@@ -113,6 +114,30 @@ pub fn default_device() -> Option<String> {
     cpal::default_host().default_output_device().and_then(|d| d.description().ok().map(|x| x.name().to_string()))
 }
 
+/// Returns a concise warning when an output device is Bluetooth or HDMI/DisplayPort.
+pub fn output_warning(name: &str) -> Option<&'static str> {
+    let lo = name.to_ascii_lowercase();
+    if ["bluetooth", "hands-free", "headset", "a2dp", "airpods", "galaxy buds", "wh-1000"]
+        .iter()
+        .any(|k| lo.contains(k))
+    {
+        return Some("Bluetooth output — expect audio latency");
+    }
+    if [
+        "hdmi",
+        "displayport",
+        "display audio",
+        "nvidia high definition audio",
+        "amd high definition audio",
+    ]
+    .iter()
+    .any(|k| lo.contains(k))
+    {
+        return Some("HDMI/Display output — audio may sleep between tracks");
+    }
+    None
+}
+
 /// Decode a file (read-only) to stereo f32.
 pub fn decode(path: &Path) -> Result<Decoded, String> {
     let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
@@ -186,6 +211,8 @@ pub struct Shared {
     eq_bands: [AtomicU32; 10],
     eq_dirty: AtomicBool,
     eq_bank: Mutex<EqFilterBank>,
+    /// latest stream runtime error message from cpal callback
+    runtime_error: Mutex<Option<String>>,
 }
 
 impl Shared {
@@ -208,6 +235,7 @@ impl Shared {
             eq_bands: std::array::from_fn(|_| AtomicU32::new(0.0f32.to_bits())),
             eq_dirty: AtomicBool::new(false),
             eq_bank: Mutex::new(EqFilterBank::new()),
+            runtime_error: Mutex::new(None),
         }
     }
 }
@@ -302,44 +330,139 @@ pub fn fill(sh: &Shared, out: &mut [f32], ch: usize, dev_sr: u32) -> bool {
 
 pub struct Player {
     pub shared: Arc<Shared>,
+    #[allow(dead_code)]
+    pub device_name: String,
+    pub warning: Option<String>,
     _stream: cpal::Stream,
 }
 
+fn build_typed_stream<T>(
+    dev: &cpal::Device,
+    cfg: cpal::SupportedStreamConfig,
+    sh: Arc<Shared>,
+    ch: usize,
+    sr: u32,
+) -> Result<cpal::Stream, String>
+where
+    T: SizedSample + FromSample<f32>,
+{
+    let mut tmp: Vec<f32> = Vec::new();
+    let err_sh = sh.clone();
+    let err = move |e| {
+        let msg = format!("Audio output error: {e}");
+        eprintln!("pre-listen sound error: {msg}");
+        if let Ok(mut g) = err_sh.runtime_error.lock() {
+            *g = Some(msg);
+        }
+    };
+    dev.build_output_stream(
+        cfg.config(),
+        move |d: &mut [T], _| {
+            tmp.resize(d.len(), 0.0);
+            fill(&sh, &mut tmp, ch, sr);
+            for (o, s) in d.iter_mut().zip(tmp.iter()) {
+                *o = T::from_sample(s.clamp(-1.0, 1.0));
+            }
+        },
+        err,
+        None,
+    )
+    .map_err(|e| e.to_string())
+}
+
 impl Player {
-    /// Open the named output (or the default one). Nothing plays until `play`.
+    /// Open the named output (falling back to the default output if saved device is missing). Nothing plays until `play`.
     pub fn start(device: Option<&str>) -> Result<Player, String> {
         let host = cpal::default_host();
-        let dev = match device {
-            Some(n) => host.output_devices().map_err(|e| e.to_string())?.find(|d| d.description().map(|x| x.name() == n).unwrap_or(false)).ok_or("that output is not there")?,
+        let wanted = device.map(str::trim).filter(|s| !s.is_empty());
+        let mut fallback_msg: Option<String> = None;
+        let dev = match wanted {
+            Some(n) => {
+                let all_devs: Vec<cpal::Device> = host
+                    .output_devices()
+                    .map_err(|e| e.to_string())?
+                    .collect();
+                let found = all_devs
+                    .iter()
+                    .find(|d| d.description().map(|x| x.name().eq_ignore_ascii_case(n)).unwrap_or(false))
+                    .or_else(|| {
+                        let nl = n.to_ascii_lowercase();
+                        all_devs.iter().find(|d| {
+                            d.description()
+                                .map(|x| x.name().to_ascii_lowercase().contains(&nl))
+                                .unwrap_or(false)
+                        })
+                    })
+                    .cloned();
+                match found {
+                    Some(d) => d,
+                    None => {
+                        let def = host.default_output_device().ok_or("no sound output")?;
+                        let def_name = def
+                            .description()
+                            .map(|x| x.name().to_string())
+                            .unwrap_or_else(|_| "System default".to_string());
+                        fallback_msg = Some(format!("Saved output '{n}' not found — using '{def_name}'"));
+                        def
+                    }
+                }
+            }
             None => host.default_output_device().ok_or("no sound output")?,
         };
+        let device_name = dev
+            .description()
+            .map(|x| x.name().to_string())
+            .unwrap_or_else(|_| "System default".to_string());
+        let mut warnings: Vec<String> = Vec::new();
+        if let Some(fb) = fallback_msg {
+            warnings.push(fb);
+        }
+        if let Some(w) = output_warning(&device_name) {
+            warnings.push(w.to_string());
+        }
+        let warning = (!warnings.is_empty()).then(|| warnings.join(" · "));
+
         let cfg = dev.default_output_config().map_err(|e| e.to_string())?;
         let (ch, sr) = (cfg.channels() as usize, cfg.sample_rate());
         let shared = Arc::new(Shared::new());
         let sh = shared.clone();
-        let err = |e| eprintln!("pre-listen sound error: {e}");
+        let err_sh = shared.clone();
+        let err = move |e| {
+            let msg = format!("Audio output error: {e}");
+            eprintln!("pre-listen sound error: {msg}");
+            if let Ok(mut g) = err_sh.runtime_error.lock() {
+                *g = Some(msg);
+            }
+        };
         let stream = match cfg.sample_format() {
-            cpal::SampleFormat::F32 => dev.build_output_stream(cfg.config(), move |d: &mut [f32], _| { fill(&sh, d, ch, sr); }, err, None),
-            cpal::SampleFormat::I16 => {
-                let mut tmp: Vec<f32> = Vec::new();
-                dev.build_output_stream(
+            cpal::SampleFormat::F32 => dev
+                .build_output_stream(
                     cfg.config(),
-                    move |d: &mut [i16], _| {
-                        tmp.resize(d.len(), 0.0);
-                        fill(&sh, &mut tmp, ch, sr);
-                        for (o, s) in d.iter_mut().zip(tmp.iter()) {
-                            *o = (s.clamp(-1.0, 1.0) * 32767.0) as i16;
-                        }
+                    move |d: &mut [f32], _| {
+                        fill(&sh, d, ch, sr);
                     },
                     err,
                     None,
                 )
-            }
-            other => return Err(format!("this output uses {other:?} samples, which pre-listen does not play yet")),
-        }
-        .map_err(|e| e.to_string())?;
+                .map_err(|e| e.to_string())?,
+            cpal::SampleFormat::F64 => build_typed_stream::<f64>(&dev, cfg, sh, ch, sr)?,
+            cpal::SampleFormat::I32 => build_typed_stream::<i32>(&dev, cfg, sh, ch, sr)?,
+            cpal::SampleFormat::I24 => build_typed_stream::<cpal::I24>(&dev, cfg, sh, ch, sr)?,
+            cpal::SampleFormat::I16 => build_typed_stream::<i16>(&dev, cfg, sh, ch, sr)?,
+            cpal::SampleFormat::U16 => build_typed_stream::<u16>(&dev, cfg, sh, ch, sr)?,
+            other => return Err(format!("this output uses unsupported {other:?} samples")),
+        };
         stream.play().map_err(|e| e.to_string())?;
-        Ok(Player { shared, _stream: stream })
+        Ok(Player {
+            shared,
+            device_name,
+            warning,
+            _stream: stream,
+        })
+    }
+
+    pub fn take_runtime_error(&self) -> Option<String> {
+        self.shared.runtime_error.lock().ok().and_then(|mut g| g.take())
     }
 
     pub fn load(&self, song: Decoded) {
@@ -508,6 +631,25 @@ mod tests {
     fn listing_the_outputs_does_not_panic_with_or_without_a_sound_card() {
         let _ = devices();
         let _ = default_device();
+    }
+
+    #[test]
+    fn output_warning_flags_bluetooth_and_hdmi_but_not_wired_headphones() {
+        assert!(output_warning("WH-1000XM5 Bluetooth Hands-Free").is_some());
+        assert!(output_warning("AirPods Pro Stereo").is_some());
+        assert!(output_warning("LG TV (NVIDIA High Definition Audio)").is_some());
+        assert!(output_warning("Dell Monitor HDMI").is_some());
+        assert!(output_warning("Headphones (Realtek High Definition Audio)").is_none());
+        assert!(output_warning("Pioneer DJ DDJ-1000 ASIO").is_none());
+    }
+
+    #[test]
+    fn sample_conversion_covers_i32_i24_f64_and_u16() {
+        use cpal::Sample;
+        assert!(i32::from_sample(0.5_f32) > 0);
+        assert!(f32::from_sample(cpal::I24::from_sample(-0.5_f32)) < 0.0);
+        assert!((f64::from_sample(0.25_f32) - 0.25_f64).abs() < 1e-6);
+        assert!(u16::from_sample(0.5_f32) > u16::MAX / 2);
     }
 
     #[test]

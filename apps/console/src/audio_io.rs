@@ -16,7 +16,8 @@ use cpal::{
     SupportedStreamConfigRange,
 };
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 pub const MAX_AUDIO_CHANNELS: usize = 64;
 const LTC_RING_SECONDS: usize = 2;
@@ -188,6 +189,7 @@ struct RtSharedState {
     ltc_peak_bits: AtomicU32,
     pt_peak_bits: AtomicU32,
     stream_error_flag: AtomicBool,
+    stream_error_msg: Mutex<Option<String>>,
 }
 
 impl RtSharedState {
@@ -203,6 +205,7 @@ impl RtSharedState {
             ltc_peak_bits: AtomicU32::new(0.0f32.to_bits()),
             pt_peak_bits: AtomicU32::new(0.0f32.to_bits()),
             stream_error_flag: AtomicBool::new(false),
+            stream_error_msg: Mutex::new(None),
         }
     }
 }
@@ -258,6 +261,9 @@ pub struct ConsoleAudioEngine {
     monitor_tp_meter: TruePeakMeter,
     monitor_tp_limiter: TruePeakLimiterHelper,
     mock_bus: Option<MockAudioBus>,
+    demo_active: bool,
+    last_cb_count: u64,
+    last_cb_time: Option<Instant>,
 }
 
 impl Default for ConsoleAudioEngine {
@@ -304,7 +310,55 @@ impl ConsoleAudioEngine {
             monitor_tp_meter: TruePeakMeter::new(-1.0),
             monitor_tp_limiter: TruePeakLimiterHelper::new(sr, -1.0, 1.5, 120.0),
             mock_bus: None,
+            demo_active: false,
+            last_cb_count: 0,
+            last_cb_time: None,
         }
+    }
+
+    pub fn is_demo(&self) -> bool {
+        self.demo_active
+    }
+
+    pub fn populate_demo_state(&mut self) {
+        self.stop_live_io();
+        self.devices = vec![
+            AudioDeviceInfo {
+                id: "demo-xone-db2-asio".to_string(),
+                name: "Xone:DB2 ASIO".to_string(),
+                host_name: "ASIO".to_string(),
+                is_asio: true,
+                max_input_channels: 24,
+                max_output_channels: 24,
+                supported_sample_rates: vec![44_100, 48_000, 96_000],
+                default_sample_rate: 48_000,
+            },
+            AudioDeviceInfo {
+                id: "demo-wasapi-main".to_string(),
+                name: "FOH USB Interface".to_string(),
+                host_name: "WASAPI".to_string(),
+                is_asio: false,
+                max_input_channels: 2,
+                max_output_channels: 2,
+                supported_sample_rates: vec![48_000],
+                default_sample_rate: 48_000,
+            },
+        ];
+        self.config.input_device = Some("demo-xone-db2-asio".to_string());
+        self.config.output_device = Some("demo-xone-db2-asio".to_string());
+        self.config.input_channels = 24;
+        self.config.output_channels = 24;
+        self.config.sample_rate = 48_000;
+        self.input_peaks = ChannelPeakMeters::new(24);
+        self.shared.callbacks.store(12_840, Ordering::Relaxed);
+        self.demo_active = true;
+        self.running = true;
+        self.output_running = false;
+        self.active_device = Some("Xone:DB2 ASIO".to_string());
+        self.active_host = Some("ASIO".to_string());
+        self.active_sample_rate = 48_000;
+        self.active_channels = 24;
+        self.last_error = None;
     }
 
     pub fn rescan_devices(&mut self) -> &[AudioDeviceInfo] {
@@ -317,26 +371,115 @@ impl ConsoleAudioEngine {
     }
 
     pub fn status(&self) -> ConsoleAudioStatus {
+        let err_flag = self.shared.stream_error_flag.load(Ordering::Acquire);
         let mut last_error = self.last_error.clone();
-        if last_error.is_none() && self.shared.stream_error_flag.load(Ordering::Relaxed) {
-            last_error = Some("Audio stream reported a driver/callback error".to_string());
+        if last_error.is_none() && err_flag {
+            let captured = self
+                .shared
+                .stream_error_msg
+                .try_lock()
+                .ok()
+                .and_then(|g| g.clone());
+            last_error = Some(
+                captured.unwrap_or_else(|| {
+                    "Audio stream reported a driver/callback error (device disconnected)".to_string()
+                }),
+            );
         }
         ConsoleAudioStatus {
-            running: self.running,
-            active_device: self.active_device.clone(),
-            active_host: self.active_host.clone(),
+            running: self.running && !err_flag,
+            active_device: if err_flag {
+                None
+            } else {
+                self.active_device.clone()
+            },
+            active_host: if err_flag {
+                None
+            } else {
+                self.active_host.clone()
+            },
             sample_rate: self.active_sample_rate,
             channels: self.active_channels,
             callbacks: self.shared.callbacks.load(Ordering::Relaxed),
             input_clip: self.shared.input_clip.load(Ordering::Relaxed),
             last_error,
-            output_running: self.output_running,
+            output_running: self.output_running && !err_flag,
             output_callbacks: self.shared.output_callbacks.load(Ordering::Relaxed),
             ltc_peak: f32::from_bits(self.shared.ltc_peak_bits.load(Ordering::Relaxed)),
             pt_peak: f32::from_bits(self.shared.pt_peak_bits.load(Ordering::Relaxed)),
             pt_tone_active: self.pt_tone_active,
             monitor_true_peak_dbtp: self.monitor_tp_meter.reading().block_peak_dbtp,
         }
+    }
+
+    /// Checks stream error flags, abandoned SPSC rings, and hardware callback stalls.
+    /// When an unplug/stream fault occurs, transitions `running = false`, tears down
+    /// dead streams, and surfaces the error in `last_error`.
+    pub fn poll_stream_health(&mut self) -> bool {
+        if !self.running && !self.output_running {
+            return false;
+        }
+        if self.demo_active {
+            return self.running;
+        }
+
+        if self.shared.stream_error_flag.load(Ordering::Acquire) {
+            let msg = self
+                .shared
+                .stream_error_msg
+                .try_lock()
+                .ok()
+                .and_then(|mut g| g.take())
+                .unwrap_or_else(|| {
+                    "Audio device disconnected or stream callback error".to_string()
+                });
+            self.stop_live_io();
+            self.last_error = Some(msg);
+            return false;
+        }
+
+        if self.mock_bus.is_none() {
+            let ring_dead = self.monitor_rx.as_ref().is_some_and(|r| r.is_abandoned())
+                || self.ltc_rx.as_ref().is_some_and(|r| r.is_abandoned())
+                || self.pt_rx.as_ref().is_some_and(|r| r.is_abandoned())
+                || (self.output_running
+                    && self.ltc_out_tx.as_ref().is_some_and(|t| t.is_abandoned()));
+            if ring_dead {
+                self.stop_live_io();
+                self.last_error =
+                    Some("Audio stream disconnected (device unplugged)".to_string());
+                return false;
+            }
+
+            let cb = self.shared.callbacks.load(Ordering::Relaxed);
+            if cb != self.last_cb_count {
+                self.last_cb_count = cb;
+                self.last_cb_time = Some(Instant::now());
+            } else if cb > 0
+                && self
+                    .last_cb_time
+                    .is_some_and(|t| t.elapsed() > Duration::from_secs(3))
+            {
+                self.stop_live_io();
+                self.last_error =
+                    Some("Audio device unplugged or stream callbacks stalled".to_string());
+                return false;
+            }
+        }
+
+        self.running
+    }
+
+    /// Records a stream/LTC error and transitions `running = false` so callers stop feeding dead buffers.
+    #[allow(dead_code)]
+    pub fn report_stream_fault(&mut self, msg: impl Into<String>) {
+        let msg = msg.into();
+        if let Ok(mut g) = self.shared.stream_error_msg.try_lock() {
+            *g = Some(msg.clone());
+        }
+        self.shared.stream_error_flag.store(true, Ordering::Release);
+        self.stop_live_io();
+        self.last_error = Some(msg);
     }
 
     /// Returns the latest 4x oversampled True Peak reading on the stereo monitor bus (`Ch 1/2`).
@@ -469,12 +612,15 @@ impl ConsoleAudioEngine {
         }
 
         self.input_stream = Some(in_stream);
+        self.demo_active = false;
         self.running = true;
         self.active_device = Some(in_info.name);
         self.active_host = Some(in_host);
         self.active_sample_rate = actual_sr;
         self.active_channels = actual_ch;
         self.last_error = None;
+        self.last_cb_count = 0;
+        self.last_cb_time = Some(Instant::now());
 
         if with_output || self.shared.virtual_soundcheck.load(Ordering::Relaxed) || self.ltc_out_channel.is_some() {
             let _ = self.ensure_output_stream();
@@ -560,6 +706,8 @@ impl ConsoleAudioEngine {
         }
         self.running = false;
         self.output_running = false;
+        self.demo_active = false;
+        self.last_cb_time = None;
         self.active_device = None;
         self.active_host = None;
         self.writer_tx = None;
@@ -626,6 +774,9 @@ impl ConsoleAudioEngine {
 
     /// Non-RT drain of LTC input samples from the lock-free `rtrb` ring into [`LtcDecoder`].
     pub fn poll_ltc_into(&mut self, decoder: &mut LtcDecoder) -> Option<Timecode> {
+        if !self.poll_stream_health() {
+            return None;
+        }
         let mut latest = None;
         let Some(ref mut rx) = self.ltc_rx else {
             return None;
@@ -663,6 +814,9 @@ impl ConsoleAudioEngine {
     ) -> usize {
         left_out.clear();
         right_out.clear();
+        if !self.poll_stream_health() {
+            return 0;
+        }
         let Some(ref mut rx) = self.monitor_rx else {
             return 0;
         };
@@ -688,6 +842,10 @@ impl ConsoleAudioEngine {
 
     /// Non-RT drain of Pilot Tone channel samples for presence detection.
     pub fn poll_pilot_tone(&mut self) -> bool {
+        if !self.poll_stream_health() {
+            self.pt_tone_active = false;
+            return false;
+        }
         let Some(ref mut rx) = self.pt_rx else {
             self.pt_tone_active = false;
             return false;
@@ -714,6 +872,9 @@ impl ConsoleAudioEngine {
 
     /// Non-RT enqueue of clean LTC output samples for the RT output callback.
     pub fn push_ltc_output_samples(&mut self, samples: &[f32]) -> usize {
+        if !self.poll_stream_health() {
+            return 0;
+        }
         let Some(ref mut tx) = self.ltc_out_tx else {
             return 0;
         };
@@ -756,6 +917,9 @@ impl ConsoleAudioEngine {
         self.shared.output_callbacks.store(0, Ordering::Relaxed);
         self.shared.input_clip.store(false, Ordering::Relaxed);
         self.shared.stream_error_flag.store(false, Ordering::Relaxed);
+        if let Ok(mut g) = self.shared.stream_error_msg.try_lock() {
+            *g = None;
+        }
         self.shared
             .ltc_channel
             .store(self.config.ltc_input_channel.unwrap_or(NO_CHANNEL), Ordering::Relaxed);
@@ -1234,8 +1398,13 @@ fn build_input_stream_for_format(
                     &shared,
                 );
             },
-            move |_err| {
-                err_shared.stream_error_flag.store(true, Ordering::Relaxed);
+            move |err| {
+                if let Ok(mut g) = err_shared.stream_error_msg.try_lock() {
+                    if g.is_none() {
+                        *g = Some(format!("Audio input stream error: {err}"));
+                    }
+                }
+                err_shared.stream_error_flag.store(true, Ordering::Release);
             },
             None,
         )
@@ -1301,8 +1470,13 @@ fn build_output_stream_for_format(
                     &shared,
                 );
             },
-            move |_err| {
-                err_shared.stream_error_flag.store(true, Ordering::Relaxed);
+            move |err| {
+                if let Ok(mut g) = err_shared.stream_error_msg.try_lock() {
+                    if g.is_none() {
+                        *g = Some(format!("Audio output stream error: {err}"));
+                    }
+                }
+                err_shared.stream_error_flag.store(true, Ordering::Release);
             },
             None,
         )
@@ -1489,5 +1663,31 @@ mod tests {
 
         let limited = engine.apply_monitor_ceiling_limiter(&mut mon_l, &mut mon_r);
         assert!(limited.hold_peak_dbtp <= -0.85, "expected <= -0.85 dBTP after limiter, got {:?}", limited);
+    }
+
+    #[test]
+    fn stream_error_transitions_running_to_false_and_surfaces_last_error() {
+        let mut engine = ConsoleAudioEngine::default();
+        engine.enable_mock_mode(8, 48_000);
+        assert!(engine.status().running);
+        assert!(engine.status().last_error.is_none());
+
+        engine.report_stream_fault("ASIO interface unplugged");
+        let st = engine.status();
+        assert!(!st.running, "stream error must transition running to false");
+        assert!(!st.output_running);
+        assert_eq!(st.last_error.as_deref(), Some("ASIO interface unplugged"));
+
+        // Re-enabling mock mode clears previous error state.
+        engine.enable_mock_mode(8, 48_000);
+        assert!(engine.status().running);
+        assert!(engine.status().last_error.is_none());
+
+        // Simulating raw RT error callback flag without calling report_stream_fault first.
+        engine.shared.stream_error_flag.store(true, Ordering::Release);
+        assert!(!engine.status().running, "status() must immediately report running=false on stream_error_flag");
+        assert!(!engine.poll_stream_health());
+        assert!(!engine.running);
+        assert!(engine.status().last_error.is_some());
     }
 }

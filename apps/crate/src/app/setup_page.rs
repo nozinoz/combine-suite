@@ -358,6 +358,21 @@ impl CrateApp {
         let bw = if self.setup.step == 6 { 129.0 } else if self.setup.step == 4 { 120.0 } else { 55.0 }; // the board's Next is 55 px, Back 56
         let btn = egui::Rect::from_min_size(egui::pos2(r.right() - 24.0 - bw, r.center().y - 16.0), egui::vec2(bw, 32.0));
         let back = egui::Rect::from_min_size(egui::pos2(btn.left() - 8.0 - 56.0, btn.top()), egui::vec2(56.0, 32.0));
+        let skip_w = 204.0;
+        let skip = egui::Rect::from_min_size(egui::pos2(back.left() - 8.0 - skip_w, btn.top()), egui::vec2(skip_w, 32.0));
+        let copying = self.setup.copy.as_ref().map_or(false, |c| !c.finished.load(Ordering::Relaxed));
+        if self.setup.step < 6 && !copying {
+            ui.scope_builder(egui::UiBuilder::new().max_rect(skip), |ui| {
+                let b = egui::Button::new(RichText::new("Skip for now \u{00B7} Use existing folders").size(12.0).color(MID))
+                    .fill(Color32::from_rgb(0x18, 0x1A, 0x1F))
+                    .stroke(egui::Stroke::new(1.0, LINE))
+                    .corner_radius(8.0)
+                    .min_size(egui::vec2(skip_w, 32.0));
+                if ui.add(b).on_hover_text("Exit the setup guide without copying files; you can reopen it anytime from Import").clicked() {
+                    self.page = super::Page::Home;
+                }
+            });
+        }
         ui.scope_builder(egui::UiBuilder::new().max_rect(back), |ui| {
             if button(ui, "Back", egui::vec2(56.0, 32.0), false, self.setup.step > 0) {
                 self.setup.step -= 1;
@@ -725,7 +740,7 @@ impl CrateApp {
                 let from_full = r.from.display().to_string();
                 let (from_txt, from_cut) = ellipsize(p, &from_full, &font, col - 16.0);
                 cell(8.0, col).text(egui::pos2(rr.left() + 8.0, rr.center().y), egui::Align2::LEFT_CENTER, from_txt, font.clone(), TEXT);
-                let to = r.to.as_ref().map(|t| t.display().to_string()).unwrap_or_else(|| if r.note.starts_with("duplicate") { "(same song as the FLAC)".to_string() } else { "\u{2013}".to_string() });
+                let to = r.to.as_ref().map(|t| t.display().to_string()).unwrap_or_else(|| if r.note.starts_with("duplicate") { "(duplicate \u{2014} copied once)".to_string() } else { "\u{2013}".to_string() });
                 let (to_txt, to_cut) = ellipsize(p, &to, &font, col - 16.0);
                 cell(col + 8.0, col).text(egui::pos2(rr.left() + col + 8.0, rr.center().y), egui::Align2::LEFT_CENTER, to_txt, font, MID);
                 if from_cut || to_cut {
@@ -874,7 +889,7 @@ impl CrateApp {
                         });
                         let note = match (i, &traktor) {
                             (0, None) => Some("collection.nml not found".to_string()),
-                            (0, Some(p)) => test_strings().then(|| format!("collection.nml: {}", p.display())),
+                            (0, Some(p)) => Some(format!("collection.nml: {}", p.display())),
                             _ => Some("pick the XML you exported from rekordbox".to_string()),
                         };
                         if let Some(n) = note {
@@ -893,11 +908,11 @@ impl CrateApp {
             ui.add_space(8.0);
         }
         if let (Some(_), true) = (act, moved.is_empty()) {
-            // no copy has finished: nothing has moved, so there is nothing to update; a press writes nothing, shows nothing new, and leaves its reason in the log
             use std::io::Write;
             if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(dir.join("setup.log")) {
                 let _ = writeln!(f, "step 7: nothing was written: no copy has finished yet, so no track has moved");
             }
+            self.setup.apps_note = Some("Nothing written yet: finish copying in step 6 first so Crate knows which tracks moved.".to_string());
             act = None;
         }
         if let Some(i) = act {
@@ -920,15 +935,49 @@ impl CrateApp {
             })();
             self.setup.apps_note = Some(match r {
                 Ok((p, n)) => format!("{} tracks now point at the library; written to {}", count_text(n), p.display()),
-                Err(e) => e,
+                Err(e) => format!("Could not write updated file: {e}"),
             });
         }
-        if test_strings() {
-            if let Some(n) = &self.setup.apps_note {
-                ui.add_space(8.0);
-                ui.label(RichText::new(n).size(12.0).color(MID));
-            }
+        if let Some(n) = &self.setup.apps_note {
+            ui.add_space(8.0);
+            let is_err = n.starts_with("Could not") || n.starts_with("Nothing written");
+            ui.label(RichText::new(n).size(12.0).color(if is_err { AMBER } else { GREEN }));
         }
+        // Serato, Mixxx & VirtualDJ status (non-destructive; Crate never edits their folders)
+        let serato_dir = std::env::var_os("USERPROFILE")
+            .map(PathBuf::from)
+            .map(|p| p.join("Music").join("_Serato_"))
+            .filter(|p| p.is_dir());
+        let mixxx_db = crate::mixxx_import::default_db();
+        let vdj_db = crate::vdj_import::default_db();
+        ui.add_space(12.0);
+        egui::Frame::new()
+            .fill(PANEL)
+            .stroke(egui::Stroke::new(1.0, LINE))
+            .corner_radius(10.0)
+            .inner_margin(egui::Margin::symmetric(16, 12))
+            .show(ui, |ui| {
+                ui.set_width(inner_w);
+                ui.set_max_width(inner_w);
+                ui.label(RichText::new("Other DJ apps detected").size(12.5).color(TEXT));
+                ui.add_space(4.0);
+                for (app_name, found_path) in [
+                    ("Serato", serato_dir),
+                    ("Mixxx", mixxx_db),
+                    ("VirtualDJ", vdj_db),
+                ] {
+                    let status = match found_path {
+                        Some(p) => format!("Detected ({}) \u{00B7} untouched; add {} as a library folder or use Import", p.display(), dir.display()),
+                        None => "Not detected".to_string(),
+                    };
+                    ui.horizontal(|ui| {
+                        ui.allocate_ui_with_layout(egui::vec2(96.0, 20.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                            ui.label(RichText::new(app_name).size(12.0).color(TEXT));
+                        });
+                        ui.add(egui::Label::new(RichText::new(status).size(11.5).color(GREY)).truncate());
+                    });
+                }
+            });
     }
 
     /// The Library shows what the library holds now (the copied songs were added by another thread).

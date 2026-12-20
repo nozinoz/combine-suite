@@ -228,18 +228,21 @@ impl Project {
             c.pos = new_pos - src;
             c.len = orig.end() - c.pos;
         }
+        c.points = remap_clip_points(orig, c.pos, c.len);
         true
     }
     /// MSH-019: drag a block's right edge to a bar (at least one bar long); the music keeps its place and speed.
     pub fn trim_right(&mut self, clip: usize, orig: &Clip, to_bar: f64) -> bool {
         let Some(c) = self.clips.get_mut(clip) else { return false };
         c.len = (to_bar.round() - orig.pos).max(1.0);
+        c.points = remap_clip_points(orig, c.pos, c.len);
         true
     }
     /// MSH-026: a click on a block's line adds a volume point at a place in the block (0..1) with a level (dB); the points stay in order of place.
     pub fn add_point(&mut self, clip: usize, frac: f64, db: f64) -> bool {
         let Some(c) = self.clips.get_mut(clip) else { return false };
-        c.points.push((frac.clamp(0.0, 1.0), db));
+        let clamped_db = db.clamp(-24.0 - c.level_db, 6.0 - c.level_db);
+        c.points.push((frac.clamp(0.0, 1.0), clamped_db));
         c.points.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
         true
     }
@@ -261,18 +264,61 @@ impl Project {
             return false;
         }
         let first = c.len.min(at - c.pos);
-        let frac = first / c.len;
         let (mut a, mut b) = (c.clone(), c.clone());
         a.len = first;
         b.pos = at;
         b.src_bar = c.src_bar + first;
         b.len = c.len - first;
-        a.points = c.points.iter().filter(|p| p.0 <= frac).map(|p| (p.0 / frac, p.1)).collect();
-        b.points = c.points.iter().filter(|p| p.0 >= frac).map(|p| ((p.0 - frac) / (1.0 - frac), p.1)).collect();
+        let base = c.label.trim();
+        let stem_root = if base.is_empty() { c.stem.name() } else { base };
+        a.label = format!("{stem_root} (1)");
+        b.label = format!("{stem_root} (2)");
+        a.points = remap_clip_points(&c, a.pos, a.len);
+        b.points = remap_clip_points(&c, b.pos, b.len);
         self.clips[clip] = a;
         self.clips.insert(clip + 1, b);
         true
     }
+}
+
+/// Remap `orig`'s volume curve points onto `[new_pos .. new_pos + new_len]` so split or trimmed
+/// clips preserve interpolated dB breakpoints across the new clip bounds.
+pub fn remap_clip_points(orig: &Clip, new_pos: f64, new_len: f64) -> Vec<(f64, f64)> {
+    if orig.points.is_empty() || orig.len <= 1e-9 || new_len <= 1e-9 {
+        return Vec::new();
+    }
+    let orig_start = orig.pos;
+    let orig_len = orig.len;
+    let f0 = ((new_pos - orig_start) / orig_len).clamp(0.0, 1.0);
+    let f1 = (((new_pos + new_len) - orig_start) / orig_len).clamp(0.0, 1.0);
+    if f1 <= f0 + 1e-9 {
+        let db = (orig.db_at(f0) - orig.level_db).clamp(-24.0 - orig.level_db, 6.0 - orig.level_db);
+        return vec![(0.0, db)];
+    }
+    let mut pts: Vec<(f64, f64)> = orig
+        .points
+        .iter()
+        .filter_map(|&(fx, db)| {
+            let t_bar = orig_start + fx * orig_len;
+            let nf = (t_bar - new_pos) / new_len;
+            if (-1e-5..=1.0 + 1e-5).contains(&nf) {
+                Some((nf.clamp(0.0, 1.0), db.clamp(-24.0 - orig.level_db, 6.0 - orig.level_db)))
+            } else {
+                None
+            }
+        })
+        .collect();
+    if new_pos > orig_start + 1e-6 && !pts.iter().any(|p| p.0 < 1e-4) {
+        let db0 = (orig.db_at(f0) - orig.level_db).clamp(-24.0 - orig.level_db, 6.0 - orig.level_db);
+        pts.push((0.0, db0));
+    }
+    if new_pos + new_len < orig.end() - 1e-6 && !pts.iter().any(|p| p.0 > 1.0 - 1e-4) {
+        let db1 = (orig.db_at(f1) - orig.level_db).clamp(-24.0 - orig.level_db, 6.0 - orig.level_db);
+        pts.push((1.0, db1));
+    }
+    pts.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+    pts.dedup_by(|b, a| (a.0 - b.0).abs() < 1e-6);
+    pts
 }
 
 // ---- saving: a small text file ------------------------------------------------------------------------------------------------------------------------------
@@ -650,6 +696,14 @@ impl ClashSeverity {
     pub const fn label(self) -> &'static str {
         match self {
             ClashSeverity::Clean => "Clean",
+            ClashSeverity::Caution => "Caution",
+            ClashSeverity::Clash => "Clash",
+        }
+    }
+
+    pub const fn mashup_label(self) -> &'static str {
+        match self {
+            ClashSeverity::Clean => "Match",
             ClashSeverity::Caution => "Caution",
             ClashSeverity::Clash => "Clash",
         }
@@ -1741,6 +1795,39 @@ mod tests {
         assert_eq!((p.clips[0].pos, p.clips[0].len), (0.0, 10.0));
         assert_eq!((p.clips[1].pos, p.clips[1].src_bar, p.clips[1].len), (10.0, src + 10.0, len - 10.0));
         assert!(!p.split(0, 0.0), "not at the very start");
+    }
+
+    #[test]
+    fn split_and_trim_name_clips_distinctly_and_preserve_interpolated_curve_points() {
+        let mut p = Project::new();
+        p.add_track(track(124.0, "8A"));
+        p.clips.push(Clip {
+            track: 0,
+            stem: Stem::Vocals,
+            src_bar: 0.0,
+            len: 16.0,
+            pos: 0.0,
+            loops: 1,
+            copy: false,
+            label: "chorus".into(),
+            level_db: 0.0,
+            points: vec![(0.0, 0.0), (1.0, -12.0)],
+            pitch_st: 0.0,
+            formant_preserve: false,
+            rate_override: None,
+        });
+        assert!(p.split(0, 8.0));
+        assert_eq!(p.clips[0].label, "chorus (1)");
+        assert_eq!(p.clips[1].label, "chorus (2)");
+        assert!((p.clips[0].db_at(0.0) - 0.0).abs() < 1e-6);
+        assert!((p.clips[0].db_at(1.0) - -6.0).abs() < 1e-6, "split left end preserves -6 dB midpoint");
+        assert!((p.clips[1].db_at(0.0) - -6.0).abs() < 1e-6, "split right start preserves -6 dB midpoint");
+        assert!((p.clips[1].db_at(1.0) - -12.0).abs() < 1e-6);
+
+        let orig = p.clips[1].clone();
+        assert!(p.trim_left(1, &orig, 12.0));
+        assert!((p.clips[1].db_at(0.0) - -9.0).abs() < 1e-6, "trim_left preserves interpolated -9 dB");
+        assert!((p.clips[1].db_at(1.0) - -12.0).abs() < 1e-6);
     }
 
     #[test]

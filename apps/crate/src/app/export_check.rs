@@ -121,15 +121,32 @@ pub fn collect(h: &LibraryHandle, pick: &Pick) -> HashMap<[u8; 16], String> {
     out
 }
 
+/// How many tracks, how many files exist on disk, and how many bytes existing files take.
+pub fn tally_ready(tracks: &HashMap<[u8; 16], String>) -> (usize, usize, u64) {
+    let mut ready = 0usize;
+    let mut bytes = 0u64;
+    for p in tracks.values() {
+        if !p.is_empty() {
+            if let Ok(m) = std::fs::metadata(p) {
+                if m.is_file() {
+                    ready += 1;
+                    bytes += m.len();
+                }
+            }
+        }
+    }
+    (tracks.len(), ready, bytes)
+}
+
 /// How many tracks, and how many bytes their files take (a path that is not a file adds none).
 pub fn tally(tracks: &HashMap<[u8; 16], String>) -> (usize, u64) {
-    let bytes = tracks.values().filter(|p| !p.is_empty()).filter_map(|p| std::fs::metadata(p).ok()).filter(|m| m.is_file()).map(|m| m.len()).sum();
-    (tracks.len(), bytes)
+    let (count, _, bytes) = tally_ready(tracks);
+    (count, bytes)
 }
 
 /// How many tracks, how many bytes their files take, and how many have cached artwork + artwork bytes.
 pub fn tally_with_artwork(lib_dir: &std::path::Path, tracks: &HashMap<[u8; 16], String>) -> (usize, u64, usize, u64) {
-    let (count, bytes) = tally(tracks);
+    let (count, _, bytes) = tally_ready(tracks);
     let mut art_count = 0usize;
     let mut art_bytes = 0u64;
     for uid in tracks.keys() {
@@ -190,16 +207,18 @@ pub fn count_unportable_cues(h: &LibraryHandle, tracks: &HashMap<[u8; 16], Strin
 pub struct Stats {
     asked: Option<u64>,
     pub shown: Option<(usize, u64)>,
+    pub ready_count: Option<usize>,
     pub art_shown: Option<(usize, u64)>,
     pub cues_no_ms: usize,
-    rx: Option<Receiver<(usize, u64, usize, u64, usize)>>,
+    rx: Option<Receiver<(usize, usize, u64, usize, u64, usize)>>,
 }
 
 impl Stats {
     pub fn update(&mut self, sig: u64, ctx: &egui::Context, make: impl FnOnce() -> (LibraryHandle, std::path::PathBuf, Pick)) {
         if let Some(rx) = &self.rx {
-            if let Ok((t, b, ac, ab, no_ms)) = rx.try_recv() {
+            if let Ok((t, ready, b, ac, ab, no_ms)) = rx.try_recv() {
                 self.shown = Some((t, b));
+                self.ready_count = Some(ready);
                 self.art_shown = Some((ac, ab));
                 self.cues_no_ms = no_ms;
                 self.rx = None;
@@ -220,14 +239,17 @@ impl Stats {
                 seen.sort();
                 seen.dedup();
                 self.shown = Some((seen.len(), seen.len() as u64 * 36_000_000));
+                self.ready_count = Some(seen.len());
                 self.art_shown = Some((0, 0));
                 self.cues_no_ms = if std::env::var_os("CRATE_SHOT_EXPORT_NO_MS").is_some() { 3 } else { 0 };
                 return;
             }
             if std::env::var_os("CRATE_SHOT_EXPORT_LAN").is_some() {
                 let tracks = collect(&h, &pick);
+                let (_, ready, _) = tally_ready(&tracks);
                 let (t, b, ac, ab) = tally_with_artwork(&lib_dir, &tracks);
                 self.shown = Some((t, b));
+                self.ready_count = Some(ready);
                 self.art_shown = Some((ac, ab));
                 self.cues_no_ms = count_unportable_cues(&h, &tracks);
                 return;
@@ -235,9 +257,10 @@ impl Stats {
             let (tx, rx) = channel();
             std::thread::spawn(move || {
                 let tracks = collect(&h, &pick);
+                let (_, ready, _) = tally_ready(&tracks);
                 let (t, b, ac, ab) = tally_with_artwork(&lib_dir, &tracks);
                 let no_ms = count_unportable_cues(&h, &tracks);
-                let _ = tx.send((t, b, ac, ab, no_ms));
+                let _ = tx.send((t, ready, b, ac, ab, no_ms));
             });
             self.rx = Some(rx);
         }
@@ -289,22 +312,35 @@ pub fn preview_box(ui: &mut egui::Ui, p: &Preview) {
         for (name, times) in &p.shown {
             ui.horizontal(|ui| {
                 ui.add_space(16.0);
-                ui.label(RichText::new("≡").size(12.0).color(theme::TEXT_2));
-                ui.label(RichText::new(name).size(12.0).color(theme::TEXT));
-                ui.label(RichText::new(times).size(11.0).color(theme::GREY));
+                let glyph_r = ui.label(RichText::new("≡").size(12.0).color(theme::TEXT_2));
+                let times_w = if times.is_empty() {
+                    0.0
+                } else {
+                    ui.painter().layout_no_wrap(times.clone(), egui::FontId::proportional(11.0), theme::GREY).size().x + 6.0
+                };
+                let max_name_w = (ui.available_width() - times_w - 4.0).max(40.0);
+                let (shown_name, cut) = super::setup_page::ellipsize(ui.painter(), name, &egui::FontId::proportional(12.0), max_name_w);
+                let nr = ui.label(RichText::new(shown_name).size(12.0).color(theme::TEXT));
+                if cut {
+                    nr.on_hover_text(name);
+                }
+                if !times.is_empty() {
+                    ui.label(RichText::new(times).size(11.0).color(theme::GREY));
+                }
+                let _ = glyph_r;
             });
         }
         if let Some(m) = &p.more {
             ui.horizontal_wrapped(|ui| {
                 ui.add_space(16.0);
-                ui.label(RichText::new(m).size(11.5).color(theme::GREY));
+                ui.add(egui::Label::new(RichText::new(m).size(11.5).color(theme::GREY)).wrap());
             });
         }
         ui.horizontal_wrapped(|ui| {
             ui.add_space(16.0);
             ui.label(RichText::new("▤").size(12.0).color(theme::OK_TEXT));
             ui.label(RichText::new("Gig sheet").size(12.0).color(theme::TEXT));
-            ui.label(RichText::new("(one-page running order)").size(12.0).color(theme::GREY));
+            ui.add(egui::Label::new(RichText::new("(one-page running order)").size(12.0).color(theme::GREY)).wrap());
         });
     });
 }
@@ -376,6 +412,29 @@ impl CrateApp {
             }
             if self.export.stats.shown.is_some() && tracks > 0 {
                 kv(ui, "Tracks", &tracks_text(tracks, bytes, self.export.how.copy));
+                let gig_entries: usize = self
+                    .export
+                    .gigs
+                    .iter()
+                    .flat_map(|g| g.lists.iter())
+                    .filter(|l| self.export.what.gig_lists.contains(&l.id))
+                    .map(|l| l.uids.len())
+                    .sum();
+                let ready = self.export.stats.ready_count.unwrap_or(tracks);
+                let missing = tracks.saturating_sub(ready);
+                if gig_entries > tracks || missing > 0 {
+                    let mut notes: Vec<String> = Vec::new();
+                    if gig_entries > tracks {
+                        notes.push(format!("{gig_entries} across picked lists \u{2192} {tracks} unique tracks"));
+                    }
+                    if missing > 0 {
+                        notes.push(format!("{ready} ready on disk \u{00B7} {missing} missing"));
+                    }
+                    ui.horizontal(|ui| {
+                        ui.add_space(110.0);
+                        ui.add(egui::Label::new(RichText::new(notes.join(" \u{00B7} ")).size(11.0).color(if missing > 0 { theme::WARN_TEXT } else { theme::GREY })).wrap());
+                    });
+                }
                 if art_count > 0 {
                     kv(ui, "Artwork", &artwork_text(art_count, art_bytes));
                 }
@@ -406,6 +465,23 @@ impl CrateApp {
         if matches!(loc, Where::Stick | Where::Both) {
             if let Some(l) = &stick_line {
                 kv(ui, "USB stick", l);
+                if self.export.sticks.get(self.export.stick).is_some_and(crate::drives::Stick::is_ntfs) {
+                    ui.horizontal(|ui| {
+                        ui.add_space(110.0);
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(if f == REKORDBOX || self.export.how.pioneer {
+                                    "NTFS: CDJs require FAT32 or exFAT"
+                                } else {
+                                    "NTFS: macOS & CDJs require exFAT/FAT32"
+                                })
+                                .size(11.0)
+                                .color(theme::WARN_TEXT),
+                            )
+                            .wrap(),
+                        );
+                    });
+                }
                 // "fits": the copy takes less than the stick has free
                 let free = self.export.sticks.get(self.export.stick).map_or(0, |s| s.free);
                 if self.export.how.copy && tracks > 0 && bytes <= free {
@@ -449,8 +525,8 @@ impl CrateApp {
                     });
                     ui.label(RichText::new("short note → Comment").size(11.0).color(theme::GREY));
                     ui.add_space(6.0);
-                    // EXP-066..068: drawn as on the board but dimmed (no source data yet: Crate has no energy arc, gig notes on export or mashup projects to lose)
-                    for (name, note) in [("Energy arc", ""), ("Your notes on the gig", "short note → Comment"), ("Mashup projects", "not exportable; the rendered track is")] {
+                    // EXP-066..068: deduped gig/project caveats (single combined Gig info & notes line)
+                    for (name, note) in [("Energy arc", ""), ("Mashup projects", "not exportable; the rendered track is")] {
                         ui.horizontal(|ui| {
                             ui.label(RichText::new("✕").size(11.0).color(Color32::from_rgb(0xE3, 0xA2, 0x4A)).weak());
                             ui.label(RichText::new(name).size(12.0).color(theme::TEXT.gamma_multiply(0.4)));
@@ -500,13 +576,13 @@ impl CrateApp {
                     };
                     r.on_hover_text(why);
                 }
-                let c = egui::Button::new(RichText::new("Cancel").size(13.0).color(Color32::from_rgb(0xF2, 0x8B, 0x82))).fill(theme::DANGER_FILL).stroke(egui::Stroke::new(1.0, theme::DANGER_LINE)).corner_radius(8.0).min_size(egui::vec2(96.0, 36.0));
-                if ui.add(c).on_hover_text("Clears every choice back to the defaults").clicked() {
+                let c = egui::Button::new(RichText::new("Reset choices").size(12.5).color(theme::TEXT_2)).fill(theme::BOARD_RAISE).stroke(egui::Stroke::new(1.0, theme::LINE2)).corner_radius(8.0).min_size(egui::vec2(114.0, 36.0));
+                if ui.add(c).on_hover_text("Resets every choice back to the defaults").clicked() {
                     self.export.reset();
                 }
             });
             ui.add_space(6.0);
-            ui.label(RichText::new("Cancel clears every choice back to the defaults").size(12.0).color(theme::GREY));
+            ui.label(RichText::new("Reset choices clears every choice back to the defaults").size(12.0).color(theme::GREY));
             if send_clicked {
                 if let Some(db) = db_path {
                     self.trigger_lan_transfer(&db);
@@ -550,13 +626,13 @@ impl CrateApp {
                 };
                 r.on_hover_text(why);
             }
-            let c = egui::Button::new(RichText::new("Cancel").size(13.0).color(Color32::from_rgb(0xF2, 0x8B, 0x82))).fill(theme::DANGER_FILL).stroke(egui::Stroke::new(1.0, theme::DANGER_LINE)).corner_radius(8.0).min_size(egui::vec2(96.0, 36.0));
-            if ui.add(c).on_hover_text("Clears every choice back to the defaults").clicked() {
+            let c = egui::Button::new(RichText::new("Reset choices").size(12.5).color(theme::TEXT_2)).fill(theme::BOARD_RAISE).stroke(egui::Stroke::new(1.0, theme::LINE2)).corner_radius(8.0).min_size(egui::vec2(114.0, 36.0));
+            if ui.add(c).on_hover_text("Resets every choice back to the defaults").clicked() {
                 self.export.reset();
             }
         });
         ui.add_space(6.0);
-        ui.label(RichText::new("Cancel clears every choice back to the defaults").size(12.0).color(theme::GREY));
+        ui.label(RichText::new("Reset choices clears every choice back to the defaults").size(12.0).color(theme::GREY));
         if go {
             self.start_export(dests, bytes, tracks as u64);
         }

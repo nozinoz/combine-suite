@@ -29,10 +29,10 @@ fn card(ui: &mut egui::Ui, w: f32, compact: bool, title: &str, sub: &str, body: 
         // PRF-052: 232/282/260/161 at 1920x1080; compact grid fits all 4 rows cleanly inside 1440x800 without scroll clipping (PRF-008)
         let h = if compact {
             match title {
-                "DECKS and this library" | "Pre-listen audio" => 102.0,
-                "Stems storage" | "Soulseek account" => 136.0,
-                "Other devices" | "Import, export and mashups" => 126.0,
-                _ => 82.0,
+                "DECKS and this library" | "Pre-listen audio" => 116.0,
+                "Stems storage" | "Soulseek account" => 152.0,
+                "Other devices" | "Import, export and mashups" => 140.0,
+                _ => 96.0,
             }
         } else {
             match title {
@@ -42,15 +42,11 @@ fn card(ui: &mut egui::Ui, w: f32, compact: bool, title: &str, sub: &str, body: 
                 _ => 161.0,
             }
         };
-        ui.set_min_height((h - (margin as f32 * 2.0 + 2.0)).max(56.0));
+        ui.set_min_height((h - (margin as f32 * 2.0 + 2.0)).max(64.0));
         ui.label(RichText::new(title).size(if compact { 13.0 } else { 15.0 }).color(theme::TEXT));
-        ui.add_space(if compact { 1.0 } else { 2.0 });
-        if compact {
-            ui.add(egui::Label::new(RichText::new(sub).size(10.0).color(theme::GREY)).truncate()).on_hover_text(sub);
-        } else {
-            ui.add(egui::Label::new(RichText::new(sub).size(12.0).color(theme::GREY)).wrap());
-        }
-        ui.add_space(if compact { 3.0 } else { 12.0 });
+        ui.add_space(if compact { 2.0 } else { 3.0 });
+        ui.add(egui::Label::new(RichText::new(sub).size(if compact { 10.5 } else { 12.0 }).color(theme::GREY)).wrap());
+        ui.add_space(if compact { 4.0 } else { 12.0 });
         ui.spacing_mut().item_spacing = egui::vec2(8.0, if compact { 2.0 } else { 12.0 });
         ui.spacing_mut().interact_size.y = if compact { 19.0 } else { 34.0 };
         body(ui);
@@ -71,23 +67,95 @@ fn label(ui: &mut egui::Ui, lw: f32, row_h: f32, text: &str) {
     });
 }
 
-/// The installed DECKS/Harvesta version (`version=` in its `--build-info` line), read once; None when it is not installed.
+/// The installed DECKS/Harvesta version (`version=` in its `--build-info` line); re-checks after a short TTL so newly installed DECKS appears without restart.
 fn decks_version() -> Option<String> {
-    static V: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
-    V.get_or_init(|| {
-        let exe = super::mashup_page::decks_exe()?;
-        let out = std::process::Command::new(exe).arg("--build-info").output().ok()?;
-        String::from_utf8_lossy(&out.stdout).split_whitespace().find_map(|w| w.strip_prefix("version=").map(str::to_string))
-    })
-    .clone()
+    type CacheEntry = (
+        std::time::Instant,
+        Option<PathBuf>,
+        Option<std::time::SystemTime>,
+        Option<String>,
+    );
+    static CACHE: std::sync::Mutex<Option<CacheEntry>> = std::sync::Mutex::new(None);
+    let mut guard = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((at, _, _, ver)) = guard.as_ref() {
+        let ttl = if ver.is_some() {
+            std::time::Duration::from_secs(10)
+        } else {
+            std::time::Duration::from_secs(2)
+        };
+        if at.elapsed() < ttl {
+            return ver.clone();
+        }
+    }
+    let exe = crate::setup_apps::find_decks_exe();
+    let mtime = exe.as_ref().and_then(|p| std::fs::metadata(p).and_then(|m| m.modified()).ok());
+    if let Some((_, prev_exe, prev_mtime, prev_ver)) = guard.as_ref() {
+        if *prev_exe == exe && *prev_mtime == mtime && prev_ver.is_some() {
+            let v = prev_ver.clone();
+            *guard = Some((std::time::Instant::now(), exe, mtime, v.clone()));
+            return v;
+        }
+    }
+    let ver = exe.as_ref().and_then(|p| {
+        let out = std::process::Command::new(p).arg("--build-info").output().ok()?;
+        String::from_utf8_lossy(&out.stdout)
+            .split_whitespace()
+            .find_map(|w| w.strip_prefix("version=").map(str::to_string))
+    });
+    *guard = Some((std::time::Instant::now(), exe, mtime, ver.clone()));
+    ver
+}
+
+/// Unified Soulseek connection status badge shared across Prefs and Get Music.
+pub(super) fn soulseek_status_badge(
+    status: &crate::soulseek::ConnectionState,
+    configured: bool,
+) -> (String, Color32, Color32, Color32) {
+    use crate::soulseek::ConnectionState;
+    match status {
+        ConnectionState::Connected { username, .. } => (
+            format!("Connected as {username}"),
+            theme::OK_FILL,
+            theme::OK_LINE,
+            theme::OK_TEXT,
+        ),
+        ConnectionState::Connecting => (
+            "Connecting\u{2026}".to_string(),
+            theme::WARN_FILL,
+            theme::WARN_LINE,
+            theme::WARN_TEXT,
+        ),
+        ConnectionState::Error(_) => (
+            "Connection error".to_string(),
+            theme::DANGER_FILL,
+            theme::DANGER_LINE,
+            theme::DANGER,
+        ),
+        ConnectionState::Disconnected => (
+            if configured {
+                "Disconnected".to_string()
+            } else {
+                "Not signed in".to_string()
+            },
+            theme::BOARD_RAISE,
+            theme::LINE2,
+            theme::GREY,
+        ),
+    }
+}
+
+fn badge_pill(ui: &mut egui::Ui, text: &str, fill: Color32, line: Color32, ink: Color32) -> egui::Response {
+    let g = ui.painter().layout_no_wrap(text.to_string(), egui::FontId::proportional(11.0), ink);
+    let (r, resp) = ui.allocate_exact_size(egui::vec2(g.size().x + 16.0, 22.0), egui::Sense::hover());
+    ui.painter().rect_filled(r, 11.0, fill);
+    ui.painter().rect_stroke(r, 11.0, egui::Stroke::new(1.0, line), egui::StrokeKind::Inside);
+    ui.painter().text(r.center(), egui::Align2::CENTER_CENTER, text, egui::FontId::proportional(11.0), ink);
+    resp
 }
 
 fn pill(ui: &mut egui::Ui, text: &str, green: bool) {
     let col = if green { theme::OK_TEXT } else { theme::GREY };
-    let g = ui.painter().layout_no_wrap(text.to_string(), egui::FontId::proportional(11.0), col);
-    let (r, _) = ui.allocate_exact_size(egui::vec2(g.size().x + 16.0, 22.0), egui::Sense::hover());
-    ui.painter().rect_filled(r, 11.0, col.gamma_multiply(0.18));
-    ui.painter().text(r.center(), egui::Align2::CENTER_CENTER, text, egui::FontId::proportional(11.0), col);
+    badge_pill(ui, text, col.gamma_multiply(0.18), Color32::TRANSPARENT, col);
 }
 
 pub(super) fn switch(ui: &mut egui::Ui, on: bool, id: &str) -> bool {
@@ -224,18 +292,27 @@ impl CrateApp {
                     ui.vertical(|ui| {
                         ui.set_width(card_w);
                         ui.set_max_width(card_w);
-                        card(ui, card_w, compact, "DECKS and this library", "Crate builds and curates your library. DECKS loads the same library to play from, so a playlist, cue or grid changed in either one is the same everywhere.", |ui| {
+                        card(ui, card_w, compact, "DECKS and this library", "Crate builds your library; DECKS loads the same database so playlists, cues and grids stay in sync.", |ui| {
                             ui.horizontal(|ui| {
                                 label(ui, lw, row_h, "Library");
-                                ui.add(egui::Label::new(RichText::new(&lib_dir).size(12.5).color(theme::TEXT)).truncate()).on_hover_text(&lib_dir);
+                                let open_btn_w = 84.0;
+                                let path_w = (card_inner_w - lw - open_btn_w - 16.0).max(80.0);
+                                ui.allocate_ui_with_layout(egui::vec2(path_w, row_h), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                                    ui.set_max_width(path_w);
+                                    ui.add(egui::Label::new(RichText::new(&lib_dir).size(12.5).color(theme::TEXT)).truncate()).on_hover_text(&lib_dir);
+                                });
+                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                    if ui.add(egui::Button::new(RichText::new("Open folder").size(11.0)).fill(theme::BOARD_RAISE).stroke(egui::Stroke::new(1.0, theme::LINE2)).corner_radius(5.0)).clicked() {
+                                        let _ = std::process::Command::new("explorer").arg(&self.dir).spawn();
+                                    }
+                                });
                             });
                             ui.horizontal(|ui| {
                                 label(ui, lw, row_h, "DECKS");
-                                // PRF-011: the version is read once from the installed program (its --build-info line)
                                 let ver = decks_version();
                                 let text = match &ver {
-                                    Some(v) => format!("{v} on this laptop \u{00B7} uses this library"),
-                                    None => "not found on this laptop".to_string(),
+                                    Some(v) => format!("{v} \u{00B7} uses this library"),
+                                    None => "Not installed".to_string(),
                                 };
                                 let max_lbl = (card_inner_w - lw - 110.0).max(80.0);
                                 ui.allocate_ui_with_layout(egui::vec2(max_lbl, row_h), egui::Layout::left_to_right(egui::Align::Center), |ui| {
@@ -264,7 +341,11 @@ impl CrateApp {
                             Some(stems_store::check_budget(&store_dir, limit_gb, warn_pct, free_bytes))
                         };
                         let free = free_bytes.map(crate::drives::free_text).unwrap_or_else(|| "unknown".into());
-                        card(ui, card_w, compact, "Stems storage", "Stems are never made for every song. You make them yourself. Crate watches the space they use and warns you before C: fills up.", |ui| {
+                        let drv_label = {
+                            let d = store_root.trim_end_matches('\\');
+                            if d.is_empty() { "Drive" } else { d }
+                        };
+                        card(ui, card_w, compact, "Stems storage", "Stems are made only when you ask. Crate watches their size and warns you before your drive fills up.", |ui| {
                             let (bar, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 10.0), egui::Sense::hover());
                             ui.painter().rect_filled(bar, 5.0, theme::BOARD_RAISE);
                             // no stems exist yet, so nothing is filled; CRATE_SHOT_FIXTURE draws the board's sample reading (PRF-018), not a measurement
@@ -286,13 +367,12 @@ impl CrateApp {
                                 "Stems use 38.6 GB of your 60 GB limit \u{00B7} 412 tracks have stems \u{00B7} C: has 410 GB free".to_string()
                             } else if let Some(ref b) = budget {
                                 let used_gb = b.used_bytes as f64 / (1024.0 * 1024.0 * 1024.0);
-                                let drv = store_root.trim_end_matches('\\');
                                 format!(
-                                    "Stems use {used_gb:.1} GB of your {limit_gb:.0} GB limit \u{00B7} {} stem folders \u{00B7} {drv} has {free} free",
+                                    "Stems use {used_gb:.1} GB of your {limit_gb:.0} GB limit \u{00B7} {} stem folders \u{00B7} {drv_label} has {free} free",
                                     b.track_dirs
                                 )
                             } else {
-                                format!("Stems use 0 GB of your {limit_gb:.0} GB limit \u{00B7} 0 tracks have stems \u{00B7} C: has {free} free")
+                                format!("Stems use 0 GB of your {limit_gb:.0} GB limit \u{00B7} 0 tracks have stems \u{00B7} {drv_label} has {free} free")
                             };
                             ui.add(egui::Label::new(RichText::new(line).size(11.5).color(theme::GREY)).truncate());
                             if !compact {
@@ -320,7 +400,7 @@ impl CrateApp {
                                 }
                             });
                         });
-                        card(ui, card_w, compact, "Other devices", "Open another computer's library over your own network, copy tracks between them, and keep chosen playlists in sync. Nothing goes through the internet.", |ui| {
+                        card(ui, card_w, compact, "Other devices", "Open another computer's library over your local network, copy tracks, and sync chosen playlists.", |ui| {
                             // PRF-027..029: fixture shows the board's three sample rows; real runs show live Combine Link peers with Browse action (NB-010)
                             if super::get_music_fixture::on() {
                                 for (name, pill_text, green, note) in [("Mini PC", "online", true, "4,020 tracks"), ("Carbon", "online", true, "2,870 tracks"), ("Gig laptop", "offline", false, "syncs when back on your network")] {
@@ -332,7 +412,8 @@ impl CrateApp {
                                 }
                             } else {
                                 let tracks = self.library.as_ref().ok().and_then(|l| l.handle.status().ok()).map(|s| s.records).unwrap_or(0);
-                                crate::lan_peers::start_discovery("This laptop".to_string(), tracks as u64);
+                                let dev_name = std::env::var("COMPUTERNAME").unwrap_or_else(|_| "This computer".to_string());
+                                crate::lan_peers::start_discovery(dev_name, tracks as u64);
                                 if self.remote_browse.peers.is_empty() {
                                     ui.label(RichText::new("No other devices found on your network").size(12.0).color(theme::GREY));
                                 } else {
@@ -498,6 +579,9 @@ impl CrateApp {
                                 }
                             });
                             let auto_on = p.on("slsk_connect", true);
+                            let slsk_configured = saved_creds.is_some() || (!cur_name.trim().is_empty() && !cur_pass.is_empty());
+                            let forget_confirm_id = egui::Id::unique("slsk-forget-confirm");
+                            let confirming_forget = ui.ctx().data(|d| d.get_temp::<bool>(forget_confirm_id)).unwrap_or(false);
                             ui.horizontal(|ui| {
                                 label(ui, lw, row_h, "Connect when Crate starts");
                                 if switch(ui, auto_on, "slsk-connect") {
@@ -505,26 +589,23 @@ impl CrateApp {
                                     creds_dirty = true;
                                 }
                                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                    let (badge_txt, b_fill, b_line, b_ink) = soulseek_status_badge(&slsk_snap.status, slsk_configured);
                                     let can_connect = !cur_name.trim().is_empty() && !cur_pass.is_empty();
                                     match &slsk_snap.status {
-                                        crate::soulseek::ConnectionState::Connected { username, .. } => {
+                                        crate::soulseek::ConnectionState::Connected { .. } => {
+                                            ui.ctx().data_mut(|d| d.remove::<bool>(forget_confirm_id));
                                             if ui.add(egui::Button::new(RichText::new("Disconnect").size(11.5)).fill(theme::BOARD_RAISE).stroke(egui::Stroke::new(1.0, theme::LINE2)).corner_radius(6.0)).clicked() {
                                                 crate::soulseek::client().disconnect();
                                             }
-                                            pill(ui, &format!("Connected as {username}"), true);
+                                            badge_pill(ui, &badge_txt, b_fill, b_line, b_ink);
                                         }
                                         crate::soulseek::ConnectionState::Connecting => {
-                                            pill(ui, "Connecting\u{2026}", false);
+                                            ui.ctx().data_mut(|d| d.remove::<bool>(forget_confirm_id));
+                                            badge_pill(ui, &badge_txt, b_fill, b_line, b_ink);
                                         }
-                                        _ => {
-                                            if saved_creds.is_some()
-                                                && ui.add(egui::Button::new(RichText::new("Forget").size(11.5)).fill(theme::BOARD_RAISE).stroke(egui::Stroke::new(1.0, theme::LINE2)).corner_radius(6.0)).clicked()
-                                            {
-                                                let _ = crate::soulseek::clear_credentials();
-                                                p.set("slsk_user", "");
-                                                p.set("slsk_pass", "");
-                                            }
+                                        err_or_disc => {
                                             if ui.add_enabled(can_connect, egui::Button::new(RichText::new("Connect").size(11.5).color(if can_connect { theme::ACCENT_TEXT } else { theme::GREY })).fill(theme::ACCENT_FILL).stroke(egui::Stroke::new(1.0, theme::ACCENT_LINE)).corner_radius(6.0)).clicked() {
+                                                ui.ctx().data_mut(|d| d.remove::<bool>(forget_confirm_id));
                                                 let u = cur_name.trim().to_string();
                                                 let _ = crate::soulseek::save_credentials(&crate::soulseek::Credentials {
                                                     username: u.clone(),
@@ -532,6 +613,11 @@ impl CrateApp {
                                                     auto_connect: p.on("slsk_connect", true),
                                                 });
                                                 crate::soulseek::client().connect(&u, &cur_pass);
+                                            }
+                                            ui.add_space(8.0);
+                                            let b_resp = badge_pill(ui, &badge_txt, b_fill, b_line, b_ink);
+                                            if let crate::soulseek::ConnectionState::Error(msg) = err_or_disc {
+                                                b_resp.on_hover_text(msg);
                                             }
                                         }
                                     }
@@ -544,15 +630,52 @@ impl CrateApp {
                                     auto_connect: p.on("slsk_connect", true),
                                 });
                             }
-                            pick(ui, lw, row_h, &mut p, "Sharing", "slsk_share", 210.0, &opts(&["Share only what you choose", "Share nothing"]));
+                            ui.horizontal(|ui| {
+                                pick(ui, lw, row_h, &mut p, "Sharing", "slsk_share", 190.0, &opts(&["Share only what you choose", "Share nothing"]));
+                                if saved_creds.is_some() && !matches!(slsk_snap.status, crate::soulseek::ConnectionState::Connected { .. } | crate::soulseek::ConnectionState::Connecting) {
+                                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                        if confirming_forget {
+                                            if ui.add(egui::Button::new(RichText::new("Keep").size(11.0)).fill(theme::BOARD_RAISE).stroke(egui::Stroke::new(1.0, theme::LINE2)).corner_radius(5.0)).clicked() {
+                                                ui.ctx().data_mut(|d| d.remove::<bool>(forget_confirm_id));
+                                            }
+                                            if ui.add(egui::Button::new(RichText::new("Confirm forget").size(11.0).color(theme::DANGER)).fill(theme::DANGER_FILL).stroke(egui::Stroke::new(1.0, theme::DANGER_LINE)).corner_radius(5.0)).clicked() {
+                                                let _ = crate::soulseek::clear_credentials();
+                                                p.set("slsk_user", "");
+                                                p.set("slsk_pass", "");
+                                                ui.ctx().data_mut(|d| d.remove::<bool>(forget_confirm_id));
+                                            }
+                                        } else if ui.add(egui::Button::new(RichText::new("Forget saved\u{2026}").size(11.0).color(theme::GREY)).fill(theme::BOARD_RAISE).stroke(egui::Stroke::new(1.0, theme::LINE2)).corner_radius(5.0)).on_hover_text("Remove saved Soulseek username and password").clicked() {
+                                            ui.ctx().data_mut(|d| d.insert_temp(forget_confirm_id, true));
+                                        }
+                                    });
+                                }
+                            });
                         });
                         card(ui, card_w, compact, "Import, export and mashups", "Defaults for Import, Export and Render. You can still change them each time.", |ui| {
                             pick(ui, lw, row_h, &mut p, "Music files on import", "imp_files", 210.0, &opts(&["Copy into the Crate library", "Leave where they are"]));
                             pick(ui, lw, row_h, &mut p, "Track already in Crate: cues", "imp_cues", 190.0, &opts(&["Keep both", "Keep mine", "Use the imported ones"]));
                             pick(ui, lw, row_h, &mut p, "Track already in Crate: grids", "imp_grids", 190.0, &opts(&["Keep mine", "Use the imported ones"]));
-                            pick(ui, lw, row_h, &mut p, "Rendered mashups go to", "mashup_dir", 210.0, &[format!("{lib_dir}\\Mashups")]);
+                            ui.horizontal(|ui| {
+                                label(ui, lw, row_h, "Rendered mashups go to");
+                                let mashup_path = self.dir.join("Mashups");
+                                let lib_folder = self.dir.file_name().and_then(|n| n.to_str()).unwrap_or("Library");
+                                let short_mashup = format!("{lib_folder}\\Mashups");
+                                let open_btn_w = 84.0;
+                                let text_w = (card_inner_w - lw - open_btn_w - 16.0).max(80.0);
+                                ui.allocate_ui_with_layout(egui::vec2(text_w, row_h), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                                    ui.set_max_width(text_w);
+                                    ui.add(egui::Label::new(RichText::new(&short_mashup).size(12.0).color(theme::TEXT)).truncate())
+                                        .on_hover_text(mashup_path.display().to_string());
+                                });
+                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                    if ui.add(egui::Button::new(RichText::new("Open folder").size(11.0)).fill(theme::BOARD_RAISE).stroke(egui::Stroke::new(1.0, theme::LINE2)).corner_radius(5.0)).clicked() {
+                                        let target = if mashup_path.is_dir() { mashup_path.clone() } else { self.dir.clone() };
+                                        let _ = std::process::Command::new("explorer").arg(target).spawn();
+                                    }
+                                });
+                            });
                         });
-                        card(ui, card_w, compact, "Library", "How Crate shows things in the library. This changes only what you see: your files and tags are not touched.", |ui| {
+                        card(ui, card_w, compact, "Library", "How Crate displays your library. This changes only what you see: your music files are untouched.", |ui| {
                             ui.horizontal(|ui| {
                                 label(ui, lw, row_h, "Key notation");
                                 let mut now = keys::current();
