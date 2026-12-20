@@ -380,6 +380,16 @@ pub fn hint(ui: &mut Ui, text: &str) {
     });
 }
 
+pub fn warn_hint(ui: &mut Ui, text: &str) {
+    ui.horizontal(|ui| {
+        ui.add_space(label_w());
+        ui.vertical(|ui| {
+            ui.set_max_width(310.0);
+            ui.add(egui::Label::new(RichText::new(text).small().color(Color32::from_rgb(240, 175, 70))).wrap());
+        });
+    });
+}
+
 /// A read-only value box (dark field).
 fn value_box(ui: &mut Ui, text: &str, w: f32) {
     let (r, _) = ui.allocate_exact_size(vec2(w * scale(), row_h()), Sense::hover());
@@ -860,10 +870,26 @@ impl App {
                     return;
                 }
                 ui.horizontal(|ui| {
-                    if ui.button("Reset Settings to Default").clicked() {
-                        self.reset_settings(eng);
-                        changed = true;
+                    if !self.confirm_reset_settings {
+                        let rst = egui::Button::new(egui::RichText::new("Reset Settings to Default").color(Color32::from_rgb(245, 200, 200)))
+                            .fill(Color32::from_rgb(105, 34, 34));
+                        if ui.add(rst).on_hover_text("Reset all preferences and layout settings to defaults").clicked() {
+                            self.confirm_reset_settings = true;
+                        }
+                    } else {
+                        ui.label(egui::RichText::new("Reset all settings?").small().color(Color32::from_rgb(240, 140, 90)));
+                        let confirm = egui::Button::new(egui::RichText::new("Confirm Reset").color(Color32::WHITE))
+                            .fill(Color32::from_rgb(165, 38, 38));
+                        if ui.add(confirm).clicked() {
+                            self.reset_settings(eng);
+                            self.confirm_reset_settings = false;
+                            changed = true;
+                        }
+                        if ui.button("Cancel").clicked() {
+                            self.confirm_reset_settings = false;
+                        }
                     }
+                    ui.add_space(12.0);
                     if ui.button("   Import   ").on_hover_text("Load preferences from a file").clicked() {
                         self.want_import = true;
                     }
@@ -873,6 +899,7 @@ impl App {
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         ui.add_space(6.0);
                         if ui.button("     Close     ").clicked() {
+                            self.confirm_reset_settings = false;
                             close = true;
                         }
                     });
@@ -935,16 +962,29 @@ impl App {
                     };
                     let strip = Rect::from_min_max(pos2(screen.left(), screen.bottom() - 40.0), screen.right_bottom());
                     ui.painter().rect_filled(strip, CornerRadius::ZERO, DIALOG_BG);
-                    let pressed = |ui: &mut Ui, r: Rect, id: &str, text: &str| {
+                    let pressed_style = |ui: &mut Ui, r: Rect, id: &str, text: &str, base: Color32, hover: Color32| {
                         let resp = ui.interact(r, ui.scope_id().with(id), Sense::click());
-                        let fill = if resp.hovered() { grey(64) } else { grey(49) };
+                        let fill = if resp.hovered() { hover } else { base };
                         ui.painter().rect_filled(r, CornerRadius::from(1.0), fill);
                         ui.painter().text(r.center(), Align2::CENTER_CENTER, text, font(21.0), grey(225));
                         resp.clicked()
                     };
-                    if pressed(ui, bar(0.015, 0.244), "p_reset", "Reset Settings to Default") {
-                        self.reset_settings(eng);
-                        changed = true;
+                    let pressed = |ui: &mut Ui, r: Rect, id: &str, text: &str| {
+                        pressed_style(ui, r, id, text, grey(49), grey(64))
+                    };
+                    if !self.confirm_reset_settings {
+                        if pressed_style(ui, bar(0.015, 0.244), "p_reset", "Reset Settings to Default", Color32::from_rgb(105, 34, 34), Color32::from_rgb(138, 44, 44)) {
+                            self.confirm_reset_settings = true;
+                        }
+                    } else {
+                        if pressed_style(ui, bar(0.015, 0.145), "p_reset_ok", "Confirm Reset", Color32::from_rgb(165, 38, 38), Color32::from_rgb(195, 48, 48)) {
+                            self.reset_settings(eng);
+                            self.confirm_reset_settings = false;
+                            changed = true;
+                        }
+                        if pressed(ui, bar(0.153, 0.244), "p_reset_no", "Cancel") {
+                            self.confirm_reset_settings = false;
+                        }
                     }
                     if pressed(ui, bar(0.262, 0.372), "p_import", "Import") {
                         self.want_import = true;
@@ -953,6 +993,7 @@ impl App {
                         self.want_export = true;
                     }
                     if pressed(ui, bar(0.873, 0.983), "p_close", "Close") {
+                        self.confirm_reset_settings = false;
                         close = true;
                     }
                 });
@@ -1193,7 +1234,7 @@ impl App {
                     if rates.is_empty() && drv == crate::audio::ASIO {
                         ui.label(NOT_YET_OPENED);
                     }
-                    for r in rates {
+                    for &r in &rates {
                         if ui.selectable_label(rate as u32 == r, format!("{r} Hz")).clicked() && rate as u32 != r {
                             crate::audio::set_preferred_rate(r);
                             self.restart_audio = true;
@@ -1221,7 +1262,7 @@ impl App {
             let drag_id = ui.scope_id().with("buffer_size_drag");
             row(ui, "Buffer Size", |ui| {
                 let sense = if can_set { Sense::click_and_drag() } else { Sense::hover() };
-                let (r, resp) = ui.allocate_exact_size(vec2(162.0 * scale(), row_h()), sense);
+                let (r, resp) = ui.allocate_exact_size(vec2(154.0 * scale(), row_h()), sense);
                 let mut pending: Option<u32> = ui.data(|d| d.get_temp(drag_id));
                 if can_set {
                     if let Some(p) = resp.interact_pointer_pos().filter(|_| resp.dragged() || resp.clicked()) {
@@ -1254,8 +1295,8 @@ impl App {
                     resp.on_hover_text("Set by the sound card");
                 }
                 ui.add_space(-ui.spacing().item_spacing.x);
-                let txt = if shown > 0 { format!("{shown}") } else { "-".into() };
-                centred_box(ui, &txt, 83.0, Color32::WHITE, DISPLAY);
+                let txt = if shown > 0 { format!("{shown} samples") } else { "-".into() };
+                centred_box(ui, &txt, 90.0, Color32::WHITE, DISPLAY);
                 // HV-060 (asked by the user): the original's Settings button on Windows, the driver's own control panel
                 if drv == crate::audio::ASIO {
                     let waiting = PANEL_ASK.with(|p| p.borrow().0.is_some());
@@ -1302,7 +1343,7 @@ impl App {
             // shows it; otherwise the buffer again
             let cols = latency_columns(frames, rate, reported);
             let col_w = [82.0, 82.0, 82.0];
-            row(ui, "Latency :", |ui| {
+            row(ui, "Latency", |ui| {
                 for (i, (name, _)) in cols.iter().enumerate() {
                     let (r, _) = ui.allocate_exact_size(vec2(col_w[i] * scale(), row_h() * 0.75), Sense::hover());
                     ui.painter().text(r.center(), Align2::CENTER_CENTER, *name, font(fs(11.0)), grey(205));
@@ -1320,6 +1361,22 @@ impl App {
             });
             if let Some((i, o)) = reported {
                 hint(ui, &reported_text(i, o, rate));
+            }
+            let active_dev = self.main_device.as_deref().or(self.default_device.as_deref()).unwrap_or("");
+            let dev_low = active_dev.to_ascii_lowercase();
+            if dev_low.contains("bluetooth") || dev_low.contains("airpods") || dev_low.contains("hands-free") || dev_low.contains("hdmi") {
+                warn_hint(ui, "Warning: Bluetooth / HDMI outputs add high, variable latency and are unsuitable for beatmatching.");
+            }
+            let pref_rate = crate::audio::preferred_rate();
+            let rate_u32 = rate.round() as u32;
+            let rate_mismatch = (pref_rate > 0 && pref_rate != rate_u32) || (!rates.is_empty() && !rates.contains(&rate_u32));
+            if rate_mismatch {
+                let msg = if pref_rate > 0 && pref_rate != rate_u32 {
+                    format!("Sample-rate mismatch: device is running at {rate_u32} Hz (preferred {pref_rate} Hz).")
+                } else {
+                    format!("Sample-rate notice: active rate {rate_u32} Hz differs from device list {rates:?}.")
+                };
+                warn_hint(ui, &msg);
             }
             // the original's other Audio Setup sections; they belong to its hardware features
             // (vertical gaps as in picture 3)
@@ -1425,9 +1482,7 @@ impl App {
                     .on_hover_text("Each playing deck (track reading and key lock) runs on its own processor core. Off is the safest for live use. Turn off when another real-time program needs the cores.")
                     .changed();
             });
-            row(ui, "", |ui| {
-                ui.label(egui::RichText::new("Off is the safest for live use. On, a stem job finishing can cause a short glitch (being fixed).").small().color(grey(0x90)));
-            });
+            hint(ui, "Off is safest for live booth use; a finishing background stem job can cause a brief audio glitch when On.");
         }
         // HV-093: a graphics backend Harvesta gave up on (shown only then)
         let gone = crate::gpu::given_up(&crate::gpu::data_dir());
@@ -2717,6 +2772,11 @@ impl App {
                         }
                     });
             });
+            let photon_wanted = self.prefs.stems_backend == crate::stems::StemsBackend::Photon
+                || self.prefs.stems_algorithm == combine_engine::stems::StemAlgorithm::DrumSep;
+            if photon_wanted && !crate::stems::photon_ready() {
+                warn_hint(ui, "Warning: Photon / DrumSep selected, but Photon is not ready. Live stems automatically fall back to ONNX (Auto) — install Photon via Combine Package Manager -> Stems & Packs.");
+            }
             row(ui, "Stem De-Bleed", |ui| {
                 let cur = self.prefs.stems_debleed;
                 egui::ComboBox::from_id_salt("stems_debleed")
@@ -2808,10 +2868,12 @@ impl App {
                     let _ = std::process::Command::new("explorer").arg(&info.dir).spawn();
                 }
             });
-            row(ui, "", |ui| {
-                let note = if crate::stems::can_separate() { "Generate Stems (track or playlist menu) makes them while no deck plays." } else { "The stems models are not in DECKS's data folder: stems cannot be made here." };
-                ui.label(egui::RichText::new(note).small());
-            });
+            let note = if crate::stems::can_separate() {
+                "Generate Stems (track or playlist menu) separates tracks while no deck plays."
+            } else {
+                "Stem models are not installed: download in Preferences > Stems model below or Combine Package Manager -> Stems & Packs."
+            };
+            hint(ui, note);
             // HV-121: the stems model is its own hash-checked download
             sub_title(ui, "Stems model");
             row(ui, "", |ui| {
@@ -2823,7 +2885,7 @@ impl App {
                 let busy = matches!(st, crate::model_dl::ModelState::Checking | crate::model_dl::ModelState::Downloading { .. });
                 // like the updater (HV-118): not while a deck plays or DJ power mode is on
                 let waiting = crate::update::busy();
-                if ui.add_enabled(!busy && !waiting, egui::Button::new("Download stem model")).on_hover_text("Fetches the stems model (about 310 MB) into DECKS's data folder, checks it, and keeps it: it is only fetched again when it changes. Stems work as soon as it is there. Not while a deck plays or DJ power mode is on.").clicked() {
+                if ui.add_enabled(!busy && !waiting, egui::Button::new("Download stem model")).on_hover_text("Fetches the stems model (~475 MB, 33 files) into DECKS's data folder, checks hashes, and keeps them unless updated. Or install via Combine Package Manager -> Stems & Packs. Not while a deck plays or DJ power mode is on.").clicked() {
                     dl.download();
                 }
                 if st != crate::model_dl::ModelState::Idle {

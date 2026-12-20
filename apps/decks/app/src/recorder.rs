@@ -45,6 +45,8 @@ pub struct RecInfo {
     pub frames: Arc<Mutex<Vec<u64>>>,
     /// The writer has finished its last file (header written) and stopped, however it ended.
     pub finished: Arc<std::sync::atomic::AtomicBool>,
+    /// First write/header/split error encountered by the writer thread, if any.
+    pub error: Arc<Mutex<Option<String>>>,
 }
 
 /// Sets the writer's `finished` flag when the writer thread ends, on every way out of it.
@@ -170,24 +172,34 @@ pub fn start(dir: &Path, prefix: &str, sr: u32, split_bytes: u64) -> Result<(Sen
     let file = File::create(&first).map_err(|e| e.to_string())?;
     let limit = if split_bytes == 0 { MAX_SPLIT_MB as u64 * 1024 * 1024 } else { split_bytes.max(HEADER + 4) }.min(MAX_SPLIT_MB as u64 * 1024 * 1024);
     let (tx, rx): (Sender<RecMsg>, Receiver<RecMsg>) = channel();
-    let info = RecInfo { path: Arc::new(Mutex::new(first)), bytes: Arc::new(AtomicU64::new(HEADER)), done: Arc::new(Mutex::new(Vec::new())), frames: Arc::new(Mutex::new(Vec::new())), finished: Arc::new(std::sync::atomic::AtomicBool::new(false)) };
+    let info = RecInfo { path: Arc::new(Mutex::new(first)), bytes: Arc::new(AtomicU64::new(HEADER)), done: Arc::new(Mutex::new(Vec::new())), frames: Arc::new(Mutex::new(Vec::new())), finished: Arc::new(std::sync::atomic::AtomicBool::new(false)), error: Arc::new(Mutex::new(None)) };
     let inf = info.clone();
     let dir = dir.to_path_buf();
     std::thread::spawn(move || {
         let _finished = FinishedOnDrop(inf.finished.clone());
+        let set_err = |msg: String| {
+            crate::health::event("recorder", &msg);
+            if let Ok(mut e) = inf.error.lock() {
+                if e.is_none() {
+                    *e = Some(msg);
+                }
+            }
+        };
         let mut w = BufWriter::new(file);
-        if write_header(&mut w, sr, 0).is_err() {
+        if let Err(e) = write_header(&mut w, sr, 0) {
+            let p = inf.path.lock().unwrap().to_string_lossy().into_owned();
+            set_err(format!("Recording WAV header write failed for {p}: {e}"));
             return;
         }
         let mut data: u64 = 0;
-        let finish = |w: BufWriter<File>, data: u64| {
+        let finish = |w: BufWriter<File>, data: u64| -> Result<(), String> {
             let mut w = w;
-            let _ = w.flush();
-            if let Ok(mut f) = w.into_inner() {
-                let _ = f.seek(SeekFrom::Start(0));
-                let _ = write_header(&mut f, sr, data.min(u32::MAX as u64 - 64) as u32);
-                let _ = f.flush();
-            }
+            w.flush().map_err(|e| format!("flush failed: {e}"))?;
+            let mut f = w.into_inner().map_err(|e| format!("flush failed: {}", e.error()))?;
+            f.seek(SeekFrom::Start(0)).map_err(|e| format!("seek failed: {e}"))?;
+            write_header(&mut f, sr, data.min(u32::MAX as u64 - 64) as u32).map_err(|e| format!("header finalize failed: {e}"))?;
+            f.flush().map_err(|e| format!("flush failed: {e}"))?;
+            Ok(())
         };
         // close the file and open the next one, without losing a sample
         // the health log: each file as it is finished, with its length
@@ -195,26 +207,35 @@ pub fn start(dir: &Path, prefix: &str, sr: u32, split_bytes: u64) -> Result<(Sen
             let frames = data / 4;
             crate::health::event("recorder", &format!("file {}: {frames} frames ({:.1} s)", p.to_string_lossy(), frames as f64 / sr.max(1) as f64));
         };
-        let next = |w: BufWriter<File>, data: u64| -> Option<BufWriter<File>> {
-            finish(w, data);
+        let next = |w: BufWriter<File>, data: u64| -> Result<BufWriter<File>, String> {
             let old = inf.path.lock().unwrap().clone();
+            if let Err(e) = finish(w, data) {
+                return Err(format!("Could not finish {}: {e}", old.to_string_lossy()));
+            }
             logged(&old, data);
             inf.frames.lock().unwrap().push(data / 4);
             inf.done.lock().unwrap().push(old);
             let p = new_path(&dir, &name);
-            let f = File::create(&p).ok()?;
-            *inf.path.lock().unwrap() = p;
+            let f = File::create(&p).map_err(|e| format!("Could not create {}: {e}", p.to_string_lossy()))?;
+            *inf.path.lock().unwrap() = p.clone();
             inf.bytes.store(HEADER, Ordering::Relaxed);
             let mut w = BufWriter::new(f);
-            write_header(&mut w, sr, 0).ok()?;
-            Some(w)
+            write_header(&mut w, sr, 0).map_err(|e| format!("WAV header write failed for {}: {e}", p.to_string_lossy()))?;
+            Ok(w)
         };
         while let Ok(msg) = rx.recv() {
             match msg {
                 RecMsg::Cut => {
-                    let Some(nw) = next(w, data) else { return };
-                    w = nw;
-                    data = 0;
+                    match next(w, data) {
+                        Ok(nw) => {
+                            w = nw;
+                            data = 0;
+                        }
+                        Err(e) => {
+                            set_err(e);
+                            return;
+                        }
+                    }
                 }
                 RecMsg::Data(block) => {
                     // whole frames (4 bytes) go into the current file until it is full
@@ -222,9 +243,16 @@ pub fn start(dir: &Path, prefix: &str, sr: u32, split_bytes: u64) -> Result<(Sen
                     while i < block.len() {
                         let room = (limit.saturating_sub(HEADER + data) / 4) as usize * 2;
                         if room == 0 {
-                            let Some(nw) = next(w, data) else { return };
-                            w = nw;
-                            data = 0;
+                            match next(w, data) {
+                                Ok(nw) => {
+                                    w = nw;
+                                    data = 0;
+                                }
+                                Err(e) => {
+                                    set_err(e);
+                                    return;
+                                }
+                            }
                             continue;
                         }
                         let end = (i + room).min(block.len());
@@ -234,7 +262,8 @@ pub fn start(dir: &Path, prefix: &str, sr: u32, split_bytes: u64) -> Result<(Sen
                             bytes.extend_from_slice(&v.to_le_bytes());
                         }
                         if let Err(e) = w.write_all(&bytes) {
-                            crate::health::event("recorder", &format!("could not write {}: {e}", inf.path.lock().unwrap().to_string_lossy()));
+                            let p = inf.path.lock().unwrap().to_string_lossy().into_owned();
+                            set_err(format!("Recording write failed for {p}: {e}"));
                             return;
                         }
                         data += bytes.len() as u64;
@@ -244,8 +273,11 @@ pub fn start(dir: &Path, prefix: &str, sr: u32, split_bytes: u64) -> Result<(Sen
                 }
             }
         }
-        finish(w, data);
         let last = inf.path.lock().unwrap().clone();
+        if let Err(e) = finish(w, data) {
+            set_err(format!("Could not finalize {}: {e}", last.to_string_lossy()));
+            return;
+        }
         logged(&last, data);
         inf.frames.lock().unwrap().push(data / 4);
         inf.done.lock().unwrap().push(last);
@@ -775,5 +807,24 @@ mod tests {
         assert_eq!(*info.frames.lock().unwrap(), vec![1000, 500]);
         assert_eq!(info.done.lock().unwrap().len(), 2);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn writer_split_failure_sets_rec_info_error() {
+        let dir = std::env::temp_dir().join(format!("hv-rec-err-{}-{}", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |t| t.as_nanos())));
+        let (tx, info) = start(&dir, "E", 48000, 0).unwrap();
+        // Remove the directory while the writer is running so a Cut's File::create fails cleanly.
+        let _ = std::fs::remove_dir_all(&dir);
+        tx.send(RecMsg::Data(vec![0.1; 2 * 128])).unwrap();
+        let _ = tx.send(RecMsg::Cut);
+        for _ in 0..300 {
+            if info.finished.load(std::sync::atomic::Ordering::SeqCst) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(info.finished.load(std::sync::atomic::Ordering::SeqCst));
+        let err = info.error.lock().unwrap().clone();
+        assert!(err.is_some(), "expected writer split failure to populate RecInfo.error");
     }
 }

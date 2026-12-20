@@ -110,9 +110,9 @@ pub fn detect_previous(r: &PrevRoots) -> Vec<Previous> {
     vec![
         Previous { name: "Traktor", found: traktor, what: "Collection, playlists, cue points and controller mappings can be brought in." },
         Previous { name: "iTunes or Apple Music", found: crate::collection::itunes_xml_path(None).is_some_and(|p| p.is_file()), what: "Playlists can be browsed from the library file; nothing is imported." },
-        Previous { name: "rekordbox", found: r.appdata.join("Pioneer").join("rekordbox").is_dir(), what: "Coming later; export a playlist from it for now." },
-        Previous { name: "Serato", found: r.music.join("_Serato_").is_dir(), what: "Coming later; export a playlist from it for now." },
-        Previous { name: "Mixxx", found: r.localappdata.join("Mixxx").is_dir(), what: "Coming later; export a playlist from it for now." },
+        Previous { name: "rekordbox", found: r.appdata.join("Pioneer").join("rekordbox").is_dir(), what: "Use Combine Crate to import your rekordbox library, hot cues, and playlists, or export a playlist." },
+        Previous { name: "Serato", found: r.music.join("_Serato_").is_dir(), what: "Use Combine Crate to import your Serato crates and cue points, or export a playlist." },
+        Previous { name: "Mixxx", found: r.localappdata.join("Mixxx").is_dir(), what: "Use Combine Crate to import your Mixxx library and playlists, or export a playlist." },
     ]
 }
 
@@ -336,7 +336,7 @@ impl App {
                 }
             });
         }
-        g::more(ui, "DECKS only reads what the other program left behind; nothing in it is changed. Import from rekordbox, Serato and Mixxx comes later. For now, export a playlist from them and open it in DECKS.");
+        g::more(ui, "DECKS only reads what the other program left behind; nothing in it is changed. Combine Crate can import your rekordbox, Serato, Mixxx, and Traktor libraries, or you can export a playlist from them and open it in DECKS.");
     }
 
     pub(crate) fn fr_hardware(&mut self, ui: &mut egui::Ui) {
@@ -394,7 +394,7 @@ impl App {
                 self.save_settings(eng);
             }
         });
-        g::more(ui, "Mild: no sleep or screen-off, best performance settings, USB power saving off, lid close does nothing, notifications off, warn on battery. Aggressive adds airplane mode, pausing Windows Update, closing other apps, processor minimum 100 % and Bluetooth off. Without a connection the update check just skips.");
+        g::more(ui, "Mild: no sleep or screen-off, best performance settings, USB power saving off, lid close does nothing, notifications off, warn on battery. Aggressive adds closing other apps (with confirm) and setting processor minimum to 100%. Without a connection the update check just skips.");
     }
 
     pub(crate) fn fr_heavy(&mut self, ui: &mut egui::Ui) {
@@ -595,7 +595,7 @@ impl App {
                     let now = self.kb.row_seen(mi, ri).is_some_and(|t| time - t < 0.3);
                     let seen = self.rig.moved.contains(&(mi, ri));
                     let col = if now { Color32::from_rgb(0xf0, 0x8c, 0x28) } else if seen { Color32::from_rgb(0x3c, 0x7a, 0x3c) } else { Color32::from_rgb(0x3a, 0x3a, 0x3a) };
-                    ui.add(egui::Button::new(RichText::new(format!("{:?}", a.ctl)).small().color(Color32::WHITE)).fill(col).min_size(egui::vec2(56.0, 20.0)));
+                    ui.add(egui::Button::new(RichText::new(a.ctl.name()).small().color(Color32::WHITE)).fill(col).min_size(egui::vec2(56.0, 20.0)));
                 }
             });
         }

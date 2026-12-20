@@ -955,7 +955,7 @@ impl App {
             self.track_info(ui, Rect::from_min_max(pos2(rx, lb - info_h), pos2(rr, lb)));
         }
         if show_status {
-            self.status_bar(ui, Rect::from_min_max(pos2(rx, lb), pos2(rr, inner.bottom())));
+            self.status_bar(ui, Rect::from_min_max(pos2(rx, lb), pos2(rr, inner.bottom())), eng);
         }
         self.finish_drag(ui, eng);
         self.browser_keys(ui);
@@ -2597,6 +2597,9 @@ impl App {
             }
         }
         let paths: Vec<PathBuf> = self.vis.iter().filter_map(|&i| self.entries.get(i)).filter_map(|e| e.path.clone()).collect();
+        if paths.is_empty() {
+            return None;
+        }
         let sum = move |paths: &[PathBuf]| paths.iter().filter_map(|p| std::fs::metadata(p).ok()).map(|m| m.len()).sum::<u64>() as f64 / 1_048_576.0;
         if self.shot_path.is_some() {
             // screenshot runs: the same picture every time
@@ -2632,10 +2635,48 @@ impl App {
         self.lib.ui.size_cache.map(|c| c.1)
     }
 
-    fn status_bar(&mut self, ui: &mut Ui, st: Rect) {
+    fn status_bar(&mut self, ui: &mut Ui, st: Rect, eng: &mut Engine) {
         ui.painter().rect_filled(st, CornerRadius::ZERO, BROWSER_BG);
         ui.painter().hline(st.x_range(), st.top() + 0.5, Stroke::new(1.0, grey(6)));
         let st = Rect::from_min_max(pos2(st.left() + 10.0, st.top() + 1.0), pos2(st.right() - 6.0, st.bottom()));
+        let show_btns = st.width() >= 480.0;
+        let btns_w = if show_btns { 168.0 } else { 0.0 };
+        if show_btns {
+            let cy = st.center().y;
+            let bh = 20.0;
+            let by = cy - bh * 0.5;
+            let has_sel = self.selected.is_some();
+            let bx0 = st.right() - 162.0;
+            let la_r = Rect::from_min_size(pos2(bx0, by), vec2(50.0, bh));
+            let lb_r = Rect::from_min_size(pos2(la_r.right() + 3.0, by), vec2(50.0, bh));
+            let cr_r = Rect::from_min_size(pos2(lb_r.right() + 3.0, by), vec2(54.0, bh));
+            if flat(ui, la_r, "status_load_a", "LOAD A", has_sel, DECK_BLUE)
+                .on_hover_text("Load the selected track into Deck A")
+                .clicked()
+            {
+                if let Some(i) = self.selected {
+                    self.request_load(0, i, eng, false);
+                } else {
+                    self.message = "Select a track in the list first to load Deck A.".to_string();
+                }
+            }
+            if flat(ui, lb_r, "status_load_b", "LOAD B", has_sel, DECK_BLUE)
+                .on_hover_text("Load the selected track into Deck B")
+                .clicked()
+            {
+                if let Some(i) = self.selected {
+                    self.request_load(1, i, eng, false);
+                } else {
+                    self.message = "Select a track in the list first to load Deck B.".to_string();
+                }
+            }
+            if flat(ui, cr_r, "status_cruise", "CRUISE", self.cruise.on, Color32::from_rgb(0x40, 0xb8, 0x60))
+                .on_hover_text("Cruise: automatically plays through the track list")
+                .clicked()
+            {
+                self.toggle_cruise(eng);
+            }
+        }
         let total: f64 = self.vis.iter().filter_map(|&i| self.entries.get(i).and_then(|e| e.seconds)).sum();
         let mb = self.listed_megabytes();
         let mut right = status_counts(self.vis.len(), total, mb);
@@ -2672,11 +2713,12 @@ impl App {
         };
         // a status message has priority over the summary on the right: when both do not fit, the summary waits
         let lw = ui.painter().layout_no_wrap(left.to_string(), font(STATUS_FONT), STATUS_TEXT).size().x;
-        let show_right = status_shows_summary(st.width(), lw, rw, !self.message.is_empty());
+        let right_edge = st.right() - btns_w;
+        let show_right = status_shows_summary((right_edge - st.left()).max(0.0), lw, rw, !self.message.is_empty());
         if show_right {
-            label(ui, pos2(st.right() - 4.0, st.center().y), Align2::RIGHT_CENTER, &right, STATUS_FONT, STATUS_TEXT);
+            label(ui, pos2(right_edge - 4.0, st.center().y), Align2::RIGHT_CENTER, &right, STATUS_FONT, STATUS_TEXT);
         }
-        let clip_right = if show_right { st.right() - rw - 12.0 } else { st.right() };
+        let clip_right = if show_right { right_edge - rw - 12.0 } else { right_edge };
         // a message too wide for its room ends in "…" at a word, and the whole text is the hover text
         let room = clip_right - st.left();
         let shown = fit_status(left, room, &|s: &str| ui.painter().layout_no_wrap(s.to_string(), font(STATUS_FONT), STATUS_TEXT).size().x);

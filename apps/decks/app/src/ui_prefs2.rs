@@ -460,7 +460,7 @@ impl App {
                     d.preset(MILD);
                     *changed = true;
                 }
-                if ui.button("Aggressive").on_hover_text("Mild, plus airplane mode, pause Windows Update, close other apps, processor minimum 100% and Bluetooth off.").clicked() {
+                if ui.button("Aggressive").on_hover_text("Mild, plus closing other apps (with confirm) and setting processor minimum to 100%.").clicked() {
                     d.preset(AGGRESSIVE);
                     *changed = true;
                 }

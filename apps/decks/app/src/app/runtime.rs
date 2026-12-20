@@ -1022,6 +1022,7 @@ impl App {
 
     pub fn poll(&mut self, eng: &mut Engine) {
         self.note_play_starts(eng);
+        self.poll_recording(eng);
         self.poll_rec_set(eng);
         // imports, analysis, History, background jobs (browser_logic.rs)
         self.poll_library(eng);
@@ -1164,6 +1165,30 @@ impl App {
         }
     }
 
+    /// Poll an active recording for writer/disk errors so failures surface in `RecInfo` + UI banner instead of failing silently.
+    pub fn poll_recording(&mut self, eng: &mut Engine) {
+        let Some(info) = self.recording.as_ref() else { return };
+        let err = info.error.lock().ok().and_then(|e| e.clone());
+        let unexpected = info.finished.load(std::sync::atomic::Ordering::SeqCst) && self.rec_ctl.is_some();
+        if err.is_none() && !unexpected {
+            return;
+        }
+        let msg = err.unwrap_or_else(|| "Recording writer stopped unexpectedly.".to_string());
+        if let Some(c) = self.rec_capture.take() {
+            let _ = c.finish();
+        } else {
+            self.link.send(crate::rt::Cmd::RecFeed(None));
+        }
+        self.rec_ctl = None;
+        let info = self.recording.take().unwrap();
+        if let Some(set) = self.rec_set.take() {
+            self.finish_set_sheets(info, set, eng.out_sr as u32);
+        }
+        crate::health::event("recorder", &format!("error: {msg}"));
+        self.rec_refusal = Some(msg.clone());
+        self.message = msg;
+    }
+
     pub fn toggle_recording(&mut self, eng: &mut Engine) {
         if self.recording.is_some() {
             // the engine (or the input's pump) lets go of its feed; the writer then finishes the file
@@ -1179,16 +1204,23 @@ impl App {
             };
             self.rec_ctl = None;
             let info = self.recording.take().unwrap();
+            let err = info.error.lock().ok().and_then(|e| e.clone());
             // HV-126: the tracklist, the .cue sheets and the markers, once the writer has finished its files
             if let Some(set) = self.rec_set.take() {
                 self.finish_set_sheets(info.clone(), set, eng.out_sr as u32);
             }
             let p = info.path.lock().unwrap().clone();
-            crate::health::event("recorder", &format!("stop: {}; {stats}", p.to_string_lossy()));
-            self.message = format!("Recording saved: {}", p.to_string_lossy());
-            self.last_recording = Some(p);
-            // HV-071: the new file shows in Audio Recordings at once, without Refresh
-            self.refresh_recordings();
+            if let Some(msg) = err {
+                crate::health::event("recorder", &format!("stop with error: {}; {msg}", p.to_string_lossy()));
+                self.rec_refusal = Some(msg.clone());
+                self.message = msg;
+            } else {
+                crate::health::event("recorder", &format!("stop: {}; {stats}", p.to_string_lossy()));
+                self.message = format!("Recording saved: {}", p.to_string_lossy());
+                self.last_recording = Some(p);
+                // HV-071: the new file shows in Audio Recordings at once, without Refresh
+                self.refresh_recordings();
+            }
         } else {
             // HV-050: never into a music folder
             let dir = self.rec_dir();
@@ -1696,7 +1728,7 @@ impl App {
         let Some(song) = eng.decks[d].track.clone() else { return };
         // HV-144(b): a song over 10 minutes is read from its file, not held whole: the stems need the whole song (they come later)
         if song.stream.is_some() {
-            crate::health::event("stream_stems", &format!("deck {}: {}: a song over 10 minutes plays without stems for now", deck_name(d), song.title));
+            crate::health::event("stream_stems", &format!("deck {}: {}: streamed track plays without stems (stems limit is {:.0} minutes)", deck_name(d), song.title, crate::stems::MAX_SONG_SECS / 60.0));
             return;
         }
         if !as_stem && !self.prefs.stem_flavor[d] {
@@ -1779,8 +1811,9 @@ impl App {
         crate::ui_deck::recheck_stems_model(crate::ui_deck::ModelCheck::StemPress);
         let Some(song) = eng.decks[d].track.clone() else { return };
         if song.stream.is_some() {
-            self.message = format!("Deck {}: \"{}\": a song over 10 minutes plays without stems for now. The full song plays.", deck_name(d), song.title);
-            crate::health::event("stream_stems", &format!("deck {}: {}: a song over 10 minutes plays without stems for now", deck_name(d), song.title));
+            let max_min = crate::stems::MAX_SONG_SECS / 60.0;
+            self.message = format!("Deck {}: \"{}\": streamed playback plays without stems (stems support songs up to {max_min:.0} minutes).", deck_name(d), song.title);
+            crate::health::event("stream_stems", &format!("deck {}: {}: streamed playback plays without stems (stems limit {max_min:.0} min)", deck_name(d), song.title));
             return;
         }
         // a recording or a mix over 20 minutes gets no stems (it would hold the one separation for hours)
@@ -1821,13 +1854,26 @@ impl App {
                 crate::health::event("live_stems", &format!("deck {}: {}: speed instant: rough stems now, the full stems follow from the background job", deck_name(d), song.title));
             }
         }
-        // Wave 2: Photon lookahead bar-chunk separation ahead of the playhead (when Photon is ready,
-        // backend is Photon, or DrumSep is chosen and ONNX live isn't overriding it).
+        // Wave 2: Photon lookahead bar-chunk separation ahead of the playhead ONLY when Photon is actually ready.
+        // Never silently run loopback audio when Photon/DrumSep is selected without Photon installed: warn & fall back to ONNX (Auto).
         let algo = self.prefs.effective_stem_algorithm();
-        let use_photon_lookahead = speed != StemSpeed::Wait
-            && (crate::stems::photon_ready()
-                || self.prefs.stems_backend == crate::stems::StemsBackend::Photon
-                || algo == combine_engine::stems::StemAlgorithm::DrumSep);
+        let photon_wanted = self.prefs.stems_backend == crate::stems::StemsBackend::Photon
+            || algo == combine_engine::stems::StemAlgorithm::DrumSep;
+        let photon_ok = crate::stems::photon_ready();
+        let mut fallback_warn: Option<&'static str> = None;
+        if photon_wanted && !photon_ok {
+            let why = if self.prefs.stems_backend == crate::stems::StemsBackend::Photon {
+                "Photon backend selected but not installed"
+            } else {
+                "DrumSep requires Photon (not installed)"
+            };
+            fallback_warn = Some(why);
+            crate::health::event(
+                "live_stems",
+                &format!("deck {}: {}: {why}; falling back to ONNX (Auto)", deck_name(d), song.title),
+            );
+        }
+        let use_photon_lookahead = speed != StemSpeed::Wait && photon_ok;
         if use_photon_lookahead {
             let stems = if algo == combine_engine::stems::StemAlgorithm::DrumSep {
                 crate::stemdeck::stems_blank_drum_sep(&song)
@@ -1882,9 +1928,16 @@ impl App {
             crate::health::event("stems_unavailable", &format!("deck {}: {}: no HT-Demucs plan: {why}", deck_name(d), song.title));
         }
         if ml.is_none() && !rough {
-            self.message = crate::model_dl::no_stems_line(deck_name(d));
+            self.message = if let Some(why) = fallback_warn {
+                format!("Deck {}: {why}; no ONNX model either — get stems in Preferences > Stems model or Combine Package Manager.", deck_name(d))
+            } else {
+                crate::model_dl::no_stems_line(deck_name(d))
+            };
             crate::health::event("live_stems", &format!("deck {}: {}: no stems and no models: the full song plays", deck_name(d), song.title));
             return;
+        }
+        if let Some(why) = fallback_warn {
+            self.message = format!("Deck {}: {why} — falling back to ONNX (Auto).", deck_name(d));
         }
         // the song itself first (all of it in "other"): the deck sounds as the song meanwhile
         let stems = crate::stemdeck::stems_blank(&song);
@@ -2563,6 +2616,23 @@ impl App {
         }
     }
 
+    /// Live 8-deck snapshot arrays used to seed `PerfCaptureSession::start_recording`.
+    pub(crate) fn perf_snapshot_arrays(&self, eng: &Engine) -> (u8, [bool; 8], [f32; 8]) {
+        let active_decks: u8 = if self.four_decks { 4 } else { 2 } + if self.deck_bank_eh { 4 } else { 0 };
+        let mut playing = [false; 8];
+        let mut faders = [1.0f32; 8];
+        for d in 0..4 {
+            playing[d] = eng.decks[d].playing;
+            faders[d] = eng.decks[d].volume;
+        }
+        for s in 0..4 {
+            let slot = &self.v2_runtime.eh_slots[s];
+            playing[4 + s] = slot.active;
+            faders[4 + s] = slot.gain;
+        }
+        (active_decks, playing, faders)
+    }
+
     /// Apply a macro [`ScriptCommand`] onto live DECKS / v2 controls.
     pub(crate) fn apply_script_command(&mut self, cmd: crate::v2_engine_bridge::macro_scripts::ScriptCommand, eng: &mut Engine) {
         use crate::v2_engine_bridge::macro_scripts::ScriptCommand;
@@ -2627,7 +2697,8 @@ impl App {
                 } else {
                     self.hybrid_bar_open = true;
                     self.hybrid_collapsed = false;
-                    self.v2_runtime.perf.start_recording(eng.out_sr as u32, 8, [false; 8], [1.0; 8], eng.master_vol);
+                    let (active_decks, playing, faders) = self.perf_snapshot_arrays(eng);
+                    self.v2_runtime.perf.start_recording(eng.out_sr as u32, active_decks, playing, faders, eng.master_vol);
                 }
             }
             ScriptCommand::StatusMessage { text } => self.message = text,

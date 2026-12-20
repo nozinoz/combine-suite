@@ -248,6 +248,8 @@ pub struct App {
     pub want_import: bool,
     pub want_export: bool,
     pub want_rec_dir: bool,
+    pub want_perf_save: bool,
+    pub confirm_reset_settings: bool,
     /// The update checker (update.rs) and Later on its reminder (until the next start).
     pub updater: crate::update::Updater,
     pub update_later: bool,
@@ -529,6 +531,8 @@ impl App {
             want_import: false,
             want_export: false,
             want_rec_dir: false,
+            want_perf_save: false,
+            confirm_reset_settings: false,
             updater: if screenshot && crate::build_info::env_override("HARVESTA_UPDATE_URL").is_none() { crate::update::Updater::none() } else { crate::update::Updater::start(prefs_update_check, ctx.clone()) },
             update_later: false,
             guide_shot: None,
@@ -885,16 +889,15 @@ impl eframe::App for App {
             return;
         }
         if !self.mx.fullscreen {
+            let bar_bg = grey(20);
             egui::Panel::top("menubar")
                 .exact_size(crate::ui_dialogs::MENU_BAR_H)
-                .frame(egui::Frame::new().fill(egui::Color32::WHITE))
+                .frame(egui::Frame::new().fill(bar_bg))
                 .show_separator_line(false)
                 .show(ui, |ui| {
                     self.menu_bar(ui, &mut eng);
-                    // the two light lines under a Windows menu bar (#f2f2f2, #f0f0f0)
                     let r = ui.max_rect();
-                    ui.painter().hline(r.x_range(), r.bottom() - 1.5, egui::Stroke::new(1.0, grey(0xf2)));
-                    ui.painter().hline(r.x_range(), r.bottom() - 0.5, egui::Stroke::new(1.0, grey(0xf0)));
+                    ui.painter().hline(r.x_range(), r.bottom() - 0.5, egui::Stroke::new(1.0, grey(10)));
                 });
         }
         egui::Panel::top("top")
@@ -924,26 +927,45 @@ impl eframe::App for App {
                 .frame(egui::Frame::new().fill(grey(18)))
                 .show(ui, |ui| self.fx_row(ui, &mut eng));
         }
+        let sh = MixerShown::new(layout, eng.mixing, &eng.ext, &self.prefs);
+        let xfader_h = if !vinyl && sh.xfader_row { 44.0 } else { 0.0 };
+        let avail_h = ui.available_height();
+        let tight_four = !vinyl && self.four_decks && avail_h < 1200.0;
         let stacked = if vinyl { 0 } else { self.stacked_decks().len() };
         if stacked > 0 {
+            let par_h = if stacked > 2 {
+                if tight_four {
+                    (avail_h - xfader_h - 210.0 - 220.0).clamp(168.0, 290.0)
+                } else {
+                    290.0
+                }
+            } else if stacked == 2 {
+                184.0
+            } else {
+                80.0
+            };
             egui::Panel::top("parallel")
                 // two rows: Traktor's 1 + 91 + 1 + 91 px (picture 31), then the decks' 2 px line
-                .exact_size(if stacked > 2 { 290.0 } else if stacked == 2 { 184.0 } else { 80.0 })
+                .exact_size(par_h)
                 .show_separator_line(false)
                 .frame(egui::Frame::new().fill(grey(10)))
                 .show(ui, |ui| self.parallel_waves(ui, &mut eng));
         }
         crate::frameprof::mark("global section");
         if !vinyl {
-        egui::Panel::top("decks")
-            .exact_size(self.decks_panel_h())
-            // the decks draw their own 2 px black lines (ui_main.rs)
-            .show_separator_line(false)
-            .frame(egui::Frame::new().fill(grey(10)))
-            .show(ui, |ui| self.decks_area(ui, &mut eng));
+            let decks_h = if tight_four {
+                self.decks_panel_h().min((ui.available_height() - xfader_h - 210.0).max(180.0))
+            } else {
+                self.decks_panel_h()
+            };
+            egui::Panel::top("decks")
+                .exact_size(decks_h)
+                // the decks draw their own 2 px black lines (ui_main.rs)
+                .show_separator_line(false)
+                .frame(egui::Frame::new().fill(grey(10)))
+                .show(ui, |ui| self.decks_area(ui, &mut eng));
         }
         crate::frameprof::mark("decks");
-        let sh = MixerShown::new(layout, eng.mixing, &eng.ext, &self.prefs);
         if !vinyl && sh.xfader_row {
             // External mixing: drawn greyed, it does nothing (manual 1530-1531)
             egui::Panel::top("xfader")
@@ -1056,6 +1078,25 @@ impl eframe::App for App {
         if self.want_import {
             self.want_import = false;
             self.settings_import_start();
+        }
+        if self.want_perf_save {
+            self.want_perf_save = false;
+            let default_name = format!("perf_capture_{}.json", crate::recorder::timestamp());
+            if let Some(path) = rfd::FileDialog::new()
+                .set_title("Save PerfCapture JSON")
+                .set_file_name(&default_name)
+                .add_filter("PerfCapture JSON", &["json"])
+                .save_file()
+            {
+                match self.v2_runtime.perf.save_json(&path) {
+                    Ok(()) => {
+                        self.message = format!("Saved PerfCapture ({} events) to {}", self.v2_runtime.perf.script.events.len(), path.display());
+                    }
+                    Err(e) => {
+                        self.message = format!("Could not save PerfCapture: {e}");
+                    }
+                }
+            }
         }
 
         crate::frameprof::mark("after the frame (dialogs)");

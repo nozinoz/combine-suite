@@ -2158,7 +2158,7 @@ pub fn photon_ready() -> bool {
 /// this build separates (the `stems` feature) and either ONNX models or Photon are in place.
 pub fn separate_blocker() -> Option<String> {
     if !cfg!(feature = "stems") {
-        return Some("this build was made without the stems feature (cargo build --features stems)".into());
+        return Some("stems support is not enabled in this build".into());
     }
     let dir = models_dir();
     let missing: Vec<&str> = ["onnxruntime.dll", "htdemucs.onnx"].into_iter().filter(|f| !dir.join(f).exists()).collect();

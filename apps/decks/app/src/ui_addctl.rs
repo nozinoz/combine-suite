@@ -205,7 +205,7 @@ pub fn rig_x1_label(which: &str) -> String {
 /// The note under a rig's views, as the Rig board words it (its model and gear names are the board's).
 pub fn rig_views_note() -> String {
     let m = rig_x1_label("");
-    format!("One entry for all five: two {m} (left and right), the Xone:DB2 as MIDI, the Samsung tablet and the keyboard. It remembers its own views.")
+    format!("One entry for your connected rig ({m} controllers, external MIDI mixer, tablet, and keyboard). It remembers its own views.")
 }
 
 /// A MIDI mapping''s line in a rig ("Xone:DB2 as MIDI") and the keyboard's.

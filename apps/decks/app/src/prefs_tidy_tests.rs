@@ -526,7 +526,7 @@ fn hv289_pictures_of_the_rigs() {
                 } else if tag == "8-recording" {
                     app.mx.battery = Some(crate::sys::Battery { ac: true, percent: Some(80) });
                     let z = || std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
-                    app.recording = Some(crate::recorder::RecInfo { path: Default::default(), bytes: z(), done: Default::default(), frames: Default::default(), finished: Default::default() });
+                    app.recording = Some(crate::recorder::RecInfo { path: Default::default(), bytes: z(), done: Default::default(), frames: Default::default(), finished: Default::default(), error: Default::default() });
                     let mut eng = app.engine.lock().unwrap();
                     eng.rec_frames = (754.0 * eng.out_sr as f64) as u64;
                 }

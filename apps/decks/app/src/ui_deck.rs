@@ -260,9 +260,21 @@ pub fn deck_rows(size: DeckSize, wave: bool, h: f32) -> DeckRows {
         return DeckRows { hdr, sync: (hdr, hdr), wave: None, stripe: s, block: h, btn: (h, h), hotcue: (h, h), cue_row: (h, h) };
     }
     let block = h - block_h;
-    let stripe = (block - GAP - stripe_h(size), block - GAP);
+    let sh_want = stripe_h(size);
     let sync = (hdr, hdr + ROW);
-    let wave = (wave && size.has_wave()).then(|| (sync.1, stripe.0.max(sync.1 + WAVE_MIN)));
+    let tight_wave = wave && size.has_wave() && h < hdr + ROW + WAVE_MIN + sh_want + GAP + block_h;
+    let (stripe, wave) = if tight_wave {
+        let sb = (block - 4.0).max(hdr + ROW + 20.0);
+        let sh_avail = (sb - (hdr + ROW + 20.0)).max(16.0);
+        let sh = sh_want.min(sh_avail);
+        let st = (sb - sh, sb);
+        let wv = (st.0 >= sync.1 + 14.0).then_some((sync.1, st.0));
+        (st, wv)
+    } else {
+        let st = (block - GAP - sh_want, block - GAP);
+        let wv = (wave && size.has_wave()).then(|| (sync.1, st.0.max(sync.1 + WAVE_MIN)));
+        (st, wv)
+    };
     let btn = (block + BTN_PAD, block + BTN_PAD + BTN_H);
     let hotcue = (btn.1 + ADV_GAP, btn.1 + ADV_GAP + HOTCUE_H);
     let cue_row = (hotcue.1, hotcue.1 + CUEROW_H);
@@ -409,7 +421,7 @@ pub fn stems_note_text(st: &crate::stemjobs::StemStatus) -> Option<String> {
 /// pass has moved far enough to tell, `model_missing` the stems model or runtime is not installed, `wants_stems` the deck is a
 /// stem deck that has no stems (nothing to show otherwise). None says nothing. Drawn at the busy tier only; nothing polls for it.
 pub fn stems_banner_lines(st: Option<&crate::livestems::LiveState>, elapsed: f64, eta: Option<f64>, model_missing: bool, wants_stems: bool) -> Option<[String; 2]> {
-    const GET: &str = "Get it in Preferences > Analyze Options > Stem Separation.";
+    const GET: &str = "Get it in Preferences > Stems model or Combine Package Manager -> Stems & Packs.";
     let Some(st) = st else {
         // a stem deck with no stems and no job: nothing is being made, and it must not look like a success
         return (wants_stems && model_missing).then(|| ["Stems model not installed: the full song plays".to_string(), GET.to_string()]);
@@ -484,7 +496,7 @@ pub fn deck_has_own_wave(size: DeckSize, stacked: bool, loop_deck: bool) -> bool
 }
 
 /// Where to get the stems model (said after the main line when the stripe has room).
-pub const STEMS_WHERE: &str = "Preferences > Analyze Options";
+pub const STEMS_WHERE: &str = "Preferences > Stems model or Packs";
 
 /// The one-line form of `stems_banner_lines` for a deck's overview stripe (Micro, Small, Parallel): every state of the banner, as
 /// short as it can be said, and where to get the model for the missing-model states (drawn after it when it fits).
@@ -1027,14 +1039,15 @@ impl App {
             } else if let Some(stems) = deck.stems.clone().filter(|_| !deck.stems_off) {
                 // HV-081: a stem deck's Multi-Track Waveform, its stem controls at the left
                 crate::frameprof::mark("deck: header and buttons");
-                let wr = stem_controls(ui, wr, d, deck, &mut self.dui.stem_ctl_hidden[d]);
+                let wave_r = stem_controls(ui, wr, d, deck, &mut self.dui.stem_ctl_hidden[d]);
                 let level = std::array::from_fn(|k| deck.stem[k].gain().sqrt());
-                draw_waveform_with(ui, wr, d, deck, &opts, &mut self.dui.zoom[d], dz, Some(&StemRows { stems: &stems, level }));
+                draw_waveform_with(ui, wave_r, d, deck, &opts, &mut self.dui.zoom[d], dz, Some(&StemRows { stems: &stems, level }));
+                self.stems_banner(ui, wave_r, d, self.prefs.stem_flavor[d] && deck.track.is_some() && deck.stems.is_none());
             } else {
                 crate::frameprof::mark("deck: header and buttons");
                 draw_waveform(ui, wr, d, deck, &opts, &mut self.dui.zoom[d], dz);
+                self.stems_banner(ui, wr, d, self.prefs.stem_flavor[d] && deck.track.is_some() && deck.stems.is_none());
             }
-            self.stems_banner(ui, wr, d, self.prefs.stem_flavor[d] && deck.track.is_some() && deck.stems.is_none());
             crate::frameprof::mark("deck: waveform");
         }
         if !loopd {
@@ -2601,8 +2614,8 @@ fn stem_pill(ui: &mut Ui, rect: Rect, id: impl egui::AsIdSalt, label: &str, acti
 
 /// HV-081: width of a stem deck's controls column (Traktor 4's Multi-Track Waveform), and of its
 /// folded left quick-toggle rail.
-const STEM_CTL_W: f32 = 182.0;
-const STEM_CTL_FOLDED_W: f32 = 32.0;
+const STEM_CTL_W: f32 = 214.0;
+const STEM_CTL_FOLDED_W: f32 = 46.0;
 
 /// HV-081: the stem controls at the left of a stem deck's waveform, one row per stem (Traktor 4's
 /// Multi-Track Waveform): a left quick-toggle rail (expand/collapse arrow, `ACA`/`INST` pills, and
@@ -2616,6 +2629,8 @@ fn stem_controls(ui: &mut Ui, r: Rect, d: usize, deck: &mut Deck, hidden: &mut b
     const STEM_LETTERS: [&str; 4] = ["D", "B", "O", "V"];
     let w = if *hidden { STEM_CTL_FOLDED_W } else { STEM_CTL_W };
     let cr = Rect::from_min_max(r.min, pos2((r.left() + w).min(r.right()), r.bottom()));
+    let prev_clip = ui.clip_rect();
+    ui.set_clip_rect(cr.intersect(prev_clip));
     ui.painter().rect_filled(cr, CornerRadius::ZERO, DECK_ROW_BG);
     let rail_w = STEM_CTL_FOLDED_W.min(cr.width());
     // the arrow: top left of the rail, pointing to where the controls go
@@ -2630,24 +2645,24 @@ fn stem_controls(ui: &mut Ui, r: Rect, d: usize, deck: &mut Deck, hidden: &mut b
     }
     // left rail quick-toggles: ACA (Vocals solo) & INST (Instrumental)
     let avail = (cr.height() - 14.0).max(0.0);
-    let pill_h = if *hidden { ((avail - 6.0) / 4.2).clamp(9.0, 13.0) } else { ((avail - 4.0) / 2.2).clamp(10.0, 14.0) };
-    let pill_w = (rail_w - 4.0).max(8.0);
+    let pill_h = if *hidden { ((avail - 6.0) / 3.8).clamp(11.0, 15.0) } else { ((avail - 4.0) / 2.2).clamp(11.0, 15.0) };
+    let pill_w = (rail_w - 4.0).max(10.0);
     let drum_sep = is_drum_sep_stems(deck);
     let aca_tip = if drum_sep { "DrumSep Shells (Kick + Snare only)" } else { "Acapella solo (Vocals only)" };
     let inst_tip = if drum_sep { "DrumSep Tops (Cymbals + Toms/Other)" } else { "Instrumental (Drums + Bass + Other)" };
     let aca_r = Rect::from_min_size(pos2(cr.left() + 2.0, cr.top() + 13.0), vec2(pill_w, pill_h));
-    if aca_r.bottom() <= cr.bottom() && stem_pill(ui, aca_r, ("staca", d), "ACA", is_aca(deck), STEM_COLORS[3], 7.5, aca_tip) {
+    if aca_r.bottom() <= cr.bottom() && stem_pill(ui, aca_r, ("staca", d), "ACA", is_aca(deck), STEM_COLORS[3], 9.0, aca_tip) {
         toggle_aca(deck);
     }
     let inst_r = Rect::from_min_size(pos2(cr.left() + 2.0, aca_r.bottom() + 2.0), vec2(pill_w, pill_h));
-    if inst_r.bottom() <= cr.bottom() && stem_pill(ui, inst_r, ("stinst", d), "INST", is_inst(deck), DECK_BLUE, 7.5, inst_tip) {
+    if inst_r.bottom() <= cr.bottom() && stem_pill(ui, inst_r, ("stinst", d), "INST", is_inst(deck), DECK_BLUE, 9.0, inst_tip) {
         toggle_inst(deck);
     }
     if *hidden {
         // collapsed rail: clickable colored D | B | O | V mute/unmute letter chips in a 2x2 grid
         let chip_top = inst_r.bottom() + 4.0;
-        let chip_w = ((pill_w - 2.0) * 0.5).max(6.0);
-        let chip_h = ((cr.bottom() - chip_top - 4.0) * 0.5).clamp(9.0, 13.0);
+        let chip_w = ((pill_w - 2.0) * 0.5).max(8.0);
+        let chip_h = ((cr.bottom() - chip_top - 4.0) * 0.5).clamp(11.0, 16.0);
         for k in 0..4 {
             let col = deck.stems.as_ref().map_or(STEM_COLORS[k], |st| st[k].color);
             let name = deck.stems.as_ref().map(|st| st[k].name.as_str()).filter(|n| !n.is_empty()).unwrap_or(STEM_NAMES[k]);
@@ -2656,7 +2671,7 @@ fn stem_controls(ui: &mut Ui, r: Rect, d: usize, deck: &mut Deck, hidden: &mut b
             let chip_r = Rect::from_min_size(pos2(cx, cy), vec2(chip_w, chip_h));
             if chip_r.bottom() <= cr.bottom() {
                 let tip = if deck.stem[k].mute { format!("Unmute {name}") } else { format!("Mute {name}") };
-                if stem_pill(ui, chip_r, ("stchip", d, k), STEM_LETTERS[k], !deck.stem[k].mute, col, 8.0, &tip) {
+                if stem_pill(ui, chip_r, ("stchip", d, k), STEM_LETTERS[k], !deck.stem[k].mute, col, 9.5, &tip) {
                     deck.stem[k].mute = !deck.stem[k].mute;
                 }
             }
@@ -2665,20 +2680,21 @@ fn stem_controls(ui: &mut Ui, r: Rect, d: usize, deck: &mut Deck, hidden: &mut b
         let rows_left = cr.left() + rail_w;
         ui.painter().vline(rows_left - 0.5, cr.y_range(), Stroke::new(1.0, grey(0x30)));
         let rh = cr.height() / 4.0;
-        let kr = (rh * 0.36).clamp(5.0, 10.0);
+        let row_w = (cr.right() - rows_left).max(0.0);
+        let kr = (rh * 0.34).clamp(5.0, 9.0).min((row_w * 0.08).max(4.5));
         // a lit dot (a small round button) with a crisp dark well and active border ring
         let dot = |ui: &mut Ui, c: egui::Pos2, id: (&str, usize, usize), on: bool, col: Color32, tip: &str| -> bool {
             let hit = Rect::from_center_size(c, vec2(12.0, 12.0));
             let resp = ui.interact(hit, ui.scope_id().with(id), Sense::click());
             let fill = if on { col } else if resp.hovered() { grey(0x68) } else { grey(0x36) };
             let ring = if on { col.gamma_multiply(0.75) } else if resp.hovered() { grey(0x78) } else { grey(0x46) };
-            ui.painter().circle_filled(c, 4.2, grey(0x12));
-            ui.painter().circle_filled(c, 3.0, fill);
-            ui.painter().circle_stroke(c, 4.2, Stroke::new(1.0, ring));
+            ui.painter().circle_filled(c, 4.0, grey(0x12));
+            ui.painter().circle_filled(c, 2.8, fill);
+            ui.painter().circle_stroke(c, 4.0, Stroke::new(1.0, ring));
             resp.on_hover_text(tip).clicked()
         };
         for k in 0..4 {
-            let row = Rect::from_min_size(pos2(rows_left, cr.top() + rh * k as f32), vec2((cr.right() - rows_left).max(0.0), rh));
+            let row = Rect::from_min_size(pos2(rows_left, cr.top() + rh * k as f32), vec2(row_w, rh));
             let cy = row.center().y;
             if k > 0 {
                 ui.painter().hline(rows_left..=cr.right(), row.top().round() + 0.5, Stroke::new(1.0, grey(0x30)));
@@ -2687,39 +2703,44 @@ fn stem_controls(ui: &mut Ui, r: Rect, d: usize, deck: &mut Deck, hidden: &mut b
             let (name, col) = deck.stems.as_ref().map_or((STEM_NAMES[k].to_string(), STEM_COLORS[k]), |s| (s[k].name.clone(), s[k].color));
             let name = if name.is_empty() { STEM_NAMES[k].to_string() } else { name };
             let st = &mut deck.stem[k];
-            let vx = row.left() + 58.0;
+            // Right-anchor the 3 rotary knobs + dots strictly inside cr.right() so they never touch or overlap waveforms.
+            let skx = row.right() - kr - 4.0;
+            let sx0 = skx - kr - 6.0;
+            let fkx = sx0 - 8.0 - kr;
+            let fx0 = fkx - kr - 6.0;
+            let mx0 = fx0 - 10.0;
+            let vx = mx0 - kr - 6.0;
             // clickable stem name label toggles mute
-            let label_r = Rect::from_min_max(pos2(row.left() + 2.0, row.top() + 1.0), pos2((vx - kr - 2.0).max(row.left() + 10.0), row.bottom() - 1.0));
+            let label_r = Rect::from_min_max(pos2(row.left() + 2.0, row.top() + 1.0), pos2((vx - kr - 3.0).max(row.left() + 10.0), row.bottom() - 1.0));
             let lresp = ui.interact(label_r, ui.scope_id().with(("stlbl", d, k)), Sense::click());
             if lresp.hovered() {
                 ui.painter().rect_filled(label_r, CornerRadius::from(2.0), grey(0x2a));
             }
             let text_col = if st.mute { col.gamma_multiply(0.45) } else if lresp.hovered() { col.lerp_to_gamma(Color32::WHITE, 0.25) } else { col };
-            ui.painter().text(pos2(row.left() + 5.0, cy), Align2::LEFT_CENTER, short_stem_name(&name), egui::FontId::proportional(9.0), text_col);
+            ui.painter().text(pos2(row.left() + 4.0, cy), Align2::LEFT_CENTER, short_stem_name(&name), egui::FontId::proportional(9.5), text_col);
             let label_tip = if st.mute { format!("Unmute {name}") } else { format!("Mute {name}") };
             if lresp.on_hover_text(label_tip).clicked() {
                 st.mute = !st.mute;
             }
             // Volume (white) and its Mute dot: lit while the stem is in the mix
             knob(ui, pos2(vx, cy), kr, &format!("stv{d}_{k}"), &mut st.volume, 1.0, "", Color32::WHITE, false);
-            if dot(ui, pos2(vx + kr + 6.0, cy), ("stm", d, k), !st.mute, Color32::WHITE, "Mute the stem") {
+            if dot(ui, pos2(mx0, cy), ("stm", d, k), !st.mute, Color32::WHITE, "Mute the stem") {
                 st.mute = !st.mute;
             }
             // Filter: dot, then knob (bipolar, 0.5 flat)
-            let fx0 = vx + kr + 16.0;
             if dot(ui, pos2(fx0, cy), ("stf", d, k), st.filter_on, FILTER_BLUE, "Stem filter on/off") {
                 st.filter_on = !st.filter_on;
             }
-            knob(ui, pos2(fx0 + kr + 6.0, cy), kr, &format!("stfk{d}_{k}"), &mut st.filter, 0.5, "", if st.filter_on { FILTER_BLUE } else { grey(0x60) }, true);
+            knob(ui, pos2(fkx, cy), kr, &format!("stfk{d}_{k}"), &mut st.filter, 0.5, "", if st.filter_on { FILTER_BLUE } else { grey(0x60) }, true);
             // FX Send: dot, then knob
-            let sx0 = fx0 + 2.0 * kr + 14.0;
             if dot(ui, pos2(sx0, cy), ("sts", d, k), st.fx_send_on, SEND_ORANGE, "FX Send mode: the knob sets how much of the stem goes to the deck's FX (off: all of it)") {
                 st.fx_send_on = !st.fx_send_on;
             }
-            knob(ui, pos2(sx0 + kr + 6.0, cy), kr, &format!("stsk{d}_{k}"), &mut st.fx_send, 1.0, "", if st.fx_send_on { SEND_ORANGE } else { grey(0x60) }, false);
+            knob(ui, pos2(skx, cy), kr, &format!("stsk{d}_{k}"), &mut st.fx_send, 1.0, "", if st.fx_send_on { SEND_ORANGE } else { grey(0x60) }, false);
         }
     }
-    Rect::from_min_max(pos2(cr.right() + 1.0, r.top()), r.max)
+    ui.set_clip_rect(prev_clip);
+    Rect::from_min_max(pos2((cr.right() + 2.0).min(r.right()), r.top()), r.max)
 }
 
 /// The seconds a tempo-bend button has been held, after a frame of `dt` seconds (Tempo Bend Progressive Sensitivity).
@@ -2845,7 +2866,8 @@ mod stems_banner_tests {
     fn a_stem_deck_without_the_model_says_so_and_where_to_get_it() {
         let none = lines(None, 0.0, None, true, true).expect("no stems and no model: said on the deck");
         assert_eq!(none[0], "Stems model not installed: the full song plays");
-        assert!(none[1].contains("Preferences > Analyze Options > Stem Separation"), "{none:?}");
+        assert!(none[1].contains("Preferences > Stems model"), "{none:?}");
+        assert!(none[1].contains("Combine Package Manager"), "{none:?}");
         assert!(lines(None, 0.0, None, true, false).is_none(), "a track deck that never asked says nothing");
         assert!(lines(None, 0.0, None, false, true).is_none(), "with the model there is nothing to apologise for");
         // rough stems playing (running or finished): labelled rough, with the way to the model
@@ -2853,7 +2875,7 @@ mod stems_banner_tests {
             let st = LiveState { rough: 1.0, finished, note: "rough stems only (no stems models here)".into(), ..Default::default() };
             let l = lines(Some(&st), 9.0, None, true, false).unwrap();
             assert_eq!(l[0], "Stems model not installed: rough stems only", "finished {finished}");
-            assert!(l[1].contains("Stem Separation"));
+            assert!(l[1].contains("Preferences > Stems model"));
         }
     }
 

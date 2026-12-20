@@ -1784,8 +1784,8 @@ pub const MENU_BAR_H: f32 = 20.0;
 impl App {
     pub fn menu_bar(&mut self, ui: &mut Ui, eng: &mut Engine) {
         let r = ui.max_rect();
-        ui.painter().rect_filled(r, CornerRadius::ZERO, Color32::WHITE);
-        let ink = Color32::from_rgb(0x10, 0x10, 0x10);
+        ui.painter().rect_filled(r, CornerRadius::ZERO, grey(20));
+        let ink = grey(205);
         let mut x = r.left() + 2.0;
         for (i, title) in ["File", "View", "Help"].into_iter().enumerate() {
             let w = ui.painter().layout_no_wrap(title.to_string(), font(11.0), ink).size().x + 14.0;
@@ -1794,9 +1794,9 @@ impl App {
             let resp = ui.interact(br, ui.scope_id().with(("menubar", i)), egui::Sense::click());
             let open = egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&resp));
             if resp.hovered() || open {
-                ui.painter().rect_filled(br, CornerRadius::ZERO, Color32::from_rgb(0xd8, 0xe6, 0xf6));
+                ui.painter().rect_filled(br, CornerRadius::ZERO, Color32::from_rgb(0x28, 0x36, 0x4a));
             }
-            ui.painter().text(br.center(), Align2::CENTER_CENTER, title, font(11.0), ink);
+            ui.painter().text(br.center(), Align2::CENTER_CENTER, title, font(11.0), if resp.hovered() || open { Color32::WHITE } else { ink });
             egui::Popup::menu(&resp).show(|ui| {
                 ui.set_min_width(170.0);
                 match i {

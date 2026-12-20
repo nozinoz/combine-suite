@@ -46,7 +46,6 @@ const ALLOW: &[(&str, &str, &str)] = &[
     ("ui_addctl.rs", "Traktor Kontrol X1 MK1", "the Your controllers table: the real model name (HV-281)"),
     ("shotstate.rs", "X1 MK1", "screenshot-only sample rig for the trace-audit hooks (--shot-state)"),
     ("shotstate.rs", "Xone:DB2", "screenshot-only sample rig for the trace-audit hooks (--shot-state)"),
-    ("ui_addctl.rs", "Xone:DB2", "HV-289: the Rig board's fixed note under a rig's views (Strategy, 3 Dec)"),
     ("rig.rs", "Allen & Heath", "device list: the connected device's maker"),
     // HV-282: the curated driver list names the real models and makers it links to
     ("driver_links.rs", "Traktor Kontrol X1 MK1", "curated driver list: the real model name"),
