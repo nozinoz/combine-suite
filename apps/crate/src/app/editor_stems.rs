@@ -100,6 +100,16 @@ fn find_engine_exe() -> Option<PathBuf> {
             return Some(p);
         }
     }
+    if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+        let p = PathBuf::from(&local)
+            .join("Combine")
+            .join("bin")
+            .join("decks")
+            .join("decks.exe");
+        if p.is_file() {
+            return Some(p);
+        }
+    }
     let mut dirs: Vec<PathBuf> = vec![
         PathBuf::from(r"C:\DECKS"),
         PathBuf::from(r"C:\Harvesta-portable"),
@@ -271,7 +281,7 @@ fn runtime_summary(engine: &EngineStatus) -> String {
     })
 }
 
-fn engine_badge_info(engine: &EngineStatus, has_entry: bool) -> (&'static str, String, Color32) {
+fn engine_badge_info(engine: &EngineStatus, _has_entry: bool) -> (&'static str, String, Color32) {
     PHOTON_EXT.with(|cell| {
         let b = &cell.borrow().backend;
         if b.has_photon() {
@@ -288,8 +298,7 @@ fn engine_badge_info(engine: &EngineStatus, has_entry: bool) -> (&'static str, S
                     lines.push(format!("ONNX models: {}", dir.display()));
                 }
             }
-            let col = if has_entry { GREEN } else { theme::ACCENT_LINE };
-            return ("Engine: Ready (BS-Roformer)", lines.join("\n"), col);
+            return ("Engine: Ready (BS-Roformer)", lines.join("\n"), GREEN);
         }
         if engine.ready() {
             let mut lines = vec![engine.summary()];
@@ -299,8 +308,7 @@ fn engine_badge_info(engine: &EngineStatus, has_entry: bool) -> (&'static str, S
             if let Some(ref dir) = engine.models_dir {
                 lines.push(format!("Models dir: {}", dir.display()));
             }
-            let col = if has_entry { GREEN } else { theme::ACCENT_LINE };
-            return ("Engine: HT-Demucs", lines.join("\n"), col);
+            return ("Engine: HT-Demucs", lines.join("\n"), GREEN);
         }
         let tip = format!(
             "{}\nChecked models dir: {}",
@@ -612,7 +620,7 @@ fn start_separation_smart(st: &mut StemsState, ctx: &egui::Context) {
         } else {
             String::new()
         };
-        st.status = Some(format!("Separating stems via Photon ({}{lookahead_note})\u{2026}", algo.label()));
+        st.status = Some(format!("Separating stems ({}{lookahead_note})\u{2026}", algo.label()));
         return;
     }
 
@@ -978,7 +986,7 @@ fn start_separation(st: &mut StemsState, ctx: &egui::Context) {
         .arg(&store)
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::null());
+        .stderr(std::process::Stdio::piped());
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -987,6 +995,25 @@ fn start_separation(st: &mut StemsState, ctx: &egui::Context) {
     match cmd.spawn() {
         Ok(mut child) => {
             let out = child.stdout.take();
+            let err_pipe = child.stderr.take();
+            let stderr_lines: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+            let stderr_bg = Arc::clone(&stderr_lines);
+            let err_handle = err_pipe.map(|err| {
+                std::thread::spawn(move || {
+                    use std::io::BufRead;
+                    for line in std::io::BufReader::new(err).lines().map_while(Result::ok) {
+                        let trimmed = line.trim();
+                        if !trimmed.is_empty() {
+                            if let Ok(mut buf) = stderr_bg.lock() {
+                                if buf.len() >= 20 {
+                                    buf.remove(0);
+                                }
+                                buf.push(trimmed.to_string());
+                            }
+                        }
+                    }
+                })
+            });
             let state = Arc::new(Mutex::new((0.0f32, None)));
             let st_arc = state.clone();
             let ctx2 = ctx.clone();
@@ -1008,9 +1035,21 @@ fn start_separation(st: &mut StemsState, ctx: &egui::Context) {
                         ctx2.request_repaint();
                     }
                 }
+                if let Some(h) = err_handle {
+                    let _ = h.join();
+                }
                 let mut g = st_arc.lock().unwrap_or_else(|e| e.into_inner());
                 if g.1.is_none() {
-                    g.1 = Some(Err("Stem separation stopped before finishing.".into()));
+                    let tail = stderr_lines
+                        .lock()
+                        .ok()
+                        .and_then(|b| b.last().cloned())
+                        .filter(|s| !s.is_empty());
+                    let msg = match tail {
+                        Some(detail) => format!("Stem separation failed: {detail}"),
+                        None => "Stem separation stopped before finishing.".to_string(),
+                    };
+                    g.1 = Some(Err(msg));
                 }
                 ctx2.request_repaint();
             });
@@ -1046,7 +1085,7 @@ fn poll(ctx: &egui::Context) {
                             st.status = Some("Stems separated and loaded.".to_string());
                             need_load = true;
                         } else {
-                            st.status = Some("Separation finished, but stem files were not found in the store.".to_string());
+                            st.status = Some("Separation finished, but stem files were not found in cache.".to_string());
                         }
                     }
                     Err(e) => {
@@ -1277,6 +1316,44 @@ fn lanes_fixture(p: &egui::Painter, zr: egui::Rect) {
     }
 }
 
+fn fmt_dial_value(kind: &str, pct: u32) -> String {
+    match kind {
+        "HP" => {
+            if pct == 0 {
+                "Off".to_string()
+            } else {
+                let fc = 25.0 * (6000.0f32 / 25.0).powf(pct.min(100) as f32 / 100.0);
+                if fc >= 1000.0 {
+                    format!("{:.1}k Hz", fc / 1000.0)
+                } else {
+                    format!("{:.0} Hz", fc)
+                }
+            }
+        }
+        "LP" => {
+            if pct >= 100 {
+                "Off".to_string()
+            } else {
+                let fc = 120.0 * (18000.0f32 / 120.0).powf(pct as f32 / 100.0);
+                if fc >= 1000.0 {
+                    format!("{:.1}k Hz", fc / 1000.0)
+                } else {
+                    format!("{:.0} Hz", fc)
+                }
+            }
+        }
+        "Gate" => {
+            if pct == 0 {
+                "Off".to_string()
+            } else {
+                let db = 20.0 * (pct as f32 * 0.001).log10();
+                format!("{db:.0} dB")
+            }
+        }
+        _ => format!("{pct}%"),
+    }
+}
+
 fn dial_interactive(ui: &mut egui::Ui, id_salt: impl std::hash::Hash, label: &str, pct: &mut u32, default_val: u32, live: bool) -> bool {
     let sense = if live { egui::Sense::click_and_drag() } else { egui::Sense::hover() };
     let (r, resp) = ui.allocate_exact_size(egui::vec2(34.0, 34.0), sense);
@@ -1314,7 +1391,12 @@ fn dial_interactive(ui: &mut egui::Ui, id_salt: impl std::hash::Hash, label: &st
     }
     p.text(egui::pos2(r.center().x, r.bottom() - 5.0), egui::Align2::CENTER_CENTER, label, egui::FontId::proportional(9.0), theme::GREY);
     let _ = id_salt;
-    resp.on_hover_text(if live { format!("{label}: {}% (drag vertically, double-click to reset)", *pct) } else { format!("{} percent", *pct) });
+    let unit_val = fmt_dial_value(label, *pct);
+    resp.on_hover_text(if live {
+        format!("{label}: {unit_val} (drag vertically, double-click to reset)")
+    } else {
+        format!("{label}: {unit_val}")
+    });
     changed
 }
 
@@ -1608,7 +1690,7 @@ pub fn separated_line(ui: &mut egui::Ui) {
         st.loaded
             .as_ref()
             .map(|l| l.meta_line.clone())
-            .or_else(|| st.entry.as_ref().map(|_| "Stems found in store \u{00B7} HT-Demucs \u{00B7} 16-bit FLAC".to_string()))
+            .or_else(|| st.entry.as_ref().map(|_| "Stems ready in cache \u{00B7} HT-Demucs \u{00B7} 16-bit FLAC".to_string()))
     })
     .flatten();
     if let Some(text) = line {
@@ -1692,12 +1774,12 @@ pub fn tab(ui: &mut egui::Ui, ctx: &egui::Context, lib_dir: Option<&Path>, song_
                         .map(|p| {
                             let cats = p.catalog_models();
                             if cats.is_empty() {
-                                "Photon model selection".to_string()
+                                "Stem separation model".to_string()
                             } else {
-                                format!("Photon models catalogued: {}", cats.len())
+                                format!("{} separation models available", cats.len())
                             }
                         })
-                        .unwrap_or_else(|| "Photon model selection".to_string())
+                        .unwrap_or_else(|| "Stem separation model".to_string())
                 });
                 egui::ComboBox::from_id_salt("crate_stem_algo")
                     .selected_text(cur_algo.label())
@@ -1739,8 +1821,8 @@ pub fn tab(ui: &mut egui::Ui, ctx: &egui::Context, lib_dir: Option<&Path>, song_
                 } else {
                     "Run 4-stem separation using HT-Demucs"
                 };
-                let btn = egui::Button::new(RichText::new("Separate 4 stems").size(12.0).color(if can_run { Color32::WHITE } else { theme::GREY }))
-                    .fill(if can_run { Color32::from_rgb(0x2F, 0x6F, 0xDB) } else { theme::BOARD_RAISE })
+                let btn = egui::Button::new(RichText::new("Separate 4 stems").font(theme::semibold(12.0)).color(if can_run { Color32::from_rgb(0x12, 0x12, 0x14) } else { theme::GREY }))
+                    .fill(if can_run { theme::ACCENT } else { theme::BOARD_RAISE })
                     .corner_radius(6.0);
                 let resp = ui
                     .add_enabled(can_run, btn)
@@ -1782,6 +1864,7 @@ pub fn tab(ui: &mut egui::Ui, ctx: &egui::Context, lib_dir: Option<&Path>, song_
             .corner_radius(8.0)
             .inner_margin(egui::Margin::symmetric(10, 6))
             .show(ui, |ui| {
+                ui.set_width(ui.available_width());
                 ui.horizontal_wrapped(|ui| {
                     ui.label(RichText::new("De-bleed DSP:").size(11.5).color(theme::GREY));
                     for &preset in DeBleedPreset::ALL {
@@ -1795,11 +1878,34 @@ pub fn tab(ui: &mut egui::Ui, ctx: &egui::Context, lib_dir: Option<&Path>, song_
                         .corner_radius(5.0);
                         if ui.add(btn).clicked() {
                             st.apply_debleed_preset(preset);
-                            st.status = Some(format!("De-bleed preset: {} (StemDebleeder DSP active).", preset.label()));
+                            st.status = Some(format!("De-bleed preset: {}", preset.label()));
                             act = TabAct::MixChanged;
                         }
                     }
                     ui.separator();
+                    let adv_open = PHOTON_EXT.with(|cell| cell.borrow().show_advanced_dsp);
+                    let adv_label = if adv_open {
+                        "Vocal & Drum Tuning \u{25BE}"
+                    } else {
+                        "Vocal & Drum Tuning \u{25B8}"
+                    };
+                    let adv_btn = egui::Button::new(
+                        RichText::new(adv_label)
+                            .size(10.5)
+                            .color(if adv_open { theme::ACCENT_TEXT } else { theme::TEXT_2 }),
+                    )
+                    .fill(if adv_open { theme::ACCENT_FILL } else { theme::BOARD_PANEL })
+                    .stroke(egui::Stroke::new(1.0, if adv_open { theme::ACCENT_LINE } else { theme::LINE2 }))
+                    .corner_radius(11.0);
+                    if ui.add(adv_btn).on_hover_text("Adjust de-reverb, voice isolation profile, and drum balance").clicked() {
+                        PHOTON_EXT.with(|cell| {
+                            let mut ext = cell.borrow_mut();
+                            ext.show_advanced_dsp = !ext.show_advanced_dsp;
+                        });
+                    }
+                });
+                ui.add_space(4.0);
+                ui.horizontal_wrapped(|ui| {
                     let n_stems = st.stem_count().max(1);
                     st.ensure_lane_capacity(n_stems);
                     let k = st.selected_stem.min(n_stems - 1);
@@ -1810,7 +1916,7 @@ pub fn tab(ui: &mut egui::Ui, ctx: &egui::Context, lib_dir: Option<&Path>, song_
                         .map(|s| (s.name.as_str(), s.color))
                         .unwrap_or_else(|| (NAMES[k.min(3)], COLOURS[k.min(3)]));
                     ui.label(RichText::new(format!("{sel_name} tune:")).size(11.0).color(sel_col));
-                    for (di, dlabel) in [(0usize, "HP"), (1, "LP"), (2, "Gate"), (3, "Level")] {
+                    for (di, dlabel, unit_key) in [(0usize, "HP (Hz)", "HP"), (1, "LP (Hz)", "LP"), (2, "Gate (dB)", "Gate"), (3, "Level (%)", "Level")] {
                         egui::Frame::new()
                             .fill(theme::BOARD_PANEL)
                             .stroke(egui::Stroke::new(1.0, theme::LINE2))
@@ -1818,7 +1924,7 @@ pub fn tab(ui: &mut egui::Ui, ctx: &egui::Context, lib_dir: Option<&Path>, song_
                             .inner_margin(egui::Margin::symmetric(5, 2))
                             .show(ui, |ui| {
                                 ui.spacing_mut().item_spacing.x = 4.0;
-                                ui.spacing_mut().slider_width = 50.0;
+                                ui.spacing_mut().slider_width = 46.0;
                                 let mut val = st.dials[k][di] as f32;
                                 ui.label(RichText::new(dlabel).size(10.5).color(theme::GREY));
                                 if ui.add(egui::Slider::new(&mut val, 0.0..=100.0).step_by(1.0).show_value(false)).changed() {
@@ -1826,42 +1932,21 @@ pub fn tab(ui: &mut egui::Ui, ctx: &egui::Context, lib_dir: Option<&Path>, song_
                                     act = TabAct::MixChanged;
                                 }
                                 ui.add_sized(
-                                    [24.0, 14.0],
+                                    [46.0, 14.0],
                                     egui::Label::new(
-                                        RichText::new(format!("{:>3}", st.dials[k][di]))
+                                        RichText::new(fmt_dial_value(unit_key, st.dials[k][di]))
                                             .size(10.5)
                                             .color(theme::TEXT_2),
                                     ),
                                 );
                             });
                     }
-                    ui.separator();
-                    let adv_open = PHOTON_EXT.with(|cell| cell.borrow().show_advanced_dsp);
-                    let adv_label = if adv_open {
-                        "Advanced Photon DSP \u{25BE}"
-                    } else {
-                        "Advanced Photon DSP \u{25B8}"
-                    };
-                    let adv_btn = egui::Button::new(
-                        RichText::new(adv_label)
-                            .size(10.5)
-                            .color(if adv_open { theme::ACCENT_TEXT } else { theme::TEXT_2 }),
-                    )
-                    .fill(if adv_open { theme::ACCENT_FILL } else { theme::BOARD_PANEL })
-                    .stroke(egui::Stroke::new(1.0, if adv_open { theme::ACCENT_LINE } else { theme::LINE2 }))
-                    .corner_radius(11.0);
-                    if ui.add(adv_btn).on_hover_text("Toggle Dereverb / Enhance and Speaker print (Q8_0)").clicked() {
-                        PHOTON_EXT.with(|cell| {
-                            let mut ext = cell.borrow_mut();
-                            ext.show_advanced_dsp = !ext.show_advanced_dsp;
-                        });
-                    }
                 });
                 if PHOTON_EXT.with(|cell| cell.borrow().show_advanced_dsp) {
                     ui.add_space(4.0);
                     ui.horizontal_wrapped(|ui| {
                         let mut dereverb_pct = PHOTON_EXT.with(|cell| cell.borrow().dereverb_gain * 100.0);
-                        ui.label(RichText::new("Dereverb / Enhance (signed):").size(11.0).color(theme::GREY));
+                        ui.label(RichText::new("Dereverb / Enhance:").size(11.0).color(theme::GREY));
                         if ui.add(egui::Slider::new(&mut dereverb_pct, -100.0..=100.0).step_by(1.0).suffix("%")).changed() {
                             PHOTON_EXT.with(|cell| cell.borrow_mut().dereverb_gain = dereverb_pct / 100.0);
                             act = TabAct::MixChanged;
@@ -1871,7 +1956,7 @@ pub fn tab(ui: &mut egui::Ui, ctx: &egui::Context, lib_dir: Option<&Path>, song_
                             let ext = cell.borrow();
                             (ext.print_name.clone(), ext.active_print_key.clone())
                         });
-                        ui.label(RichText::new("Speaker print (Q8_0):").size(11.0).color(theme::GREY));
+                        ui.label(RichText::new("Voice profile:").size(11.0).color(theme::GREY));
                         if ui.add(egui::TextEdit::singleline(&mut tag).desired_width(96.0)).changed() {
                             PHOTON_EXT.with(|cell| cell.borrow_mut().print_name = tag.clone());
                         }
@@ -1881,7 +1966,7 @@ pub fn tab(ui: &mut egui::Ui, ctx: &egui::Context, lib_dir: Option<&Path>, song_
                             .and_then(|l| l.vocals_index().and_then(|vi| l.stems.get(vi)))
                             .filter(|s| !s.pcm.is_empty())
                             .map(|s| s.pcm.iter().copied().take(64).collect());
-                        if ui.add_enabled(vocal_pcm.is_some() && !tag.trim().is_empty(), egui::Button::new(RichText::new("Save print").size(10.5)).corner_radius(5.0)).clicked() {
+                        if ui.add_enabled(vocal_pcm.is_some() && !tag.trim().is_empty(), egui::Button::new(RichText::new("Save profile").size(10.5)).corner_radius(5.0)).clicked() {
                             if let Some(sample_slice) = vocal_pcm {
                                 let clean_key = tag.trim().to_string();
                                 match combine_io::stems_runtime::StemChunkCache::open(&crate_stem_cache_path())
@@ -1890,32 +1975,32 @@ pub fn tab(ui: &mut egui::Ui, ctx: &egui::Context, lib_dir: Option<&Path>, song_
                                     Ok(()) => PHOTON_EXT.with(|cell| {
                                         let mut ext = cell.borrow_mut();
                                         ext.active_print_key = Some(clean_key.clone());
-                                        ext.print_note = Some(format!("Saved & armed Q8_0 print '{clean_key}'"));
+                                        ext.print_note = Some(format!("Saved voice profile '{clean_key}'"));
                                     }),
                                     Err(e) => PHOTON_EXT.with(|cell| cell.borrow_mut().print_note = Some(e)),
                                 }
                             }
                         }
-                        if ui.add_enabled(!tag.trim().is_empty(), egui::Button::new(RichText::new("Load print").size(10.5)).corner_radius(5.0)).clicked() {
+                        if ui.add_enabled(!tag.trim().is_empty(), egui::Button::new(RichText::new("Load profile").size(10.5)).corner_radius(5.0)).clicked() {
                             let clean_key = tag.trim().to_string();
                             match combine_io::stems_runtime::StemChunkCache::open(&crate_stem_cache_path())
                                 .and_then(|c| c.get_print(&clean_key))
                             {
-                                Ok(Some(vec)) => PHOTON_EXT.with(|cell| {
+                                Ok(Some(_vec)) => PHOTON_EXT.with(|cell| {
                                     let mut ext = cell.borrow_mut();
                                     ext.active_print_key = Some(clean_key.clone());
-                                    ext.print_note = Some(format!("Armed Q8_0 print '{clean_key}' ({} dims)", vec.len()));
+                                    ext.print_note = Some(format!("Loaded voice profile '{clean_key}'"));
                                 }),
-                                Ok(None) => PHOTON_EXT.with(|cell| cell.borrow_mut().print_note = Some(format!("No print '{clean_key}' in cache"))),
+                                Ok(None) => PHOTON_EXT.with(|cell| cell.borrow_mut().print_note = Some(format!("No voice profile named '{clean_key}' in cache"))),
                                 Err(e) => PHOTON_EXT.with(|cell| cell.borrow_mut().print_note = Some(e)),
                             }
                         }
                         if let Some(ref key) = active_key {
-                            if ui.add(egui::Button::new(RichText::new(format!("Print: {key} \u{2715}")).size(10.0).color(theme::ACCENT_TEXT)).corner_radius(5.0)).on_hover_text("Clear armed Speaker Print for VoiceSeparator / VoiceRestore").clicked() {
+                            if ui.add(egui::Button::new(RichText::new(format!("Profile: {key} \u{2715}")).size(10.0).color(theme::ACCENT_TEXT)).corner_radius(5.0)).on_hover_text("Clear active voice profile").clicked() {
                                 PHOTON_EXT.with(|cell| {
                                     let mut ext = cell.borrow_mut();
                                     ext.active_print_key = None;
-                                    ext.print_note = Some("Speaker print cleared".to_string());
+                                    ext.print_note = Some("Voice profile cleared".to_string());
                                 });
                             }
                         }
@@ -1941,7 +2026,7 @@ pub fn tab(ui: &mut egui::Ui, ctx: &egui::Context, lib_dir: Option<&Path>, song_
                                     ext.last_probe_summary.clone(),
                                 )
                             });
-                        if ui.checkbox(&mut use_la, "Bar lookahead").on_hover_text("Use RollingLookaheadBarScheduler around playhead").changed() {
+                        if ui.checkbox(&mut use_la, "Bar lookahead").on_hover_text("Pre-process upcoming bars ahead of playhead").changed() {
                             PHOTON_EXT.with(|cell| cell.borrow_mut().use_bar_lookahead = use_la);
                         }
                         if ui.add_enabled(use_la, egui::DragValue::new(&mut la_bars).range(2..=32).suffix(" bars")).changed() {
@@ -1977,7 +2062,7 @@ pub fn tab(ui: &mut egui::Ui, ctx: &egui::Context, lib_dir: Option<&Path>, song_
                             PHOTON_EXT.with(|cell| cell.borrow_mut().wet_mix = wet);
                         }
                         ui.separator();
-                        ui.label(RichText::new("DrumSep 5-part:").size(11.0).color(theme::GREY));
+                        ui.label(RichText::new("Drum parts:").size(11.0).color(theme::GREY));
                         egui::ComboBox::from_id_salt("crate_drum_in")
                             .selected_text(drum_in.as_str())
                             .width(86.0)
@@ -1991,7 +2076,7 @@ pub fn tab(ui: &mut egui::Ui, ctx: &egui::Context, lib_dir: Option<&Path>, song_
                             let mut active = !drum_mix.mutes[ch.index()];
                             if ui
                                 .selectable_label(active, RichText::new(ch.label()).size(10.5))
-                                .on_hover_text(format!("Toggle DrumSep {} channel", ch.label()))
+                                .on_hover_text(format!("Toggle {} channel", ch.label()))
                                 .clicked()
                             {
                                 active = !active;
@@ -1999,7 +2084,7 @@ pub fn tab(ui: &mut egui::Ui, ctx: &egui::Context, lib_dir: Option<&Path>, song_
                                 PHOTON_EXT.with(|cell| cell.borrow_mut().drum_mix = drum_mix);
                             }
                         }
-                        if ui.button("Loopback probe").on_hover_text("Safely probe PhotonStreamSession loopback with current scheduler / VoiceEnhance / DrumSep settings").clicked() {
+                        if ui.button("Test Stem Pipeline").on_hover_text("Run a quick self-check of the stem processing pipeline with current settings").clicked() {
                             let summary = match run_photon_loopback_probe(
                                 algo,
                                 124.0,
@@ -2023,13 +2108,19 @@ pub fn tab(ui: &mut egui::Ui, ctx: &egui::Context, lib_dir: Option<&Path>, song_
             });
 
         ui.add_space(5.0);
-        let store_note = if has_entry { "Stems stored in local cache" } else { "No cached stems yet" };
-        let groups: [(&str, Color32, &str, [&str; 3], Option<&str>); 5] = [
-            ("Clean up", GREEN, "Pick a stem, then isolate or solo it", ["Solo selected", "Mute selected", "Reset mixer"], None),
-            ("Rebuild", theme::ACCENT_LINE, "Separate again from the source file", ["Re-separate track", "Reload from store", "Check engine"], None),
-            ("Vocal", AMBER, "Focus on the vocals stem", ["Solo vocals", "Mute vocals", "Reset vocals"], None),
-            ("Check", COLOURS[3], "See and hear the result", ["Spectral view", "A/B with original", "Sum check"], None),
-            ("Versions", theme::GREY, store_note, ["Open store folder", "Export stems (WAV)", "Remove stems"], Some(store_note)),
+        let cache_note = if has_entry { "Stems cached locally" } else { "No cached stems yet" };
+        let mut cache_items: Vec<&str> = Vec::new();
+        if has_entry {
+            cache_items.push("Re-separate");
+            cache_items.push("Reload cache");
+        }
+        cache_items.push("Open cache folder");
+        cache_items.push("Export stems (WAV)");
+        cache_items.push("Remove stems");
+        let groups: Vec<(&str, Color32, &str, Vec<&str>, Option<&str>)> = vec![
+            ("Clean up", GREEN, "Pick a stem, then solo, mute, or reset it", vec!["Solo selected", "Mute selected", "Reset mixer"], None),
+            ("Check", COLOURS[3], "See and hear the result", vec!["Spectrogram", "A/B with original", "Sum check"], None),
+            ("Cache", theme::GREY, cache_note, cache_items, Some(cache_note)),
         ];
         let stem_chips: Vec<(usize, String, Color32)> = if let Some(ld) = st.loaded.as_ref() {
             ld.stems
@@ -2051,10 +2142,9 @@ pub fn tab(ui: &mut egui::Ui, ctx: &egui::Context, lib_dir: Option<&Path>, song_
             &stem_chips,
             &mut st.selected_stem,
             |it| match it {
-                "Re-separate track" => ready && has_song && !running,
-                "Check engine" => true,
-                "Open store folder" => mashup::stems_store().exists(),
-                "Spectral view" => has_song,
+                "Re-separate" => ready && has_song && !running,
+                "Open cache folder" => mashup::stems_store().exists(),
+                "Spectrogram" => has_song,
                 _ => has_entry,
             },
             |it| clicked_action = Some(it.to_string()),
@@ -2085,11 +2175,11 @@ pub fn tab(ui: &mut egui::Ui, ctx: &egui::Context, lib_dir: Option<&Path>, song_
                     st.status = Some("Stem mixer reset to default levels.".into());
                     act = TabAct::MixChanged;
                 }
-                "Re-separate track" => {
+                "Re-separate" => {
                     st.loaded = None;
                     start_separation_smart(st, ctx);
                 }
-                "Reload from store" => {
+                "Reload cache" => {
                     st.loaded = None;
                     st.entry = st
                         .song_path
@@ -2097,37 +2187,7 @@ pub fn tab(ui: &mut egui::Ui, ctx: &egui::Context, lib_dir: Option<&Path>, song_
                         .and_then(|p| mashup::stems_entry(&mashup::stems_store(), Path::new(p)));
                     start_load_stems(st, ctx);
                 }
-                "Check engine" => {
-                    st.engine = detect_engine();
-                    refresh_photon_backend();
-                    st.status = Some(runtime_summary(&st.engine));
-                }
-                "Solo vocals" => {
-                    let vi = st.loaded.as_ref().and_then(|l| l.vocals_index()).unwrap_or(2.min(st.stem_count().saturating_sub(1)));
-                    st.soloed = if st.soloed == Some(vi) { None } else { Some(vi) };
-                    st.view_on = true;
-                    start_load_stems(st, ctx);
-                    act = TabAct::MixChanged;
-                }
-                "Mute vocals" => {
-                    let vi = st.loaded.as_ref().and_then(|l| l.vocals_index()).unwrap_or(2.min(st.stem_count().saturating_sub(1)));
-                    st.ensure_lane_capacity(vi + 1);
-                    st.muted[vi] = !st.muted[vi];
-                    st.view_on = true;
-                    start_load_stems(st, ctx);
-                    act = TabAct::MixChanged;
-                }
-                "Reset vocals" => {
-                    let vi = st.loaded.as_ref().and_then(|l| l.vocals_index()).unwrap_or(2.min(st.stem_count().saturating_sub(1)));
-                    st.ensure_lane_capacity(vi + 1);
-                    st.muted[vi] = false;
-                    if st.soloed == Some(vi) {
-                        st.soloed = None;
-                    }
-                    st.dials[vi] = DEFAULT_STEM_DIALS;
-                    act = TabAct::MixChanged;
-                }
-                "Spectral view" => {
+                "Spectrogram" => {
                     act = TabAct::ToggleSpectral;
                 }
                 "A/B with original" => {
@@ -2157,7 +2217,7 @@ pub fn tab(ui: &mut egui::Ui, ctx: &egui::Context, lib_dir: Option<&Path>, song_
                         st.status = Some("Loading stems for sum check\u{2026}".into());
                     }
                 }
-                "Open store folder" => {
+                "Open cache folder" => {
                     let _ = std::process::Command::new("explorer").arg(mashup::stems_store()).spawn();
                 }
                 "Export stems (WAV)" => {
@@ -2221,14 +2281,14 @@ pub fn tab(ui: &mut egui::Ui, ctx: &egui::Context, lib_dir: Option<&Path>, song_
 
 fn render_action_strip(
     ui: &mut egui::Ui,
-    groups: &[(&str, Color32, &str, [&str; 3], Option<&str>); 5],
+    groups: &[(&str, Color32, &str, Vec<&str>, Option<&str>)],
     stem_chips: &[(usize, String, Color32)],
     selected_stem: &mut usize,
     is_enabled: impl Fn(&str) -> bool,
     mut on_click: impl FnMut(&str),
 ) {
     let mut render_group = |ui: &mut egui::Ui, idx: usize| {
-        let (title, col, desc, items, note) = &groups[idx];
+        let Some((title, col, desc, items, note)) = groups.get(idx) else { return };
         ui.horizontal_wrapped(|ui| {
             ui.allocate_ui_with_layout(
                 egui::vec2(58.0, 18.0),
@@ -2281,25 +2341,24 @@ fn render_action_strip(
             ui.set_width(ui.available_width());
             ui.spacing_mut().item_spacing = egui::vec2(4.0, 3.0);
             render_group(ui, 0);
-            ui.add_space(2.0);
-            ui.columns(2, |cols| {
-                cols[0].spacing_mut().item_spacing = egui::vec2(4.0, 3.0);
-                cols[1].spacing_mut().item_spacing = egui::vec2(4.0, 3.0);
-                render_group(&mut cols[0], 1);
-                render_group(&mut cols[0], 2);
-                render_group(&mut cols[1], 3);
-                render_group(&mut cols[1], 4);
-            });
+            if groups.len() > 1 {
+                ui.add_space(2.0);
+                ui.columns(2, |cols| {
+                    cols[0].spacing_mut().item_spacing = egui::vec2(4.0, 3.0);
+                    cols[1].spacing_mut().item_spacing = egui::vec2(4.0, 3.0);
+                    for i in 1..groups.len() {
+                        render_group(&mut cols[(i - 1) % 2], i);
+                    }
+                });
+            }
         });
 }
 
 fn tab_fixture(ui: &mut egui::Ui) {
-    let groups: [(&str, Color32, &str, [&str; 3], Option<&str>); 5] = [
-        ("Clean up", GREEN, "Pick a stem, then remove what leaked into it", ["De-bleed", "De-reverb", "De-noise"], None),
-        ("Rebuild", theme::ACCENT_LINE, "Separate again, or split finer", ["Re-separate selection", "Finer split\u{2026}", "Move sound to stem\u{2026}"], None),
-        ("Vocal", AMBER, "Works on the vocals stem", ["Pitch / key \u{00B1}", "Tune to 8A", "Cut phrase"], None),
-        ("Check", COLOURS[3], "See and hear the result", ["Spectral view", "A/B with original", "Sum check"], None),
-        ("Versions", theme::GREY, "Version 2 \u{00B7} cleaned (1 earlier)", ["Earlier versions\u{2026}", "Export stems", "Remove stems"], Some("Version 2 \u{00B7} cleaned (1 earlier)")),
+    let groups: Vec<(&str, Color32, &str, Vec<&str>, Option<&str>)> = vec![
+        ("Clean up", GREEN, "Pick a stem, then remove what leaked into it", vec!["De-bleed", "De-reverb", "De-noise"], None),
+        ("Check", COLOURS[3], "See and hear the result", vec!["Spectrogram", "A/B with original", "Sum check"], None),
+        ("Cache", theme::GREY, "Version 2 \u{00B7} cleaned (1 earlier)", vec!["Earlier versions\u{2026}", "Export stems", "Remove stems"], Some("Version 2 \u{00B7} cleaned (1 earlier)")),
     ];
     let stem_chips: Vec<(usize, String, Color32)> = NAMES
         .iter()

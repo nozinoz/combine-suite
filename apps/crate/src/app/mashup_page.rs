@@ -163,6 +163,9 @@ pub struct Mashup {
     render_job: Option<RenderJob>,
     last_mix_pair: bool,
     pending: Option<PendingAction>,
+    undo: Vec<Project>,
+    redo: Vec<Project>,
+    drag_undo_saved: bool,
 }
 
 thread_local! {
@@ -179,7 +182,7 @@ pub(super) fn active_seed() -> Option<(String, [u8; 16], f64, String)> {
     })
 }
 
-/// Shared color-coded compatibility badge pill (`Clean` green, `Caution` amber, `Clash` red).
+/// Shared color-coded compatibility badge pill (`Match`/`Clean` green, `Caution` amber, `Clash` red).
 pub(super) fn compat_badge_ui(ui: &mut egui::Ui, compat: &mashup::StemCompatibility, prefix: Option<&str>) {
     let (fill, stroke, text_col) = match compat.severity {
         mashup::ClashSeverity::Clean => (theme::OK_FILL, theme::OK_LINE, theme::OK_TEXT),
@@ -188,6 +191,7 @@ pub(super) fn compat_badge_ui(ui: &mut egui::Ui, compat: &mashup::StemCompatibil
     };
     let label = match prefix {
         Some(p) => format!("{} \u{00B7} {p}", compat.badge),
+        None if compat.severity == mashup::ClashSeverity::Clean => format!("{}% {}", compat.score, compat.severity.mashup_label()),
         None => compat.badge.clone(),
     };
     egui::Frame::new()
@@ -201,6 +205,42 @@ pub(super) fn compat_badge_ui(ui: &mut egui::Ui, compat: &mashup::StemCompatibil
 }
 
 impl Mashup {
+    fn push_undo(&mut self) {
+        if self.undo.len() >= 50 {
+            self.undo.remove(0);
+        }
+        self.undo.push(self.p.clone());
+        self.redo.clear();
+    }
+
+    fn undo_step(&mut self) -> bool {
+        let Some(prev) = self.undo.pop() else { return false };
+        self.redo.push(self.p.clone());
+        self.p = prev;
+        if let Some(ci) = self.sel {
+            if ci >= self.p.clips.len() {
+                self.sel = None;
+            }
+        }
+        self.tempo_text = format!("{:.2} BPM", self.p.tempo);
+        self.dirty = true;
+        true
+    }
+
+    fn redo_step(&mut self) -> bool {
+        let Some(next) = self.redo.pop() else { return false };
+        self.undo.push(self.p.clone());
+        self.p = next;
+        if let Some(ci) = self.sel {
+            if ci >= self.p.clips.len() {
+                self.sel = None;
+            }
+        }
+        self.tempo_text = format!("{:.2} BPM", self.p.tempo);
+        self.dirty = true;
+        true
+    }
+
     fn new() -> Mashup {
         Mashup {
             lane_scroll: std::env::var("CRATE_SHOT_MASHUP_LANES").ok().and_then(|v| v.parse().ok()).unwrap_or(0.0),
@@ -228,6 +268,9 @@ impl Mashup {
             render_job: None,
             last_mix_pair: false,
             pending: None,
+            undo: Vec::new(),
+            redo: Vec::new(),
+            drag_undo_saved: false,
         }
     }
 
@@ -279,6 +322,7 @@ impl Mashup {
             m.audio.push(Some(a));
         }
         m.tempo_text = format!("{:.2} BPM", m.p.tempo);
+        m.last_pos_bar = 21.0;
         // test render only: CRATE_SHOT_MASHUP_TOOL = select | split | volume; CRATE_SHOT_MASHUP_RENDERED = 1 shows the card that follows a render
         match std::env::var("CRATE_SHOT_MASHUP_TOOL").as_deref() {
             Ok("select") => m.tool = Tool::Select,
@@ -320,6 +364,16 @@ pub(super) fn shot_render_into_library(app: &mut CrateApp) {
 pub(super) fn decks_exe() -> Option<std::path::PathBuf> {
     if let Some(p) = std::env::var_os("CRATE_DECKS_EXE").or_else(|| std::env::var_os("CRATE_HARVESTA_EXE")) {
         return Some(p.into());
+    }
+    if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+        let p = std::path::PathBuf::from(&local)
+            .join("Combine")
+            .join("bin")
+            .join("decks")
+            .join("decks.exe");
+        if p.is_file() {
+            return Some(p);
+        }
     }
     let mut found: Vec<std::path::PathBuf> = Vec::new();
     let local_progs = std::env::var_os("LOCALAPPDATA").map(|l| std::path::PathBuf::from(l).join("Programs"));
@@ -414,7 +468,7 @@ fn start_stem_job(track: usize, song: &str) -> Result<StemJob, String> {
     let store = mashup::stems_store();
     let _ = std::fs::create_dir_all(&store);
     let mut cmd = std::process::Command::new(exe);
-    cmd.args(["--separate", song, "standard"]).arg(models_dir()).arg(&store).stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null());
+    cmd.args(["--separate", song, "standard"]).arg(models_dir()).arg(&store).stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped());
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -422,6 +476,25 @@ fn start_stem_job(track: usize, song: &str) -> Result<StemJob, String> {
     }
     let mut child = cmd.spawn().map_err(|e| e.to_string())?;
     let out = child.stdout.take().ok_or("no output from DECKS")?;
+    let err_pipe = child.stderr.take();
+    let stderr_lines: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+    let stderr_bg = Arc::clone(&stderr_lines);
+    let err_handle = err_pipe.map(|err| {
+        std::thread::spawn(move || {
+            use std::io::BufRead;
+            for line in std::io::BufReader::new(err).lines().map_while(Result::ok) {
+                let t = line.trim();
+                if !t.is_empty() {
+                    if let Ok(mut b) = stderr_bg.lock() {
+                        if b.len() >= 20 {
+                            b.remove(0);
+                        }
+                        b.push(t.to_string());
+                    }
+                }
+            }
+        })
+    });
     let state = Arc::new(Mutex::new((0.0f32, None)));
     let st = state.clone();
     std::thread::spawn(move || {
@@ -438,9 +511,16 @@ fn start_stem_job(track: usize, song: &str) -> Result<StemJob, String> {
                 g.1 = Some(Err("stopped".into()));
             }
         }
+        if let Some(h) = err_handle {
+            let _ = h.join();
+        }
         let mut g = st.lock().unwrap_or_else(|e| e.into_inner());
         if g.1.is_none() {
-            g.1 = Some(Err("DECKS stopped before the stems were made".into()));
+            let tail = stderr_lines.lock().ok().and_then(|b| b.last().cloned()).filter(|s| !s.is_empty());
+            g.1 = Some(Err(match tail {
+                Some(detail) => format!("DECKS failed: {detail}"),
+                None => "DECKS stopped before the stems were made".into(),
+            }));
         }
     });
     Ok(StemJob { track, state, _child: Some(child) })
@@ -525,6 +605,13 @@ impl CrateApp {
     }
 
     fn mashup_body(&mut self, ui: &mut egui::Ui, m: &mut Mashup) {
+        if !ui.ctx().egui_wants_keyboard_input() {
+            if ui.input(|i| i.modifiers.command && i.key_pressed(egui::Key::Z)) {
+                m.undo_step();
+            } else if ui.input(|i| i.modifiers.command && i.key_pressed(egui::Key::Y)) {
+                m.redo_step();
+            }
+        }
         // background work: stems loaded, separations finished
         let mut again: Vec<(usize, MTrack)> = Vec::new();
         m.loading.retain_mut(|l| {
@@ -912,12 +999,35 @@ impl CrateApp {
                     m.tool = t;
                 }
             }
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 4.0;
+                if ui
+                    .add_enabled(
+                        !m.undo.is_empty(),
+                        egui::Button::new(RichText::new("\u{21B6} Undo").size(11.5)).corner_radius(6.0).min_size(vec2(0.0, 28.0)),
+                    )
+                    .on_hover_text("Undo (Ctrl+Z)")
+                    .clicked()
+                {
+                    m.undo_step();
+                }
+                if ui
+                    .add_enabled(
+                        !m.redo.is_empty(),
+                        egui::Button::new(RichText::new("\u{21B7} Redo").size(11.5)).corner_radius(6.0).min_size(vec2(0.0, 28.0)),
+                    )
+                    .on_hover_text("Redo (Ctrl+Y)")
+                    .clicked()
+                {
+                    m.redo_step();
+                }
+            });
             let note = match m.tool {
                 Tool::Select => "Drag a block to move it. Drag an edge to shorten it, or pull it out to show more of the track: the music keeps its speed.",
                 Tool::Split => "Click a block to cut it in two at that point. It snaps to the bar.",
                 Tool::Volume => "Click a block's line to add a point, drag a point to change the level, right-click a point to remove it.",
             };
-            ui.label(RichText::new(note).size(12.0).color(theme::GREY));
+            ui.add(egui::Label::new(RichText::new(note).size(12.0).color(theme::GREY)).truncate());
         });
         ui.add_space(10.0); // the board's tool strip is 42 px, the control at its top
     }
@@ -1225,9 +1335,11 @@ impl CrateApp {
                 }
                 self.sync_mashup_loop(m);
             }
-            let secs = m.last_pos_bar * mashup::bar_seconds(m.p.tempo);
-            // test render only (MSH-041): the sample project shows the board's playhead reading
-            let (secs, bar_txt) = if std::env::var_os("CRATE_SHOT_MASHUP_SAMPLE").is_some() && m.last_pos_bar == 0.0 { (42.6, "bar 22.1".to_string()) } else { (secs, format!("bar {:.1}", m.last_pos_bar + 1.0)) };
+            let disp_bar = m.last_pos_bar.max(0.0);
+            let secs = disp_bar * mashup::bar_seconds(m.p.tempo);
+            let bar_num = disp_bar.floor() as i64 + 1;
+            let beat_num = ((disp_bar.fract() * 4.0).floor() as i64 + 1).clamp(1, 4);
+            let bar_txt = format!("bar {bar_num}.{beat_num}");
             ui.label(RichText::new(format!("{}:{:04.1}", secs as u64 / 60, secs % 60.0)).size(15.0).color(theme::TEXT));
             ui.label(RichText::new(bar_txt).size(12.0).color(theme::GREY));
             if let Some(s) = &m.status {
@@ -1266,12 +1378,17 @@ impl CrateApp {
     fn mashup_lane(&mut self, ui: &mut egui::Ui, m: &mut Mashup, ti: usize, s: Stem, lane: Rect, lane_x0: f32, ppb: f32, bars: f64, pointer: Option<egui::Pos2>, act: &mut Act) {
         let col = s.rgb();
         let c32 = Color32::from_rgb(col[0], col[1], col[2]);
+        let (muted, solo) = (m.p.is_muted(ti, s), m.p.is_soloed(ti, s));
+        let any_solo = !m.p.soloed.is_empty();
+        let solo_dimmed = any_solo && !solo && !muted;
+        let lane_audible = m.p.audible(ti, s);
         let left = Rect::from_min_size(lane.min, vec2(LEFT_W, LANE_H));
         ui.painter().rect_filled(left, 0.0, theme::BOARD_PANEL);
         ui.painter().hline(lane.x_range(), lane.top(), egui::Stroke::new(1.0, Color32::from_rgb(0x16, 0x18, 0x1C)));
-        ui.painter().rect_filled(Rect::from_min_size(pos2(left.left() + 10.0, left.center().y - 11.0), vec2(3.0, 22.0)), 2.0, TRACK_COLOURS[ti % TRACK_COLOURS.len()]);
-        ui.painter().rect_filled(Rect::from_center_size(pos2(left.left() + 20.0, left.center().y), vec2(7.0, 7.0)), 2.0, c32);
-        ui.painter().text(pos2(left.left() + 28.0, left.center().y), egui::Align2::LEFT_CENTER, s.name(), egui::FontId::proportional(12.0), theme::TEXT);
+        let hdr_alpha = if lane_audible { 1.0 } else { 0.42 };
+        ui.painter().rect_filled(Rect::from_min_size(pos2(left.left() + 10.0, left.center().y - 11.0), vec2(3.0, 22.0)), 2.0, TRACK_COLOURS[ti % TRACK_COLOURS.len()].gamma_multiply(hdr_alpha));
+        ui.painter().rect_filled(Rect::from_center_size(pos2(left.left() + 20.0, left.center().y), vec2(7.0, 7.0)), 2.0, c32.gamma_multiply(hdr_alpha));
+        ui.painter().text(pos2(left.left() + 28.0, left.center().y), egui::Align2::LEFT_CENTER, s.name(), egui::FontId::proportional(12.0), if lane_audible { theme::TEXT } else { theme::GREY });
         // Per-lane Gain (dB) control
         let mut lane_db = m.p.lane_gain_db(ti, s);
         let gain_rect = Rect::from_min_size(pos2(left.left() + 74.0, left.center().y - 10.0), vec2(38.0, 20.0));
@@ -1281,17 +1398,23 @@ impl CrateApp {
                 .range(-24.0..=6.0)
                 .speed(0.2)
                 .custom_formatter(|v, _| if v.abs() < 0.05 { "0dB".into() } else { format!("{v:+.0}") }),
-        ).on_hover_text("Lane gain (dB) · drag or double-click to reset");
+        ).on_hover_text("Lane gain (dB) \u{00B7} drag or double-click to reset");
+        if gain_resp.drag_started() {
+            m.push_undo();
+        }
         if gain_resp.double_clicked() {
+            m.push_undo();
             lane_db = 0.0;
         }
         if (lane_db - m.p.lane_gain_db(ti, s)).abs() > 0.04 {
+            if !gain_resp.dragged() && !gain_resp.double_clicked() {
+                m.push_undo();
+            }
             m.p.set_lane_gain_db(ti, s, lane_db);
             m.dirty = true;
         }
         // M and S
         let (mr, sr) = (Rect::from_min_size(pos2(left.left() + 114.0, left.center().y - 10.0), vec2(20.0, 20.0)), Rect::from_min_size(pos2(left.left() + 136.0, left.center().y - 10.0), vec2(20.0, 20.0)));
-        let (muted, solo) = (m.p.is_muted(ti, s), m.p.is_soloed(ti, s));
         for (r, text, on, fill, id) in [(mr, "M", muted, Color32::from_rgb(0xC8, 0x4B, 0x43), 0), (sr, "S", solo, Color32::from_rgb(0xD9, 0xA4, 0x2B), 1)] {
             ui.painter().rect_filled(r, 5.0, if on { fill } else { theme::BOARD_RAISE });
             ui.painter().rect_stroke(r, 5.0, egui::Stroke::new(1.0, theme::LINE2), egui::StrokeKind::Inside);
@@ -1360,14 +1483,28 @@ impl CrateApp {
                 continue;
             }
             let selected = m.sel == Some(ci);
-            let a = if selected || muted { 1.0 } else { 0.55 };
-            ui.painter().rect_filled(r, 4.0, Color32::from_rgba_unmultiplied(col[0], col[1], col[2], 48));
+            let a = if solo_dimmed {
+                0.24
+            } else if selected || muted {
+                1.0
+            } else {
+                0.55
+            };
+            let fill_alpha = if solo_dimmed { 16 } else { 48 };
+            let stroke_col = if selected {
+                Color32::WHITE
+            } else if solo_dimmed {
+                c32.gamma_multiply(0.35)
+            } else {
+                c32
+            };
+            ui.painter().rect_filled(r, 4.0, Color32::from_rgba_unmultiplied(col[0], col[1], col[2], fill_alpha));
             if c.copy {
                 for pts in [[r.left_top(), r.right_top()], [r.right_top(), r.right_bottom()], [r.right_bottom(), r.left_bottom()], [r.left_bottom(), r.left_top()]] {
-                    ui.painter().extend(egui::Shape::dashed_line(&pts, egui::Stroke::new(1.0, c32), 4.0, 3.0));
+                    ui.painter().extend(egui::Shape::dashed_line(&pts, egui::Stroke::new(1.0, stroke_col), 4.0, 3.0));
                 }
             } else {
-                ui.painter().rect_stroke(r, 4.0, egui::Stroke::new(if selected { 2.0 } else { 1.0 }, if selected { Color32::WHITE } else { c32 }), egui::StrokeKind::Inside);
+                ui.painter().rect_stroke(r, 4.0, egui::Stroke::new(if selected { 2.0 } else { 1.0 }, stroke_col), egui::StrokeKind::Inside);
             }
             // the block's waveform
             if let Some(Some(au)) = m.audio.get(ti) {
@@ -1386,10 +1523,10 @@ impl CrateApp {
                 }
             }
             if !c.label.is_empty() {
-                ui.painter().text(pos2(r.left() + 6.0, r.top() + 8.0), egui::Align2::LEFT_TOP, &c.label, egui::FontId::proportional(11.0), theme::TEXT);
+                ui.painter().text(pos2(r.left() + 6.0, r.top() + 8.0), egui::Align2::LEFT_TOP, &c.label, egui::FontId::proportional(11.0), if solo_dimmed { theme::GREY } else { theme::TEXT });
             }
             if c.loops > 1 {
-                ui.painter().text(pos2(r.right() - 6.0, r.top() + 8.0), egui::Align2::RIGHT_TOP, format!("\u{21BB} \u{00D7}{}", c.loops), egui::FontId::proportional(11.0), theme::TEXT_2);
+                ui.painter().text(pos2(r.right() - 6.0, r.top() + 8.0), egui::Align2::RIGHT_TOP, format!("\u{21BB} \u{00D7}{}", c.loops), egui::FontId::proportional(11.0), if solo_dimmed { theme::GREY } else { theme::TEXT_2 });
             }
             // the Volume tool: the curve over the block, and its points (suppressed on muted lanes so "muted" stays crisp)
             if m.tool == Tool::Volume && !muted {
@@ -1402,10 +1539,10 @@ impl CrateApp {
                 let curve_stroke = if selected {
                     egui::Stroke::new(2.0, Color32::from_rgb(0xE8, 0xE9, 0xEB))
                 } else {
-                    egui::Stroke::new(1.0, Color32::from_rgb(0xE8, 0xE9, 0xEB).gamma_multiply(0.38))
+                    egui::Stroke::new(1.0, Color32::from_rgb(0xE8, 0xE9, 0xEB).gamma_multiply(if solo_dimmed { 0.18 } else { 0.38 }))
                 };
                 let pt_radius = if selected { 4.5 } else { 3.0 };
-                let pt_fill = if selected { Color32::WHITE } else { Color32::WHITE.gamma_multiply(0.45) };
+                let pt_fill = if selected { Color32::WHITE } else { Color32::WHITE.gamma_multiply(if solo_dimmed { 0.22 } else { 0.45 }) };
                 let pt_stroke = if selected {
                     egui::Stroke::new(1.0, theme::BG)
                 } else {
@@ -1420,38 +1557,66 @@ impl CrateApp {
                         ui.painter().circle_stroke(pp, pt_radius, pt_stroke);
                     }
                 }
+                let mut placed_labels: Vec<Rect> = Vec::new();
                 for (pi, (fx, db)) in c.points.iter().enumerate() {
                     let pp = pos2(r.left() + r.width() * *fx as f32, line_y(c.level_db + db));
                     ui.painter().circle_filled(pp, pt_radius, pt_fill);
                     ui.painter().circle_stroke(pp, pt_radius, pt_stroke);
                     if selected {
-                        // MSH-025: keep label inside lane with vertical clearance and opaque backdrop so Volume curve never strikes through "0 dB".
-                        let (al, dx, dy) = if *fx > 0.9 {
+                        // MSH-025: keep label inside lane with vertical clearance and collision avoidance so adjacent points never collide ("0 dB 0 dB").
+                        let (al_primary, dx, dy_primary) = if *fx > 0.9 {
                             (egui::Align2::RIGHT_BOTTOM, -6.0, -10.0)
                         } else if *fx < 0.1 {
                             (egui::Align2::LEFT_TOP, 6.0, 10.0)
                         } else {
                             (egui::Align2::CENTER_BOTTOM, 0.0, -10.0)
                         };
-                        let (al, dy) = if pp.y - 24.0 < r.top() + 14.0 && al == egui::Align2::CENTER_BOTTOM {
+                        let alt_align = |a: egui::Align2| -> (egui::Align2, f32) {
+                            match a {
+                                egui::Align2::RIGHT_BOTTOM => (egui::Align2::RIGHT_TOP, 10.0),
+                                egui::Align2::RIGHT_TOP => (egui::Align2::RIGHT_BOTTOM, -10.0),
+                                egui::Align2::LEFT_TOP => (egui::Align2::LEFT_BOTTOM, -10.0),
+                                egui::Align2::LEFT_BOTTOM => (egui::Align2::LEFT_TOP, 10.0),
+                                egui::Align2::CENTER_BOTTOM => (egui::Align2::CENTER_TOP, 10.0),
+                                _ => (egui::Align2::CENTER_BOTTOM, -10.0),
+                            }
+                        };
+                        let (al0, dy0) = if pp.y - 24.0 < r.top() + 14.0 && al_primary == egui::Align2::CENTER_BOTTOM {
                             (egui::Align2::CENTER_TOP, 10.0)
-                        } else if pp.y - 24.0 < r.top() + 14.0 && al == egui::Align2::RIGHT_BOTTOM {
+                        } else if pp.y - 24.0 < r.top() + 14.0 && al_primary == egui::Align2::RIGHT_BOTTOM {
                             (egui::Align2::RIGHT_TOP, 10.0)
                         } else {
-                            (al, dy)
+                            (al_primary, dy_primary)
                         };
                         let label_txt = db_text(*db);
                         let g = ui.painter().layout_no_wrap(label_txt, egui::FontId::proportional(10.0), theme::TEXT_2);
-                        let anchor = pos2(pp.x + dx, (pp.y + dy).clamp(r.top() + 12.0, r.bottom() - 10.0));
-                        let bg = al.anchor_size(anchor, g.size() + vec2(6.0, 2.0));
-                        ui.painter().rect_filled(bg, 3.0, theme::BG.gamma_multiply(0.88));
-                        ui.painter().galley(pos2(bg.left() + 3.0, bg.top() + 1.0), g, theme::TEXT_2);
+                        let make_bg = |al: egui::Align2, dy: f32| {
+                            let anchor = pos2(pp.x + dx, (pp.y + dy).clamp(r.top() + 12.0, r.bottom() - 10.0));
+                            al.anchor_size(anchor, g.size() + vec2(6.0, 2.0))
+                        };
+                        let bg0 = make_bg(al0, dy0);
+                        let (al1, dy1) = alt_align(al0);
+                        let bg1 = make_bg(al1, dy1);
+                        let chosen_bg = if !placed_labels.iter().any(|p| p.intersects(bg0.expand2(vec2(3.0, 2.0)))) {
+                            Some(bg0)
+                        } else if !placed_labels.iter().any(|p| p.intersects(bg1.expand2(vec2(3.0, 2.0)))) {
+                            Some(bg1)
+                        } else {
+                            None
+                        };
+                        if let Some(bg) = chosen_bg {
+                            placed_labels.push(bg);
+                            ui.painter().rect_filled(bg, 3.0, theme::BG.gamma_multiply(0.88));
+                            ui.painter().galley(pos2(bg.left() + 3.0, bg.top() + 1.0), g, theme::TEXT_2);
+                        }
                     }
-                    let resp = ui.interact(Rect::from_center_size(pp, vec2(14.0, 14.0)), ui.scope_id().with(("pt", ci, pi)), egui::Sense::click_and_drag());
+                    let resp = ui.interact(Rect::from_center_size(pp, vec2(14.0, 14.0)), ui.scope_id().with(("pt", ci, pi)), egui::Sense::click_and_drag())
+                        .on_hover_text(format!("{} (drag to adjust, right-click to remove)", db_text(*db)));
                     if resp.secondary_clicked() {
                         *act = Act::RemovePoint(ci, pi);
                     } else if resp.drag_started() {
                         m.drag = Some(Drag::Point(ci, pi));
+                        m.drag_undo_saved = false;
                     }
                 }
             }
@@ -1496,7 +1661,8 @@ impl CrateApp {
                 } else if m.tool == Tool::Volume {
                     if let Some(pp) = resp.interact_pointer_pos() {
                         let fx = ((pp.x - r.left()) / r.width()).clamp(0.0, 1.0) as f64;
-                        let db = (((r.bottom() - 6.0 - pp.y) / (r.height() - 12.0)) as f64 * 30.0 - 24.0).clamp(-24.0, 6.0);
+                        let curve_h = (r.height() - 26.0).max(10.0) as f64;
+                        let db = (((r.bottom() - 6.0 - pp.y) as f64 / curve_h) * 30.0 - 24.0).clamp(-24.0, 6.0);
                         // a point near an existing one is the same point
                         if !c.points.iter().any(|p| ((p.0 as f32 * r.width()) - fx as f32 * r.width()).abs() < 7.0) {
                             *act = Act::AddPoint(ci, fx, db - c.level_db);
@@ -1507,6 +1673,7 @@ impl CrateApp {
             if m.tool == Tool::Select && resp.drag_started() && m.drag.is_none() {
                 if let Some(pp) = resp.interact_pointer_pos() {
                     m.sel = Some(ci);
+                    m.drag_undo_saved = false;
                     let bar_at = ((pp.x - lane_x0) / ppb) as f64;
                     m.drag = Some(if pp.x - r.left() < 10.0 {
                         Drag::Left(ci, c.clone())
@@ -1519,6 +1686,9 @@ impl CrateApp {
             }
             let _ = pointer;
         }
+        if solo_dimmed {
+            ui.painter().rect_filled(area, 0.0, Color32::from_rgba_unmultiplied(0x12, 0x12, 0x14, 110));
+        }
     }
 
     fn mashup_apply(&mut self, ui: &mut egui::Ui, m: &mut Mashup, act: Act, lane_x0: f32, ppb: f32) {
@@ -1528,6 +1698,10 @@ impl CrateApp {
             let pp = ui.input(|i| i.pointer.interact_pos());
             if down {
                 if let Some(pp) = pp {
+                    if !m.drag_undo_saved && !matches!(d, Drag::LoopRange(_) | Drag::LoopEdge(_)) {
+                        m.push_undo();
+                        m.drag_undo_saved = true;
+                    }
                     let bar = ((pp.x - lane_x0) / ppb) as f64;
                     match &d {
                         Drag::Move(ci, start, grab) => {
@@ -1595,6 +1769,7 @@ impl CrateApp {
         match act {
             Act::None => {}
             Act::Toggle(t, s, mute) => {
+                m.push_undo();
                 let list = if mute { &mut m.p.muted } else { &mut m.p.soloed };
                 if let Some(i) = list.iter().position(|x| *x == (t, s)) {
                     list.remove(i);
@@ -1604,17 +1779,20 @@ impl CrateApp {
                 m.dirty = true;
             }
             Act::Split(ci, bar) => {
+                m.push_undo();
                 if m.p.split(ci, bar) {
                     m.sel = Some(ci);
                     m.dirty = true;
                 }
             }
             Act::AddPoint(ci, fx, db) => {
+                m.push_undo();
                 if m.p.add_point(ci, fx, db) {
                     m.dirty = true;
                 }
             }
             Act::RemovePoint(ci, pi) => {
+                m.push_undo();
                 if m.p.remove_point(ci, pi) {
                     m.dirty = true;
                 }
@@ -1627,22 +1805,27 @@ impl CrateApp {
         let b = |ui: &mut egui::Ui, t: &str| ui.add(egui::Button::new(RichText::new(t).size(11.5)).corner_radius(6.0).min_size(vec2(0.0, 26.0))).clicked();
         // Right-to-left order places Delete rightmost so narrow viewports truncate the label first, never clipping buttons.
         if b(ui, "Delete") {
+            m.push_undo();
             m.p.clips.remove(ci);
             m.sel = None;
             m.dirty = true;
             return;
         }
         if b(ui, "Repeat") {
+            m.push_undo();
             mashup_repeat(m, ci);
         }
         if b(ui, "Copy") {
+            m.push_undo();
             mashup_copy(m, ci);
         }
         if b(ui, "Loop \u{00D7}4") {
+            m.push_undo();
             mashup_loop(m, ci, 4);
         }
         if b(ui, "Split at playhead") {
             let bar = m.last_pos_bar;
+            m.push_undo();
             if m.p.split(ci, bar) {
                 m.dirty = true;
             }
@@ -1659,9 +1842,15 @@ impl CrateApp {
             return;
         }
         let inner = side.shrink2(vec2(17.0, 12.0));
-        ui.scope_builder(egui::UiBuilder::new().max_rect(inner), |ui| {
+        // Reserve bottom space when a rendered track card is present so it is always unclipped & visible
+        let render_reserve = if m.rendered.is_some() { 154.0 } else { 0.0 };
+        let scroll_rect = Rect::from_min_max(
+            inner.min,
+            pos2(inner.right(), (inner.bottom() - render_reserve).max(inner.top() + 80.0)),
+        );
+        ui.scope_builder(egui::UiBuilder::new().max_rect(scroll_rect), |ui| {
             let mut area = egui::ScrollArea::vertical().auto_shrink([false, false]);
-            // screenshot hook: CRATE_SHOT_MASHUP_SCROLL=<pixels> scrolls the right panel (the Render card below SELECTED CLIP)
+            // screenshot hook: CRATE_SHOT_MASHUP_SCROLL=<pixels> scrolls the right panel
             if let Some(y) = std::env::var("CRATE_SHOT_MASHUP_SCROLL").ok().and_then(|v| v.parse::<f32>().ok()) {
                 area = area.vertical_scroll_offset(y);
             }
@@ -1704,49 +1893,104 @@ impl CrateApp {
                         let sh = mashup::key_shift(&t.key, &m.p.key);
                         kv(ui, "Key shift", if sh == 0 { format!("0 ({} matches)", crate::keys::show(&m.p.key)) } else { format!("{sh:+}") });
                     }
-                    kv(ui, "Level", db_text(c.level_db));
-                    if let Some(cc) = m.p.clips.get_mut(ci) {
-                        ui.add_space(4.0);
-                        ui.horizontal(|ui| {
-                            ui.allocate_ui_with_layout(vec2(102.0, 20.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                                ui.label(RichText::new("Clip Gain").size(12.0).color(theme::GREY));
-                            });
-                            if ui.add(egui::DragValue::new(&mut cc.level_db).range(-24.0..=6.0).speed(0.2).suffix(" dB")).changed() {
-                                m.dirty = true;
-                            }
+                    let mut clip_gain_val = c.level_db;
+                    let mut clip_gain_reset = false;
+                    let mut pitch_val = c.pitch_st;
+                    let mut formant_val = c.formant_preserve;
+                    let mut pitch_reset = false;
+                    let mut custom_rate = c.rate_override.is_some();
+                    let mut rate_val = c.rate_override.unwrap_or(1.0);
+                    let mut clip_gain_drag_start = false;
+                    let mut clip_gain_changed = false;
+                    let mut pitch_changed = false;
+                    let mut rate_changed = false;
+                    ui.add_space(4.0);
+                    ui.horizontal(|ui| {
+                        ui.allocate_ui_with_layout(vec2(102.0, 20.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                            ui.label(RichText::new("Clip Gain").size(12.0).color(theme::GREY));
                         });
-                        ui.horizontal(|ui| {
-                            ui.allocate_ui_with_layout(vec2(102.0, 20.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                                ui.label(RichText::new("Pitch shift").size(12.0).color(theme::GREY));
-                            });
-                            if ui.add(egui::DragValue::new(&mut cc.pitch_st).range(-12.0..=12.0).speed(0.25).suffix(" st")).changed() {
-                                m.dirty = true;
-                            }
-                            if ui.checkbox(&mut cc.formant_preserve, "Formant").on_hover_text("Preserve vocal and instrument formants while pitch shifting").changed() {
-                                m.dirty = true;
-                            }
-                            if cc.pitch_st.abs() > 0.01 && ui.small_button("0").on_hover_text("Reset pitch").clicked() {
-                                cc.pitch_st = 0.0;
-                                m.dirty = true;
-                            }
+                        let dv = ui.add(
+                            egui::DragValue::new(&mut clip_gain_val)
+                                .range(-24.0..=6.0)
+                                .speed(0.2)
+                                .custom_formatter(|v, _| if v.abs() < 0.05 { "0 dB".into() } else { format!("{v:+.1} dB") }),
+                        );
+                        if dv.drag_started() {
+                            clip_gain_drag_start = true;
+                        }
+                        if dv.changed() {
+                            clip_gain_changed = true;
+                        }
+                        if clip_gain_val.abs() > 0.05 && ui.small_button("0").on_hover_text("Reset clip gain to 0 dB").clicked() {
+                            clip_gain_reset = true;
+                        }
+                    });
+                    ui.horizontal(|ui| {
+                        ui.allocate_ui_with_layout(vec2(102.0, 20.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                            ui.label(RichText::new("Pitch shift").size(12.0).color(theme::GREY));
                         });
-                        ui.horizontal(|ui| {
-                            ui.allocate_ui_with_layout(vec2(102.0, 20.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                                ui.label(RichText::new("Rate override").size(12.0).color(theme::GREY));
-                            });
-                            let mut custom_rate = cc.rate_override.is_some();
-                            if ui.checkbox(&mut custom_rate, "").on_hover_text("Override playback speed for this clip").changed() {
-                                cc.rate_override = if custom_rate { Some(1.0) } else { None };
-                                m.dirty = true;
-                            }
-                            if let Some(ref mut rate) = cc.rate_override {
-                                if ui.add(egui::DragValue::new(rate).range(0.5..=2.0).speed(0.01).suffix("\u{00D7}")).changed() {
-                                    m.dirty = true;
-                                }
-                            } else {
-                                ui.label(RichText::new("Project tempo").size(11.5).color(theme::GREY));
-                            }
+                        let pv = ui.add(egui::DragValue::new(&mut pitch_val).range(-12.0..=12.0).speed(0.25).suffix(" st"));
+                        if pv.drag_started() {
+                            m.push_undo();
+                        }
+                        if pv.changed() {
+                            pitch_changed = true;
+                        }
+                        if ui.checkbox(&mut formant_val, "Formant").on_hover_text("Preserve vocal and instrument formants while pitch shifting").changed() {
+                            m.push_undo();
+                            pitch_changed = true;
+                        }
+                        if pitch_val.abs() > 0.01 && ui.small_button("0").on_hover_text("Reset pitch").clicked() {
+                            pitch_reset = true;
+                        }
+                    });
+                    ui.horizontal(|ui| {
+                        ui.allocate_ui_with_layout(vec2(102.0, 20.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                            ui.label(RichText::new("Rate override").size(12.0).color(theme::GREY));
                         });
+                        if ui.checkbox(&mut custom_rate, "").on_hover_text("Override playback speed for this clip").changed() {
+                            m.push_undo();
+                            rate_changed = true;
+                        }
+                        if custom_rate {
+                            let rv = ui.add(egui::DragValue::new(&mut rate_val).range(0.5..=2.0).speed(0.01).suffix("\u{00D7}"));
+                            if rv.drag_started() {
+                                m.push_undo();
+                            }
+                            if rv.changed() {
+                                rate_changed = true;
+                            }
+                        } else {
+                            ui.label(RichText::new("Project tempo").size(11.5).color(theme::GREY));
+                        }
+                    });
+                    if clip_gain_drag_start || clip_gain_reset {
+                        m.push_undo();
+                    }
+                    if clip_gain_changed || clip_gain_reset {
+                        if let Some(cc) = m.p.clips.get_mut(ci) {
+                            cc.level_db = if clip_gain_reset { 0.0 } else { clip_gain_val };
+                            m.dirty = true;
+                        }
+                    }
+                    if pitch_reset {
+                        m.push_undo();
+                        if let Some(cc) = m.p.clips.get_mut(ci) {
+                            cc.pitch_st = 0.0;
+                            m.dirty = true;
+                        }
+                    } else if pitch_changed {
+                        if let Some(cc) = m.p.clips.get_mut(ci) {
+                            cc.pitch_st = pitch_val;
+                            cc.formant_preserve = formant_val;
+                            m.dirty = true;
+                        }
+                    }
+                    if rate_changed {
+                        if let Some(cc) = m.p.clips.get_mut(ci) {
+                            cc.rate_override = if custom_rate { Some(rate_val) } else { None };
+                            m.dirty = true;
+                        }
                     }
                     ui.spacing_mut().item_spacing.y = 3.0;
                     ui.add_space(8.0);
@@ -1757,23 +2001,28 @@ impl CrateApp {
                             // the block is cut to the section the playhead sits in: its start moves to the playhead's bar
                             let bar = m.last_pos_bar.floor();
                             if bar > c.pos && bar < c.end() {
+                                m.push_undo();
                                 let d = bar - c.pos;
                                 if let Some(cc) = m.p.clips.get_mut(ci) {
+                                    let orig = cc.clone();
                                     cc.pos = bar;
                                     cc.src_bar += d;
                                     cc.len -= d;
-                                    cc.points.clear();
+                                    cc.points = mashup::remap_clip_points(&orig, cc.pos, cc.len);
                                     m.dirty = true;
                                 }
                             }
                         }
                         if ui.add(egui::Button::new(RichText::new("Loop \u{00D7}4").size(12.0))).clicked() {
+                            m.push_undo();
                             mashup_loop(m, ci, 4);
                         }
                         if ui.add(egui::Button::new(RichText::new("Copy").size(12.0))).clicked() {
+                            m.push_undo();
                             mashup_copy(m, ci);
                         }
                         if ui.add(egui::Button::new(RichText::new("Repeat").size(12.0))).clicked() {
+                            m.push_undo();
                             mashup_repeat(m, ci);
                         }
                     });
@@ -1785,12 +2034,14 @@ impl CrateApp {
                         ui.label(RichText::new(format!("VOLUME CURVE \u{00B7} {} POINTS", cur_pts.len())).size(10.5).color(theme::GREY));
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             if ui.add(egui::Button::new(RichText::new("Reset to flat").size(11.0))).clicked() {
+                                m.push_undo();
                                 if let Some(cc) = m.p.clips.get_mut(ci) {
                                     cc.points.clear();
                                     m.dirty = true;
                                 }
                             }
                             if ui.add(egui::Button::new(RichText::new("+ Point").size(11.0))).clicked() {
+                                m.push_undo();
                                 let fx = ((m.last_pos_bar - c.pos) / c.len.max(1.0)).clamp(0.0, 1.0);
                                 let fx = if cur_pts.iter().any(|p| (p.0 - fx).abs() < 0.02) { 0.5 } else { fx };
                                 if m.p.add_point(ci, fx, 0.0) {
@@ -1808,13 +2059,17 @@ impl CrateApp {
                     ui.spacing_mut().item_spacing.y = 3.0;
                     let mut remove_idx: Option<usize> = None;
                     for (pi, (x, db)) in cur_pts.iter().enumerate() {
-                        let bar = (c.pos + c.len * x).min(c.pos + c.len - 1.0);
+                        let bar = (c.pos + c.len * x).clamp(c.pos, c.end());
                         let mut edit_db = *db;
                         ui.horizontal(|ui| {
-                            ui.label(RichText::new(format!("bar {}", bar.round() as i64 + 1)).size(11.5).color(theme::GREY));
-                            if ui.add(egui::DragValue::new(&mut edit_db).range(-24.0..=6.0).speed(0.2).suffix(" dB")).changed() {
+                            ui.label(RichText::new(format!("bar {:.1}", bar + 1.0)).size(11.5).color(theme::GREY));
+                            let dv = ui.add(egui::DragValue::new(&mut edit_db).range(-24.0..=6.0).speed(0.2).suffix(" dB"));
+                            if dv.drag_started() {
+                                m.push_undo();
+                            }
+                            if dv.changed() {
                                 if let Some(pt) = m.p.clips.get_mut(ci).and_then(|cc| cc.points.get_mut(pi)) {
-                                    pt.1 = edit_db;
+                                    pt.1 = edit_db.clamp(-24.0 - c.level_db, 6.0 - c.level_db);
                                     m.dirty = true;
                                 }
                             }
@@ -1826,6 +2081,7 @@ impl CrateApp {
                         });
                     }
                     if let Some(pi) = remove_idx {
+                        m.push_undo();
                         if m.p.remove_point(ci, pi) {
                             m.dirty = true;
                         }
@@ -1870,25 +2126,45 @@ impl CrateApp {
                             }
                         });
                 }
-                if let Some(r) = &m.rendered {
-                    ui.add_space(8.0);
-                    let ok = r.error.is_none();
-                    egui::Frame::new().fill(if ok { theme::OK_FILL } else { theme::DANGER_FILL }).stroke(egui::Stroke::new(1.0, if ok { theme::OK_LINE } else { theme::DANGER_LINE })).corner_radius(10.0).inner_margin(10.0).show(ui, |ui| {
+                ui.add_space(8.0);
+            });
+        });
+
+        if let Some(r) = &m.rendered {
+            let card_rect = Rect::from_min_max(
+                pos2(inner.left(), (scroll_rect.bottom() + 8.0).min(inner.bottom() - 40.0)),
+                inner.max,
+            );
+            ui.scope_builder(egui::UiBuilder::new().max_rect(card_rect), |ui| {
+                let ok = r.error.is_none();
+                egui::Frame::new()
+                    .fill(if ok { theme::OK_FILL } else { theme::DANGER_FILL })
+                    .stroke(egui::Stroke::new(1.0, if ok { theme::OK_LINE } else { theme::DANGER_LINE }))
+                    .corner_radius(10.0)
+                    .inner_margin(10.0)
+                    .show(ui, |ui| {
                         ui.set_width(ui.available_width());
                         if let Some(e) = &r.error {
                             ui.add(egui::Label::new(RichText::new(format!("The render did not finish: {e}")).size(12.0).color(theme::TEXT)).wrap());
                         } else {
-                            ui.label(RichText::new("\u{2713} After Render: added to Library as a new track").font(theme::semibold(12.0)).color(theme::OK_TEXT));
+                            ui.add(egui::Label::new(RichText::new("\u{2713} After Render: added to Library as a new track").font(theme::semibold(12.0)).color(theme::OK_TEXT)).wrap());
                             ui.add_space(2.0);
-                            ui.label(RichText::new(r.title.as_str()).font(theme::semibold(13.0)).color(theme::TEXT));
+                            ui.add(egui::Label::new(RichText::new(r.title.as_str()).font(theme::semibold(13.0)).color(theme::TEXT)).wrap());
                             ui.add_space(2.0);
                             ui.add(egui::Label::new(RichText::new("It has its own metadata, stems, preparation and cues, like any song. The project file stays reopenable.").size(11.0).color(theme::GREY)).wrap());
                             ui.add_space(6.0);
                             let (sep_r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), egui::Sense::hover());
                             ui.painter().hline(sep_r.x_range(), sep_r.center().y, egui::Stroke::new(1.0, theme::OK_LINE.gamma_multiply(0.6)));
                             ui.add_space(6.0);
-                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                ui.spacing_mut().item_spacing.x = 8.0;
+                            ui.horizontal_wrapped(|ui| {
+                                ui.spacing_mut().item_spacing = vec2(8.0, 4.0);
+                                if ui.add(egui::Button::new(RichText::new("Open in Library").size(12.0)).corner_radius(6.0).min_size(vec2(114.0, 26.0))).clicked() {
+                                    if let Some(u) = r.uid {
+                                        m.pending = Some(PendingAction::SelectInLibrary(u));
+                                    } else {
+                                        self.page = Page::Library;
+                                    }
+                                }
                                 let can = can_make_stems();
                                 if ui.add_enabled(can || r.uid.is_some(), egui::Button::new(RichText::new("Prepare").font(theme::semibold(12.0)).color(theme::ACCENT_TEXT)).fill(theme::ACCENT_FILL).stroke(egui::Stroke::new(1.0, theme::ACCENT_LINE)).corner_radius(6.0).min_size(vec2(76.0, 26.0))).clicked() {
                                     if let Some(u) = r.uid {
@@ -1897,20 +2173,11 @@ impl CrateApp {
                                         self.mashup_prepare_rendered(m_path_of(r));
                                     }
                                 }
-                                if ui.add(egui::Button::new(RichText::new("Open in Library").size(12.0)).corner_radius(6.0).min_size(vec2(114.0, 26.0))).clicked() {
-                                    if let Some(u) = r.uid {
-                                        m.pending = Some(PendingAction::SelectInLibrary(u));
-                                    } else {
-                                        self.page = Page::Library;
-                                    }
-                                }
                             });
                         }
                     });
-                }
-                ui.add_space(8.0);
             });
-        });
+        }
     }
 
     fn mashup_prepare_rendered(&mut self, path: Option<String>) {
@@ -1957,7 +2224,13 @@ impl CrateApp {
                     for (pct, r) in &suggested {
                         let compat_tag = seed_ref
                             .and_then(|(sb, sk)| mashup::score_metadata_compatibility(sb, sk, &[], r.bpm.unwrap_or(0.0), r.key.as_deref().unwrap_or(""), &[]))
-                            .map(|c| format!(" [{}]", c.badge))
+                            .map(|c| {
+                                if c.severity == mashup::ClashSeverity::Clean {
+                                    format!(" [{}% {}]", c.score, c.severity.mashup_label())
+                                } else {
+                                    format!(" [{}]", c.badge)
+                                }
+                            })
                             .unwrap_or_default();
                         let line = format!("{pct}%{compat_tag}  \u{00B7}  {}  \u{00B7}  {}  \u{00B7}  {:.0} BPM  {}", r.title.as_deref().unwrap_or(""), r.artist.as_deref().unwrap_or(""), r.bpm.unwrap_or(0.0), crate::keys::show(r.key.as_deref().unwrap_or("")));
                         if ui.add(egui::Button::new(RichText::new(line).size(12.5).color(theme::TEXT)).fill(Color32::TRANSPARENT).min_size(vec2(ui.available_width(), 26.0))).clicked() {
@@ -1971,7 +2244,13 @@ impl CrateApp {
                 for r in &pk.rows {
                     let compat_tag = seed_ref
                         .and_then(|(sb, sk)| mashup::score_metadata_compatibility(sb, sk, &[], r.bpm.unwrap_or(0.0), r.key.as_deref().unwrap_or(""), &[]))
-                        .map(|c| format!("  [{}]", c.badge))
+                        .map(|c| {
+                            if c.severity == mashup::ClashSeverity::Clean {
+                                format!("  [{}% {}]", c.score, c.severity.mashup_label())
+                            } else {
+                                format!("  [{}]", c.badge)
+                            }
+                        })
                         .unwrap_or_default();
                     let line = format!("{}  \u{00B7}  {}  \u{00B7}  {:.0} BPM  {}{}", r.title.as_deref().unwrap_or(""), r.artist.as_deref().unwrap_or(""), r.bpm.unwrap_or(0.0), crate::keys::show(r.key.as_deref().unwrap_or("")), compat_tag);
                     if ui.add(egui::Button::new(RichText::new(line).size(12.5)).fill(Color32::TRANSPARENT).min_size(vec2(ui.available_width(), 26.0))).clicked() {
@@ -2456,6 +2735,13 @@ fn mashup_copy(m: &mut Mashup, ci: usize) {
         let mut d = c.clone();
         d.copy = true;
         d.pos = c.end();
+        let base = c.label.trim();
+        let root = if base.is_empty() { c.stem.name() } else { base };
+        d.label = if root.ends_with(" (copy)") {
+            root.to_string()
+        } else {
+            format!("{root} (copy)")
+        };
         m.p.clips.push(d);
         m.sel = Some(m.p.clips.len() - 1);
         m.dirty = true;
@@ -2569,7 +2855,7 @@ mod tests {
             }
         }
         assert!(texts.iter().any(|t| t == "STEM COMPATIBILITY"), "missing inspector compatibility header: {texts:?}");
-        assert!(texts.iter().any(|t| t.contains("% Clean") || t.contains("% Caution") || t.contains("% Clash")), "missing compatibility badge: {texts:?}");
+        assert!(texts.iter().any(|t| t.contains("% Match") || t.contains("% Caution") || t.contains("% Clash")), "missing compatibility badge: {texts:?}");
 
         STATE.with(|s| *s.borrow_mut() = None);
         drop(app);
