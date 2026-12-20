@@ -301,36 +301,35 @@ pub fn preview_box(ui: &mut egui::Ui, p: &Preview) {
             let kind_w = kind_g.size().x;
             let glyph_w = glyph_resp.rect.width();
             let gap = ui.spacing().item_spacing.x;
-            // Reserve both folder glyph and trailing kind width so kind never clips to an orphan "a" (EXP-052..055).
-            let root_max = (box_w - glyph_w - kind_w - gap * 2.0 - 8.0).max(40.0);
-            let mut root_job = egui::text::LayoutJob::simple_singleline(p.root.clone(), egui::FontId::proportional(12.0), theme::TEXT);
-            root_job.wrap.max_width = root_max;
-            root_job.wrap.max_rows = 1;
-            root_job.wrap.break_anywhere = true;
-            root_job.wrap.overflow_character = Some('\u{2026}');
-            ui.add(egui::Label::new(root_job));
-            ui.add(egui::Label::new(RichText::new(p.kind).size(11.0).color(theme::GREY)).wrap_mode(egui::TextWrapMode::Extend));
+            // Ellipsize root name with margin inside the bordered box so p.kind never clips (EXP-052..055).
+            let root_max = (box_w - glyph_w - kind_w - gap * 2.0 - 16.0).max(40.0);
+            let (shown_root, root_cut) = super::setup_page::ellipsize(ui.painter(), &p.root, &egui::FontId::proportional(12.0), root_max);
+            let rr = ui.label(RichText::new(shown_root).size(12.0).color(theme::TEXT));
+            if root_cut {
+                rr.on_hover_text(&p.root);
+            }
+            if !p.kind.is_empty() {
+                ui.add(egui::Label::new(RichText::new(p.kind).size(11.0).color(theme::GREY)).wrap_mode(egui::TextWrapMode::Extend));
+            }
         });
         for (name, times) in &p.shown {
             ui.horizontal(|ui| {
                 ui.add_space(16.0);
                 let glyph_r = ui.label(RichText::new("≡").size(12.0).color(theme::TEXT_2));
                 let gap = ui.spacing().item_spacing.x;
-                let times_w = if times.is_empty() {
-                    0.0
-                } else {
-                    ui.painter().layout_no_wrap(times.clone(), egui::FontId::proportional(11.0), theme::GREY).size().x + gap
-                };
-                let max_name_w = (box_w - 16.0 - glyph_r.rect.width() - gap * 2.0 - times_w - 6.0).max(32.0);
+                let max_name_w = (box_w - 16.0 - glyph_r.rect.width() - gap - 12.0).max(40.0);
                 let (shown_name, cut) = super::setup_page::ellipsize(ui.painter(), name, &egui::FontId::proportional(12.0), max_name_w);
                 let nr = ui.label(RichText::new(shown_name).size(12.0).color(theme::TEXT));
                 if cut {
                     nr.on_hover_text(name);
                 }
-                if !times.is_empty() {
-                    ui.label(RichText::new(times).size(11.0).color(theme::GREY));
-                }
             });
+            if !times.is_empty() {
+                ui.horizontal(|ui| {
+                    ui.add_space(34.0);
+                    ui.label(RichText::new(times).size(10.5).color(theme::GREY));
+                });
+            }
         }
         if let Some(m) = &p.more {
             ui.horizontal_wrapped(|ui| {
