@@ -45,13 +45,3 @@ combine-engine = { path = "../../../crates/combine-engine", features = ["testkit
 
 [build-dependencies]
 cc = "1"
-
-# windows-gnu fix for asio-sys's generated bindings: see vendor/asio-sys/VENDORED.md
-[patch.crates-io]
-asio-sys = { path = "../vendor/asio-sys" }
-
-[profile.dev]
-opt-level = 2
-
-[profile.dev.package."*"]
-opt-level = 3

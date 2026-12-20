@@ -42,28 +42,8 @@ jobs:
           -p combine-wave
           --all-targets --no-default-features -- -D warnings
 
-  decks-app:
-    name: DECKS Standalone App (ASIO-free CI build)
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: clippy
-
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: apps/decks/app
-
-      - name: Check DECKS (--no-default-features)
-        run: cargo check --manifest-path apps/decks/app/Cargo.toml --all-targets --no-default-features
-
-      - name: Test DECKS (--no-default-features)
-        run: cargo test --manifest-path apps/decks/app/Cargo.toml --no-default-features -- --test-threads=4
-
-      - name: Clippy lint check (DECKS)
-        run: cargo clippy --manifest-path apps/decks/app/Cargo.toml --all-targets --no-default-features -- -W clippy::all
+      - name: Check DECKS release build (--no-default-features, ASIO-free)
+        run: cargo check --release -p decks --no-default-features
 
   scripts-and-installer-check:
     name: Cleanup Audit & Installer Dry-Run

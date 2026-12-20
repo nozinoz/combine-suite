@@ -9,8 +9,9 @@
 *.msi
 *.zip
 
-# Audio & music files (music files never live in git)
+# Audio & music files (music files never live in git, except CC0 TR-808 kit samples embedded in DECKS)
 *.wav
+!apps/decks/app/assets/kits/tr808/*.wav
 *.flac
 *.mp3
 *.aiff

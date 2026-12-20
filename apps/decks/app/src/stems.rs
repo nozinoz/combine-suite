@@ -2212,6 +2212,7 @@ pub fn can_separate() -> bool {
     separate_blocker().is_none()
 }
 
+#[cfg(feature = "stems")]
 fn spawn_child_stdin_reader(playing: Arc<AtomicBool>, cancel: Arc<AtomicBool>, slow: Arc<AtomicBool>) {
     use std::io::BufRead;
     let _ = std::thread::Builder::new().name("stems input".into()).spawn(move || {

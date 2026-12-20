@@ -10,6 +10,7 @@ members = [
     "apps/combine-link",
     "apps/console",
     "apps/crate",
+    "apps/decks/app",
     "apps/kit",
     "apps/package-manager",
     "apps/synth",
@@ -23,9 +24,6 @@ members = [
     "crates/combine-adapters",
     "crates/combine-sync",
     "crates/combine-wave",
-]
-exclude = [
-    "apps/decks/app",
 ]
 
 [workspace.package]
