@@ -10,7 +10,7 @@
 param(
     [ValidateSet("auto", "wix", "inno", "stage-only")]
     [string]$Tool = "auto",
-    [string]$Version = "0.6.0",
+    [string]$Version = "0.7.0",
     [string]$RepoRoot = (Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $PSScriptRoot))),
     [string]$StageDir = (Join-Path $PSScriptRoot "stage"),
     [string]$OutDir = (Join-Path $PSScriptRoot "dist"),

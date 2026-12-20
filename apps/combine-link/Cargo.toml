@@ -1,6 +1,6 @@
 [package]
 name = "combine-link"
-version = "0.4.0"
+version = "0.5.0"
 edition = "2021"
 description = "Combine Link: lightweight Windows system-tray daemon for LAN library/gig sync and live suite connectivity"
 

@@ -2,7 +2,7 @@
 ; Build via: apps/package-manager/installer/build-installer.ps1 -Tool inno
 
 #ifndef SuiteVersion
-  #define SuiteVersion "0.6.0"
+  #define SuiteVersion "0.7.0"
 #endif
 #ifndef StageDir
   #define StageDir "stage"
