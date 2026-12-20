@@ -1,5 +1,22 @@
 # Combine Crate v0.5.4 -- Spec Verification Ledger (`apps/crate/spec/STATUS.md`)
 
+## Independent Verification Addendum (`auditor-5`, `commit=7a271b5`, `dirty=no`)
+
+- **Binary & Build Info**: `target/release/crate.exe --build-info` and packaged `target/release/crate-v0.5.4-win64.zip` (`crate.exe --build-info`) both report `crate version=0.5.4 commit=7a271b5 dirty=no`.
+- **Release Test Suite (`cargo test --release --offline -p crate -- --test-threads=4`)**: `461 passed; 0 failed; 5 ignored`.
+- **Workspace & Companion App Release Suites (`--release --offline`)**: `combine-api` (`9 passed`), `combine-engine` (`106` lib + `boundaries` `1` + `boundary_gate` `1` = `108 passed`), `combine-io` (`32` lib + `boundaries` `1` = `33 passed; 1 ignored`), `combine_library` (`46 passed; 2 ignored`), `combine_adapters` (`62 passed; 3 ignored`), `combine-sync` (`36 passed`), `combine-query` (`12 passed`), `combine-deck-ui` (`8 passed`), `combine-wave` (`7 passed`), `combine-package-manager` (`27 passed`), `combine-console --features asio` (`46 passed`), `combine-link` (`31 passed`), `combine-assist` (`8 passed`), `combine-synth` (`20 passed`), `trellis` (`9 passed`), `combine-kit` (`4 passed`), `decks --features asio,stems` (`1582` + `2` `headless_service_process` = `1584 passed; 75 ignored`) — `0 failed` across all crates and apps.
+- **Gates (`yoga-hardware-gate.ps1 -Run100kMeasure` & `suite-integration-test.ps1`)**:
+  - `tools/yoga-hardware-gate.ps1 -Run100kMeasure -DecksExe target/release/decks.exe`: `PASS` (`failures=0`) for `crate-build-info` (`crate version=0.5.4 commit=7a271b5 dirty=no`), `crate-100k-indexed-sort` (`combine_library` 100k indexed sort `<20ms`), `crate-100k-q7b-target` (`CRATE_MEASURE_100K=1` Q-7b `<100ms` minus-query), `crate-scratch-export-ui` (`328463` bytes), `crate-scratch-export-write` (`export_write::tests`), and `crate-library-untouched` (`C:\CrateLibrary` mtime unchanged `2026-12-19T22:47:53.8649018Z`); `yoga-ssh-reachability` `UNREACHABLE` (`192.168.0.218:22` TCP connect timed out after `3s`).
+  - `tools/suite-integration-test.ps1 -DecksExe target/release/decks.exe`: `PASS` (exit `0`, all telemetry/screenshot/Ed25519/headless-check/6 cargo probes passed).
+- **Layer 3 UI/UX Harness & Visual Audit (`ui-ux-harness.ps1 -Component all`)**:
+  - `summary.json`: `44` checks, `failures=0`, `30` PNGs (`crate` `15/15` PASS: `14` PNGs at `1440x800` + `crate-geometry` >= `1000x650`; `link-sync-view` is native PNG PASS at `820x640`, `2100068` bytes, no `headless-check` fallback).
+  - `tools/ui-ux-vision-audit.py`: errored in `run_workflow` (`subagent "research" not found or not allowed to be invoked` at line 29); `auditor-5` directly inspected all `30` harness PNGs via `read_file`.
+- **Inspected `7a271b5` Renders (`read_file`)**:
+  - `crate-mashup.png` (`1440x800`): `PASS` — Top `TRACKS` pills display full `Sample track 03` and `Sample track 12` titles without truncation; timeline stem lanes (`Vocals`, `Drums`, `Bass`, `Other`), 6-point `chorus` volume curve (`-9 dB`/`0 dB`), hatched `muted` Drums lane, right clip inspector, and transport bar render cleanly.
+  - `crate-editor-stems.png` (`1440x800`): `PASS` — `Stems` tab shows `● Engine: Ready (BS-Roformer)`, `Music 4 Stems (BS-Roformer)`, `Separate 4 stems`, `De-bleed DSP` presets + `Vocals tune` knobs, and `Clean up`/`Rebuild`/`Vocal`/`Check`/`Versions` control rows cleanly with zero overlap.
+  - `crate-editor.png` (`1440x800`): `PASS` — `Gain & EQ` tab in floating Editor modal fits all 10 EQ faders (`31`..`16k` with `+12`..`-12`), `GAIN` fader, and `+4`..`-20 dB` LED peak meter cleanly inside the modal with zero clipping or overlap.
+  - Companion suite renders also inspected (`PASS`): `decks-mixer-2deck.png`, `decks-vinyl.png`, `decks-stem-deck.png` (`1280x990`), `console-main.png` (`1440x860`), `link-sync-view.png` (`820x640` native), plus remaining 22 harness PNGs.
+
 ## Independent Verification Addendum (`auditor-4`, `commit=57d7c18`, `dirty=no`)
 
 - **Binary & Build Info**: `crate.exe --build-info` -> `crate version=0.5.4 commit=57d7c18 dirty=no` (verified in `ui-ux-harness` step `5486`).
