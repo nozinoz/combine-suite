@@ -27,7 +27,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 /// The model manifest on the public releases repo (a permanent release named `models`, files replaced in place).
-pub const MANIFEST_URL: &str = "https://github.com/nozinoz/harvesta-releases/releases/download/models/harvesta-model.txt";
+pub const MANIFEST_URL: &str = "https://github.com/nozinoz/combine-suite-releases/releases/download/models/harvesta-model.txt";
 /// `HARVESTA_MODEL_URL` replaces it in a test build only (tests with a local server); a final build ignores it.
 pub fn manifest_url() -> String {
     crate::build_info::env_override("HARVESTA_MODEL_URL").unwrap_or_else(|| MANIFEST_URL.to_string())
@@ -237,9 +237,9 @@ pub fn models_present(dir: &Path) -> bool {
 /// The status-bar texts when stems cannot be made because the model is not there. Short enough for the bar at
 /// 1280 px (the full reason is in the health log and in the Preferences note); both point at the download.
 pub const LINE_BUDGET: usize = 90;
-pub const NO_MODEL_LINE: &str = "No stem model yet. Get it in Preferences > Analyze Options.";
+pub const NO_MODEL_LINE: &str = "No stem model yet. Download in Preferences > Stems model or Combine Package Manager.";
 pub fn no_stems_line(deck: impl std::fmt::Display) -> String {
-    format!("Deck {deck}: no stems for this song. Get the stem model in Preferences > Analyze Options.")
+    format!("Deck {deck}: no stems. Download stem model in Preferences > Stems model or Package Manager.")
 }
 
 /// Why a download did not start while a deck plays or DJ power mode is on.
@@ -509,7 +509,7 @@ mod tests {
     fn the_no_model_status_lines_fit_the_bar_and_point_at_the_download() {
         for l in [NO_MODEL_LINE.to_string(), no_stems_line('A'), no_stems_line('D')] {
             assert!(l.chars().count() <= LINE_BUDGET, "{} chars: {l}", l.chars().count());
-            assert!(l.contains("Preferences > Analyze Options"), "{l}");
+            assert!(l.contains("Preferences > Stems model"), "{l}");
             assert!(l.to_lowercase().contains("stem model"), "{l}");
         }
         // never the song's title or a long reason: a long title cannot push it off the bar

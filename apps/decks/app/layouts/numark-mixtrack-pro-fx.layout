@@ -3,7 +3,7 @@
 # x y w h are in picture units (the picture is size= wide and tall); the hotspots are placeholders until a maker image is placed.
 layout=Numark Mixtrack Pro FX
 size=1000,686
-picture=maker image · Numark Mixtrack Pro FX (placeholder, from the maker)
+picture=Numark Mixtrack Pro FX
 hot=d0.pad1,rect,60,70,54,50,d0,pad1,Deck 1 · Pad 1
 hot=d0.pad2,rect,122,70,54,50,d0,pad2,Deck 1 · Pad 2
 hot=d0.pad3,rect,184,70,54,50,d0,pad3,Deck 1 · Pad 3

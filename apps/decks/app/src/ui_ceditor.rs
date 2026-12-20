@@ -569,7 +569,7 @@ impl App {
 fn panel_ui(ui: &mut Ui, ed: &mut CEditor, map: &mut Mapping, changed: &mut bool) {
     let shown = ed.shown();
     let Some(h) = ed.selected.and_then(|i| shown.get(i)).cloned() else {
-        ui.label(RichText::new("Click a control on the picture, or press it on the controller: its twin lights here.").size(12.0).color(MUTED));
+        ui.label(RichText::new("Click a control on the picture, or press it on the controller: the matching control highlights here.").size(12.0).color(MUTED));
         return;
     };
     let info = panel(map, &h, ed.layer);
@@ -649,7 +649,7 @@ fn picture_view(ui: &mut Ui, ed: &mut CEditor, map: &mut Mapping, open: &mut boo
                     }
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.label(RichText::new("Press a real control and its twin lights.").size(12.0).color(MUTED));
+                    ui.label(RichText::new("Press a real control and the matching control highlights.").size(12.0).color(MUTED));
                 });
             });
             // the picture: a striped placeholder with the hotspots on it
@@ -669,8 +669,9 @@ fn picture_view(ui: &mut Ui, ed: &mut CEditor, map: &mut Mapping, open: &mut boo
                 let ir = Rect::from_center_size(pr.center(), vec2(iw * k, ih * k));
                 p.image(id, ir, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
             } else {
-                let text = if ed.mine { "his image \u{b7} his own photo or artwork, scaled only (placeholder)" } else { ed.layout.picture.as_str() };
-                p.text(pos2(pr.center().x, pr.top() + pr.height() * 0.48), Align2::CENTER_CENTER, text, egui::FontId::proportional(12.0), Color32::from_rgb(0x6a, 0x6a, 0x6a));
+                if ed.mine {
+                    p.text(pos2(pr.center().x, pr.top() + 14.0), Align2::CENTER_CENTER, "Custom controller image", egui::FontId::proportional(11.0), Color32::from_rgb(0x78, 0x78, 0x78));
+                }
             }
             let [sw, sh] = ed.layout.size;
             let shown = ed.shown();

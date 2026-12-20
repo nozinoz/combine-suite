@@ -251,6 +251,8 @@ impl App {
             })
             .collect();
         let mut any_playing = false;
+        let mut vinyl_load: Option<usize> = None;
+        let selected_track = self.selected.is_some();
         for (d, quad) in quads(full, n, look.mixer).into_iter().enumerate() {
             let p = ui.painter().with_clip_rect(quad);
             if d % 2 > 0 {
@@ -345,11 +347,60 @@ impl App {
                 crate::playdiag::from("a click on the screen", || deck.toggle_play());
             }
 
-            // deck letter top-left, title bottom-left, a vertical level meter bottom-right
+            // deck letter top-left, title + compact Play/Cue/BPM/Load strip bottom-left, meter bottom-right
             let col = LETTER_COLOUR[d];
             p.text(pos2(quad.left() + 10.0, quad.top() + 4.0), Align2::LEFT_TOP, ["A", "B", "C", "D"][d], egui::FontId::proportional(if look.four { 22.0 } else { 20.0 }), col);
+            let show_strip = quad.width() >= 210.0 && quad.height() >= 180.0;
             let name = track.as_ref().map(|t| if t.artist.is_empty() { t.title.clone() } else { format!("{} - {}", t.artist, t.title) }).unwrap_or_default();
-            p.text(pos2(quad.left() + 10.0, quad.bottom() - 8.0), Align2::LEFT_BOTTOM, name, egui::FontId::proportional(13.0), grey(120));
+            let title_y = if show_strip { quad.bottom() - 30.0 } else { quad.bottom() - 8.0 };
+            p.text(pos2(quad.left() + 10.0, title_y), Align2::LEFT_BOTTOM, name, egui::FontId::proportional(13.0), grey(if crate::darkbooth::active() { 185 } else { 120 }));
+            if show_strip {
+                let sy = quad.bottom() - 24.0;
+                let sh = 18.0;
+                let mut sx = quad.left() + 10.0;
+                let has_track = track.is_some();
+                let play_r = Rect::from_min_size(pos2(sx, sy), vec2(44.0, sh));
+                sx = play_r.right() + 4.0;
+                if crate::widgets::flat(ui, play_r, &format!("vyn-play-{d}"), if deck.playing { "PAUSE" } else { "PLAY" }, deck.playing, col).clicked() && has_track {
+                    crate::playdiag::from("a click on the screen", || deck.toggle_play());
+                }
+                let cue_r = Rect::from_min_size(pos2(sx, sy), vec2(36.0, sh));
+                sx = cue_r.right() + 4.0;
+                let cresp = ui.interact(cue_r, ui.scope_id().with(("vyn-cue", d)), Sense::click());
+                let cue_id = egui::Id::unique(("vyn-cue-down", d));
+                let was_down = ui.data(|dt| dt.get_temp::<bool>(cue_id)).unwrap_or(false);
+                let down = has_track && cresp.is_pointer_button_down_on();
+                if down && !was_down {
+                    deck.cue_down();
+                } else if !down && was_down {
+                    deck.cue_up();
+                }
+                ui.data_mut(|dt| dt.insert_temp(cue_id, down));
+                let cue_lit = deck.hold.is_some() || down;
+                p.rect_filled(cue_r, CornerRadius::from(2.0), if cue_lit { col } else if cresp.hovered() { grey(58) } else { grey(34) });
+                p.rect_stroke(cue_r, CornerRadius::from(2.0), Stroke::new(1.0, grey(72)), egui::StrokeKind::Inside);
+                p.text(cue_r.center(), Align2::CENTER_CENTER, "CUE", egui::FontId::proportional(10.0), if cue_lit { Color32::WHITE } else { grey(200) });
+
+                let bpm_txt = track
+                    .as_ref()
+                    .and_then(|t| deck.track_bpm().or((t.bpm > 0.0).then_some(t.bpm)))
+                    .map(|b| format!("{b:.1} BPM"))
+                    .unwrap_or_else(|| "--- BPM".to_string());
+                let bpm_r = Rect::from_min_size(pos2(sx, sy), vec2(62.0, sh));
+                sx = bpm_r.right() + 4.0;
+                p.rect_filled(bpm_r, CornerRadius::from(2.0), grey(22));
+                p.rect_stroke(bpm_r, CornerRadius::from(2.0), Stroke::new(1.0, grey(52)), egui::StrokeKind::Inside);
+                p.text(bpm_r.center(), Align2::CENTER_CENTER, bpm_txt, egui::FontId::proportional(10.0), grey(210));
+
+                let load_r = Rect::from_min_size(pos2(sx, sy), vec2(42.0, sh));
+                if load_r.right() <= quad.right() - 18.0
+                    && crate::widgets::flat(ui, load_r, &format!("vyn-load-{d}"), "LOAD", selected_track, col)
+                        .on_hover_text("Load the selected browser track onto this deck")
+                        .clicked()
+                {
+                    vinyl_load = Some(d);
+                }
+            }
             if !look.mixer {
                 level_meter(&p, Rect::from_min_max(pos2(quad.right() - 14.0, quad.bottom() - 60.0), pos2(quad.right() - 8.0, quad.bottom() - 8.0)), deck.meter);
             }
@@ -399,6 +450,13 @@ impl App {
                 if crate::widgets::flat(ui, cal_r, &format!("dvs-cal-{d}"), "CAL", dvs_out.signal_present, sq_col).clicked() {
                     deck.dvs_needle_drop_reset();
                 }
+            }
+        }
+        if let Some(d) = vinyl_load {
+            if let Some(sel) = self.selected {
+                self.request_load(d, sel, eng, false);
+            } else {
+                self.message = format!("Select a track in the browser first to load Deck {}.", ["A", "B", "C", "D"][d]);
             }
         }
         if look.mixer {
@@ -516,7 +574,8 @@ impl App {
         p.rect_stroke(rect(35.0, 30.0, 614.0, 775.0), CornerRadius::from(4.0), Stroke::new(1.0, grey(52)), egui::StrokeKind::Inside);
 
         // ---- the master block on top
-        let dim = grey(0x80);
+        let booth = crate::darkbooth::active();
+        let dim = if booth { grey(205) } else { grey(0x80) };
         label(ui, at(54.0, 51.0), Align2::LEFT_CENTER, "EFFECTS", 19.0 * s, dim);
         // FX1 DELAY and FX2 REVERB stacked on the left (Harvesta's FX units 1 and 2, Traktor's group-mode 1-knob control): ON to the left of the
         // title, then DRY/WET and the second dial (the Delay's RATE in 7 tempo-synced steps at a fixed medium FEEDB; the Reverb's SIZE)
@@ -527,7 +586,18 @@ impl App {
         ];
         for (u, (on_c, title, dials, ly, name, second)) in fx.into_iter().enumerate() {
             let unit = &mut eng.fx.units[u];
-            if lit_box(ui, Rect::from_center_size(at(on_c.0, on_c.1), vec2(64.0, 22.0) * s), &format!("vmx-fx{u}-on"), "ON", unit.on, HOTCUE_BLUE, 16.0 * s).clicked() {
+            let on_r = Rect::from_center_size(at(on_c.0, on_c.1), vec2(64.0, 22.0) * s);
+            let resp = if unit.on {
+                lit_box(ui, on_r, &format!("vmx-fx{u}-on"), "ON", true, HOTCUE_BLUE, 16.0 * s)
+            } else {
+                crate::widgets::lit_box_ex(ui, on_r, &format!("vmx-fx{u}-on"), "ON", false, HOTCUE_BLUE, 16.0 * s, grey(28), grey(130), 0.0)
+            };
+            if !unit.on {
+                p.rect_stroke(on_r, CornerRadius::from(1.0), Stroke::new(1.0, grey(68)), egui::StrokeKind::Inside);
+            } else if booth {
+                p.rect_stroke(on_r, CornerRadius::from(1.0), Stroke::new(1.5, HOTCUE_BLUE.lerp_to_gamma(Color32::WHITE, 0.45)), egui::StrokeKind::Inside);
+            }
+            if resp.clicked() {
                 unit.on = !unit.on;
             }
             label(ui, at(title.0, title.1), Align2::LEFT_CENTER, name, 20.0 * s, dim);
@@ -568,7 +638,7 @@ impl App {
         for (i, (name, x)) in [("HIGH", 127.0f32), ("MID", 315.0), ("LOW", 503.0)].into_iter().enumerate() {
             // the engine's LOW, MID, HIGH knobs run the other way round
             knob(ui, at(x, 660.0), 55.0 * ks, &format!("vmx-iso{i}"), &mut eng.iso[2 - i], 0.5, "", KNOB_ARC, true);
-            label(ui, at(x, 726.0), Align2::CENTER_CENTER, name, 26.0 * s, grey(0x78));
+            label(ui, at(x, 726.0), Align2::CENTER_CENTER, name, 26.0 * s, if booth { grey(195) } else { grey(0x78) });
         }
 
         // ---- the channel strips below: always four, in Traktor's order C, A, B, D; with two records C and D are greyed
@@ -579,12 +649,14 @@ impl App {
             let col = rect(x0, 792.0, x1, 1375.0);
             let live = d < n;
             p.rect_stroke(col, CornerRadius::from(3.0), Stroke::new(1.0, grey(52)), egui::StrokeKind::Inside);
+            let strip_dim = if !live { grey(if booth { 190 } else { 155 }) } else { dim };
             ui.scope(|ui| {
                 if !live {
                     ui.disable();
                 }
                 let dk = &mut eng.decks[d];
-                label(ui, at(cx, 813.0), Align2::CENTER_CENTER, ["A", "B", "C", "D"][d], 22.0 * s, LETTER_COLOUR[d]);
+                let lcol = if !live && booth { LETTER_COLOUR[d].lerp_to_gamma(Color32::WHITE, 0.25) } else { LETTER_COLOUR[d] };
+                label(ui, at(cx, 813.0), Align2::CENTER_CENTER, ["A", "B", "C", "D"][d], 22.0 * s, lcol);
                 // VMX-027: LINE reads PHONO after a click and LINE after the next; PHONO also arms DVS timecode input for this deck.
                 let phono = self.mx.vmx_phono[d];
                 if lit_box(ui, Rect::from_center_size(at(cx, 852.5), vec2(95.0, 29.0) * s), &format!("vmx-src{d}"), if phono { "PHONO" } else { "LINE" }, false, DECK_BLUE, 16.0 * s).clicked() {
@@ -597,24 +669,26 @@ impl App {
                         dk.fx[u] = !dk.fx[u];
                     }
                 }
+                let arc_col = if !live && booth { grey(200) } else { KNOB_ARC };
+                let vol_col = if !live && booth { DECK_BLUE.lerp_to_gamma(Color32::WHITE, 0.25) } else { DECK_BLUE };
                 for (i, (name, band, cy, ly)) in [("HI", 0usize, 973.0f32, 1011.0f32), ("MID", 1, 1068.0, 1107.0)].into_iter().enumerate() {
                     let _ = i;
-                    knob(ui, at(cx, cy), 32.5 * ks, &format!("vmx-eq{d}-{band}"), &mut dk.eq[band], 0.5, "", KNOB_ARC, true);
-                    label(ui, at(cx, ly), Align2::CENTER_CENTER, name, 16.0 * s, dim);
+                    knob(ui, at(cx, cy), 32.5 * ks, &format!("vmx-eq{d}-{band}"), &mut dk.eq[band], 0.5, "", arc_col, true);
+                    label(ui, at(cx, ly), Align2::CENTER_CENTER, name, 16.0 * s, strip_dim);
                 }
                 // the large VOLUME dial with the R4 level ring outside it
                 let vc = at(cx, 1198.0);
                 let vr = 43.0 * ks;
                 level_arc(&p, vc, vr + 2.0 * s, if live { dk.meter } else { 0.0 }, if live { peaks[d].peak } else { 0.0 });
-                knob(ui, vc, vr, &format!("vmx-vol{d}"), &mut dk.volume, 1.0, "", DECK_BLUE, false);
-                label(ui, at(cx, 1282.0), Align2::CENTER_CENTER, "VOLUME", 16.0 * s, dim);
+                knob(ui, vc, vr, &format!("vmx-vol{d}"), &mut dk.volume, 1.0, "", vol_col, false);
+                label(ui, at(cx, 1282.0), Align2::CENTER_CENTER, "VOLUME", 16.0 * s, strip_dim);
                 if icon_toggle(ui, Rect::from_center_size(at(cx, 1344.0), vec2(56.0, 40.0) * s), &format!("vmx-pfl{d}"), "phones", dk.cue_phones, DECK_BLUE).clicked() {
                     dk.cue_phones = !dk.cue_phones;
                 }
             });
             if !live {
-                // greyed: muted colours, no input, while keeping channel labels legible
-                p.rect_filled(col.shrink(1.0), CornerRadius::from(3.0), Color32::from_rgba_unmultiplied(26, 26, 26, 115));
+                // greyed: muted colours, no input, while keeping channel labels & rotary knobs legible
+                p.rect_filled(col.shrink(1.0), CornerRadius::from(3.0), Color32::from_rgba_unmultiplied(26, 26, 26, if booth { 28 } else { 64 }));
             }
         }
     }

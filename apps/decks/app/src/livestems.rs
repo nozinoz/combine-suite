@@ -670,6 +670,10 @@ fn run_lookahead(
         StemAlgorithm::Music4Stems
     };
     let install = PhotonInstall::discover();
+    if install.is_none() && !cfg!(test) {
+        note(state, "Photon is not installed; skipping Photon lookahead loopback".to_string());
+        return;
+    }
     let cfg = PhotonStreamConfig::new(algo, sr, 2).with_collapse_to_four(true);
     let mut session = match PhotonStreamSession::connect_or_loopback(
         install.as_ref(),

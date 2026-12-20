@@ -124,6 +124,16 @@ impl App {
             let opts = self.wave_opts(d, self.size_of(d), &eng.decks[d], time, eng.master_beats_for(d));
             let dz = self.prefs.default_zoom;
             draw_waveform(ui, wr, 10 + d, &mut eng.decks[d], &opts, &mut self.dui.zoom[d], dz);
+            if let Some(t) = eng.decks[d].track.as_ref() {
+                let bpm = eng.decks[d].track_bpm().unwrap_or(t.bpm);
+                let title = if t.artist.is_empty() { t.title.clone() } else { format!("{} — {}", t.artist, t.title) };
+                let info = if bpm > 0.0 { format!("{title} · {bpm:.1} BPM") } else { title };
+                let pill_w = (info.chars().count() as f32 * 5.8 + 14.0).min((wr.width() * 0.45).max(80.0));
+                let pill = Rect::from_min_size(pos2(wr.left() + 4.0, wr.top() + 2.0), vec2(pill_w, 15.0));
+                let p = ui.painter().with_clip_rect(pill);
+                p.rect_filled(pill, CornerRadius::from(2.0), Color32::from_rgba_unmultiplied(14, 14, 16, 200));
+                p.text(pos2(pill.left() + 5.0, pill.center().y), Align2::LEFT_CENTER, info, font(10.0), grey(220));
+            }
         }
     }
 
@@ -1205,11 +1215,24 @@ impl App {
                 self.v2_runtime.perf.stop_recording();
                 self.message = format!("Captured {} performance events.", self.v2_runtime.perf.script.events.len());
             } else {
-                self.v2_runtime.perf.start_recording(eng.out_sr as u32, 8, [false; 8], [1.0; 8], eng.master_vol);
+                let (active_decks, playing, faders) = self.perf_snapshot_arrays(eng);
+                self.v2_runtime.perf.start_recording(eng.out_sr as u32, active_decks, playing, faders, eng.master_vol);
             }
         }
-        let mac_w = (sr.right() - perf_r.right() - hide_w - 12.0).max(40.0);
-        let mac_r = Rect::from_min_size(pos2(perf_r.right() + 4.0, sr.top() + 4.0), vec2(mac_w, 18.0));
+        let save_r = Rect::from_min_size(pos2(perf_r.right() + 2.0, sr.top() + 4.0), vec2(74.0, 18.0));
+        let has_perf = !self.v2_runtime.perf.script.events.is_empty();
+        if flat(ui, save_r, "v2_perf_save", "SAVE PERF", has_perf, DECK_BLUE)
+            .on_hover_text("Save captured PerfCapture session as JSON")
+            .clicked()
+        {
+            if has_perf {
+                self.want_perf_save = true;
+            } else {
+                self.message = "No PerfCapture events recorded yet.".to_string();
+            }
+        }
+        let mac_w = (sr.right() - save_r.right() - hide_w - 12.0).max(40.0);
+        let mac_r = Rect::from_min_size(pos2(save_r.right() + 4.0, sr.top() + 4.0), vec2(mac_w, 18.0));
         let sc_cnt = self.v2_runtime.scripts.loaded_scripts().len();
         if flat(ui, mac_r, "v2_macro_reload", &format!("MACRO ({sc_cnt})"), sc_cnt > 0, FX_PATTERN_GREEN).clicked() {
             let dir = crate::library::data_dir().join("scripts");
@@ -1452,6 +1475,8 @@ impl App {
     }
 
     fn full_mixer_pair(&mut self, ui: &mut Ui, m: Rect, decks: [usize; 2], eng: &mut Engine) {
+        let prev_clip = ui.clip_rect();
+        ui.set_clip_rect(m.intersect(prev_clip));
         ui.painter().rect_filled(m, CornerRadius::ZERO, grey(24));
         // the two channels are parted by a 2 px black line, as the decks are
         let mid = m.center().x.round();
@@ -1494,15 +1519,22 @@ impl App {
             // HV-064: Traktor's Parallel mixer is 233 px tall and shows neither PAN nor the headphone
             // cue; its rows are the Mixer layout's at the same places
             let parallel_short = self.layout == crate::app::Layout::Parallel && h < 274.0 && h >= 200.0;
+            let in_parallel = self.layout == crate::app::Layout::Parallel;
             // HV-290: Traktor's standard channel (below) keeps its rows and gets PAN under the headphone button when the mixer is tall enough
             // the Traktor column positions hold for every tick combination (mixer_tk_cols)
             let tk_pos = mixer_tk_cols(four, nunits, h, parallel_short);
-            let std_pan = outer_on && !parallel_short && sh.pan(if self.four_decks { self.size_of(d) == DeckSize::Advanced } else { true }) && sh.cue && h >= 320.0 && tk_pos;
+            let std_pan = outer_on && !parallel_short && (!in_parallel || h >= TK_PAN_Y + TK_KR + 12.0) && sh.pan(if self.four_decks { self.size_of(d) == DeckSize::Advanced } else { true }) && sh.cue && h >= 320.0 && tk_pos;
             if sh.cue && !parallel_short && outer_on {
                 rows.push(MixRow::Cue);
             }
-            if !std_pan && !parallel_short && !tk_pos && outer_on && sh.pan(self.size_of(d) == DeckSize::Advanced) && kr_for(nk + 1) >= 9.0 {
-                rows.push(MixRow::Pan);
+            if !std_pan && !parallel_short && !tk_pos && outer_on && sh.pan(self.size_of(d) == DeckSize::Advanced) && (!in_parallel || h >= 328.0) && kr_for(nk + 1) >= 9.0 {
+                let mut test_rows = rows.clone();
+                test_rows.push(MixRow::Pan);
+                let test_kr = kr_for(test_rows.iter().filter(|r| !matches!(r, MixRow::Fx | MixRow::Cue)).count());
+                let test_used: f32 = test_rows.iter().map(|r| r.height(test_kr)).sum();
+                if test_used <= h - 10.0 {
+                    rows.push(MixRow::Pan);
+                }
             }
             // Traktor's own rows for the standard channel (Mixer layout, a Full deck or taller)
             let tk = tk_pos;
@@ -1644,6 +1676,7 @@ impl App {
                 }
             }
         }
+        ui.set_clip_rect(prev_clip);
     }
 
     /// The two-channel mixer with the outer column hidden (HV-291), drawn in compact columns (HV-290: Traktor's order,
@@ -1936,7 +1969,7 @@ impl App {
             }
         }
         // PAN: a 17.5 px knob like the others, centred 298 px down and 2 px right of the column (Extended capture)
-        if sh.pan(adv) && s.height() >= 320.0 {
+        if sh.pan(adv) && s.height() >= 320.0 && self.layout != crate::app::Layout::Parallel {
             let deck = &mut eng.decks[d];
             dimmed(ui, sh.pan_on, |ui| {
                 // Traktor's PAN label sits 4 px nearer the knob here than the other labels do (trace-audit MIX-006)

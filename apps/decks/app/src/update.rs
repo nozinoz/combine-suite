@@ -1,4 +1,4 @@
-//! Updates: the newest version is published on GitHub (the public repo nozinoz/harvesta-releases,
+//! Updates: the newest version is published on GitHub (the public repo nozinoz/combine-suite-releases,
 //! made by tools/release.ps1). A one-shot thread (started from the frame loop, gone when the check ends) checks it 15 s after start and every 4 hours,
 //! downloads a newer exe into the app's data folder and checks it against the release's SHA-256.
 //! The user then installs it from the reminder (Install and restart), or, with "Install
@@ -17,9 +17,9 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 /// The newest release's manifest. `HARVESTA_UPDATE_URL` replaces it in a test build only (tests with a local server); a final build ignores it.
-pub const LATEST_URL: &str = "https://github.com/nozinoz/harvesta-releases/releases/latest/download/harvesta-latest.txt";
+pub const LATEST_URL: &str = "https://github.com/nozinoz/combine-suite-releases/releases/latest/download/harvesta-latest.txt";
 /// The releases page, for the "What's new" link.
-pub const RELEASES_PAGE: &str = "https://github.com/nozinoz/harvesta-releases/releases";
+pub const RELEASES_PAGE: &str = "https://github.com/nozinoz/combine-suite-releases/releases";
 const FIRST_CHECK: Duration = Duration::from_secs(15);
 const CHECK_EVERY: Duration = Duration::from_secs(4 * 3600);
 /// The staged update's manifest, beside its exe.
