@@ -197,7 +197,7 @@ try {
                 @{ name = "crate-prefs";              file = "crate-prefs.png";              env = @{ CRATE_SHOT_PAGE_PREFS = "1" } },
                 @{ name = "crate-recordings";         file = "crate-recordings.png";         env = @{ CRATE_SHOT_PAGE_RECORDINGS = "1" } },
                 # Secondary-window / interactive Layer 3 checks
-                @{ name = "crate-editor-floating";    file = "crate-editor-floating.png";    env = @{ CRATE_SHOT_BOARD = "1"; CRATE_SHOT_EDITOR = "1"; CRATE_SHOT_EDITOR_SAMPLE = "1"; CRATE_SHOT_EDITOR_WAVE = "1"; CRATE_SHOT_EDITOR_AFTER = "plus"; CRATE_SHOT_EDITOR_TIP = "1" } },
+                @{ name = "crate-editor-floating";    file = "crate-editor-floating.png";    env = @{ CRATE_SHOT_BOARD = "1"; CRATE_SHOT_EDITOR = "1"; CRATE_SHOT_EDITOR_SAMPLE = "1"; CRATE_SHOT_EDITOR_WAVE = "1"; CRATE_SHOT_EDITOR_AFTER = "plus" } },
                 @{ name = "crate-mashup-interactive"; file = "crate-mashup-interactive.png"; env = @{ CRATE_SHOT_PAGE_MASHUP = "1"; CRATE_SHOT_MASHUP_SAMPLE = "1"; CRATE_SHOT_MASHUP_TOOL = "split"; CRATE_SHOT_MASHUP_AFTER = "split"; CRATE_SHOT_MASHUP_RENDERED = "1" } },
                 @{ name = "crate-duplicates";         file = "crate-duplicates.png";         env = @{ CRATE_SHOT_DUPLICATES = "1" } },
                 @{ name = "crate-export-gig";         file = "crate-export-gig.png";         env = @{ CRATE_LIBRARY_DIR = (Join-Path $TempRoot "crate-export-lib"); CRATE_SHOT_PAGE_EXPORT = "1"; CRATE_SHOT_EXPORT_GIG = "1"; CRATE_SHOT_EXPORT_FORMAT = "2"; CRATE_SHOT_EXPORT_STICK = "1"; CRATE_SHOT_EXPORT_FOLDER = "1" } }
@@ -341,7 +341,7 @@ try {
             & $trellisExe --build-info 2>&1 | Out-Null
             Add-Result "trellis-build-info" ($LASTEXITCODE -eq 0) $null "exit=$LASTEXITCODE"
             $tPng = Join-Path $OutDir "trellis-main.png"
-            $r = Invoke-ShotProcess -ExePath $trellisExe -WorkingDir $trellisDir -Arguments "--screenshot `"$tPng`"" -OutPng $tPng -MinWidth 800 -MinHeight 500
+            $r = Invoke-ShotProcess -ExePath $trellisExe -WorkingDir $trellisDir -Arguments "--demo --screenshot `"$tPng`"" -OutPng $tPng -MinWidth 800 -MinHeight 500
             Add-Result "trellis-main" $r.Ok $tPng $r.Detail
         }
     }

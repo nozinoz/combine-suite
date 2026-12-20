@@ -300,7 +300,7 @@ pub fn preview_box(ui: &mut egui::Ui, p: &Preview) {
             let glyph_w = glyph_resp.rect.width();
             let gap = ui.spacing().item_spacing.x;
             // Reserve both folder glyph and trailing kind width so kind never clips to an orphan "a" (EXP-052..055).
-            let root_max = (ui.available_width() - glyph_w - kind_w - gap * 2.0 - 6.0).max(40.0);
+            let root_max = (ui.available_width() - glyph_w - kind_w - gap * 2.0 - 14.0).max(40.0);
             let mut root_job = egui::text::LayoutJob::simple_singleline(p.root.clone(), egui::FontId::proportional(12.0), theme::TEXT);
             root_job.wrap.max_width = root_max;
             root_job.wrap.max_rows = 1;
@@ -313,12 +313,13 @@ pub fn preview_box(ui: &mut egui::Ui, p: &Preview) {
             ui.horizontal(|ui| {
                 ui.add_space(16.0);
                 let glyph_r = ui.label(RichText::new("≡").size(12.0).color(theme::TEXT_2));
+                let gap = ui.spacing().item_spacing.x;
                 let times_w = if times.is_empty() {
                     0.0
                 } else {
-                    ui.painter().layout_no_wrap(times.clone(), egui::FontId::proportional(11.0), theme::GREY).size().x + 6.0
+                    ui.painter().layout_no_wrap(times.clone(), egui::FontId::proportional(11.0), theme::GREY).size().x + gap
                 };
-                let max_name_w = (ui.available_width() - times_w - 4.0).max(40.0);
+                let max_name_w = (ui.available_width() - glyph_r.rect.width() - times_w - gap - 8.0).max(32.0);
                 let (shown_name, cut) = super::setup_page::ellipsize(ui.painter(), name, &egui::FontId::proportional(12.0), max_name_w);
                 let nr = ui.label(RichText::new(shown_name).size(12.0).color(theme::TEXT));
                 if cut {
@@ -327,7 +328,6 @@ pub fn preview_box(ui: &mut egui::Ui, p: &Preview) {
                 if !times.is_empty() {
                     ui.label(RichText::new(times).size(11.0).color(theme::GREY));
                 }
-                let _ = glyph_r;
             });
         }
         if let Some(m) = &p.more {
@@ -532,7 +532,7 @@ impl CrateApp {
                             ui.label(RichText::new(name).size(12.0).color(theme::TEXT.gamma_multiply(0.4)));
                         });
                         if !note.is_empty() {
-                            ui.label(RichText::new(note).size(11.0).color(theme::GREY.gamma_multiply(0.5)));
+                            ui.add(egui::Label::new(RichText::new(note).size(11.0).color(theme::GREY.gamma_multiply(0.5))).wrap());
                         }
                         ui.add_space(6.0);
                     }

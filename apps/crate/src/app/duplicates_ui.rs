@@ -196,9 +196,9 @@ impl CrateApp {
                 .show(ctx, |ui| {
                     ui.horizontal(|ui| {
                         ui.label(
-                            RichText::new("Duplicate inspector")
-                                .size(16.0)
-                                .color(theme::TEXT),
+                            RichText::new("Compare quality and pre-listen before archiving.")
+                                .size(12.0)
+                                .color(theme::GREY),
                         );
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             if ui.button("Close").clicked() {
@@ -211,7 +211,7 @@ impl CrateApp {
                     });
                     ui.label(
                         RichText::new(
-                            "Compare quality and pre-listen before archiving. Archived copies are verified with SHA-256 and saved under Archive/Duplicates.",
+                            "Archived copies are verified with SHA-256 and saved under Archive/Duplicates.",
                         )
                         .size(11.5)
                         .color(theme::GREY),

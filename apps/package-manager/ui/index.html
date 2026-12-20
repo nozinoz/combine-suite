@@ -319,11 +319,11 @@
       font-weight: 600;
       letter-spacing: 0.1em;
       color: var(--text-muted);
-      padding: 10px 10px;
+      padding: 6px 10px;
       border-bottom: 1px solid var(--border-subtle);
     }
     td {
-      padding: 8px 10px;
+      padding: 5px 10px;
       border-bottom: 1px solid var(--border-subtle);
       vertical-align: middle;
     }
@@ -350,16 +350,16 @@
     tr.app-row:hover .row-chevron, tr.app-row.expanded .row-chevron { color: var(--text-primary); }
     tr.app-row.expanded .row-chevron { transform: rotate(90deg); color: var(--accent); }
     .app-icon {
-      width: 36px;
-      height: 36px;
-      border-radius: 8px;
+      width: 28px;
+      height: 28px;
+      border-radius: 7px;
       background: linear-gradient(180deg, #27272e 0%, #1d1d23 100%);
       border: 1px solid var(--border-strong);
       display: flex;
       align-items: center;
       justify-content: center;
       font-weight: 800;
-      font-size: 12px;
+      font-size: 11px;
       color: var(--accent);
       flex-shrink: 0;
       box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
@@ -385,7 +385,7 @@
       font-size: 11px;
       color: var(--text-muted);
       margin-top: 2px;
-      max-width: clamp(220px, 31vw, 420px);
+      max-width: min(46vw, 520px);
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
@@ -1596,7 +1596,7 @@
 
       const banner = document.createElement("div");
       banner.id = "onboarding-banner";
-      banner.style.cssText = "margin:14px 0 6px;padding:14px 16px;background:#18181f;border:1px solid rgba(245,158,11,0.38);border-radius:8px;display:flex;justify-content:space-between;align-items:center;font-size:12px;gap:14px;flex-wrap:wrap;";
+      banner.style.cssText = "margin:4px 0 4px;padding:8px 12px;background:#18181f;border:1px solid rgba(245,158,11,0.38);border-radius:8px;display:flex;justify-content:space-between;align-items:center;font-size:12px;gap:12px;flex-wrap:wrap;";
       banner.innerHTML = `
         <div style="min-width:260px;flex:1;">
           <strong style="color:#f4f4f5;">Welcome to Combine Package Manager</strong>

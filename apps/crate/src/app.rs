@@ -659,7 +659,7 @@ impl CrateApp {
             // Export hooks (test renders): CRATE_SHOT_EXPORT_FORMAT=0..5 the format, _PRESETS=1 the Presets menu open, _FOLDER=1 a folder chosen (location Folder),
             // _STEMS=1 / _TAG=1 the Traktor options on
             if let Some(n) = std::env::var("CRATE_SHOT_EXPORT_FORMAT").ok().and_then(|v| v.parse::<usize>().ok()) {
-                app.export.format = n.min(5);
+                app.export.choose_format(n.min(5));
             }
             app.export.presets_open = std::env::var_os("CRATE_SHOT_EXPORT_PRESETS").is_some();
             if app.export.presets_open {
@@ -1923,7 +1923,7 @@ impl CrateApp {
                 .corner_radius(4.0)
                 .inner_margin(egui::Margin::symmetric(8, 0))
                 .show(ui, |ui| {
-                ui.set_width(296.0);
+                ui.set_width(244.0);
                 ui.set_height(36.0);
                 ui.horizontal_centered(|ui| {
                     ui.spacing_mut().item_spacing.x = 4.0;
