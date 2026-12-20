@@ -13,15 +13,16 @@ use combine_package_manager::manifest::{
     archive_for_rollback, build_component_views, build_component_views_from_manifest,
     component_exe_name, config_path, default_suite_manifest, download_release_asset,
     ensure_start_menu_shortcut, export_offline_bundle as write_offline_bundle,
-    fetch_github_releases_manifest, fetch_manifest_url, get_stems_engine_status,
-    import_offline_bundle as read_offline_bundle, install_dir_for, install_downloaded_asset,
-    installed_state_path, is_component_process_running, keygen_ed25519,
+    fetch_github_releases_manifest, fetch_manifest_url, get_photon_runtime_status as probe_photon_runtime_status,
+    get_stems_engine_status, import_offline_bundle as read_offline_bundle, install_dir_for,
+    install_downloaded_asset, installed_state_path, is_component_process_running, keygen_ed25519,
     list_component_releases as fetch_component_releases, load_config, load_installed_versions,
     load_manifest_file, manifest_cache_path, record_installed_version, remove_start_menu_shortcut,
     resolve_install_root, restore_rollback, save_config as write_config, save_manifest_file,
     sign_manifest_ed25519, stems_models_dir, sync_stems_models, sync_windows_startup,
-    verify_manifest_ed25519, ComponentView, PackageManagerConfig, ReleaseEntry, StemsStatus,
-    DEFAULT_GITHUB_REPO, RELEASE_PUBLIC_KEY_ED25519, STEMS_MODEL_MANIFEST_URL,
+    verify_manifest_ed25519, ComponentView, PackageManagerConfig, PhotonRuntimeStatus,
+    ReleaseEntry, StemsStatus, DEFAULT_GITHUB_REPO, RELEASE_PUBLIC_KEY_ED25519,
+    STEMS_MODEL_MANIFEST_URL,
 };
 use combine_package_manager::registry::{
     community_root_for, default_community_registry_path, import_local_community_file,
@@ -125,7 +126,9 @@ fn maybe_bootstrap_self_install() {
 
     if lower_cur == lower_canon {
         let _ = ensure_start_menu_shortcut(ComponentId::PackageManager, &canonical_exe);
-        let _ = sync_windows_startup(cfg.start_with_windows, &canonical_exe);
+        if cfg.start_with_windows {
+            let _ = sync_windows_startup(true, &canonical_exe);
+        }
         if let Some(ver) = SemVer::parse(env!("CARGO_PKG_VERSION")) {
             let _ = record_installed_version(&installed_state_path(), ComponentId::PackageManager, ver);
         }
@@ -144,7 +147,9 @@ fn maybe_bootstrap_self_install() {
             }
         }
         let _ = ensure_start_menu_shortcut(ComponentId::PackageManager, &canonical_exe);
-        let _ = sync_windows_startup(cfg.start_with_windows, &canonical_exe);
+        if cfg.start_with_windows {
+            let _ = sync_windows_startup(true, &canonical_exe);
+        }
         if let Some(ver) = SemVer::parse(env!("CARGO_PKG_VERSION")) {
             let _ = record_installed_version(&installed_state_path(), ComponentId::PackageManager, ver);
         }
@@ -459,6 +464,11 @@ fn get_stems_status() -> StemsStatus {
 }
 
 #[tauri::command]
+fn get_photon_runtime_status() -> PhotonRuntimeStatus {
+    probe_photon_runtime_status()
+}
+
+#[tauri::command]
 async fn install_stems_engine(app: tauri::AppHandle) -> Result<String, String> {
     if load_config(&config_path()).gig_lock {
         return Err("Gig Lock is enabled — installs and updates are frozen.".to_string());
@@ -653,6 +663,20 @@ fn import_local_community_item(
         &default_community_registry_path(),
         &root,
     )
+}
+
+#[tauri::command]
+async fn pick_community_file() -> Result<Option<String>, String> {
+    tauri::async_runtime::spawn_blocking(|| {
+        let file = rfd::FileDialog::new()
+            .set_title("Select Preset, Controller Map, or Theme")
+            .add_filter("Combine Community Files", &["json", "tsi", "xml", "css"])
+            .add_filter("All Files", &["*"])
+            .pick_file();
+        Ok(file.map(|p| p.to_string_lossy().to_string()))
+    })
+    .await
+    .map_err(|e| format!("File picker failed: {e}"))?
 }
 
 #[tauri::command]
@@ -1030,15 +1054,100 @@ fn show_main_window(app: &tauri::AppHandle) {
     }
 }
 
+fn parse_webview2_pv_from_reg_output(stdout: &str) -> Option<String> {
+    for line in stdout.lines() {
+        let trimmed = line.trim();
+        if let Some(rest) = trimmed.strip_prefix("pv") {
+            let parts: Vec<&str> = rest.split_whitespace().collect();
+            if parts.len() >= 2 {
+                let ver = parts.last().copied().unwrap_or("").trim();
+                if !ver.is_empty() && ver != "0.0.0.0" {
+                    return Some(ver.to_string());
+                }
+            }
+        }
+    }
+    None
+}
+
+fn has_webview2_runtime() -> bool {
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            if dir.join("msedgewebview2.exe").is_file() {
+                return true;
+            }
+        }
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        let keys = [
+            r"HKLM\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}",
+            r"HKLM\SOFTWARE\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}",
+            r"HKCU\Software\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}",
+        ];
+        for key in keys {
+            if let Ok(out) = Command::new("reg")
+                .args(["query", key, "/v", "pv"])
+                .creation_flags(CREATE_NO_WINDOW)
+                .output()
+            {
+                if out.status.success() {
+                    let stdout = String::from_utf8_lossy(&out.stdout);
+                    if parse_webview2_pv_from_reg_output(&stdout).is_some() {
+                        return true;
+                    }
+                }
+            }
+        }
+        false
+    }
+    #[cfg(not(windows))]
+    {
+        true
+    }
+}
+
+fn webview2_guidance_message(detail: Option<&str>) -> String {
+    let mut msg = String::from(
+        "Combine Package Manager requires Microsoft Edge WebView2 Runtime to display its desktop UI.\n\n\
+        Please install the Microsoft Edge WebView2 Evergreen Runtime from:\n\
+        https://developer.microsoft.com/en-us/microsoft-edge/webview2/\n\n\
+        Then relaunch Combine Package Manager. (CLI tools like --verify-manifest and --export-diagnostics still work without WebView2.)",
+    );
+    if let Some(err) = detail.map(str::trim).filter(|s| !s.is_empty()) {
+        msg.push_str(&format!("\n\nDetails: {err}"));
+    }
+    msg
+}
+
+fn show_startup_error_dialog(title: &str, msg: &str) {
+    eprintln!("{msg}");
+    let _ = rfd::MessageDialog::new()
+        .set_level(rfd::MessageLevel::Error)
+        .set_title(title)
+        .set_description(msg)
+        .set_buttons(rfd::MessageButtons::Ok)
+        .show();
+}
+
 fn main() {
     if let Some(code) = try_handle_cli() {
         std::process::exit(code);
     }
     maybe_bootstrap_self_install();
 
+    if !has_webview2_runtime() {
+        let msg = webview2_guidance_message(Some(
+            "Microsoft Edge WebView2 Runtime registry key was not detected on this system.",
+        ));
+        show_startup_error_dialog("Combine Package Manager — WebView2 Required", &msg);
+        std::process::exit(1);
+    }
+
     let start_minimized = std::env::args().any(|a| a == "--minimized" || a == "--tray");
 
-    tauri::Builder::default()
+    let run_res = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
             // If a second instance was launched interactively (not `--minimized`), bring window forward
             if !args.iter().any(|a| a == "--minimized" || a == "--tray") {
@@ -1142,6 +1251,7 @@ fn main() {
             import_offline_bundle,
             open_install_folder,
             get_stems_status,
+            get_photon_runtime_status,
             install_stems_engine,
             run_health_check,
             apply_delta_patch,
@@ -1150,8 +1260,36 @@ fn main() {
             install_community_item,
             uninstall_community_item,
             import_local_community_item,
+            pick_community_file,
             open_community_folder
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running Combine Package Manager");
+        .run(tauri::generate_context!());
+
+    if let Err(err) = run_res {
+        let msg = webview2_guidance_message(Some(&err.to_string()));
+        show_startup_error_dialog("Combine Package Manager — Startup Error", &msg);
+        std::process::exit(1);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn webview2_registry_output_parser_and_guidance_work() {
+        let valid = "\r\nHKEY_LOCAL_MACHINE\\SOFTWARE\\WOW6432Node\\Microsoft\\EdgeUpdate\\Clients\\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}\r\n    pv    REG_SZ    159.0.4402.72\r\n";
+        assert_eq!(
+            parse_webview2_pv_from_reg_output(valid).as_deref(),
+            Some("159.0.4402.72")
+        );
+        let zero = "    pv    REG_SZ    0.0.0.0\r\n";
+        assert_eq!(parse_webview2_pv_from_reg_output(zero), None);
+        assert_eq!(parse_webview2_pv_from_reg_output(""), None);
+
+        let guidance = webview2_guidance_message(Some("WebView2 missing"));
+        assert!(guidance.contains("WebView2"));
+        assert!(guidance.contains("https://developer.microsoft.com/en-us/microsoft-edge/webview2/"));
+        assert!(guidance.contains("WebView2 missing"));
+    }
 }

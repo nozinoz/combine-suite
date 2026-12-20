@@ -21,16 +21,35 @@ param(
 $ErrorActionPreference = "Stop"
 
 $components = @(
-    @{ Slug = "package-manager"; Exe = "combine-package-manager.exe"; RelDir = "target\release" },
-    @{ Slug = "decks"; Exe = "decks.exe"; RelDir = "apps\decks\app\target\release" },
-    @{ Slug = "crate"; Exe = "crate.exe"; RelDir = "target\release" },
-    @{ Slug = "console"; Exe = "console.exe"; RelDir = "target\release" },
-    @{ Slug = "link"; Exe = "combine-link.exe"; RelDir = "target\release" },
-    @{ Slug = "assist"; Exe = "combine-assist.exe"; RelDir = "target\release" },
-    @{ Slug = "synth"; Exe = "synth.exe"; RelDir = "target\release" },
-    @{ Slug = "trellis"; Exe = "trellis.exe"; RelDir = "target\release" },
-    @{ Slug = "kit"; Exe = "combine-kit.exe"; RelDir = "target\release" }
+    @{ Slug = "package-manager"; Exe = "combine-package-manager.exe"; RelDir = "target\release"; CargoToml = "apps\package-manager\Cargo.toml" },
+    @{ Slug = "decks"; Exe = "decks.exe"; RelDir = "apps\decks\app\target\release"; CargoToml = "apps\decks\app\Cargo.toml" },
+    @{ Slug = "crate"; Exe = "crate.exe"; RelDir = "target\release"; CargoToml = "apps\crate\Cargo.toml" },
+    @{ Slug = "console"; Exe = "console.exe"; RelDir = "target\release"; CargoToml = "apps\console\Cargo.toml" },
+    @{ Slug = "link"; Exe = "combine-link.exe"; RelDir = "target\release"; CargoToml = "apps\combine-link\Cargo.toml" },
+    @{ Slug = "assist"; Exe = "combine-assist.exe"; RelDir = "target\release"; CargoToml = "apps\assist\Cargo.toml" },
+    @{ Slug = "synth"; Exe = "synth.exe"; RelDir = "target\release"; CargoToml = "apps\synth\Cargo.toml" },
+    @{ Slug = "trellis"; Exe = "trellis.exe"; RelDir = "target\release"; CargoToml = "apps\trellis\Cargo.toml" },
+    @{ Slug = "kit"; Exe = "combine-kit.exe"; RelDir = "target\release"; CargoToml = "apps\kit\Cargo.toml" }
 )
+
+function Get-ComponentVersion {
+    param([string]$ExePath, [string]$CargoTomlPath, [string]$FallbackVersion)
+    if (Test-Path $ExePath) {
+        try {
+            $out = & $ExePath --build-info 2>$null | Out-String
+            if ($out -match 'version=(\d+\.\d+\.\d+)') {
+                return $Matches[1]
+            }
+        } catch {}
+    }
+    if ($CargoTomlPath -and (Test-Path $CargoTomlPath)) {
+        $toml = Get-Content -LiteralPath $CargoTomlPath -Raw
+        if ($toml -match '(?m)^version\s*=\s*"(\d+\.\d+\.\d+)"') {
+            return $Matches[1]
+        }
+    }
+    return $FallbackVersion
+}
 
 Write-Host "============================================================"
 Write-Host "Combine Suite Unified Installer Builder (v$Version)"
@@ -40,6 +59,7 @@ Write-Host "============================================================"
 
 $foundCount = 0
 $checksumLines = [System.Collections.Generic.List[string]]::new()
+$installedVersions = [ordered]@{}
 
 if (-not $DryRun) {
     if (Test-Path $StageDir) { Remove-Item -LiteralPath $StageDir -Recurse -Force }
@@ -57,8 +77,10 @@ foreach ($c in $components) {
     if ($exists) {
         $foundCount++
         $sha = (Get-FileHash $srcPath -Algorithm SHA256).Hash.ToLowerInvariant()
+        $compVer = Get-ComponentVersion -ExePath $srcPath -CargoTomlPath (Join-Path $RepoRoot $c.CargoToml) -FallbackVersion $Version
+        $installedVersions[$c.Slug] = $compVer
         $checksumLines.Add("$sha  bin/$($c.Slug)/$($c.Exe)")
-        Write-Host ("  [FOUND ] {0,-16} -> {1} ({2})" -f $c.Slug, $srcPath, $sha.Substring(0, 12))
+        Write-Host ("  [FOUND ] {0,-16} v{1} -> {2} ({3})" -f $c.Slug, $compVer, $srcPath, $sha.Substring(0, 12))
         if (-not $DryRun) {
             $dstDir = Join-Path (Join-Path $StageDir "bin") $c.Slug
             New-Item -ItemType Directory -Path $dstDir -Force | Out-Null
@@ -75,6 +97,8 @@ foreach ($c in $components) {
 
 if (-not $DryRun -and $checksumLines.Count -gt 0) {
     Set-Content -Path (Join-Path $StageDir "SHA256SUMS.txt") -Value $checksumLines -Encoding UTF8
+    $installedJson = $installedVersions | ConvertTo-Json -Depth 2
+    [System.IO.File]::WriteAllText((Join-Path $StageDir "installed.json"), $installedJson, (New-Object System.Text.UTF8Encoding($false)))
 }
 
 $wixCmd = Get-Command "wix" -ErrorAction SilentlyContinue

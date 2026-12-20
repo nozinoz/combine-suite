@@ -29,6 +29,7 @@ impl RegistryItemKind {
 pub enum TrustTier {
     SignedOfficial,
     SignedCommunity,
+    BuiltIn,
     LocalUnverified,
 }
 
@@ -53,6 +54,8 @@ pub struct CommunityItem {
     pub signature_ed25519: Option<String>,
     #[serde(default = "default_local_tier")]
     pub trust_tier: TrustTier,
+    #[serde(default)]
+    pub signature_verified: bool,
     #[serde(default)]
     pub installed: bool,
     #[serde(default)]
@@ -134,6 +137,7 @@ pub fn sign_community_item(
     let sig_hex = encode_hex(kp.sign(&payload).as_ref());
     item.signature_ed25519 = Some(sig_hex.clone());
     item.trust_tier = tier;
+    item.signature_verified = true;
     Ok(sig_hex)
 }
 
@@ -171,7 +175,11 @@ pub fn verify_community_item(
             "Community item '{}' is missing required Ed25519 signature",
             item.id
         )),
-        (None, false) => Ok(TrustTier::LocalUnverified),
+        (None, false) => Ok(if item.trust_tier == TrustTier::BuiltIn {
+            TrustTier::BuiltIn
+        } else {
+            TrustTier::LocalUnverified
+        }),
         (Some(sig_hex), _) => {
             let payload = serde_json::to_vec(&CanonicalCommunityPayload {
                 id: &item.id,
@@ -223,7 +231,8 @@ fn make_builtin_item(
         payload_content: payload_content.to_string(),
         sha256: sha256_hex(payload_content.as_bytes()),
         signature_ed25519: None,
-        trust_tier: TrustTier::SignedOfficial,
+        trust_tier: TrustTier::BuiltIn,
+        signature_verified: false,
         installed: false,
         installed_path: None,
     }
@@ -353,9 +362,12 @@ fn item_install_dir(install_root: &Path, item: &CommunityItem) -> PathBuf {
         .join(&item.id)
 }
 
-/// Load built-in + custom local registry items, marking which ones are installed on disk.
+/// Load built-in + custom local registry items, marking which ones are installed on disk
+/// and ensuring trust tiers accurately reflect actual Ed25519 verification.
 pub fn load_community_registry(registry_path: &Path, install_root: &Path) -> Vec<CommunityItem> {
     let mut items = default_community_catalog();
+    let builtin_ids: std::collections::HashSet<String> =
+        items.iter().map(|i| i.id.clone()).collect();
     if let Ok(raw) = fs::read_to_string(registry_path) {
         if let Ok(store) = serde_json::from_str::<CommunityRegistryStore>(&raw) {
             for custom in store.items {
@@ -369,6 +381,24 @@ pub fn load_community_registry(registry_path: &Path, install_root: &Path) -> Vec
     }
 
     for item in &mut items {
+        let is_builtin = builtin_ids.contains(&item.id);
+        let has_sig = item
+            .signature_ed25519
+            .as_deref()
+            .map(str::trim)
+            .is_some_and(|s| !s.is_empty());
+        if has_sig && verify_community_item(item, None, true).is_ok() {
+            item.trust_tier = TrustTier::SignedOfficial;
+            item.signature_verified = true;
+        } else {
+            item.signature_verified = false;
+            item.trust_tier = if is_builtin {
+                TrustTier::BuiltIn
+            } else {
+                TrustTier::LocalUnverified
+            };
+        }
+
         let target = item_install_dir(install_root, item).join(&item.payload_filename);
         if target.is_file() {
             item.installed = true;
@@ -410,6 +440,10 @@ pub fn install_community_item(
         .map_err(|e| format!("Failed placing community payload: {e}"))?;
 
     item.trust_tier = verified_tier;
+    item.signature_verified = matches!(
+        verified_tier,
+        TrustTier::SignedOfficial | TrustTier::SignedCommunity
+    );
     item.installed = true;
     item.installed_path = Some(payload_path.to_string_lossy().to_string());
     let meta_json = serde_json::to_string_pretty(&item)
@@ -497,6 +531,7 @@ pub fn import_local_community_file(
         payload_content,
         signature_ed25519: None,
         trust_tier: TrustTier::LocalUnverified,
+        signature_verified: false,
         installed: false,
         installed_path: None,
     };
@@ -557,6 +592,52 @@ mod tests {
             verify_community_item(&unsigned, Some(&pub_bytes), false).unwrap(),
             TrustTier::LocalUnverified
         );
+    }
+
+    #[test]
+    fn unsigned_builtin_catalog_never_claims_signed_official() {
+        let root = std::env::temp_dir().join(format!("combine_pm_builtin_tier_test_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        let reg_path = root.join("community").join("registry.json");
+
+        for item in default_community_catalog() {
+            assert_eq!(item.signature_ed25519, None);
+            assert_eq!(item.trust_tier, TrustTier::BuiltIn);
+            assert!(!item.signature_verified);
+            assert_eq!(
+                verify_community_item(&item, None, false).unwrap(),
+                TrustTier::BuiltIn
+            );
+            assert!(verify_community_item(&item, None, true).is_err());
+        }
+
+        // Forged registry.json claiming SignedOfficial without a valid Ed25519 signature must be downgraded.
+        let mut forged = default_community_catalog()[0].clone();
+        forged.id = "forged-local-map".to_string();
+        forged.trust_tier = TrustTier::SignedOfficial;
+        forged.signature_verified = true;
+        forged.signature_ed25519 = None;
+        fs::create_dir_all(reg_path.parent().unwrap()).unwrap();
+        fs::write(
+            &reg_path,
+            serde_json::to_string_pretty(&CommunityRegistryStore {
+                schema_version: 1,
+                items: vec![forged],
+            })
+            .unwrap(),
+        )
+        .unwrap();
+
+        let loaded = load_community_registry(&reg_path, &root);
+        for item in &loaded {
+            assert!(!item.signature_verified);
+            assert_ne!(item.trust_tier, TrustTier::SignedOfficial);
+        }
+        let forged_loaded = loaded.iter().find(|i| i.id == "forged-local-map").unwrap();
+        assert_eq!(forged_loaded.trust_tier, TrustTier::LocalUnverified);
+
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]

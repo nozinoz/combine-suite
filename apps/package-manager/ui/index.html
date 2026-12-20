@@ -261,6 +261,48 @@
       font-size: 11px;
       color: var(--text-muted);
     }
+    .toolbar-right {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+      justify-content: flex-end;
+    }
+    .gig-toggle-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 10px;
+      border-radius: 6px;
+      border: 1px solid var(--border-strong);
+      background: var(--bg-elevated);
+      color: var(--text-secondary);
+      font-size: 11px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: background 0.12s, border-color 0.12s, color 0.12s;
+    }
+    .gig-toggle-btn:hover {
+      background: var(--bg-hover);
+      color: var(--text-primary);
+      border-color: var(--accent);
+    }
+    .gig-toggle-btn.active {
+      border-color: var(--accent);
+      background: var(--accent-soft);
+      color: #FCD34D;
+    }
+    .gig-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 999px;
+      background: var(--text-muted);
+      flex-shrink: 0;
+    }
+    .gig-toggle-btn.active .gig-dot {
+      background: var(--accent);
+      box-shadow: 0 0 6px var(--accent);
+    }
     .table-wrap {
       flex: 1;
       padding: 0 20px 8px;
@@ -343,7 +385,7 @@
       font-size: 11px;
       color: var(--text-muted);
       margin-top: 2px;
-      max-width: 440px;
+      max-width: clamp(220px, 31vw, 420px);
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
@@ -493,6 +535,7 @@
       font-size: 10px;
       font-weight: 700;
       letter-spacing: 0.05em;
+      white-space: nowrap;
       border: 1px solid var(--border-strong);
       color: var(--text-secondary);
       background: var(--bg-elevated);
@@ -641,13 +684,13 @@
   <div class="topbar" data-tauri-drag-region>
     <div class="brand" data-tauri-drag-region>
       <div class="brand-logo" data-tauri-drag-region>COMBINE</div>
-      <div class="brand-sub" data-tauri-drag-region>APP SUITE &amp; UPDATER</div>
+      <div class="brand-sub" data-tauri-drag-region>PACKAGE MANAGER</div>
     </div>
     <div class="topbar-actions">
       <button id="update-all-btn" class="btn-install btn-update-all" style="display:none;margin-right:6px;"><span>UPDATE ALL</span><span id="update-all-badge" class="btn-badge">0</span></button>
-      <button id="btn-diagnostics" class="icon-btn" title="Export sanitized Flight-Recorder diagnostic bundle">🩺</button>
-      <button id="btn-notifications" class="icon-btn" title="Recent Activity">🔔</button>
-      <button id="btn-settings" class="icon-btn" title="Settings">⚙</button>
+      <button id="btn-diagnostics" class="icon-btn" title="Diagnostics — Export sanitized Flight-Recorder logs &amp; crash bundle (ZIP)" aria-label="Export Sanitized Diagnostics">🩺</button>
+      <button id="btn-notifications" class="icon-btn" title="Activity Log — View recent updates, installs &amp; health checks" aria-label="Recent Activity Log">🔔</button>
+      <button id="btn-settings" class="icon-btn" title="Settings — Auto-updates, startup with Windows, Gig Mode &amp; offline bundles" aria-label="Settings">⚙</button>
       <button id="win-min" class="icon-btn" title="Minimize to system tray" style="margin-left:8px;">—</button>
       <button id="win-max" class="icon-btn" title="Maximize / Restore">□</button>
       <button id="win-close" class="icon-btn win-close" title="Hide to system tray (keeps automatic updates running quietly)">✕</button>
@@ -662,7 +705,13 @@
       <button id="btn-refresh" class="icon-btn" title="Check for updates now">↻</button>
       <button id="tab-hidden" class="tab" style="display:none;">HIDDEN APPS 0</button>
     </div>
-    <div id="gig-lock-indicator" class="toolbar-hint">Updates run quietly in the background</div>
+    <div class="toolbar-right">
+      <div id="gig-lock-indicator" class="toolbar-hint">Automatic background updates enabled</div>
+      <button id="btn-gig-mode-toggle" class="gig-toggle-btn" type="button" title="Toggle Gig Mode — pauses all automatic updates, installs &amp; removals during live sets">
+        <span class="gig-dot" aria-hidden="true"></span>
+        <span id="gig-mode-label">Gig Mode (Pause Auto-Updates)</span>
+      </button>
+    </div>
   </div>
 
   <div class="sub-toolbar" id="apps-filterbar">
@@ -731,18 +780,19 @@
     };
 
     const fallbackApps = [
-      { slug: "decks", name: "DECKS", description: "Live 8-deck DJ performance, stems, mixer, FX & ASIO engine.", status: "up_to_date", installed_version: "2.2.0", available_version: "2.2.0", download_url: "https://github.com/nozinoz/combine-suite-releases/releases/download/decks-v2.2.0/decks-v2.2.0-win64.zip", published_at: "2026-12-20T00:00:00Z", size_bytes: 23895438, disk_bytes: 69856503 },
-      { slug: "crate", name: "Crate", description: "100k-track library, forensics, stems remix, gigs & export tool.", status: "up_to_date", installed_version: "0.6.0", available_version: "0.6.0", download_url: "https://github.com/nozinoz/combine-suite-releases/releases/download/crate-v0.6.0/crate-v0.6.0-win64.zip", published_at: "2026-12-20T00:00:00Z", size_bytes: 23216358, disk_bytes: 67530044 },
+      { slug: "decks", name: "DECKS", description: "Live 8-deck DJ performance, stems, mixer, FX & ASIO engine.", status: "not_installed", installed_version: null, available_version: "2.2.0", download_url: "https://github.com/nozinoz/combine-suite-releases/releases/download/decks-v2.2.0/decks-v2.2.0-win64.zip", published_at: "2026-12-20T00:00:00Z", size_bytes: 23895438, disk_bytes: 0 },
+      { slug: "crate", name: "Crate", description: "100k-track library, forensics, stems remix, gigs & export tool.", status: "not_installed", installed_version: null, available_version: "0.6.0", download_url: "https://github.com/nozinoz/combine-suite-releases/releases/download/crate-v0.6.0/crate-v0.6.0-win64.zip", published_at: "2026-12-20T00:00:00Z", size_bytes: 23216358, disk_bytes: 0 },
       { slug: "console", name: "Combine Console", description: "FOH workstation, Show Control, Art-Net/sACN DMX & Broadcast.", status: "not_installed", installed_version: null, available_version: "0.6.0", download_url: "https://github.com/nozinoz/combine-suite-releases/releases/download/console-v0.6.0/console-v0.6.0-win64.zip", published_at: "2026-12-20T00:00:00Z", size_bytes: 15267844, disk_bytes: 0 },
       { slug: "link", name: "Combine Link", description: "LAN library/gig sync, Pro DJ Link, Stage Link clock/audio & Assist bridge.", status: "not_installed", installed_version: null, available_version: "0.4.0", download_url: "https://github.com/nozinoz/combine-suite-releases/releases/download/link-v0.4.0/link-v0.4.0-win64.zip", published_at: "2026-12-20T00:00:00Z", size_bytes: 15195832, disk_bytes: 0 },
-      { slug: "package-manager", name: "Package Manager", description: "Unified suite installer, Ed25519 verifier & atomic updater.", status: "up_to_date", installed_version: APP_VERSION, available_version: APP_VERSION, download_url: "https://github.com/nozinoz/combine-suite-releases/releases/download/package-manager-v0.6.0/combine-package-manager-v0.6.0-windows-x64.zip", published_at: "2026-12-20T00:00:00Z", size_bytes: 7592188, disk_bytes: 26621059 },
+      { slug: "package-manager", name: "Package Manager", description: "Unified suite installer, Ed25519 verifier & atomic updater.", status: "not_installed", installed_version: null, available_version: APP_VERSION, download_url: "https://github.com/nozinoz/combine-suite-releases/releases/download/package-manager-v0.6.0/combine-package-manager-v0.6.0-windows-x64.zip", published_at: "2026-12-20T00:00:00Z", size_bytes: 7592188, disk_bytes: 0 },
       { slug: "trellis", name: "Trellis", description: "Controller cue, BeatTick automation & PerfCapture studio.", status: "not_installed", installed_version: null, available_version: "0.4.0", download_url: "https://github.com/nozinoz/combine-suite-releases/releases/download/trellis-v0.4.0/trellis-v0.4.0-win64.zip", published_at: "2026-12-20T00:00:00Z", size_bytes: 11779583, disk_bytes: 0 },
       { slug: "kit", name: "Combine Kit", description: "Clean-room DSP, Stage Link & VST3 IPC verification bench.", status: "not_installed", installed_version: null, available_version: "0.3.2", download_url: "https://github.com/nozinoz/combine-suite-releases/releases/download/kit-v0.3.2/kit-v0.3.2-win64.zip", published_at: "2026-12-20T00:00:00Z", size_bytes: 13373616, disk_bytes: 0 },
       { slug: "assist", name: "Combine Assist", description: "Read-only autonomous studio drafts, forensics & MCP co-pilot.", status: "not_installed", installed_version: null, available_version: "0.4.0", download_url: "https://github.com/nozinoz/combine-suite-releases/releases/download/assist-v0.4.0/assist-v0.4.0-win64.zip", published_at: "2026-12-20T00:00:00Z", size_bytes: 12156968, disk_bytes: 0 },
       { slug: "synth", name: "Combine Synth", description: "16-pad Drum & Synth Groovebox, 2-op FM Poly Synth & 16-step sequencer.", status: "not_installed", installed_version: null, available_version: "0.4.0", download_url: "https://github.com/nozinoz/combine-suite-releases/releases/download/synth-v0.4.0/synth-v0.4.0-win64.zip", published_at: "2026-12-20T00:00:00Z", size_bytes: 11980198, disk_bytes: 0 }
     ];
 
-    let currentApps = fallbackApps.slice();
+    let currentApps = [];
+    let backendLoaded = false;
     let showHidden = false;
     let activeFilter = "all"; // "all" | "installed" | "updates"
     let searchQuery = "";
@@ -759,7 +809,7 @@
       global_update_policy: "notify",
       update_policies: {},
       onboarding_done: false,
-      start_with_windows: true
+      start_with_windows: false
     };
 
     const activityLog = [];
@@ -825,9 +875,11 @@
         folderEl.textContent = `${currentConfig.install_dir}\\bin`;
       }
       const hintEl = document.getElementById("gig-lock-indicator");
+      const gigBtn = document.getElementById("btn-gig-mode-toggle");
+      const gigLabel = document.getElementById("gig-mode-label");
       if (hintEl) {
         if (currentConfig.gig_lock) {
-          hintEl.textContent = "🔒 Gig Lock is ON — installs & updates are frozen";
+          hintEl.textContent = "🔒 Gig Mode ON — installs & updates are paused";
           hintEl.style.color = "var(--accent)";
         } else if (currentConfig.auto_update) {
           hintEl.textContent = "Automatic background updates enabled";
@@ -836,6 +888,12 @@
           hintEl.textContent = "Manual updates mode";
           hintEl.style.color = "var(--text-muted)";
         }
+      }
+      if (gigBtn && gigLabel) {
+        gigBtn.classList.toggle("active", Boolean(currentConfig.gig_lock));
+        gigLabel.textContent = currentConfig.gig_lock
+          ? "Gig Mode ON (Updates Paused)"
+          : "Gig Mode (Pause Auto-Updates)";
       }
     }
 
@@ -1177,16 +1235,18 @@
         const isCurrentPm = a.slug === "package-manager";
         const busyLabel = busySlugs.get(a.slug);
 
-        const pillClass = isUpdate ? "avail" : isInstalled ? "installed" : canInstall ? "ready" : "";
+        const pillClass = isUpdate ? "avail" : isInstalled ? "installed" : (canInstall || isCurrentPm) ? "ready" : "";
         const statusLabel = busyLabel
           ? busyLabel
           : isUpdate
             ? "UPDATE READY"
             : isInstalled
               ? "INSTALLED"
-              : canInstall
-                ? "READY TO INSTALL"
-                : "COMING SOON";
+              : isCurrentPm
+                ? "THIS APP"
+                : canInstall
+                  ? "READY TO INSTALL"
+                  : "COMING SOON";
 
         const useAccentBtn = Boolean(busyLabel) || isUpdate || canInstall;
         const btnClass = `${useAccentBtn ? "btn-install" : "btn-open"}${busyLabel ? " btn-busy" : ""}`;
@@ -1213,7 +1273,7 @@
         const code = codeMap[a.slug] || a.slug.slice(0, 2).toUpperCase();
         const exeName = exeMap[a.slug] || `${a.slug}.exe`;
         const isHidden = hidden.includes(a.slug);
-        const shortcutHint = rowIdx < 9 ? `<span class="kbd-pill" title="Press ${rowIdx + 1} to toggle details">${rowIdx + 1}</span>` : "";
+        const shortcutHint = rowIdx < 9 ? `<span class="kbd-pill" title="Keyboard shortcut: press ${rowIdx + 1} to expand or collapse ${escapeHtml(a.name)} details">Key ${rowIdx + 1}</span>` : "";
 
         tr.innerHTML = `
           <td>
@@ -1232,7 +1292,7 @@
           </td>
           <td><span class="status-pill ${pillClass}">${statusLabel}</span></td>
           <td><span class="ver-pill${isUpdate ? " upgrade" : ""}">${escapeHtml(verText)}</span></td>
-          <td class="mono" style="color:var(--text-secondary);font-variant-numeric:tabular-nums;">${formatReleaseDate(a.published_at)}</td>
+          <td class="mono" style="color:var(--text-secondary);font-variant-numeric:tabular-nums;white-space:nowrap;">${formatReleaseDate(a.published_at)}</td>
           <td>
             <div class="actions">
               <button class="primary-act ${btnClass}" ${btnDisabled ? "disabled" : ""}>${btnText}</button>
@@ -1493,18 +1553,35 @@
       }
     }
 
+    function renderLoadingRows() {
+      const tbody = document.getElementById("rows");
+      if (!tbody) return;
+      tbody.innerHTML = `
+        <tr>
+          <td colspan="5">
+            <div class="empty-state">Checking installed Combine apps and cached versions…</div>
+          </td>
+        </tr>
+      `;
+    }
+
     async function loadSuiteStatus() {
       const promise = invokeTauri("get_suite_status");
       if (promise) {
+        if (!backendLoaded) renderLoadingRows();
         try {
           const items = await promise;
+          backendLoaded = true;
           renderRows(items);
+          maybeShowOnboarding(items);
           return items;
         } catch (err) {
           setStatus(`Status check error: ${err}`);
         }
       }
+      backendLoaded = true;
       renderRows(fallbackApps);
+      maybeShowOnboarding(fallbackApps);
       return fallbackApps;
     }
 
@@ -1512,42 +1589,72 @@
       if (currentConfig.onboarding_done || localStorage.getItem("combine_pm_onboarded") || document.getElementById("onboarding-banner")) return;
       const decks = apps.find(a => a.slug === "decks");
       const crate = apps.find(a => a.slug === "crate");
-      if (!decks || !crate || !decks.sha256 || !crate.sha256) return;
-      if (decks.installed_version || crate.installed_version) return;
+      const canOneClick = Boolean(
+        decks && crate && decks.download_url && crate.download_url && decks.sha256 && crate.sha256 &&
+        !decks.installed_version && !crate.installed_version
+      );
 
       const banner = document.createElement("div");
       banner.id = "onboarding-banner";
-      banner.style.cssText = "margin:14px 0 6px;padding:14px 16px;background:#18181f;border:1px solid rgba(245,158,11,0.38);border-radius:8px;display:flex;justify-content:space-between;align-items:center;font-size:12px;gap:12px;";
+      banner.style.cssText = "margin:14px 0 6px;padding:14px 16px;background:#18181f;border:1px solid rgba(245,158,11,0.38);border-radius:8px;display:flex;justify-content:space-between;align-items:center;font-size:12px;gap:14px;flex-wrap:wrap;";
       banner.innerHTML = `
-        <div>
-          <strong style="color:#f4f4f5;">Welcome to Combine Suite</strong>
-          <div style="color:#a1a1aa;margin-top:3px;">Get started in one click — installs <strong>DECKS</strong> (DJ performance) and <strong>Crate</strong> (music library) and adds them to your Start Menu.</div>
+        <div style="min-width:260px;flex:1;">
+          <strong style="color:#f4f4f5;">Welcome to Combine Package Manager</strong>
+          <div style="color:#a1a1aa;margin-top:3px;">Choose how updates and startup behave before your next set (you can change these anytime in Settings).</div>
+          <div style="display:flex;gap:14px;flex-wrap:wrap;margin-top:8px;">
+            <label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;color:#e4e4e7;">
+              <input id="onboard-auto-update" type="checkbox" ${currentConfig.auto_update ? "checked" : ""} />
+              <span>Automatic background updates</span>
+            </label>
+            <label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;color:#e4e4e7;">
+              <input id="onboard-startup" type="checkbox" ${currentConfig.start_with_windows ? "checked" : ""} />
+              <span>Start quietly in system tray with Windows</span>
+            </label>
+          </div>
         </div>
         <div style="display:flex;gap:8px;align-items:center;flex-shrink:0;">
-          <button id="onboard-install" class="btn-install" style="padding:7px 14px;">Install DECKS + Crate</button>
+          ${canOneClick ? `<button id="onboard-install" class="btn-install" style="padding:7px 14px;">Install DECKS + Crate</button>` : ""}
+          <button id="onboard-save" class="btn-install" style="padding:7px 12px;">Save Preferences</button>
           <button id="onboard-dismiss" class="btn-open" style="min-width:74px;padding:7px 10px;">Dismiss</button>
         </div>
       `;
       const mainEl = document.getElementById("main-content");
       if (mainEl) mainEl.insertBefore(banner, mainEl.firstChild);
 
-      const markDone = async () => {
+      const persistOnboarding = async (applyCheckboxes) => {
         localStorage.setItem("combine_pm_onboarded", "1");
         currentConfig.onboarding_done = true;
+        if (applyCheckboxes) {
+          const autoEl = document.getElementById("onboard-auto-update");
+          const startEl = document.getElementById("onboard-startup");
+          if (autoEl) currentConfig.auto_update = autoEl.checked;
+          if (startEl) currentConfig.start_with_windows = startEl.checked;
+        }
         const p = invokeTauri("save_config", { config: currentConfig });
-        if (p) await p.catch(() => {});
+        if (p) {
+          try { currentConfig = await p; } catch {}
+        }
+        applyConfigUI();
       };
 
-      document.getElementById("onboard-install").onclick = async () => {
+      const installBtn = document.getElementById("onboard-install");
+      if (installBtn) {
+        installBtn.onclick = async () => {
+          await persistOnboarding(true);
+          banner.remove();
+          logActivity("Starting 1-click setup for DECKS + Crate");
+          await handleUpdate(decks.slug, decks.name, decks.download_url, decks.sha256, decks.available_version, false);
+          await handleUpdate(crate.slug, crate.name, crate.download_url, crate.sha256, crate.available_version, false);
+        };
+      }
+      document.getElementById("onboard-save").onclick = async () => {
+        await persistOnboarding(true);
         banner.remove();
-        await markDone();
-        logActivity("Starting 1-click setup for DECKS + Crate");
-        await handleUpdate(decks.slug, decks.name, decks.download_url, decks.sha256, decks.available_version, false);
-        await handleUpdate(crate.slug, crate.name, crate.download_url, crate.sha256, crate.available_version, false);
+        setStatus("Saved startup and background update preferences.");
       };
       document.getElementById("onboard-dismiss").onclick = async () => {
+        await persistOnboarding(false);
         banner.remove();
-        await markDone();
       };
     }
 
@@ -1643,15 +1750,29 @@
       let communityNotice = null;
       let stemsBusy = false;
       let stemsStatus = { installed: false, models_dir: "AppData\\Roaming\\Harvesta\\models", file_count: 0, disk_bytes: 0 };
+      let photonStatus = { installed: false, exe_path: "", models_dir: "C:\\Users\\Public\\Documents\\BorisFX\\iZotope\\models", model_count: 0, backends: [] };
       let communityKindFilter = "all"; // "all" | "preset" | "controller_map" | "theme"
       let communityItems = [];
 
       const kindLabel = (k) => k === "controller_map" ? "Controller Map" : k === "theme" ? "Theme" : "Preset";
       const tierBadge = (item) => {
-        if (item.trust_tier === "signed_official" || item.signature_ed25519) {
-          return `<span class="status-pill installed">SIGNED</span>`;
+        if (item.signature_verified && (item.trust_tier === "signed_official" || item.trust_tier === "signed_community")) {
+          return `<span class="status-pill installed" title="Ed25519 signature verified">SIGNED</span>`;
         }
-        return `<span class="status-pill ready">LOCAL</span>`;
+        if (item.trust_tier === "built_in") {
+          return `<span class="status-pill ready" title="Bundled with Combine Package Manager (unsigned)">BUILT-IN</span>`;
+        }
+        return `<span class="status-pill" title="Imported from local file (unsigned)">LOCAL</span>`;
+      };
+
+      const inferCommunityMetaFromPath = (filePath) => {
+        const lower = String(filePath || "").toLowerCase();
+        const kindEl = document.getElementById("imp-kind");
+        if (kindEl) {
+          if (lower.endsWith(".theme.json") || lower.endsWith(".css")) kindEl.value = "theme";
+          else if (lower.endsWith(".combine-map.json") || lower.endsWith(".tsi") || lower.endsWith(".xml")) kindEl.value = "controller_map";
+          else if (lower.endsWith(".preset.json") || lower.endsWith(".bank.json")) kindEl.value = "preset";
+        }
       };
 
       const openImportLocalModal = () => {
@@ -1659,14 +1780,17 @@
         const modal = document.createElement("div");
         modal.className = "modal-backdrop";
         modal.innerHTML = `
-          <div style="width:460px;max-width:92vw;background:#141418;border:1px solid #2e2e36;border-radius:10px;padding:22px;color:#f4f4f5;box-shadow:0 24px 64px rgba(0,0,0,0.75);">
+          <div style="width:480px;max-width:92vw;background:#141418;border:1px solid #2e2e36;border-radius:10px;padding:22px;color:#f4f4f5;box-shadow:0 24px 64px rgba(0,0,0,0.75);">
             <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px;">
               <strong>Import Local Preset / Map / Theme</strong>
               <button id="imp-close" class="icon-btn">✕</button>
             </div>
             <div style="display:flex;flex-direction:column;gap:10px;font-size:12px;">
-              <label>Source File Path (.json, .tsi, .xml, .css)
-                <input id="imp-src" type="text" placeholder="C:\\Users\\...\\my-map.json" style="width:100%;margin-top:4px;font-family:Consolas,monospace;font-size:11px;background:#0e0e11;border:1px solid #27272f;border-radius:5px;padding:7px 8px;color:#e4e4e7;" />
+              <label>Source File (.json, .tsi, .xml, .css)
+                <div style="display:flex;gap:6px;margin-top:4px;">
+                  <input id="imp-src" type="text" placeholder="Choose a local file or paste path…" style="flex:1;font-family:Consolas,monospace;font-size:11px;background:#0e0e11;border:1px solid #27272f;border-radius:5px;padding:7px 8px;color:#e4e4e7;" />
+                  <button id="imp-browse" type="button" class="btn-open" style="min-width:86px;padding:6px 10px;">Browse…</button>
+                </div>
               </label>
               <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
                 <label>Category
@@ -1701,6 +1825,27 @@
         document.body.appendChild(modal);
         document.getElementById("imp-close").onclick = () => modal.remove();
         document.getElementById("imp-cancel").onclick = () => modal.remove();
+        const browseBtn = document.getElementById("imp-browse");
+        if (browseBtn) {
+          browseBtn.onclick = async () => {
+            const errEl = document.getElementById("imp-err");
+            errEl.textContent = "";
+            const p = invokeTauri("pick_community_file");
+            if (!p) {
+              errEl.textContent = "Native file picker requires the desktop app.";
+              return;
+            }
+            try {
+              const picked = await p;
+              if (picked) {
+                document.getElementById("imp-src").value = picked;
+                inferCommunityMetaFromPath(picked);
+              }
+            } catch (err) {
+              errEl.textContent = `${err}`;
+            }
+          };
+        }
         document.getElementById("imp-submit").onclick = async () => {
           const srcPath = document.getElementById("imp-src").value.trim();
           const kind = document.getElementById("imp-kind").value;
@@ -1829,28 +1974,63 @@
       const renderPacksCard = () => {
         if (!packsNotice) return;
         const installed = Boolean(stemsStatus?.installed);
+        const fileCount = stemsStatus?.file_count || 0;
+        const partial = !installed && fileCount > 0;
         const dirText = stemsStatus?.models_dir || "AppData\\Roaming\\Harvesta\\models";
-        const sizeText = installed && stemsStatus.disk_bytes > 0
-          ? ` · ${formatBytes(stemsStatus.disk_bytes)} (${stemsStatus.file_count} files)`
+        const sizeText = (installed || partial) && stemsStatus.disk_bytes > 0
+          ? ` · ${formatBytes(stemsStatus.disk_bytes)} (${fileCount} files)`
           : "";
-        const pillClass = installed ? "installed" : "ready";
-        const pillText = stemsBusy ? "INSTALLING…" : installed ? "INSTALLED" : "READY TO INSTALL";
+        const pillClass = installed ? "installed" : partial ? "avail" : "ready";
+        const pillText = stemsBusy
+          ? "INSTALLING…"
+          : installed
+            ? "INSTALLED"
+            : partial
+              ? `INCOMPLETE (${fileCount} files)`
+              : "READY TO INSTALL";
         const btnClass = stemsBusy ? "btn-install btn-busy" : installed ? "btn-open" : "btn-install";
-        const btnText = stemsBusy ? "INSTALLING…" : installed ? "VERIFY / REPAIR" : "INSTALL";
+        const btnText = stemsBusy
+          ? "INSTALLING…"
+          : installed
+            ? "VERIFY / REPAIR"
+            : partial
+              ? "REPAIR / COMPLETE"
+              : "INSTALL";
+
+        const photonInstalled = Boolean(photonStatus?.installed);
+        const photonPillClass = photonInstalled ? "installed" : "ready";
+        const photonPillText = photonInstalled ? "DETECTED" : "NOT DETECTED";
+        const photonBackends = Array.isArray(photonStatus?.backends) && photonStatus.backends.length
+          ? photonStatus.backends.join(", ")
+          : "CPU";
+        const photonMeta = photonInstalled
+          ? `Detected ${photonStatus.model_count} .model4 model(s) · Backends: <span class="mono">${escapeHtml(photonBackends)}</span><br/>Executable: <span class="mono">${escapeHtml(photonStatus.exe_path)}</span><br/>Models: <span class="mono">${escapeHtml(photonStatus.models_dir)}</span>`
+          : `Optional third-party authorized runtime (checked at <span class="mono">${escapeHtml(photonStatus?.models_dir || "C:\\Users\\Public\\Documents\\BorisFX\\iZotope\\models")}</span>). When not installed, DECKS and Crate automatically use the built-in Stems Engine above.`;
 
         packsNotice.innerHTML = `
-          <div style="border:1px solid var(--border-subtle);background:var(--bg-surface);border-radius:8px;padding:16px 20px;display:flex;justify-content:space-between;align-items:center;gap:16px;">
-            <div>
-              <div style="display:flex;align-items:center;gap:10px;">
-                <div style="font-size:14px;font-weight:700;color:var(--text-primary);">Stems Engine (HT-Demucs + ONNX Runtime)</div>
-                <span class="status-pill ${pillClass}">${pillText}</span>
+          <div style="display:flex;flex-direction:column;gap:12px;">
+            <div style="border:1px solid var(--border-subtle);background:var(--bg-surface);border-radius:8px;padding:16px 20px;display:flex;justify-content:space-between;align-items:center;gap:16px;">
+              <div>
+                <div style="display:flex;align-items:center;gap:10px;">
+                  <div style="font-size:14px;font-weight:700;color:var(--text-primary);">Stems Engine (HT-Demucs + ONNX Runtime)</div>
+                  <span class="status-pill ${pillClass}">${pillText}</span>
+                </div>
+                <div style="font-size:12px;color:var(--text-muted);margin-top:4px;">Enables 4-stem separation (Vocals, Drums, Bass, Other) in <strong>DECKS</strong> and <strong>Crate</strong>. Requires <span class="mono">onnxruntime.dll</span>, <span class="mono">htdemucs.onnx</span>, <span class="mono">htdemucs_ft-3.onnx</span>, and OpenVINO runtime in <span class="mono">${escapeHtml(dirText)}</span>${escapeHtml(sizeText)}.</div>
+                <div id="stems-progress-line" style="font-size:11px;color:var(--accent);margin-top:6px;display:none;"></div>
               </div>
-              <div style="font-size:12px;color:var(--text-muted);margin-top:4px;">Enables 4-stem separation (Vocals, Drums, Bass, Other) in <strong>DECKS</strong> and <strong>Crate</strong>. Installs <span class="mono">onnxruntime.dll</span>, <span class="mono">htdemucs.onnx</span>, and OpenVINO runtime into <span class="mono">${escapeHtml(dirText)}</span>${escapeHtml(sizeText)}.</div>
-              <div id="stems-progress-line" style="font-size:11px;color:var(--accent);margin-top:6px;display:none;"></div>
+              <div style="display:flex;align-items:center;gap:8px;flex-shrink:0;">
+                ${(installed || partial) ? `<button id="btn-open-stems-folder" class="btn-open" style="min-width:108px;" ${stemsBusy ? "disabled" : ""}>OPEN FOLDER</button>` : ""}
+                <button id="btn-install-stems" class="${btnClass}" style="min-width:142px;" ${stemsBusy ? "disabled" : ""}>${btnText}</button>
+              </div>
             </div>
-            <div style="display:flex;align-items:center;gap:8px;flex-shrink:0;">
-              ${installed ? `<button id="btn-open-stems-folder" class="btn-open" style="min-width:108px;" ${stemsBusy ? "disabled" : ""}>OPEN FOLDER</button>` : ""}
-              <button id="btn-install-stems" class="${btnClass}" style="min-width:128px;" ${stemsBusy ? "disabled" : ""}>${btnText}</button>
+            <div style="border:1px solid var(--border-subtle);background:var(--bg-surface);border-radius:8px;padding:16px 20px;display:flex;justify-content:space-between;align-items:center;gap:16px;">
+              <div>
+                <div style="display:flex;align-items:center;gap:10px;">
+                  <div style="font-size:14px;font-weight:700;color:var(--text-primary);">Photon Stems Runtime (BorisFX / iZotope Photon)</div>
+                  <span class="status-pill ${photonPillClass}">${photonPillText}</span>
+                </div>
+                <div style="font-size:12px;color:var(--text-muted);margin-top:4px;line-height:1.5;">${photonMeta}</div>
+              </div>
             </div>
           </div>`;
 
@@ -1898,10 +2078,16 @@
       };
 
       const refreshStemsStatus = async () => {
-        const p = invokeTauri("get_stems_status");
-        if (p) {
+        const pStems = invokeTauri("get_stems_status");
+        const pPhoton = invokeTauri("get_photon_runtime_status");
+        if (pStems) {
           try {
-            stemsStatus = await p;
+            stemsStatus = await pStems;
+          } catch {}
+        }
+        if (pPhoton) {
+          try {
+            photonStatus = await pPhoton;
           } catch {}
         }
         renderPacksCard();
@@ -1995,6 +2181,27 @@
 
     document.getElementById("btn-refresh").onclick = () => refreshFromGitHub(false);
 
+    const gigToggleBtn = document.getElementById("btn-gig-mode-toggle");
+    if (gigToggleBtn) {
+      gigToggleBtn.onclick = async () => {
+        const nextLock = !Boolean(currentConfig.gig_lock);
+        const nextCfg = { ...currentConfig, gig_lock: nextLock };
+        const p = invokeTauri("save_config", { config: nextCfg });
+        if (p) {
+          try { currentConfig = await p; }
+          catch { currentConfig = nextCfg; }
+        } else {
+          currentConfig = nextCfg;
+        }
+        applyConfigUI();
+        const msg = currentConfig.gig_lock
+          ? "Gig Mode ON — automatic updates, installs & removals paused"
+          : "Gig Mode OFF — automatic updates resumed";
+        logActivity(msg);
+        setStatus(msg);
+      };
+    }
+
     // Settings Modal (popup-free, bound directly to backend config.json)
     document.getElementById("btn-settings").onclick = async () => {
       if (document.getElementById("settings-modal")) return;
@@ -2021,7 +2228,7 @@
                 <span><strong>Auto-update installed apps</strong><br/><span style="font-size:11px;color:#71717a;">Silently updates apps when they are not in use</span></span>
               </label>
               <label style="display:flex;align-items:flex-start;gap:8px;font-size:12px;margin-bottom:10px;cursor:pointer;">
-                <input id="pref-startup" type="checkbox" style="margin-top:2px;" ${currentConfig.start_with_windows !== false ? "checked" : ""} />
+                <input id="pref-startup" type="checkbox" style="margin-top:2px;" ${currentConfig.start_with_windows ? "checked" : ""} />
                 <span><strong>Start quietly with Windows</strong><br/><span style="font-size:11px;color:#71717a;">Starts hidden in the system tray (no popup window)</span></span>
               </label>
               <label style="display:flex;align-items:flex-start;gap:8px;font-size:12px;margin-bottom:10px;cursor:pointer;">

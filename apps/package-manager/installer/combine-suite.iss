@@ -52,6 +52,7 @@ Name: "kit"; Description: "Combine Kit — DSP & Stage Link Test Bench"; Types: 
 Name: "startup"; Description: "Start Combine Package Manager silently in system tray with Windows"; GroupDescription: "Background Updates:"; Flags: checkedonce
 
 [Files]
+Source: "{#StageDir}\installed.json"; DestDir: "{localappdata}\Combine"; Components: pkgmgr; Flags: ignoreversion skipifsourcedoesntexist
 Source: "{#StageDir}\bin\package-manager\*"; DestDir: "{app}\bin\package-manager"; Components: pkgmgr; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "{#StageDir}\bin\decks\*"; DestDir: "{app}\bin\decks"; Components: decks; Flags: ignoreversion recursesubdirs createallsubdirs skipifsourcedoesntexist
 Source: "{#StageDir}\bin\crate\*"; DestDir: "{app}\bin\crate"; Components: crate; Flags: ignoreversion recursesubdirs createallsubdirs skipifsourcedoesntexist

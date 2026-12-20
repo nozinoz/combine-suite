@@ -190,34 +190,98 @@ pub const fn component_exe_name(id: ComponentId) -> Option<&'static str> {
     }
 }
 
+/// Resolve the on-disk executable path for `id` (configured install dir or adjacent to `current_exe`).
+pub fn find_component_exe(id: ComponentId) -> Option<PathBuf> {
+    let exe_name = component_exe_name(id)?;
+    let in_install = install_dir_for(id.slug()).join(exe_name);
+    if in_install.is_file() {
+        return Some(in_install);
+    }
+    std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(|d| d.join(exe_name)))
+        .filter(|p| p.is_file())
+}
+
 /// True if the component's executable actually exists on disk (or is the running Package Manager).
 pub fn component_is_on_disk(id: ComponentId) -> bool {
     if id == ComponentId::PackageManager {
         return true;
     }
-    let Some(exe_name) = component_exe_name(id) else {
-        return false;
-    };
-    install_dir_for(id.slug()).join(exe_name).is_file()
-        || std::env::current_exe()
-            .ok()
-            .and_then(|p| p.parent().map(|d| d.join(exe_name).is_file()))
-            .unwrap_or(false)
+    find_component_exe(id).is_some()
 }
 
-/// Baseline installed versions for components actually present on disk.
-pub fn default_installed_version(id: ComponentId) -> Option<SemVer> {
-    if !component_is_on_disk(id) {
+/// Parse a `version=X.Y.Z` token from a component's `--build-info` stdout line.
+pub fn parse_build_info_version(output: &str) -> Option<SemVer> {
+    for token in output.split_whitespace() {
+        if let Some(raw_ver) = token.strip_prefix("version=") {
+            if let Some(ver) = SemVer::parse(raw_ver) {
+                return Some(ver);
+            }
+        }
+    }
+    None
+}
+
+/// Probe an installed binary's version via `--build-info` (never `--help`/`-h`).
+/// Returns `None` if the binary is not a valid executable, times out, or does not emit `version=X.Y.Z`.
+pub fn probe_binary_build_info_version(exe_path: &Path) -> Option<SemVer> {
+    if !exe_path.is_file() {
         return None;
     }
-    match id {
-        ComponentId::Decks => Some(SemVer { major: 1, minor: 5, patch: 0 }),
-        ComponentId::Crate => Some(SemVer { major: 0, minor: 4, patch: 1 }),
-        ComponentId::Console => Some(SemVer { major: 0, minor: 1, patch: 0 }),
-        ComponentId::Link => Some(SemVer { major: 0, minor: 1, patch: 0 }),
-        ComponentId::PackageManager => SemVer::parse(env!("CARGO_PKG_VERSION")),
-        _ => None,
+    #[cfg(windows)]
+    {
+        let mut head = [0u8; 2];
+        let mut file = fs::File::open(exe_path).ok()?;
+        if file.read_exact(&mut head).is_err() || &head != b"MZ" {
+            return None;
+        }
     }
+
+    let mut cmd = std::process::Command::new(exe_path);
+    cmd.arg("--build-info")
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    let mut child = cmd.spawn().ok()?;
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                if !status.success() {
+                    return None;
+                }
+                let mut stdout_str = String::new();
+                if let Some(mut out) = child.stdout.take() {
+                    let _ = out.read_to_string(&mut stdout_str);
+                }
+                return parse_build_info_version(&stdout_str);
+            }
+            Ok(None) if std::time::Instant::now() < deadline => {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            Ok(None) | Err(_) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
+        }
+    }
+}
+
+/// Detect installed version for a component on disk by probing `--build-info`
+/// (or `CARGO_PKG_VERSION` for Package Manager), avoiding stale hardcoded version guesses.
+pub fn default_installed_version(id: ComponentId) -> Option<SemVer> {
+    if id == ComponentId::PackageManager {
+        return SemVer::parse(env!("CARGO_PKG_VERSION"));
+    }
+    let exe = find_component_exe(id)?;
+    probe_binary_build_info_version(&exe)
 }
 
 /// Path to the local installed-versions registry (`%LOCALAPPDATA%/Combine/installed.json`).
@@ -272,9 +336,25 @@ pub fn fetch_manifest_url(url: &str) -> Result<SuiteManifest, String> {
     parse_manifest_json(&body)
 }
 
+fn load_recorded_versions_raw(path: &Path) -> HashMap<ComponentId, SemVer> {
+    let mut map = HashMap::new();
+    let Ok(raw) = fs::read_to_string(path) else {
+        return map;
+    };
+    let Ok(parsed) = serde_json::from_str::<HashMap<String, String>>(&raw) else {
+        return map;
+    };
+    for (slug, ver_str) in parsed {
+        if let (Some(id), Some(ver)) = (ComponentId::from_slug(&slug), SemVer::parse(&ver_str)) {
+            map.insert(id, ver);
+        }
+    }
+    map
+}
+
 /// Record an installed component version in `installed.json`.
 pub fn record_installed_version(path: &Path, id: ComponentId, version: SemVer) -> Result<(), String> {
-    let mut map = load_installed_versions(path);
+    let mut map = load_recorded_versions_raw(path);
     map.insert(id, version);
     let serializable: HashMap<&'static str, String> = map
         .into_iter()
@@ -290,23 +370,15 @@ pub fn record_installed_version(path: &Path, id: ComponentId, version: SemVer) -
 }
 
 /// Load installed component versions from a JSON map (`slug -> "major.minor.patch"`),
-/// falling back to `default_installed_version` for any component not listed.
+/// falling back to `--build-info` probing via `default_installed_version` only for components
+/// not already recorded in `path`.
 pub fn load_installed_versions(path: &Path) -> HashMap<ComponentId, SemVer> {
-    let mut map = HashMap::new();
+    let mut map = load_recorded_versions_raw(path);
     for id in ComponentId::ALL {
-        if let Some(ver) = default_installed_version(id) {
-            map.insert(id, ver);
-        }
-    }
-    let Ok(raw) = fs::read_to_string(path) else {
-        return map;
-    };
-    let Ok(parsed) = serde_json::from_str::<HashMap<String, String>>(&raw) else {
-        return map;
-    };
-    for (slug, ver_str) in parsed {
-        if let (Some(id), Some(ver)) = (ComponentId::from_slug(&slug), SemVer::parse(&ver_str)) {
-            map.insert(id, ver);
+        if !map.contains_key(&id) {
+            if let Some(ver) = default_installed_version(id) {
+                map.insert(id, ver);
+            }
         }
     }
     if let Some(self_ver) = SemVer::parse(env!("CARGO_PKG_VERSION")) {
@@ -369,12 +441,8 @@ pub struct PackageManagerConfig {
     pub update_policies: HashMap<String, String>,
     #[serde(default)]
     pub onboarding_done: bool,
-    #[serde(default = "default_true")]
+    #[serde(default)]
     pub start_with_windows: bool,
-}
-
-fn default_true() -> bool {
-    true
 }
 
 fn default_update_policy() -> String {
@@ -455,7 +523,7 @@ impl Default for PackageManagerConfig {
             global_update_policy: default_update_policy(),
             update_policies: HashMap::new(),
             onboarding_done: false,
-            start_with_windows: true,
+            start_with_windows: false,
         }
     }
 }
@@ -508,23 +576,39 @@ pub struct ReleaseEntry {
     pub prerelease: bool,
 }
 
-/// Fetch all non-draft GitHub releases for `slug` from `repo`.
-pub fn list_component_releases(repo: &str, slug: &str) -> Result<Vec<ReleaseEntry>, String> {
-    let Some(target_id) = ComponentId::from_slug(slug) else {
-        return Err(format!("Unknown component '{slug}'"));
-    };
-    let url = format!("https://api.github.com/repos/{repo}/releases?per_page=30");
-    let resp = ureq::get(&url)
-        .set("User-Agent", concat!("combine-package-manager/", env!("CARGO_PKG_VERSION")))
-        .set("Accept", "application/vnd.github+json")
-        .call()
-        .map_err(|e| format!("GitHub API request failed: {e}"))?;
-    let body = resp
-        .into_string()
-        .map_err(|e| format!("Failed to read GitHub API response: {e}"))?;
-    let releases: Vec<GitHubRelease> =
-        serde_json::from_str(&body).map_err(|e| format!("Failed to parse GitHub releases: {e}"))?;
+fn github_http_agent() -> ureq::Agent {
+    ureq::AgentBuilder::new()
+        .timeout_connect(std::time::Duration::from_secs(15))
+        .timeout_read(std::time::Duration::from_secs(45))
+        .build()
+}
 
+fn fetch_all_github_releases(repo: &str) -> Result<Vec<GitHubRelease>, String> {
+    let agent = github_http_agent();
+    let mut all_releases: Vec<GitHubRelease> = Vec::new();
+    for page in 1..=10 {
+        let url = format!("https://api.github.com/repos/{repo}/releases?per_page=100&page={page}");
+        let resp = agent
+            .get(&url)
+            .set("User-Agent", concat!("combine-package-manager/", env!("CARGO_PKG_VERSION")))
+            .set("Accept", "application/vnd.github+json")
+            .call()
+            .map_err(|e| format!("GitHub API request failed: {e}"))?;
+        let body = resp
+            .into_string()
+            .map_err(|e| format!("Failed to read GitHub API response: {e}"))?;
+        let mut page_releases: Vec<GitHubRelease> = serde_json::from_str(&body)
+            .map_err(|e| format!("Failed to parse GitHub releases JSON: {e}"))?;
+        let count = page_releases.len();
+        all_releases.append(&mut page_releases);
+        if count < 100 {
+            break;
+        }
+    }
+    Ok(all_releases)
+}
+
+fn filter_component_releases(releases: Vec<GitHubRelease>, target_id: ComponentId) -> Vec<ReleaseEntry> {
     let mut out = Vec::new();
     for rel in releases {
         if rel.draft {
@@ -553,7 +637,16 @@ pub fn list_component_releases(repo: &str, slug: &str) -> Result<Vec<ReleaseEntr
             prerelease: rel.prerelease,
         });
     }
-    Ok(out)
+    out
+}
+
+/// Fetch all non-draft GitHub releases for `slug` from `repo` (paginating up to 10x100 pages).
+pub fn list_component_releases(repo: &str, slug: &str) -> Result<Vec<ReleaseEntry>, String> {
+    let Some(target_id) = ComponentId::from_slug(slug) else {
+        return Err(format!("Unknown component '{slug}'"));
+    };
+    let releases = fetch_all_github_releases(repo)?;
+    Ok(filter_component_releases(releases, target_id))
 }
 
 /// Generate an Ed25519 keypair, returning `(pkcs8_hex, pubkey_hex)`.
@@ -842,11 +935,28 @@ pub fn restore_rollback(slug: &str) -> Result<String, String> {
     Ok(prev_ver_str)
 }
 
-/// Export cached `manifest.json` and installed binaries into an offline `.zip` bundle.
-pub fn export_offline_bundle(dest_zip: &Path) -> Result<String, String> {
-    let cfg = load_config(&config_path());
-    let root = resolve_install_root(&cfg.install_dir);
-    let bin_dir = root.join("bin");
+fn copy_tree_overwrite(src: &Path, dst: &Path) -> Result<(), String> {
+    fs::create_dir_all(dst).map_err(|e| format!("Failed creating {}: {e}", dst.display()))?;
+    let entries = fs::read_dir(src).map_err(|e| format!("Failed reading {}: {e}", src.display()))?;
+    for entry in entries.flatten() {
+        let from = entry.path();
+        let to = dst.join(entry.file_name());
+        if from.is_dir() {
+            copy_tree_overwrite(&from, &to)?;
+        } else if from.is_file() {
+            fs::copy(&from, &to)
+                .map_err(|e| format!("Failed copying {} -> {}: {e}", from.display(), to.display()))?;
+        }
+    }
+    Ok(())
+}
+
+/// Export installed binaries (and `installed.json` if present) into an offline `.zip` bundle.
+pub fn export_offline_bundle_from(
+    bin_dir: &Path,
+    installed_json_path: &Path,
+    dest_zip: &Path,
+) -> Result<String, String> {
     if !bin_dir.exists() {
         return Err("No installed apps found to export yet.".to_string());
     }
@@ -855,33 +965,111 @@ pub fn export_offline_bundle(dest_zip: &Path) -> Result<String, String> {
             let _ = fs::create_dir_all(parent);
         }
     }
-    let script = format!(
-        "Compress-Archive -Path '{}' -DestinationPath '{}' -Force",
-        bin_dir.to_string_lossy().replace('\'', "''"),
-        dest_zip.to_string_lossy().replace('\'', "''")
-    );
-    run_powershell_hidden(&script)
-        .map_err(|e| format!("Offline bundle export failed: {e}"))?;
+    let stage = std::env::temp_dir().join(format!("combine-offline-export-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&stage);
+    let stage_bin = stage.join("bin");
+    let res = (|| -> Result<(), String> {
+        copy_tree_overwrite(bin_dir, &stage_bin)?;
+        if installed_json_path.is_file() {
+            let _ = fs::copy(installed_json_path, stage.join("installed.json"));
+        }
+        let script = format!(
+            "Compress-Archive -Path '{}' -DestinationPath '{}' -Force",
+            stage.join("*").to_string_lossy().replace('\'', "''"),
+            dest_zip.to_string_lossy().replace('\'', "''")
+        );
+        run_powershell_hidden(&script)
+            .map_err(|e| format!("Offline bundle export failed: {e}"))
+    })();
+    let _ = fs::remove_dir_all(&stage);
+    res?;
     Ok(format!("Exported offline bundle to {}", dest_zip.display()))
 }
 
-/// Import an offline `.zip` bundle into `<install_dir>/bin`.
-pub fn import_offline_bundle(src_zip: &Path) -> Result<String, String> {
+/// Export cached `manifest.json` and installed binaries into an offline `.zip` bundle.
+pub fn export_offline_bundle(dest_zip: &Path) -> Result<String, String> {
+    let cfg = load_config(&config_path());
+    let root = resolve_install_root(&cfg.install_dir);
+    export_offline_bundle_from(&root.join("bin"), &installed_state_path(), dest_zip)
+}
+
+/// Import an offline `.zip` bundle into `bin_dir` and record imported component versions
+/// into `installed_json_path` (probing `--build-info` first, falling back to bundled `installed.json`).
+pub fn import_offline_bundle_into(
+    src_zip: &Path,
+    bin_dir: &Path,
+    installed_json_path: &Path,
+) -> Result<String, String> {
     if !src_zip.is_file() {
         return Err(format!("Bundle file not found: {}", src_zip.display()));
     }
+    fs::create_dir_all(bin_dir).map_err(|e| format!("Failed creating bin dir: {e}"))?;
+
+    let stage = std::env::temp_dir().join(format!("combine-offline-import-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&stage);
+    fs::create_dir_all(&stage).map_err(|e| format!("Failed creating staging dir: {e}"))?;
+
+    let res = (|| -> Result<usize, String> {
+        let script = format!(
+            "Expand-Archive -LiteralPath '{}' -DestinationPath '{}' -Force",
+            src_zip.to_string_lossy().replace('\'', "''"),
+            stage.to_string_lossy().replace('\'', "''")
+        );
+        run_powershell_hidden(&script)
+            .map_err(|e| format!("Offline bundle import failed: {e}"))?;
+
+        let bundled_versions = [stage.join("installed.json"), stage.join("bin").join("installed.json")]
+            .into_iter()
+            .find(|p| p.is_file())
+            .map(|p| load_recorded_versions_raw(&p))
+            .unwrap_or_default();
+
+        let source_bin = if stage.join("bin").is_dir() {
+            stage.join("bin")
+        } else {
+            stage.clone()
+        };
+        copy_tree_overwrite(&source_bin, bin_dir)?;
+        let _ = fs::remove_file(bin_dir.join("installed.json"));
+
+        let mut recorded = 0usize;
+        for id in ComponentId::ALL {
+            let Some(exe_name) = component_exe_name(id) else {
+                continue;
+            };
+            let exe_path = bin_dir.join(id.slug()).join(exe_name);
+            if !exe_path.is_file() {
+                continue;
+            }
+            let ver_opt = probe_binary_build_info_version(&exe_path)
+                .or_else(|| bundled_versions.get(&id).copied())
+                .or_else(|| {
+                    if id == ComponentId::PackageManager {
+                        SemVer::parse(env!("CARGO_PKG_VERSION"))
+                    } else {
+                        None
+                    }
+                });
+            if let Some(ver) = ver_opt {
+                record_installed_version(installed_json_path, id, ver)?;
+                recorded += 1;
+            }
+        }
+        Ok(recorded)
+    })();
+    let _ = fs::remove_dir_all(&stage);
+    let recorded = res?;
+    Ok(format!(
+        "Imported offline bundle from {} ({recorded} component version(s) recorded)",
+        src_zip.display()
+    ))
+}
+
+/// Import an offline `.zip` bundle into `<install_dir>/bin` and update `installed.json`.
+pub fn import_offline_bundle(src_zip: &Path) -> Result<String, String> {
     let cfg = load_config(&config_path());
     let root = resolve_install_root(&cfg.install_dir);
-    let bin_dir = root.join("bin");
-    fs::create_dir_all(&bin_dir).map_err(|e| format!("Failed creating bin dir: {e}"))?;
-    let script = format!(
-        "Expand-Archive -LiteralPath '{}' -DestinationPath '{}' -Force",
-        src_zip.to_string_lossy().replace('\'', "''"),
-        bin_dir.to_string_lossy().replace('\'', "''")
-    );
-    run_powershell_hidden(&script)
-        .map_err(|e| format!("Offline bundle import failed: {e}"))?;
-    Ok(format!("Imported offline bundle from {}", src_zip.display()))
+    import_offline_bundle_into(src_zip, &root.join("bin"), &installed_state_path())
 }
 
 /// Target install directory for a component (`<resolved install_dir>/bin/<slug>`).
@@ -1064,35 +1252,112 @@ where
     Ok(())
 }
 
-/// Download a release asset to `dest_path` and verify its SHA-256.
-/// Reuses an already-cached download if its SHA-256 already matches.
+/// Stream a release asset to a `.part` temp file in chunks with timeout and retry,
+/// verifying its SHA-256 before moving into `dest_path`.
+/// Reuses an already-cached download if its streaming SHA-256 already matches.
 pub fn download_release_asset(url: &str, dest_path: &Path, expected_sha256: &str) -> Result<u64, String> {
-    if dest_path.is_file() && !expected_sha256.trim().is_empty() {
-        if let Ok(existing) = fs::read(dest_path) {
-            if verify_sha256(&existing, expected_sha256).is_ok() {
-                return Ok(existing.len() as u64);
+    use std::io::{BufWriter, Write};
+
+    let expected = expected_sha256.trim();
+    if expected.is_empty() {
+        return Err("SHA-256 hash is required (empty hash rejected)".to_string());
+    }
+
+    if dest_path.is_file() {
+        if let (Some(actual_hex), Ok(meta)) = (file_sha256_hex(dest_path), fs::metadata(dest_path)) {
+            if actual_hex.eq_ignore_ascii_case(expected) {
+                return Ok(meta.len());
             }
         }
     }
-    let resp = ureq::get(url)
-        .set("User-Agent", concat!("combine-package-manager/", env!("CARGO_PKG_VERSION")))
-        .call()
-        .map_err(|e| format!("Download failed: {e}"))?;
-    let mut buf = Vec::new();
-    resp.into_reader()
-        .read_to_end(&mut buf)
-        .map_err(|e| format!("Failed reading download stream: {e}"))?;
-    verify_sha256(&buf, expected_sha256)?;
+
     if let Some(parent) = dest_path.parent() {
         fs::create_dir_all(parent).map_err(|e| format!("Failed creating staging dir: {e}"))?;
     }
-    let part_path = dest_path.with_extension("part");
-    fs::write(&part_path, &buf).map_err(|e| format!("Failed writing asset: {e}"))?;
-    fs::rename(&part_path, dest_path).map_err(|e| {
+
+    let part_path = dest_path.with_file_name(format!(
+        "{}.part",
+        dest_path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "asset".to_string())
+    ));
+
+    let agent = ureq::AgentBuilder::new()
+        .timeout_connect(std::time::Duration::from_secs(15))
+        .timeout_read(std::time::Duration::from_secs(45))
+        .build();
+
+    let max_attempts = 3usize;
+    let mut last_err = String::new();
+
+    for attempt in 1..=max_attempts {
         let _ = fs::remove_file(&part_path);
-        format!("Failed finalizing downloaded asset: {e}")
-    })?;
-    Ok(buf.len() as u64)
+        let attempt_res: Result<(u64, bool), String> = (|| {
+            let resp = agent
+                .get(url)
+                .set("User-Agent", concat!("combine-package-manager/", env!("CARGO_PKG_VERSION")))
+                .call()
+                .map_err(|e| format!("Download failed: {e}"))?;
+            let mut reader = resp.into_reader();
+            let file = fs::File::create(&part_path)
+                .map_err(|e| format!("Failed creating temp asset {}: {e}", part_path.display()))?;
+            let mut writer = BufWriter::new(file);
+            let mut hasher = Sha256::new();
+            let mut buf = vec![0u8; 256 * 1024];
+            let mut total = 0u64;
+            loop {
+                let n = reader
+                    .read(&mut buf)
+                    .map_err(|e| format!("Failed reading download stream: {e}"))?;
+                if n == 0 {
+                    break;
+                }
+                writer
+                    .write_all(&buf[..n])
+                    .map_err(|e| format!("Failed writing asset: {e}"))?;
+                hasher.update(&buf[..n]);
+                total = total.saturating_add(n as u64);
+            }
+            writer
+                .flush()
+                .map_err(|e| format!("Failed flushing asset: {e}"))?;
+            let file = writer
+                .into_inner()
+                .map_err(|e| format!("Failed finalizing asset buffer: {e}"))?;
+            file.sync_all()
+                .map_err(|e| format!("Failed syncing asset to disk: {e}"))?;
+            drop(file);
+
+            let actual: String = hasher.finalize().iter().map(|b| format!("{b:02x}")).collect();
+            if !actual.eq_ignore_ascii_case(expected) {
+                return Err(format!("SHA-256 mismatch: expected {expected}, got {actual}"));
+            }
+            Ok((total, true))
+        })();
+
+        match attempt_res {
+            Ok((total, _)) => {
+                let _ = fs::remove_file(dest_path);
+                fs::rename(&part_path, dest_path).map_err(|e| {
+                    let _ = fs::remove_file(&part_path);
+                    format!("Failed finalizing downloaded asset: {e}")
+                })?;
+                return Ok(total);
+            }
+            Err(err) => {
+                let _ = fs::remove_file(&part_path);
+                let is_sha_mismatch = err.starts_with("SHA-256 mismatch:");
+                last_err = err;
+                if is_sha_mismatch || attempt == max_attempts {
+                    return Err(last_err);
+                }
+                std::thread::sleep(std::time::Duration::from_millis(250 * attempt as u64));
+            }
+        }
+    }
+
+    Err(last_err)
 }
 
 fn parse_github_releases_slice(
@@ -1215,49 +1480,70 @@ pub fn fetch_and_verify_signed_manifest(
     Ok(manifest)
 }
 
+/// Merge an Ed25519-verified `signed` manifest into `manifest`, copying upgraded component entries
+/// as well as `release_dates` and `release_sizes` when present in `signed` and missing/older in `manifest`.
+pub fn merge_signed_manifest(manifest: &mut SuiteManifest, signed: &SuiteManifest) {
+    for signed_rel in &signed.components {
+        let slug = signed_rel.id.slug();
+        if let Some(dst) = manifest
+            .components
+            .iter_mut()
+            .find(|c| c.id == signed_rel.id)
+        {
+            let upgraded = signed_rel.version > dst.version;
+            if upgraded
+                || (signed_rel.version == dst.version && !signed_rel.sha256.trim().is_empty())
+            {
+                *dst = signed_rel.clone();
+                if upgraded {
+                    if let Some(date) = signed.release_dates.get(slug).filter(|d| !d.trim().is_empty()) {
+                        manifest.release_dates.insert(slug.to_string(), date.clone());
+                    }
+                    if let Some(&size) = signed.release_sizes.get(slug).filter(|&&s| s > 0) {
+                        manifest.release_sizes.insert(slug.to_string(), size);
+                    }
+                }
+            }
+        }
+    }
+    for (slug, date) in &signed.release_dates {
+        if !date.trim().is_empty() {
+            let needs = manifest
+                .release_dates
+                .get(slug)
+                .map(|d| d.trim().is_empty())
+                .unwrap_or(true);
+            if needs {
+                manifest.release_dates.insert(slug.clone(), date.clone());
+            }
+        }
+    }
+    for (slug, &size) in &signed.release_sizes {
+        if size > 0 {
+            let needs = manifest.release_sizes.get(slug).copied().unwrap_or(0) == 0;
+            if needs {
+                manifest.release_sizes.insert(slug.clone(), size);
+            }
+        }
+    }
+    manifest.signature_ed25519 = signed.signature_ed25519.clone();
+    if manifest.generated_at.is_none() {
+        manifest.generated_at = signed.generated_at.clone();
+    }
+}
+
 /// Fetch full `SuiteManifest` from GitHub Releases (`decks-v*`, `crate-v*`, etc.).
 /// Paginates through GitHub Releases (`per_page=100`) so component tags beyond page 1
 /// are never truncated. When a signed `suite-manifest.json` asset is published on the feed,
 /// verifies its Ed25519 signature against `RELEASE_PUBLIC_KEY_ED25519` before applying its component table.
 pub fn fetch_github_releases_manifest(repo: &str) -> Result<SuiteManifest, String> {
     let include_prerelease = load_config(&config_path()).pre_release;
-    let mut all_releases: Vec<GitHubRelease> = Vec::new();
-    for page in 1..=10 {
-        let url = format!("https://api.github.com/repos/{repo}/releases?per_page=100&page={page}");
-        let resp = ureq::get(&url)
-            .set("User-Agent", concat!("combine-package-manager/", env!("CARGO_PKG_VERSION")))
-            .set("Accept", "application/vnd.github+json")
-            .call()
-            .map_err(|e| format!("GitHub API request failed: {e}"))?;
-        let body = resp
-            .into_string()
-            .map_err(|e| format!("Failed to read GitHub API response: {e}"))?;
-        let mut page_releases: Vec<GitHubRelease> =
-            serde_json::from_str(&body).map_err(|e| format!("Failed to parse GitHub releases JSON: {e}"))?;
-        let count = page_releases.len();
-        all_releases.append(&mut page_releases);
-        if count < 100 {
-            break;
-        }
-    }
+    let all_releases = fetch_all_github_releases(repo)?;
     let mut manifest = parse_github_releases_slice(&all_releases, include_prerelease)?;
 
     if let Some(signed_url) = extract_signed_manifest_asset_url_from_releases(&all_releases) {
         let signed = fetch_and_verify_signed_manifest(&signed_url, &RELEASE_PUBLIC_KEY_ED25519)?;
-        for signed_rel in &signed.components {
-            if let Some(dst) = manifest
-                .components
-                .iter_mut()
-                .find(|c| c.id == signed_rel.id)
-            {
-                if signed_rel.version > dst.version
-                    || (signed_rel.version == dst.version && !signed_rel.sha256.trim().is_empty())
-                {
-                    *dst = signed_rel.clone();
-                }
-            }
-        }
-        manifest.signature_ed25519 = signed.signature_ed25519;
+        merge_signed_manifest(&mut manifest, &signed);
     }
 
     let defaults = default_suite_manifest();
@@ -1384,11 +1670,17 @@ fn count_files_and_bytes(dir: &Path) -> (usize, u64) {
     (count, bytes)
 }
 
-/// Inspect a models directory and report whether the core Stems Engine files are present.
+/// Inspect a models directory and report whether all required Stems Engine files are present
+/// (`onnxruntime.dll`, `htdemucs.onnx`, and `htdemucs_ft-3.onnx` non-empty) so partial installs
+/// are never reported as ready.
 pub fn get_stems_engine_status_in(dir: &Path) -> StemsStatus {
-    let installed = ["onnxruntime.dll", "htdemucs.onnx"]
+    let installed = ["onnxruntime.dll", "htdemucs.onnx", "htdemucs_ft-3.onnx"]
         .iter()
-        .all(|f| dir.join(f).is_file());
+        .all(|f| {
+            fs::metadata(dir.join(f))
+                .map(|m| m.is_file() && m.len() > 0)
+                .unwrap_or(false)
+        });
     let (file_count, disk_bytes) = if dir.is_dir() {
         count_files_and_bytes(dir)
     } else {
@@ -2102,12 +2394,194 @@ mod tests {
         assert!(!s1.installed);
         assert_eq!(s1.file_count, 1);
 
+        // Partial 2-file install must NOT report ready/installed
         fs::write(dir.join("htdemucs.onnx"), b"model").unwrap();
         let s2 = get_stems_engine_status_in(&dir);
-        assert!(s2.installed);
+        assert!(!s2.installed);
         assert_eq!(s2.file_count, 2);
         assert_eq!(s2.disk_bytes, 8);
 
+        fs::write(dir.join("htdemucs_ft-3.onnx"), b"ft3").unwrap();
+        let s3 = get_stems_engine_status_in(&dir);
+        assert!(s3.installed);
+        assert_eq!(s3.file_count, 3);
+        assert_eq!(s3.disk_bytes, 11);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn build_info_parser_and_no_stale_fallback_guesses() {
+        assert_eq!(
+            parse_build_info_version("version=2.2.0 asio=on stems=on test_build=no"),
+            Some(SemVer { major: 2, minor: 2, patch: 0 })
+        );
+        assert_eq!(
+            parse_build_info_version("crate version=0.6.0 commit=abc1234 dirty=no"),
+            Some(SemVer { major: 0, minor: 6, patch: 0 })
+        );
+        assert_eq!(parse_build_info_version("no-version-here"), None);
+
+        // Non-PE dummy file must return None (never a stale 1.5.0/0.4.1 guess)
+        let dir = std::env::temp_dir().join("combine_pkg_mgr_build_info_stub_test");
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let stub = dir.join("decks.exe");
+        fs::write(&stub, b"not-a-pe-binary").unwrap();
+        assert_eq!(probe_binary_build_info_version(&stub), None);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn merge_signed_manifest_copies_release_dates_and_sizes() {
+        let mut base = SuiteManifest {
+            schema_version: 1,
+            generated_at: None,
+            signature: None,
+            signature_ed25519: None,
+            components: default_suite_manifest(),
+            release_dates: HashMap::new(),
+            release_sizes: HashMap::new(),
+        };
+        let mut signed = base.clone();
+        signed.generated_at = Some("2026-12-20T00:00:00Z".to_string());
+        signed.signature_ed25519 = Some("ab".repeat(64));
+        signed.components[0].version = SemVer { major: 2, minor: 3, patch: 0 };
+        signed.release_dates.insert("decks".to_string(), "2026-12-20T01:00:00Z".to_string());
+        signed.release_sizes.insert("decks".to_string(), 99_000_000);
+        signed.release_dates.insert("crate".to_string(), "2026-12-19T12:00:00Z".to_string());
+        signed.release_sizes.insert("crate".to_string(), 44_000_000);
+
+        merge_signed_manifest(&mut base, &signed);
+        assert_eq!(base.components[0].version, SemVer { major: 2, minor: 3, patch: 0 });
+        assert_eq!(base.release_dates.get("decks").map(String::as_str), Some("2026-12-20T01:00:00Z"));
+        assert_eq!(base.release_sizes.get("decks").copied(), Some(99_000_000));
+        assert_eq!(base.release_dates.get("crate").map(String::as_str), Some("2026-12-19T12:00:00Z"));
+        assert_eq!(base.release_sizes.get("crate").copied(), Some(44_000_000));
+        assert_eq!(base.generated_at.as_deref(), Some("2026-12-20T00:00:00Z"));
+    }
+
+    #[test]
+    fn filter_component_releases_collects_matching_entries_across_slices() {
+        let releases = vec![
+            GitHubRelease {
+                tag_name: "decks-v2.2.0".to_string(),
+                draft: false,
+                prerelease: false,
+                published_at: Some("2026-12-20T00:00:00Z".to_string()),
+                html_url: "https://example.invalid/decks-2.2.0".to_string(),
+                body: Some("Deck updates".to_string()),
+                assets: vec![],
+            },
+            GitHubRelease {
+                tag_name: "assist-v0.4.0".to_string(),
+                draft: false,
+                prerelease: false,
+                published_at: Some("2026-12-20T00:00:00Z".to_string()),
+                html_url: "https://example.invalid/assist-0.4.0".to_string(),
+                body: Some("Assist notes".to_string()),
+                assets: vec![],
+            },
+            GitHubRelease {
+                tag_name: "assist-v0.3.0".to_string(),
+                draft: true,
+                prerelease: false,
+                published_at: None,
+                html_url: "https://example.invalid/assist-0.3.0".to_string(),
+                body: None,
+                assets: vec![],
+            },
+        ];
+        let assist = filter_component_releases(releases, ComponentId::Assist);
+        assert_eq!(assist.len(), 1);
+        assert_eq!(assist[0].version, "0.4.0");
+        assert_eq!(assist[0].body, "Assist notes");
+    }
+
+    #[test]
+    fn offline_bundle_export_and_import_records_installed_versions() {
+        let root = std::env::temp_dir().join(format!("combine_pkg_mgr_offline_test_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let src_bin = root.join("src").join("bin");
+        let dst_bin = root.join("dst").join("bin");
+        fs::create_dir_all(src_bin.join("decks")).unwrap();
+        fs::create_dir_all(src_bin.join("crate")).unwrap();
+        fs::write(src_bin.join("decks").join("decks.exe"), b"decks-bin").unwrap();
+        fs::write(src_bin.join("crate").join("crate.exe"), b"crate-bin").unwrap();
+
+        let src_installed = root.join("src").join("installed.json");
+        record_installed_version(&src_installed, ComponentId::Decks, SemVer { major: 2, minor: 2, patch: 0 }).unwrap();
+        record_installed_version(&src_installed, ComponentId::Crate, SemVer { major: 0, minor: 6, patch: 0 }).unwrap();
+
+        let bundle_zip = root.join("Combine-Offline-Bundle.zip");
+        export_offline_bundle_from(&src_bin, &src_installed, &bundle_zip).unwrap();
+        assert!(bundle_zip.is_file());
+
+        let dst_installed = root.join("dst").join("installed.json");
+        let msg = import_offline_bundle_into(&bundle_zip, &dst_bin, &dst_installed).unwrap();
+        assert!(msg.contains("2 component version(s) recorded"), "msg={msg}");
+        assert!(dst_bin.join("decks").join("decks.exe").is_file());
+        assert!(dst_bin.join("crate").join("crate.exe").is_file());
+
+        let loaded = load_recorded_versions_raw(&dst_installed);
+        assert_eq!(loaded.get(&ComponentId::Decks).copied(), Some(SemVer { major: 2, minor: 2, patch: 0 }));
+        assert_eq!(loaded.get(&ComponentId::Crate).copied(), Some(SemVer { major: 0, minor: 6, patch: 0 }));
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn download_release_asset_streams_retries_and_verifies_sha256() {
+        use std::io::{Read as _, Write as _};
+        use std::net::TcpListener;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::Arc;
+
+        let payload = vec![0x5A_u8; 600 * 1024]; // > 2 chunks of 256 KB
+        let sha: String = Sha256::digest(&payload).iter().map(|b| format!("{b:02x}")).collect();
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let hits = Arc::new(AtomicUsize::new(0));
+        let hits_srv = Arc::clone(&hits);
+        let payload_srv = payload.clone();
+
+        let srv = std::thread::spawn(move || {
+            for stream_res in listener.incoming().take(2) {
+                let mut stream = stream_res.unwrap();
+                let mut req_buf = [0u8; 1024];
+                let _ = stream.read(&mut req_buf);
+                let n = hits_srv.fetch_add(1, Ordering::SeqCst);
+                if n == 0 {
+                    // Simulate transient 503 error on attempt 1 so retry logic triggers.
+                    let _ = stream.write_all(b"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                } else {
+                    let hdr = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                        payload_srv.len()
+                    );
+                    let _ = stream.write_all(hdr.as_bytes());
+                    let _ = stream.write_all(&payload_srv);
+                }
+            }
+        });
+
+        let dir = std::env::temp_dir().join(format!("combine_pkg_mgr_dl_stream_test_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let dest = dir.join("asset.zip");
+        let url = format!("http://{addr}/asset.zip");
+
+        let bytes = download_release_asset(&url, &dest, &sha).unwrap();
+        assert_eq!(bytes, payload.len() as u64);
+        assert_eq!(hits.load(Ordering::SeqCst), 2);
+        assert_eq!(fs::read(&dest).unwrap(), payload);
+
+        // Second call reuses verified cache without hitting server.
+        let cached_bytes = download_release_asset(&url, &dest, &sha).unwrap();
+        assert_eq!(cached_bytes, payload.len() as u64);
+        assert_eq!(hits.load(Ordering::SeqCst), 2);
+
+        let _ = srv.join();
         let _ = fs::remove_dir_all(&dir);
     }
 

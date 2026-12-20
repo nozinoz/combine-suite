@@ -108,7 +108,14 @@
       </Component>
     </ComponentGroup>
 
+    <ComponentGroup Id="SuiteMetadataFiles" Directory="COMBINE_ROOT">
+      <Component Id="CmpInstalledJson" Guid="3F5F29D2-1208-49A1-A9DE-0A2E4B5D7F0A">
+        <File Id="FileInstalledJson" Source="$(var.StageDir)\installed.json" KeyPath="yes" />
+      </Component>
+    </ComponentGroup>
+
     <Feature Id="SuiteCore" Title="Combine Suite Core" Level="1" ConfigurableDirectory="COMBINE_ROOT">
+      <ComponentGroupRef Id="SuiteMetadataFiles" />
       <ComponentGroupRef Id="PackageManagerFiles" />
       <ComponentGroupRef Id="DecksFiles" />
       <ComponentGroupRef Id="CrateFiles" />
