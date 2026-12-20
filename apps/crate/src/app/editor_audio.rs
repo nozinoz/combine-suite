@@ -266,7 +266,8 @@ impl CrateApp {
                     let g = ui.painter().layout_no_wrap(tip.to_string(), egui::FontId::proportional(12.0), theme::TEXT);
                     let tw = g.size().x + 16.0;
                     let x = brect.left().clamp(8.0, (ui.ctx().content_rect().right() - tw - 8.0).max(8.0));
-                    let pos = egui::pos2(x, brect.bottom() + 6.0);
+                    // Anchor above the header button so the tooltip never obscures the toolbar hint row below.
+                    let pos = egui::pos2(x, (brect.top() - 32.0).max(8.0));
                     egui::Area::new(egui::Id::unique("audacity-tip-layer"))
                         .order(egui::Order::Tooltip)
                         .fixed_pos(pos)

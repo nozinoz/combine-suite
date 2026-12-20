@@ -1654,12 +1654,12 @@ fn field_label(ui: &mut egui::Ui, text: &str) {
 /// Returns (mark clicked, row clicked elsewhere).
 /// A gig row has "−" or "+" at the left (16 px wide), before the mark.
 fn what_row(ui: &mut egui::Ui, indent: f32, toggle: Option<&str>, state: u8, num: Option<&str>, title: &str, note: &str, right: &str) -> (bool, bool) {
-    let tw = if toggle.is_some() { 26.0 } else { 0.0 };
-    let xoff = indent + tw + 26.0 + if num.is_some() { 28.0 } else { 0.0 };
+    let tw = if toggle.is_some() { 18.0 } else { 0.0 };
+    let xoff = indent + tw + 24.0 + if num.is_some() { 28.0 } else { 0.0 };
     let rg = (!right.is_empty()).then(|| ui.painter().layout_no_wrap(right.to_string(), egui::FontId::proportional(12.0), theme::GREY));
-    let rw = rg.as_ref().map_or(0.0, |g| g.size().x + 10.0);
+    let rw = rg.as_ref().map_or(0.0, |g| g.size().x + 6.0);
     // Truncate long gig/playlist names cleanly with ellipsis before the right-aligned count/time figure
-    let room = (ui.available_width() - xoff - rw - 4.0).max(20.0);
+    let room = (ui.available_width() - xoff - rw).max(20.0);
     let make_single = |txt: &str, size: f32, col: Color32| {
         let mut job = egui::text::LayoutJob::simple_singleline(txt.to_string(), egui::FontId::proportional(size), col);
         job.wrap.max_width = room;

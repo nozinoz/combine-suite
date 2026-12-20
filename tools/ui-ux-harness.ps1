@@ -200,7 +200,7 @@ try {
                 @{ name = "crate-editor-floating";    file = "crate-editor-floating.png";    env = @{ CRATE_SHOT_BOARD = "1"; CRATE_SHOT_EDITOR = "1"; CRATE_SHOT_EDITOR_SAMPLE = "1"; CRATE_SHOT_EDITOR_WAVE = "1"; CRATE_SHOT_EDITOR_AFTER = "plus"; CRATE_SHOT_EDITOR_TIP = "1" } },
                 @{ name = "crate-mashup-interactive"; file = "crate-mashup-interactive.png"; env = @{ CRATE_SHOT_PAGE_MASHUP = "1"; CRATE_SHOT_MASHUP_SAMPLE = "1"; CRATE_SHOT_MASHUP_TOOL = "split"; CRATE_SHOT_MASHUP_AFTER = "split"; CRATE_SHOT_MASHUP_RENDERED = "1" } },
                 @{ name = "crate-duplicates";         file = "crate-duplicates.png";         env = @{ CRATE_SHOT_DUPLICATES = "1" } },
-                @{ name = "crate-export-gig";         file = "crate-export-gig.png";         env = @{ CRATE_SHOT_PAGE_EXPORT = "1"; CRATE_SHOT_EXPORT_GIG = "1"; CRATE_SHOT_EXPORT_FORMAT = "2"; CRATE_SHOT_EXPORT_STICK = "1"; CRATE_SHOT_EXPORT_PRESETS = "1" } }
+                @{ name = "crate-export-gig";         file = "crate-export-gig.png";         env = @{ CRATE_LIBRARY_DIR = (Join-Path $TempRoot "crate-export-lib"); CRATE_SHOT_PAGE_EXPORT = "1"; CRATE_SHOT_EXPORT_GIG = "1"; CRATE_SHOT_EXPORT_FORMAT = "2"; CRATE_SHOT_EXPORT_STICK = "1"; CRATE_SHOT_EXPORT_FOLDER = "1" } }
             )
 
             $cratePngs = [System.Collections.Generic.List[object]]::new()
@@ -208,6 +208,7 @@ try {
                 $png = Join-Path $OutDir $s.file
                 $envMap = @{ "CRATE_LIBRARY_DIR" = $crateLib }
                 foreach ($k in $s.env.Keys) { $envMap[$k] = $s.env[$k] }
+                if (-not (Test-Path $envMap["CRATE_LIBRARY_DIR"])) { New-Item -ItemType Directory -Force -Path $envMap["CRATE_LIBRARY_DIR"] | Out-Null }
                 $r = Invoke-ShotProcess -ExePath $crateExe -WorkingDir $crateDir -Arguments "--screenshot `"$png`"" -OutPng $png -EnvVars $envMap -MinWidth 1000 -MinHeight 650
                 Add-Result $s.name $r.Ok $png $r.Detail
                 $cratePngs.Add([pscustomobject]@{ label = $s.name; path = $png })
@@ -232,7 +233,7 @@ try {
                 @{ name = "decks-mixer-2deck";       file = "decks-mixer-2deck.png";       args = "--decks 2 --screenshot" },
                 @{ name = "decks-mixer-4deck";       file = "decks-mixer-4deck.png";       args = "--decks 4 --screenshot" },
                 # Secondary-window / layout Layer 3 checks
-                @{ name = "decks-preferences";       file = "decks-preferences.png";       args = "--prefs 0 --shot-state expand --screenshot" },
+                @{ name = "decks-preferences";       file = "decks-preferences.png";       args = "--prefs 0 --shot-state expand --screenshot"; env = @{ HARVESTA_PREFS_EMBED = "1" } },
                 @{ name = "decks-parallel";          file = "decks-parallel.png";          args = "--layout Parallel --decks 4 --screenshot" },
                 @{ name = "decks-controller-editor"; file = "decks-controller-editor.png"; args = "--prefs 22 --shot-state ceditor --screenshot" },
                 @{ name = "decks-vinyl";             file = "decks-vinyl.png";             args = "--layout Vinyl --decks 2 --shot-state skin=mixer --screenshot" },
@@ -241,7 +242,8 @@ try {
             $decksPngs = [System.Collections.Generic.List[object]]::new()
             foreach ($s in $dshots) {
                 $png = Join-Path $OutDir $s.file
-                $r = Invoke-ShotProcess -ExePath $decksExe -WorkingDir $decksDir -Arguments "$($s.args) `"$png`"" -OutPng $png -MinWidth 1100 -MinHeight 700
+                $dEnv = if ($s.ContainsKey('env')) { $s.env } else { @{} }
+                $r = Invoke-ShotProcess -ExePath $decksExe -WorkingDir $decksDir -Arguments "$($s.args) `"$png`"" -OutPng $png -EnvVars $dEnv -MinWidth 1100 -MinHeight 700
                 Add-Result $s.name $r.Ok $png $r.Detail
                 $decksPngs.Add([pscustomobject]@{ label = $s.name; path = $png })
             }

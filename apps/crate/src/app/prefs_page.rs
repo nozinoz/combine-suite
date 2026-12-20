@@ -351,7 +351,7 @@ impl CrateApp {
                         });
                         card(ui, card_w, compact, "External audio editor", "Used for \"Open in editor\" when a job is too big for Crate's built-in editing. Crate never bundles these apps.", |ui| {
                             let ed_w = (card_inner_w - lw - 12.0).clamp(140.0, 300.0);
-                            pick(ui, lw, row_h, &mut p, "After editing, bring the result back as", "editor_back", ed_w, &opts(&["A new file, linked \"edited from\"", "A new file, not linked"]));
+                            pick(ui, lw, row_h, &mut p, "Edited result", "editor_back", ed_w, &opts(&["A new file, linked \"edited from\"", "A new file, not linked"]));
                             // the board: a 26 px button, 12 px under the row, 11 px side padding (card 161 px)
                             ui.spacing_mut().button_padding.x = 11.0;
                             ui.spacing_mut().interact_size.y = 26.0;

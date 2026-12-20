@@ -670,7 +670,9 @@ impl CrateApp {
             }
             if std::env::var_os("CRATE_SHOT_EXPORT_FOLDER").is_some() {
                 app.export.folder = Some(std::path::PathBuf::from(r"C:\GigExports\6 Dec"));
-                app.export.loc = export_page::Where::Folder;
+                if std::env::var_os("CRATE_SHOT_EXPORT_STICK").is_none() {
+                    app.export.loc = export_page::Where::Folder;
+                }
             }
             app.export.how.stems = std::env::var_os("CRATE_SHOT_EXPORT_STEMS").is_some();
             app.export.how.tag = std::env::var_os("CRATE_SHOT_EXPORT_TAG").is_some();
