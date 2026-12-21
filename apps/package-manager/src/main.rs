@@ -496,6 +496,17 @@ fn open_install_folder(slug: String) -> Result<String, String> {
         let dir = stems_models_dir();
         let _ = std::fs::create_dir_all(&dir);
         dir
+    } else if slug == "photon-models" {
+        let st = probe_photon_runtime_status();
+        let dir = PathBuf::from(&st.models_dir);
+        if dir.is_dir() {
+            dir
+        } else {
+            return Err(format!(
+                "Photon models folder not found ({})",
+                st.models_dir
+            ));
+        }
     } else {
         let dir = install_dir_for(&slug);
         if dir.is_dir() {
@@ -693,6 +704,13 @@ fn open_community_folder() -> Result<String, String> {
 
 fn try_handle_cli() -> Option<i32> {
     let args: Vec<String> = std::env::args().collect();
+    if args.iter().any(|a| a == "--build-info") {
+        println!(
+            "app=combine-package-manager version={}",
+            env!("CARGO_PKG_VERSION")
+        );
+        return Some(0);
+    }
     if let Some(pos) = args.iter().position(|a| a == "--keygen") {
         let prefix = args.get(pos + 1).map(String::as_str).unwrap_or("combine-release");
         match keygen_ed25519() {

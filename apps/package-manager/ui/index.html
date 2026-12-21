@@ -2031,8 +2031,37 @@
                 </div>
                 <div style="font-size:12px;color:var(--text-muted);margin-top:4px;line-height:1.5;">${photonMeta}</div>
               </div>
+              <div style="display:flex;align-items:center;gap:8px;flex-shrink:0;">
+                ${photonInstalled ? `<button id="btn-open-photon-folder" class="btn-open" style="min-width:118px;">OPEN MODELS</button>` : ""}
+                <button id="btn-rescan-photon" class="btn-open" style="min-width:96px;">RE-SCAN</button>
+              </div>
             </div>
           </div>`;
+
+        const openPhotonBtn = document.getElementById("btn-open-photon-folder");
+        if (openPhotonBtn) {
+          openPhotonBtn.onclick = async () => {
+            try {
+              const msg = await invokeTauri("open_install_folder", { slug: "photon-models" });
+              if (msg) setStatus(msg);
+            } catch (err) {
+              setStatus(`Failed to open Photon models folder: ${err}`);
+            }
+          };
+        }
+
+        const rescanPhotonBtn = document.getElementById("btn-rescan-photon");
+        if (rescanPhotonBtn) {
+          rescanPhotonBtn.onclick = async () => {
+            setStatus("Scanning for Photon Stems Runtime…");
+            await refreshStemsStatus();
+            if (photonStatus?.installed) {
+              setStatus(`Photon Stems Runtime detected (${photonStatus.model_count} .model4 models)`);
+            } else {
+              setStatus("Photon Stems Runtime not detected — using built-in Stems Engine");
+            }
+          };
+        }
 
         const openBtn = document.getElementById("btn-open-stems-folder");
         if (openBtn) {

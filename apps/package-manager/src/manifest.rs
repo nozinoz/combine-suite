@@ -1754,15 +1754,19 @@ pub fn get_photon_runtime_status() -> PhotonRuntimeStatus {
         .find(|d| d.join("photon_inference.exe").is_file())
         .unwrap_or_else(|| PathBuf::from(r"C:\Program Files\Common Files\BorisFX\iZotope\Photon"));
 
-    let model_candidates = [
+    let model_candidates: Vec<PathBuf> = [
         std::env::var_os("PHOTON_MODELS_DIR").map(PathBuf::from),
         Some(PathBuf::from(r"C:\Users\Public\Documents\BorisFX\iZotope\models")),
         Some(PathBuf::from(r"C:\ProgramData\iZotope\Photon\models")),
-    ];
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
     let models_dir = model_candidates
-        .into_iter()
-        .flatten()
-        .find(|d| d.is_dir())
+        .iter()
+        .find(|d| count_model4_files_in(d) > 0)
+        .or_else(|| model_candidates.iter().find(|d| d.is_dir()))
+        .cloned()
         .unwrap_or_else(|| PathBuf::from(r"C:\Users\Public\Documents\BorisFX\iZotope\models"));
 
     get_photon_runtime_status_in(&app_dir, &models_dir)
