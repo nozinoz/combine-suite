@@ -39,8 +39,17 @@ pub fn parse_beacon(raw: &str, addr: &str) -> Option<LanPeer> {
     Some(LanPeer { name, addr: addr.to_string(), tracks, online: true })
 }
 
+/// Returns `true` when `crate` should avoid wildcard `0.0.0.0` / multicast LAN bindings
+/// (unit tests, `--screenshot` UI captures, or explicit loopback env overrides).
+pub fn loopback_only() -> bool {
+    cfg!(test)
+        || std::env::var_os("CRATE_LOOPBACK").is_some()
+        || std::env::var_os("COMBINE_LINK_LOOPBACK").is_some()
+        || std::env::args_os().any(|a| a == "--screenshot")
+}
+
 pub fn start_discovery(device_name: String, tracks: u64) {
-    if cfg!(test) || crate::board_sample::on() {
+    if crate::board_sample::on() || loopback_only() {
         return;
     }
     static STARTED: OnceLock<()> = OnceLock::new();

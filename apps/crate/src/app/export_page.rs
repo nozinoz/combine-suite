@@ -968,7 +968,7 @@ impl Default for LanSyncState {
 }
 
 impl LanSyncState {
-    pub fn ensure_started(&mut self) {
+    pub fn ensure_started(&mut self, loopback_only: bool) {
         if self.discovery_started {
             return;
         }
@@ -1006,7 +1006,11 @@ impl LanSyncState {
         }
         let name = default_device_name();
         let id = default_device_id(&name);
-        let cfg = DiscoveryConfig::lan_default(id, name, vec!["Crate".into()], default_transfer_port());
+        let cfg = if loopback_only {
+            DiscoveryConfig::loopback_test(id, name, vec!["Crate".into()], default_transfer_port())
+        } else {
+            DiscoveryConfig::lan_default(id, name, vec!["Crate".into()], default_transfer_port())
+        };
         match DiscoveryHandle::start(cfg, self.registry.clone()) {
             Ok(h) => {
                 self.discovery = Some(h);
@@ -1056,7 +1060,7 @@ impl LanSyncState {
             }
         }
         if self.discovery.is_none()
-            && !cfg!(test)
+            && !crate::lan_peers::loopback_only()
             && std::env::var_os("CRATE_SHOT_EXPORT_LAN").is_none()
             && self.local_peers_rx.is_none()
             && self
@@ -1086,10 +1090,10 @@ impl LanSyncState {
         }
     }
 
-    pub fn restart_discovery(&mut self) {
+    pub fn restart_discovery(&mut self, loopback_only: bool) {
         self.discovery.take();
         self.discovery_started = false;
-        self.ensure_started();
+        self.ensure_started(loopback_only);
     }
 
     pub fn add_manual_peer(&mut self, addr_text: &str) -> Result<String, String> {
@@ -1855,7 +1859,7 @@ impl CrateApp {
         let lib_handle = self.library.as_ref().ok().map(|l| l.handle.clone());
         let lib_db_path = self.library.as_ref().ok().map(|l| l.dir.join(crate::library::DB_NAME));
         let measured_lib_bytes = total.and_then(|t| self.export.lib_size.update(t, ui.ctx(), lib_handle));
-        self.export.lan.ensure_started();
+        self.export.lan.ensure_started(self.shot.is_some() || crate::lan_peers::loopback_only());
         self.export.lan.refresh_if_due();
         self.export.lan.poll(ui.ctx());
         let mut lists: Vec<(i64, String, u64)> = self.tree.iter().filter(|n| n.kind == combine_library::api::PlaylistKind::List).map(|n| (n.id, n.name.clone(), n.items)).collect();
@@ -2210,7 +2214,7 @@ impl CrateApp {
                     .clicked()
                 {
                     if self.export.lan.discovery.is_none() {
-                        self.export.lan.restart_discovery();
+                        self.export.lan.restart_discovery(self.shot.is_some() || crate::lan_peers::loopback_only());
                     } else {
                         self.export.lan.refresh_peers_now();
                     }
@@ -3207,5 +3211,15 @@ mod tests {
         );
         assert_eq!(lan_location_note(1, Some("ignored")), "1 device online");
         assert_eq!(lan_location_note(2, None), "2 devices online");
+    }
+
+    #[test]
+    fn lan_sync_loopback_mode_binds_loopback_only_without_wildcard_sockets() {
+        let mut lan = LanSyncState::default();
+        lan.ensure_started(true);
+        let handle = lan.discovery.as_ref().expect("loopback discovery should start");
+        assert!(handle.local_addr().ip().is_loopback());
+        assert!(handle.mdns_local_addr().is_some_and(|a| a.ip().is_loopback()));
+        assert_eq!(lan.discovery_note, None);
     }
 }

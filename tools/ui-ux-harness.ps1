@@ -206,7 +206,10 @@ try {
             $cratePngs = [System.Collections.Generic.List[object]]::new()
             foreach ($s in $shots) {
                 $png = Join-Path $OutDir $s.file
-                $envMap = @{ "CRATE_LIBRARY_DIR" = $crateLib }
+                $envMap = @{
+                    "CRATE_LIBRARY_DIR" = $crateLib
+                    "CRATE_LOOPBACK"    = "1"
+                }
                 foreach ($k in $s.env.Keys) { $envMap[$k] = $s.env[$k] }
                 if (-not (Test-Path $envMap["CRATE_LIBRARY_DIR"])) { New-Item -ItemType Directory -Force -Path $envMap["CRATE_LIBRARY_DIR"] | Out-Null }
                 $r = Invoke-ShotProcess -ExePath $crateExe -WorkingDir $crateDir -Arguments "--screenshot `"$png`"" -OutPng $png -EnvVars $envMap -MinWidth 1000 -MinHeight 650

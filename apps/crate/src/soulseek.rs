@@ -1248,12 +1248,13 @@ fn encode_peer_op(op: &PendingPeerOp) -> Vec<u8> {
 // ---------------------------------------------------------------------------
 
 fn bind_peer_listener() -> Result<(TcpListener, u16), String> {
+    let bind_ip = if crate::lan_peers::loopback_only() { "127.0.0.1" } else { "0.0.0.0" };
     for port in 2234..=2241 {
-        if let Ok(l) = TcpListener::bind(("0.0.0.0", port)) {
+        if let Ok(l) = TcpListener::bind((bind_ip, port)) {
             return Ok((l, port));
         }
     }
-    let l = TcpListener::bind(("0.0.0.0", 0))
+    let l = TcpListener::bind((bind_ip, 0))
         .map_err(|e| format!("Could not bind peer listener: {e}"))?;
     let port = l
         .local_addr()

@@ -413,7 +413,9 @@ impl CrateApp {
                             } else {
                                 let tracks = self.library.as_ref().ok().and_then(|l| l.handle.status().ok()).map(|s| s.records).unwrap_or(0);
                                 let dev_name = std::env::var("COMPUTERNAME").unwrap_or_else(|_| "This computer".to_string());
-                                crate::lan_peers::start_discovery(dev_name, tracks as u64);
+                                if self.shot.is_none() && !crate::lan_peers::loopback_only() {
+                                    crate::lan_peers::start_discovery(dev_name, tracks as u64);
+                                }
                                 if self.remote_browse.peers.is_empty() {
                                     ui.label(RichText::new("No other devices found on your network").size(12.0).color(theme::GREY));
                                 } else {
