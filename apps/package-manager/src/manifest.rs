@@ -119,19 +119,19 @@ pub fn default_suite_manifest() -> Vec<ComponentRelease> {
         .map(|id| {
             let (ver, sha256, download_url) = match id {
                 ComponentId::Decks => (
-                    SemVer { major: 2, minor: 3, patch: 0 },
+                    SemVer { major: 2, minor: 3, patch: 1 },
                     String::new(),
-                    "https://github.com/nozinoz/combine-suite-releases/releases/download/decks-v2.3.0/decks-v2.3.0-win64.zip".to_string(),
+                    "https://github.com/nozinoz/combine-suite-releases/releases/download/decks-v2.3.1/decks-v2.3.1-win64.zip".to_string(),
                 ),
                 ComponentId::Crate => (
-                    SemVer { major: 0, minor: 7, patch: 0 },
+                    SemVer { major: 0, minor: 7, patch: 1 },
                     String::new(),
-                    "https://github.com/nozinoz/combine-suite-releases/releases/download/crate-v0.7.0/crate-v0.7.0-win64.zip".to_string(),
+                    "https://github.com/nozinoz/combine-suite-releases/releases/download/crate-v0.7.1/crate-v0.7.1-win64.zip".to_string(),
                 ),
                 ComponentId::Console => (
-                    SemVer { major: 0, minor: 7, patch: 0 },
+                    SemVer { major: 0, minor: 7, patch: 1 },
                     String::new(),
-                    "https://github.com/nozinoz/combine-suite-releases/releases/download/console-v0.7.0/console-v0.7.0-win64.zip".to_string(),
+                    "https://github.com/nozinoz/combine-suite-releases/releases/download/console-v0.7.1/console-v0.7.1-win64.zip".to_string(),
                 ),
                 ComponentId::Trellis => (
                     SemVer { major: 0, minor: 5, patch: 0 },
@@ -2064,9 +2064,9 @@ mod tests {
         let manifest = default_suite_manifest();
         assert_eq!(manifest.len(), ComponentId::ALL.len());
         let expected = [
-            (ComponentId::Decks, "2.3.0"),
-            (ComponentId::Crate, "0.7.0"),
-            (ComponentId::Console, "0.7.0"),
+            (ComponentId::Decks, "2.3.1"),
+            (ComponentId::Crate, "0.7.1"),
+            (ComponentId::Console, "0.7.1"),
             (ComponentId::Trellis, "0.5.0"),
             (ComponentId::Kit, "0.3.3"),
             (ComponentId::Assist, "0.5.0"),
@@ -2133,9 +2133,9 @@ mod tests {
         assert_eq!(m[0].id, ComponentId::Decks);
         assert_eq!(m[0].version, SemVer { major: 1, minor: 3, patch: 0 });
         assert_eq!(m[0].download_url, "https://example.com/decks-win64.zip");
-        // Draft crate-v0.0.5 is ignored, so crate stays at default 0.7.0
+        // Draft crate-v0.0.5 is ignored, so crate stays at default 0.7.1
         assert_eq!(m[1].id, ComponentId::Crate);
-        assert_eq!(m[1].version, SemVer { major: 0, minor: 7, patch: 0 });
+        assert_eq!(m[1].version, SemVer { major: 0, minor: 7, patch: 1 });
     }
 
     #[test]

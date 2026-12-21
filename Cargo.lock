@@ -1047,7 +1047,7 @@ dependencies = [
 
 [[package]]
 name = "combine-console"
-version = "0.7.0"
+version = "0.7.1"
 dependencies = [
  "combine-api",
  "combine-engine",
@@ -1369,7 +1369,7 @@ dependencies = [
 
 [[package]]
 name = "crate"
-version = "0.7.0"
+version = "0.7.1"
 dependencies = [
  "aes",
  "cbc",
@@ -1571,7 +1571,7 @@ dependencies = [
 
 [[package]]
 name = "decks"
-version = "2.3.0"
+version = "2.3.1"
 dependencies = [
  "cc",
  "combine-api",
