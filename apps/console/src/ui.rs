@@ -2,17 +2,16 @@
 
 use crate::audio_io::ConsoleAudioEngine;
 use crate::broadcast::BroadcastWorker;
+use crate::console_mix::ConsoleMixState;
 use crate::foh_calibration::FohCalibrationEngine;
 use crate::foh_io::{self, FohJobConfig, FohWorker};
 use crate::lighting::LightingEngine;
 use crate::perf_capture;
 use crate::show_control::ShowControlEngine;
 use crate::show_recorder::ShowRecorderEngine;
-use crate::telemetry::{
-    DeckTelemetry, FlightDumpSummary, HealthStatus, TelemetrySnapshot, TelemetryStore, CONSOLE_SCOPE,
-};
+use crate::telemetry::{FlightDumpSummary, TelemetrySnapshot, TelemetryStore};
+use crate::ui_console_mix;
 use crate::ui_workspaces;
-use combine_api::console::ExtendedConsoleSnapshot;
 use combine_api::pipe_door::MasterControlCmd;
 use combine_api::ws_door::GuestScope;
 use eframe::egui::{self, Color32, FontId, Pos2, Rect, RichText, Stroke, StrokeKind, Vec2};
@@ -40,7 +39,7 @@ impl WorkspaceTab {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::FohMonitor => "FOH Monitor",
+            Self::FohMonitor => "Console Mix",
             Self::ShowControl => "Show Control",
             Self::ShowRecorder => "Show Recorder",
             Self::TimecodeAndBridges => "Timecode & Bridges",
@@ -77,7 +76,6 @@ pub struct ConsoleUiState {
     pub active_tab: WorkspaceTab,
     pub show_inspector_tab: ShowInspectorTab,
     pub bottom_tab: u8,
-    pub show_8_decks: bool,
     pub perfcapture_status: Option<String>,
     pub ws_ack_ids: Vec<u64>,
     pub foh_broadcast_target: String,
@@ -105,6 +103,7 @@ pub struct ConsoleUiState {
     pub broadcast_error: Option<String>,
     pub cal_status_note: Option<String>,
     pub cal_manual_notch_hz: f32,
+    pub mix: ConsoleMixState,
 }
 
 impl Default for ConsoleUiState {
@@ -114,7 +113,6 @@ impl Default for ConsoleUiState {
             active_tab: WorkspaceTab::FohMonitor,
             show_inspector_tab: ShowInspectorTab::CuesAndChase,
             bottom_tab: 4, // Show WebSocket Guest monitor cleanly in default view
-            show_8_decks: true,
             perfcapture_status: None,
             ws_ack_ids: Vec::new(),
             foh_broadcast_target: "127.0.0.1:9100".to_string(),
@@ -148,43 +146,44 @@ impl Default for ConsoleUiState {
             broadcast_error: None,
             cal_status_note: None,
             cal_manual_notch_hz: 1000.0,
+            mix: ConsoleMixState::default(),
         }
     }
 }
 
-pub(crate) const BG: Color32 = Color32::from_rgb(0x0F, 0x10, 0x13);
-pub(crate) const PANEL: Color32 = Color32::from_rgb(0x15, 0x17, 0x1B);
-pub(crate) const PANEL_RAISE: Color32 = Color32::from_rgb(0x1E, 0x21, 0x27);
-pub(crate) const DIVIDER: Color32 = Color32::from_rgb(0x28, 0x2C, 0x34);
-pub(crate) const TEXT: Color32 = Color32::from_rgb(0xE8, 0xE9, 0xEB);
-pub(crate) const TEXT_2: Color32 = Color32::from_rgb(0xB9, 0xBD, 0xC4);
-pub(crate) const MUTED: Color32 = Color32::from_rgb(0x8A, 0x8F, 0x98);
+pub(crate) const BG: Color32 = Color32::from_rgb(0x0F, 0x0F, 0x0F);
+pub(crate) const PANEL: Color32 = Color32::from_rgb(0x18, 0x18, 0x18);
+pub(crate) const PANEL_RAISE: Color32 = Color32::from_rgb(0x26, 0x26, 0x26);
+pub(crate) const DIVIDER: Color32 = Color32::from_rgb(0x3A, 0x3A, 0x3A);
+pub(crate) const TEXT: Color32 = Color32::from_rgb(0xC8, 0xC8, 0xC8);
+pub(crate) const TEXT_2: Color32 = Color32::from_rgb(0xA8, 0xA8, 0xA8);
+pub(crate) const MUTED: Color32 = Color32::from_rgb(0x78, 0x78, 0x78);
 
-pub(crate) const ACCENT_BLUE: Color32 = Color32::from_rgb(0x4C, 0x9A, 0xFF);
-pub(crate) const AUDIOLINK_CYAN: Color32 = Color32::from_rgb(0x38, 0xBD, 0xF8);
-pub(crate) const STEM_PURPLE: Color32 = Color32::from_rgb(0x9B, 0x7B, 0xFF);
-pub(crate) const GOLD: Color32 = Color32::from_rgb(0xF5, 0x9E, 0x0B);
+pub(crate) const ACCENT_BLUE: Color32 = Color32::from_rgb(0x35, 0x6A, 0xC0);
+pub(crate) const AUDIOLINK_CYAN: Color32 = Color32::from_rgb(0x2B, 0x7E, 0x96);
+pub(crate) const STEM_PURPLE: Color32 = Color32::from_rgb(0x6A, 0x54, 0xA6);
+pub(crate) const GOLD: Color32 = Color32::from_rgb(0xB4, 0x87, 0x2A);
 
-pub(crate) const OK_GREEN: Color32 = Color32::from_rgb(0x5C, 0xC9, 0x8A);
-pub(crate) const OK_FILL: Color32 = Color32::from_rgb(0x16, 0x25, 0x1C);
+pub(crate) const OK_GREEN: Color32 = Color32::from_rgb(0x3C, 0x8A, 0x52);
+pub(crate) const OK_FILL: Color32 = Color32::from_rgb(0x18, 0x2C, 0x1E);
 pub(crate) const OK_LINE: Color32 = Color32::from_rgb(0x2C, 0x5A, 0x3E);
 
-pub(crate) const WARN_AMBER: Color32 = Color32::from_rgb(0xE3, 0xC0, 0x6A);
-pub(crate) const WARN_FILL: Color32 = Color32::from_rgb(0x2A, 0x21, 0x13);
+pub(crate) const WARN_AMBER: Color32 = Color32::from_rgb(0xB4, 0x87, 0x2A);
+pub(crate) const WARN_FILL: Color32 = Color32::from_rgb(0x33, 0x28, 0x14);
 pub(crate) const WARN_LINE: Color32 = Color32::from_rgb(0x5A, 0x45, 0x20);
 
-pub(crate) const DANGER_RED: Color32 = Color32::from_rgb(0xF2, 0x8B, 0x82);
-pub(crate) const DANGER_FILL: Color32 = Color32::from_rgb(0x3A, 0x1E, 0x1C);
+pub(crate) const DANGER_RED: Color32 = Color32::from_rgb(0xD9, 0x7E, 0x79);
+pub(crate) const DANGER_FILL: Color32 = Color32::from_rgb(0x36, 0x19, 0x18);
 pub(crate) const DANGER_LINE: Color32 = Color32::from_rgb(0x6A, 0x2E, 0x2A);
 
-pub(crate) const INFO_FILL: Color32 = Color32::from_rgb(0x18, 0x27, 0x3C);
-pub(crate) const INFO_LINE: Color32 = Color32::from_rgb(0x2E, 0x52, 0x80);
+pub(crate) const INFO_FILL: Color32 = Color32::from_rgb(0x22, 0x35, 0x52);
+pub(crate) const INFO_LINE: Color32 = Color32::from_rgb(0x35, 0x6A, 0xC0);
 
 pub fn install_theme(ctx: &egui::Context) {
     let mut visuals = egui::Visuals::dark();
     visuals.panel_fill = BG;
     visuals.window_fill = PANEL;
-    visuals.extreme_bg_color = BG;
+    visuals.extreme_bg_color = Color32::from_rgb(0x12, 0x12, 0x12);
     visuals.override_text_color = Some(TEXT);
     visuals.widgets.noninteractive.bg_fill = PANEL;
     visuals.widgets.noninteractive.bg_stroke = Stroke::new(1.0, DIVIDER);
@@ -205,57 +204,60 @@ pub fn render(
     ui_state: &mut ConsoleUiState,
 ) {
     let snap = store.snapshot.clone().unwrap_or_default();
-    let api_snap = snap.to_api_snapshot();
-    let ext_snap = snap.to_extended_api_snapshot();
-    let strips = snap.visible_strips(ui_state.show_8_decks);
-    let dim_offline = store.status == HealthStatus::Offline && store.snapshot.is_none();
 
     egui::Frame::new()
         .fill(BG)
-        .inner_margin(egui::Margin::same(10))
+        .inner_margin(egui::Margin::ZERO)
         .show(ui, |ui| {
-            ui.spacing_mut().item_spacing = Vec2::new(8.0, 8.0);
+            ui.spacing_mut().item_spacing = Vec2::new(4.0, 2.0);
 
-            // 1. Top status & workspace tab bar
-            draw_top_bar(ui, store, &snap, show_ctrl, recorder, ui_state);
+            // 1. Shared DECKS-aligned Top Menu, Transport Header & Workspace Strip
+            ui_console_mix::render_top_chrome(
+                ui,
+                store,
+                &snap,
+                show_ctrl,
+                recorder,
+                broadcast,
+                audio,
+                ui_state,
+            );
 
             if let Some(ref pc_note) = ui_state.perfcapture_status {
                 egui::Frame::new()
                     .fill(OK_FILL)
                     .stroke(Stroke::new(1.0, OK_LINE))
-                    .corner_radius(4.0)
+                    .corner_radius(2.0)
                     .inner_margin(egui::Margin::symmetric(10, 4))
                     .show(ui, |ui| {
                         ui.set_width(ui.available_width());
-                        ui.label(RichText::new(pc_note).size(11.5).color(OK_GREEN));
+                        ui.label(RichText::new(pc_note).size(11.0).color(OK_GREEN));
                     });
             }
 
-            // 2. Corrupt JSON warning banner (if any)
             if let Some(ref warn) = store.parse_warning {
                 egui::Frame::new()
                     .fill(WARN_FILL)
                     .stroke(Stroke::new(1.0, WARN_LINE))
-                    .corner_radius(4.0)
-                    .inner_margin(egui::Margin::symmetric(10, 6))
+                    .corner_radius(2.0)
+                    .inner_margin(egui::Margin::symmetric(10, 4))
                     .show(ui, |ui| {
                         ui.set_width(ui.available_width());
-                        ui.label(RichText::new(warn).size(12.0).color(WARN_AMBER));
+                        ui.label(RichText::new(warn).size(11.5).color(WARN_AMBER));
                     });
             }
 
-            // 2b. Audio device / live I/O fault banner (if any)
             if let Some(ref audio_err) = audio.status().last_error {
                 egui::Frame::new()
                     .fill(DANGER_FILL)
                     .stroke(Stroke::new(1.0, DANGER_LINE))
-                    .corner_radius(4.0)
-                    .inner_margin(egui::Margin::symmetric(10, 6))
+                    .corner_radius(2.0)
+                    .inner_margin(egui::Margin::symmetric(10, 4))
                     .show(ui, |ui| {
                         ui.set_width(ui.available_width());
                         ui.label(
                             RichText::new(format!("AUDIO I/O FAULT: {audio_err}"))
-                                .size(11.5)
+                                .size(11.0)
                                 .strong()
                                 .color(DANGER_RED),
                         );
@@ -264,530 +266,55 @@ pub fn render(
 
             match ui_state.active_tab {
                 WorkspaceTab::FohMonitor => {
-                    let full = ui.available_rect_before_wrap();
-                    let gap = 8.0;
-                    let top_h = if strips.len() > 4 {
-                        ((full.height() - gap) * 0.63).clamp(420.0, 480.0)
-                    } else {
-                        ((full.height() - gap) * 0.56).clamp(290.0, 440.0)
-                    };
-                    let main_w = 240.0;
-                    let decks_w = (full.width() - main_w - gap).max(400.0);
-
-                    let decks_rect = Rect::from_min_size(full.min, Vec2::new(decks_w, top_h));
-                    let main_rect = Rect::from_min_size(
-                        Pos2::new(decks_rect.right() + gap, full.top()),
-                        Vec2::new(main_w, top_h),
+                    ui_console_mix::render_console_mix(
+                        ui,
+                        store,
+                        lighting,
+                        foh,
+                        recorder,
+                        show_ctrl,
+                        broadcast,
+                        audio,
+                        calibration,
+                        ui_state,
+                        &snap,
                     );
-
-                    // 3. Dynamic Decks (4-deck A..D or 8-deck A..H & AudioLink) + Main Channel strip
-                    ui.scope_builder(egui::UiBuilder::new().max_rect(decks_rect), |ui| {
-                        if strips.len() <= 4 {
-                            ui.columns(4, |cols| {
-                                for idx in 0..4 {
-                                    draw_deck_strip(&mut cols[idx], &strips[idx], top_h, false, dim_offline);
-                                }
-                            });
-                        } else {
-                            let row_h = ((top_h - 6.0) * 0.5).clamp(185.0, 224.0);
-                            egui::ScrollArea::vertical()
-                                .id_salt("console-strips-scroll")
-                                .show(ui, |ui| {
-                                    for chunk in strips.chunks(4) {
-                                        ui.columns(4, |cols| {
-                                            for (i, deck) in chunk.iter().enumerate() {
-                                                draw_deck_strip(&mut cols[i], deck, row_h, true, dim_offline);
-                                            }
-                                        });
-                                        ui.add_space(4.0);
-                                    }
-                                });
-                        }
-                    });
-
-                    ui.scope_builder(egui::UiBuilder::new().max_rect(main_rect), |ui| {
-                        draw_main_strip(ui, &snap, &ext_snap, top_h, dim_offline);
-                    });
-
-                    // 4. Health & Overload + Flight Dumps / Show Sync / FOH I/O panel
-                    let bottom_top = decks_rect.bottom() + gap;
-                    let bottom_h = (full.bottom() - bottom_top).max(180.0);
-                    let health_w = ((full.width() - gap) * 0.52).max(320.0);
-                    let dumps_w = (full.width() - health_w - gap).max(280.0);
-
-                    let health_rect = Rect::from_min_size(
-                        Pos2::new(full.left(), bottom_top),
-                        Vec2::new(health_w, bottom_h),
-                    );
-                    let dumps_rect = Rect::from_min_size(
-                        Pos2::new(health_rect.right() + gap, bottom_top),
-                        Vec2::new(dumps_w, bottom_h),
-                    );
-
-                    ui.scope_builder(egui::UiBuilder::new().max_rect(health_rect), |ui| {
-                        draw_health_panel(ui, &snap, &api_snap, bottom_h);
-                    });
-
-                    ui.scope_builder(egui::UiBuilder::new().max_rect(dumps_rect), |ui| {
-                        draw_right_bottom_panel(
-                            ui, store, lighting, foh, show_ctrl, ui_state, &snap, bottom_h,
-                        );
-                    });
-
-                    ui.allocate_rect(full, egui::Sense::hover());
                 }
                 WorkspaceTab::ShowControl => {
-                    ui_workspaces::render_show_control(ui, show_ctrl, lighting, ui_state);
+                    egui::Frame::new().inner_margin(egui::Margin::same(8)).show(ui, |ui| {
+                        ui_workspaces::render_show_control(ui, show_ctrl, lighting, ui_state);
+                    });
                 }
                 WorkspaceTab::ShowRecorder => {
-                    ui_workspaces::render_show_recorder(ui, recorder, audio, ui_state, &snap);
+                    egui::Frame::new().inner_margin(egui::Margin::same(8)).show(ui, |ui| {
+                        ui_workspaces::render_show_recorder(ui, recorder, audio, ui_state, &snap);
+                    });
                 }
                 WorkspaceTab::TimecodeAndBridges => {
-                    ui_workspaces::render_timecode_and_bridges(
-                        ui, show_ctrl, recorder, broadcast, audio, ui_state,
-                    );
+                    egui::Frame::new().inner_margin(egui::Margin::same(8)).show(ui, |ui| {
+                        ui_workspaces::render_timecode_and_bridges(
+                            ui, show_ctrl, recorder, broadcast, audio, ui_state,
+                        );
+                    });
                 }
                 WorkspaceTab::FohCalibration => {
-                    ui_workspaces::render_foh_calibration(
-                        ui,
-                        calibration,
-                        recorder,
-                        audio,
-                        show_ctrl,
-                        store,
-                        ui_state,
-                    );
-                }
-            }
-        });
-}
-
-fn draw_top_bar(
-    ui: &mut egui::Ui,
-    store: &TelemetryStore,
-    snap: &TelemetrySnapshot,
-    show_ctrl: &ShowControlEngine,
-    recorder: &ShowRecorderEngine,
-    ui_state: &mut ConsoleUiState,
-) {
-    egui::Frame::new()
-        .fill(PANEL)
-        .stroke(Stroke::new(1.0, DIVIDER))
-        .corner_radius(4.0)
-        .inner_margin(egui::Margin::symmetric(12, 8))
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.horizontal(|ui| {
-                ui.label(RichText::new("Combine : Console").size(15.5).strong().color(TEXT));
-                ui.add_space(4.0);
-
-                for &tab in WorkspaceTab::ALL {
-                    let active = ui_state.active_tab == tab;
-                    let btn = egui::Button::new(
-                        RichText::new(tab.label())
-                            .size(11.5)
-                            .strong()
-                            .color(if active { TEXT } else { MUTED }),
-                    )
-                    .fill(if active { INFO_FILL } else { PANEL_RAISE })
-                    .stroke(Stroke::new(1.0, if active { ACCENT_BLUE } else { DIVIDER }))
-                    .corner_radius(3.0);
-                    if ui.add(btn).clicked() {
-                        ui_state.active_tab = tab;
-                    }
-                }
-
-                ui.separator();
-
-                let (st_fill, st_line, st_ink) = match store.status {
-                    HealthStatus::Live => (OK_FILL, OK_LINE, OK_GREEN),
-                    HealthStatus::Stale => (WARN_FILL, WARN_LINE, WARN_AMBER),
-                    HealthStatus::Offline => (DANGER_FILL, DANGER_LINE, DANGER_RED),
-                    HealthStatus::Demo => (INFO_FILL, INFO_LINE, ACCENT_BLUE),
-                };
-                let st_text = match store.status {
-                    HealthStatus::Live | HealthStatus::Stale => {
-                        format!("{} · {} ms", store.status.label(), store.age_ms)
-                    }
-                    _ => store.status.label().to_string(),
-                };
-                pill(ui, &st_text, st_fill, st_line, st_ink);
-
-                kv_badge(
-                    ui,
-                    "MASTER",
-                    &if snap.master_bpm > 0.0 {
-                        format!("{:.2} BPM", snap.master_bpm)
-                    } else {
-                        "— BPM".to_string()
-                    },
-                    TEXT,
-                );
-                kv_badge(
-                    ui,
-                    "TC",
-                    &show_ctrl.current_timecode().to_string(),
-                    AUDIOLINK_CYAN,
-                );
-
-                let deck_lbl = if ui_state.show_8_decks {
-                    "Decks A-H (8)"
-                } else {
-                    "Decks A-D (4)"
-                };
-                let deck_btn = egui::Button::new(
-                    RichText::new(deck_lbl)
-                        .size(10.5)
-                        .strong()
-                        .color(if ui_state.show_8_decks { AUDIOLINK_CYAN } else { MUTED }),
-                )
-                .fill(if ui_state.show_8_decks { INFO_FILL } else { PANEL_RAISE })
-                .stroke(Stroke::new(
-                    1.0,
-                    if ui_state.show_8_decks { AUDIOLINK_CYAN } else { DIVIDER },
-                ))
-                .corner_radius(3.0);
-                if ui.add(deck_btn).clicked() {
-                    ui_state.show_8_decks = !ui_state.show_8_decks;
-                }
-
-                let ws_state = snap.ws_door.to_api_state();
-                let ws_lbl = if ws_state.listening {
-                    format!("Guest QR: {} live", ws_state.connected_clients)
-                } else {
-                    "Guest QR: Off".to_string()
-                };
-                let ws_btn = egui::Button::new(
-                    RichText::new(ws_lbl)
-                        .size(10.5)
-                        .strong()
-                        .color(if ws_state.listening { OK_GREEN } else { MUTED }),
-                )
-                .fill(if ws_state.listening { OK_FILL } else { PANEL_RAISE })
-                .stroke(Stroke::new(
-                    1.0,
-                    if ws_state.listening { OK_LINE } else { DIVIDER },
-                ))
-                .corner_radius(3.0);
-                if ui.add(ws_btn).clicked() {
-                    ui_state.active_tab = WorkspaceTab::FohMonitor;
-                    ui_state.bottom_tab = 4;
-                }
-
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let rec_st = recorder.status();
-                    let is_recording = if store.demo {
-                        rec_st.recording
-                    } else {
-                        rec_st.recording || snap.recording
-                    };
-                    let rec_secs = if store.demo && rec_st.recording {
-                        snap.recording_secs
-                    } else if rec_st.recording {
-                        rec_st.frames_recorded / rec_st.record_sample_rate.max(1) as u64
-                    } else {
-                        snap.recording_secs
-                    };
-                    if is_recording {
-                        pill(
+                    egui::Frame::new().inner_margin(egui::Margin::same(8)).show(ui, |ui| {
+                        ui_workspaces::render_foh_calibration(
                             ui,
-                            &format!("● REC {}", format_hms(rec_secs)),
-                            DANGER_FILL,
-                            DANGER_LINE,
-                            DANGER_RED,
+                            calibration,
+                            recorder,
+                            audio,
+                            show_ctrl,
+                            store,
+                            ui_state,
                         );
-                    } else {
-                        pill(ui, "REC OFF", PANEL_RAISE, DIVIDER, MUTED);
-                    }
-                    if snap.gig_mode {
-                        pill(ui, "GIG MODE", WARN_FILL, WARN_LINE, GOLD);
-                    } else {
-                        pill(ui, "GIG OFF", PANEL_RAISE, DIVIDER, MUTED);
-                    }
-                    ui.separator();
-                    let export_btn = egui::Button::new(
-                        RichText::new("Export PerfCapture").size(11.0).strong().color(TEXT),
-                    )
-                    .fill(PANEL_RAISE)
-                    .stroke(Stroke::new(1.0, DIVIDER))
-                    .corner_radius(3.0);
-                    if ui.add(export_btn).clicked() {
-                        export_perfcapture_action(ui_state, snap, show_ctrl);
-                    }
-                    if ui_state.foh_control_enabled && !snap.gig_mode {
-                        pill(ui, "FOH CONTROL", WARN_FILL, WARN_LINE, GOLD);
-                    }
-                });
-            });
-        });
-}
-
-fn draw_deck_strip(
-    ui: &mut egui::Ui,
-    deck: &DeckTelemetry,
-    height: f32,
-    compact: bool,
-    dim: bool,
-) {
-    let header_col = match deck.deck_type.to_ascii_lowercase().as_str() {
-        "stems" => STEM_PURPLE,
-        "audiolink" => AUDIOLINK_CYAN,
-        "synth" => OK_GREEN,
-        "remix" | "live" => GOLD,
-        _ => ACCENT_BLUE,
-    };
-    let alpha = if dim { 0.45 } else { 1.0 };
-    let margin = if compact { 5 } else { 8 };
-
-    egui::Frame::new()
-        .fill(PANEL)
-        .stroke(Stroke::new(1.0, DIVIDER))
-        .corner_radius(4.0)
-        .inner_margin(egui::Margin::same(margin))
-        .show(ui, |ui| {
-            if compact {
-                ui.spacing_mut().item_spacing.y = 1.0;
-            }
-            ui.set_min_height((height - if compact { 6.0 } else { 18.0 }).max(175.0));
-            ui.set_width(ui.available_width());
-
-            // Deck header bar
-            let hdr_h = if compact { 19.0 } else { 26.0 };
-            let (hdr_rect, _) =
-                ui.allocate_exact_size(Vec2::new(ui.available_width(), hdr_h), egui::Sense::hover());
-            ui.painter().rect_filled(
-                hdr_rect,
-                3.0,
-                header_col.gamma_multiply(0.18 * alpha),
-            );
-            ui.painter().rect_stroke(
-                hdr_rect,
-                3.0,
-                Stroke::new(1.0, header_col.gamma_multiply(0.55 * alpha)),
-                StrokeKind::Inside,
-            );
-            ui.painter().text(
-                Pos2::new(hdr_rect.left() + 8.0, hdr_rect.center().y),
-                egui::Align2::LEFT_CENTER,
-                format!("DECK {}", deck.id),
-                FontId::proportional(12.5),
-                GOLD.gamma_multiply(alpha),
-            );
-            ui.painter().text(
-                hdr_rect.center(),
-                egui::Align2::CENTER_CENTER,
-                deck.deck_type.to_uppercase(),
-                FontId::proportional(10.5),
-                header_col.gamma_multiply(alpha),
-            );
-            ui.painter().text(
-                Pos2::new(hdr_rect.right() - 8.0, hdr_rect.center().y),
-                egui::Align2::RIGHT_CENTER,
-                &deck.route,
-                FontId::proportional(10.5),
-                TEXT_2.gamma_multiply(alpha),
-            );
-
-            ui.add_space(if compact { 2.0 } else { 6.0 });
-
-            // Title (single-line ellipsized)
-            let (artist, track_title) = deck.parsed_artist_title();
-            let title_text = if track_title.is_empty() {
-                "No track loaded".to_string()
-            } else if artist.is_empty() {
-                track_title
-            } else {
-                format!("{artist} - {track_title}")
-            };
-            let title_col = if deck.title.trim().is_empty() {
-                MUTED
-            } else {
-                TEXT
-            }
-            .gamma_multiply(alpha);
-            let mut job = egui::text::LayoutJob::simple_singleline(
-                title_text,
-                FontId::proportional(12.0),
-                title_col,
-            );
-            job.wrap.max_width = ui.available_width();
-            job.wrap.max_rows = 1;
-            job.wrap.overflow_character = Some('\u{2026}');
-            ui.label(job);
-
-            ui.add_space(if compact { 1.0 } else { 4.0 });
-
-            // Play status + BPM
-            ui.horizontal(|ui| {
-                if deck.playing {
-                    pill(ui, "PLAY", OK_FILL, OK_LINE, OK_GREEN);
-                } else {
-                    pill(ui, "STOP", PANEL_RAISE, DIVIDER, MUTED);
+                    });
                 }
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let bpm_str = if deck.bpm > 0.0 {
-                        format!("{:.2} BPM", deck.bpm)
-                    } else {
-                        "— BPM".to_string()
-                    };
-                    ui.label(
-                        RichText::new(bpm_str)
-                            .monospace()
-                            .size(12.5)
-                            .color(TEXT.gamma_multiply(alpha)),
-                    );
-                });
-            });
-
-            ui.add_space(if compact { 1.0 } else { 4.0 });
-
-            // Read-only status badges: CUE, KEY LOCK, SYNC, STEMS
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 4.0;
-                state_chip(ui, "CUE", deck.cue_active, GOLD);
-                state_chip(ui, "KEY", deck.key_lock, ACCENT_BLUE);
-                state_chip(ui, "SYNC", deck.sync, OK_GREEN);
-                state_chip(ui, "STEMS", deck.stems_on, STEM_PURPLE);
-            });
-
-            if !compact {
-                ui.add_space(4.0);
             }
-
-            // Read-only EQ, Filter, Fader, and Peak Meter
-            draw_bipolar_bar(ui, "EQ HI", deck.eq_hi, ACCENT_BLUE);
-            draw_bipolar_bar(ui, "EQ MID", deck.eq_mid, ACCENT_BLUE);
-            draw_bipolar_bar(ui, "EQ LO", deck.eq_lo, ACCENT_BLUE);
-            draw_bipolar_bar(ui, "FILTER", deck.filter, WARN_AMBER);
-            draw_level_bar(ui, "FADER", deck.fader, TEXT_2);
-            if !compact {
-                ui.add_space(4.0);
-            }
-            draw_peak_meter_horiz(ui, "PEAK", deck.level_peak);
         });
 }
 
-fn draw_main_strip(
-    ui: &mut egui::Ui,
-    snap: &TelemetrySnapshot,
-    ext_snap: &ExtendedConsoleSnapshot,
-    height: f32,
-    dim: bool,
-) {
-    let api_snap = &ext_snap.base;
-    let alpha = if dim { 0.45 } else { 1.0 };
-    egui::Frame::new()
-        .fill(PANEL)
-        .stroke(Stroke::new(1.0, DIVIDER))
-        .corner_radius(4.0)
-        .inner_margin(egui::Margin::same(10))
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.set_min_height((height - 22.0).max(220.0));
-
-            ui.horizontal(|ui| {
-                ui.label(RichText::new("MAIN").size(13.0).strong().color(TEXT));
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    pill(ui, &snap.mixing_mode.to_uppercase(), PANEL_RAISE, DIVIDER, TEXT_2);
-                });
-            });
-            ui.add_space(10.0);
-
-            ui.horizontal(|ui| {
-                let meter_h = (height - 84.0).clamp(140.0, 290.0);
-                let (m_rect, _) =
-                    ui.allocate_exact_size(Vec2::new(34.0, meter_h), egui::Sense::hover());
-                draw_vertical_meter(ui.painter(), m_rect, snap.master_level * alpha);
-
-                ui.add_space(10.0);
-                ui.vertical(|ui| {
-                    ui.label(RichText::new("MASTER PEAK").size(10.5).color(MUTED));
-                    ui.label(
-                        RichText::new(format_dbfs(snap.master_level))
-                            .monospace()
-                            .size(17.0)
-                            .color(TEXT),
-                    );
-                    ui.add_space(12.0);
-                    ui.label(RichText::new("LIMITER GR").size(10.5).color(MUTED));
-                    let gr_col = if snap.limiter_gr_db < -3.0 {
-                        WARN_AMBER
-                    } else {
-                        TEXT_2
-                    };
-                    ui.label(
-                        RichText::new(format!("{:.1} dB", snap.limiter_gr_db))
-                            .monospace()
-                            .size(15.0)
-                            .color(gr_col),
-                    );
-                    let gr_frac = ((-snap.limiter_gr_db).clamp(0.0, 12.0)) / 12.0;
-                    draw_bar_with_text(
-                        ui,
-                        "GR",
-                        gr_frac,
-                        WARN_AMBER,
-                        &format!("{:.1} dB", snap.limiter_gr_db),
-                    );
-                    ui.add_space(10.0);
-                    ui.label(RichText::new("LOUDNESS").size(10.5).color(MUTED));
-                    let lufs_txt = match snap.lufs {
-                        Some(v) => format!("{v:.1} LUFS"),
-                        None => "— LUFS".to_string(),
-                    };
-                    let lufs_col = if snap.lufs.is_some_and(|v| v > -6.0) {
-                        WARN_AMBER
-                    } else {
-                        TEXT
-                    };
-                    ui.label(
-                        RichText::new(lufs_txt)
-                            .monospace()
-                            .size(14.0)
-                            .color(lufs_col),
-                    );
-                    ui.add_space(10.0);
-                    ui.label(RichText::new("ACCESS").size(10.5).color(MUTED));
-                    let scope_label = match CONSOLE_SCOPE {
-                        combine_api::console::Scope::Observe => "Monitor (Read-Only)",
-                        _ => "Control",
-                    };
-                    ui.label(
-                        RichText::new(scope_label)
-                            .size(11.5)
-                            .color(ACCENT_BLUE),
-                    );
-                    ui.add_space(6.0);
-                    ui.label(
-                        RichText::new(if api_snap.gig_mode {
-                            "Gig lock active"
-                        } else {
-                            "Standard mode"
-                        })
-                        .size(11.0)
-                        .color(MUTED),
-                    );
-                    ui.add_space(4.0);
-                    let playing_decks = snap
-                        .decks
-                        .iter()
-                        .take(ext_snap.active_decks as usize)
-                        .filter(|d| d.playing)
-                        .count();
-                    ui.label(
-                        RichText::new(format!(
-                            "Decks: {playing_decks}/{} playing · Link {}p",
-                            ext_snap.active_decks, ext_snap.link_peers
-                        ))
-                        .size(10.5)
-                        .color(AUDIOLINK_CYAN),
-                    );
-                });
-            });
-        });
-}
-
-fn draw_health_panel(
+pub(crate) fn draw_health_panel_content(
     ui: &mut egui::Ui,
     snap: &TelemetrySnapshot,
     api_snap: &combine_api::console::ConsoleSnapshot,
@@ -796,16 +323,16 @@ fn draw_health_panel(
     egui::Frame::new()
         .fill(PANEL)
         .stroke(Stroke::new(1.0, DIVIDER))
-        .corner_radius(4.0)
-        .inner_margin(egui::Margin::same(10))
+        .corner_radius(2.0)
+        .inner_margin(egui::Margin::same(8))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
-            ui.set_min_height((height - 22.0).max(160.0));
+            ui.set_min_height((height - 10.0).max(110.0));
 
             ui.horizontal(|ui| {
                 ui.label(
                     RichText::new("HEALTH & OVERLOAD")
-                        .size(12.0)
+                        .size(11.0)
                         .strong()
                         .color(TEXT),
                 );
@@ -822,9 +349,8 @@ fn draw_health_panel(
                     }
                 });
             });
-            ui.add_space(6.0);
+            ui.add_space(4.0);
 
-            // Busy ratio bar with 50% budget threshold line
             let busy = api_snap.overload.busy_ratio.clamp(0.0, 1.5);
             let busy_col = if busy >= 0.90 {
                 DANGER_RED
@@ -834,24 +360,24 @@ fn draw_health_panel(
                 OK_GREEN
             };
             ui.horizontal(|ui| {
-                ui.label(RichText::new("Audio callback busy").size(11.5).color(TEXT_2));
+                ui.label(RichText::new("Audio callback busy").size(10.5).color(TEXT_2));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.label(
                         RichText::new(format!("{:.1}%", busy * 100.0))
                             .monospace()
-                            .size(12.5)
+                            .size(11.5)
                             .color(busy_col),
                     );
                 });
             });
             let (bar, _) =
-                ui.allocate_exact_size(Vec2::new(ui.available_width(), 12.0), egui::Sense::hover());
-            ui.painter().rect_filled(bar, 3.0, PANEL_RAISE);
+                ui.allocate_exact_size(Vec2::new(ui.available_width(), 10.0), egui::Sense::hover());
+            ui.painter().rect_filled(bar, 2.0, PANEL_RAISE);
             let fill_w = bar.width() * busy.clamp(0.0, 1.0);
             if fill_w > 0.0 {
                 ui.painter().rect_filled(
                     Rect::from_min_size(bar.min, Vec2::new(fill_w, bar.height())),
-                    3.0,
+                    2.0,
                     busy_col,
                 );
             }
@@ -862,9 +388,9 @@ fn draw_health_panel(
                 Stroke::new(1.5, TEXT_2.gamma_multiply(0.7)),
             );
 
-            ui.add_space(6.0);
+            ui.add_space(4.0);
             ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 14.0;
+                ui.spacing_mut().item_spacing.x = 12.0;
                 kv_badge(
                     ui,
                     "OVERLOADS",
@@ -899,13 +425,8 @@ fn draw_health_panel(
                 );
             });
 
-            ui.add_space(6.0);
-            ui.label(
-                RichText::new("60s Busy Ratio History (50% budget line)")
-                    .size(11.0)
-                    .color(MUTED),
-            );
-            let chart_h = (ui.available_height() - 4.0).max(70.0);
+            ui.add_space(4.0);
+            let chart_h = (ui.available_height() - 4.0).max(40.0);
             let (chart_rect, _) = ui.allocate_exact_size(
                 Vec2::new(ui.available_width(), chart_h),
                 egui::Sense::hover(),
@@ -915,7 +436,7 @@ fn draw_health_panel(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn draw_right_bottom_panel(
+pub(crate) fn draw_right_bottom_content(
     ui: &mut egui::Ui,
     store: &mut TelemetryStore,
     lighting: &mut LightingEngine,
@@ -923,52 +444,8 @@ fn draw_right_bottom_panel(
     show_ctrl: &ShowControlEngine,
     ui_state: &mut ConsoleUiState,
     snap: &TelemetrySnapshot,
-    height: f32,
 ) {
-    egui::Frame::new()
-        .fill(PANEL)
-        .stroke(Stroke::new(1.0, DIVIDER))
-        .corner_radius(4.0)
-        .inner_margin(egui::Margin::same(10))
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.set_min_height((height - 22.0).max(160.0));
-
-            ui.horizontal(|ui| {
-                let tabs = [
-                    (0u8, format!("FLIGHT DUMPS · {}", store.dumps.len())),
-                    (1u8, "SHOW SYNC".to_string()),
-                    (2u8, "FOH I/O".to_string()),
-                    (3u8, "FOH CONTROL".to_string()),
-                    (4u8, format!("GUEST QR · {}", snap.guest_requests.len())),
-                ];
-                for (id, label) in tabs {
-                    let active = ui_state.bottom_tab == id;
-                    let b = egui::Button::new(
-                        RichText::new(label)
-                            .size(11.0)
-                            .strong()
-                            .color(if active { TEXT } else { MUTED }),
-                    )
-                    .fill(if active { PANEL_RAISE } else { Color32::TRANSPARENT })
-                    .stroke(Stroke::new(1.0, if active { ACCENT_BLUE } else { DIVIDER }))
-                    .corner_radius(3.0);
-                    if ui.add(b).clicked() {
-                        ui_state.bottom_tab = id;
-                    }
-                }
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let scope_txt = if ui_state.foh_control_enabled && !snap.gig_mode {
-                        "FOH Control Active"
-                    } else {
-                        "Monitor (Read-Only)"
-                    };
-                    ui.label(RichText::new(scope_txt).size(11.0).color(MUTED));
-                });
-            });
-            ui.add_space(6.0);
-
-            match ui_state.bottom_tab {
+    match ui_state.bottom_tab {
                 0 => {
                     if store.dumps.is_empty() {
                         ui.label(
@@ -1402,7 +879,6 @@ fn draw_right_bottom_panel(
                     }
                 }
             }
-        });
 }
 
 fn draw_dump_inspector(ui: &mut egui::Ui, d: &FlightDumpSummary) {
@@ -1470,72 +946,6 @@ fn draw_busy_sparkline(painter: &egui::Painter, rect: Rect, history: &[f32]) {
     }
 }
 
-fn draw_vertical_meter(painter: &egui::Painter, rect: Rect, level: f32) {
-    painter.rect_filled(rect, 3.0, BG);
-    painter.rect_stroke(rect, 3.0, Stroke::new(1.0, DIVIDER), StrokeKind::Inside);
-    let segments = 20usize;
-    let gap = 2.0;
-    let inner = rect.shrink(3.0);
-    let seg_h = ((inner.height() - gap * (segments as f32 - 1.0)) / segments as f32).max(2.0);
-    let active = (level.clamp(0.0, 1.0) * segments as f32).round() as usize;
-
-    for i in 0..segments {
-        let frac = (i + 1) as f32 / segments as f32;
-        let col = if frac > 0.85 {
-            DANGER_RED
-        } else if frac > 0.65 {
-            WARN_AMBER
-        } else {
-            OK_GREEN
-        };
-        let y_bottom = inner.bottom() - i as f32 * (seg_h + gap);
-        let seg_rect = Rect::from_min_max(
-            Pos2::new(inner.left(), y_bottom - seg_h),
-            Pos2::new(inner.right(), y_bottom),
-        );
-        let fill = if i < active {
-            col
-        } else {
-            PANEL_RAISE
-        };
-        painter.rect_filled(seg_rect, 1.5, fill);
-    }
-}
-
-fn draw_bipolar_bar(ui: &mut egui::Ui, label: &str, value: f32, col: Color32) {
-    let v = value.clamp(0.0, 1.0);
-    ui.horizontal(|ui| {
-        ui.allocate_ui(Vec2::new(46.0, 14.0), |ui| {
-            ui.label(RichText::new(label).size(10.0).color(MUTED));
-        });
-        let w = (ui.available_width() - 36.0).max(40.0);
-        let (rect, _) = ui.allocate_exact_size(Vec2::new(w, 8.0), egui::Sense::hover());
-        ui.painter().rect_filled(rect, 2.0, PANEL_RAISE);
-        let mid = rect.center().x;
-        let target = rect.left() + rect.width() * v;
-        let (x0, x1) = if target >= mid {
-            (mid, target)
-        } else {
-            (target, mid)
-        };
-        if (x1 - x0) >= 1.5 {
-            ui.painter().rect_filled(
-                Rect::from_min_max(Pos2::new(x0, rect.top()), Pos2::new(x1, rect.bottom())),
-                2.0,
-                col,
-            );
-        }
-        ui.painter()
-            .vline(mid, rect.y_range(), Stroke::new(1.0, DIVIDER));
-        ui.label(
-            RichText::new(format!("{:+.0}", (v - 0.5) * 200.0))
-                .monospace()
-                .size(10.0)
-                .color(TEXT_2),
-        );
-    });
-}
-
 pub(crate) fn linear_to_dbfs(level: f32) -> f32 {
     let clamped = level.max(0.0);
     if clamped <= 1e-4 {
@@ -1551,42 +961,6 @@ pub(crate) fn format_dbfs(level: f32) -> String {
     } else {
         format!("{:.1} dBFS", linear_to_dbfs(level))
     }
-}
-
-fn draw_bar_with_text(
-    ui: &mut egui::Ui,
-    label: &str,
-    value: f32,
-    col: Color32,
-    value_text: &str,
-) {
-    let v = value.clamp(0.0, 1.0);
-    ui.horizontal(|ui| {
-        ui.allocate_ui(Vec2::new(36.0, 14.0), |ui| {
-            ui.label(RichText::new(label).size(10.0).color(MUTED));
-        });
-        let w = (ui.available_width() - 56.0).max(36.0);
-        let (rect, _) = ui.allocate_exact_size(Vec2::new(w, 8.0), egui::Sense::hover());
-        ui.painter().rect_filled(rect, 2.0, PANEL_RAISE);
-        if v > 0.0 {
-            ui.painter().rect_filled(
-                Rect::from_min_size(rect.min, Vec2::new(rect.width() * v, rect.height())),
-                2.0,
-                col,
-            );
-        }
-        ui.label(
-            RichText::new(value_text)
-                .monospace()
-                .size(10.0)
-                .color(TEXT_2),
-        );
-    });
-}
-
-fn draw_level_bar(ui: &mut egui::Ui, label: &str, value: f32, col: Color32) {
-    let v = value.clamp(0.0, 1.0);
-    draw_bar_with_text(ui, label, v, col, &format!("{:.0}%", v * 100.0));
 }
 
 pub(crate) fn draw_peak_meter_horiz(ui: &mut egui::Ui, label: &str, level: f32) {
@@ -1669,39 +1043,12 @@ pub(crate) fn pill(ui: &mut egui::Ui, text: &str, fill: Color32, line: Color32, 
         });
 }
 
-fn state_chip(ui: &mut egui::Ui, label: &str, active: bool, active_col: Color32) {
-    let (fill, line, ink) = if active {
-        (
-            active_col.gamma_multiply(0.18),
-            active_col.gamma_multiply(0.65),
-            active_col,
-        )
-    } else {
-        (PANEL_RAISE, DIVIDER, MUTED)
-    };
-    egui::Frame::new()
-        .fill(fill)
-        .stroke(Stroke::new(1.0, line))
-        .corner_radius(3.0)
-        .inner_margin(egui::Margin::symmetric(5, 2))
-        .show(ui, |ui| {
-            ui.label(RichText::new(label).size(9.5).strong().color(ink));
-        });
-}
-
 pub(crate) fn kv_badge(ui: &mut egui::Ui, key: &str, val: &str, val_col: Color32) {
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 4.0;
         ui.label(RichText::new(key).size(10.0).color(MUTED));
         ui.label(RichText::new(val).monospace().size(11.5).color(val_col));
     });
-}
-
-fn format_hms(secs: u64) -> String {
-    let h = secs / 3600;
-    let m = (secs % 3600) / 60;
-    let s = secs % 60;
-    format!("{h:02}:{m:02}:{s:02}")
 }
 
 #[cfg(test)]
@@ -1753,7 +1100,7 @@ mod tests {
                 for &insp in inspector_tabs {
                     ui_state.show_inspector_tab = insp;
                     let mut raw = egui::RawInput::default();
-                    raw.screen_rect = Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1440.0, 860.0)));
+                    raw.screen_rect = Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1440.0, 960.0)));
                     let mut out = ctx.run_ui(raw, |ui| {
                         egui::CentralPanel::default().show(ui, |ui| {
                             render(

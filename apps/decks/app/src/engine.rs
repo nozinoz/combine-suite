@@ -353,6 +353,9 @@ pub struct Engine {
     /// 4x oversampled True Peak meter (`combine_engine::truepeak::TruePeakMeter`) on master output.
     pub master_true_peak: crate::truepeak::TruePeakMeter,
     pub master_true_peak_dbtp: f32,
+    /// Multi-bus shared-memory PCM tap (`Combine : Console` Master + Per-Deck A..D feed).
+    pub(crate) tap_master_scratch: Vec<[f32; 2]>,
+    pub decks_pcm_tap: Option<combine_io::decks_audio_tap::DecksMultiBusTapWriter>,
 }
 
 /// Master Clock defaults and steps (**estimated**: no constants found in sub_140c04fe0).
@@ -512,6 +515,17 @@ impl Engine {
             dvs_blk: Vec::with_capacity(MAX_BLOCK * 2),
             master_true_peak: crate::truepeak::TruePeakMeter::new(mixer::DEFAULT_CEILING_DB),
             master_true_peak_dbtp: -120.0,
+            tap_master_scratch: Vec::with_capacity(MAX_BLOCK),
+            #[cfg(all(windows, not(test)))]
+            decks_pcm_tap: {
+                let inst = std::env::var("COMBINE_DECKS_INSTANCE")
+                    .ok()
+                    .and_then(|s| s.parse::<u8>().ok())
+                    .unwrap_or(0);
+                combine_io::decks_audio_tap::DecksMultiBusTapWriter::create_win32(inst).ok()
+            },
+            #[cfg(any(not(windows), test))]
+            decks_pcm_tap: None,
         }
     }
 

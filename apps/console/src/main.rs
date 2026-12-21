@@ -3,20 +3,29 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod audio_io;
+mod audio_router;
 mod broadcast;
+mod bus_dsp;
+mod console_mix;
 mod foh_calibration;
 mod foh_io;
+mod lan_zone;
 mod lighting;
 mod perf_capture;
 mod pipe_client;
+mod plugin_rack;
+mod qr_web_stream;
 mod secret_store;
 mod show_control;
 mod show_recorder;
 mod telemetry;
 mod ui;
+mod ui_console_mix;
 mod ui_workspaces;
+mod wasapi_loopback;
 
 use audio_io::{ConsoleAudioConfig, ConsoleAudioEngine};
+use audio_router::{ConsoleMixRouter, LiveVirtualIoCoordinator};
 use broadcast::BroadcastWorker;
 use combine_engine::dlive_midi::DliveMessage;
 use eframe::egui;
@@ -50,6 +59,10 @@ struct ConsoleApp {
     broadcast: BroadcastWorker,
     audio: ConsoleAudioEngine,
     calibration: FohCalibrationEngine,
+    mix_router: ConsoleMixRouter,
+    virtual_io: LiveVirtualIoCoordinator,
+    pa_scratch: Vec<[f32; 2]>,
+    stream_scratch: Vec<[f32; 2]>,
     mon_l: Vec<f32>,
     mon_r: Vec<f32>,
     ui_state: ConsoleUiState,
@@ -93,6 +106,7 @@ impl ConsoleApp {
             }
         } else {
             audio.rescan_devices();
+            ui_state.mix.rescan_vst3_catalog();
         }
         let broadcast = BroadcastWorker::new(Arc::clone(&recorder.chapters));
 
@@ -102,6 +116,7 @@ impl ConsoleApp {
             requested: false,
             done: Arc::new(AtomicBool::new(false)),
         });
+        let mix_router = ConsoleMixRouter::new(audio.config.sample_rate.max(48_000));
         Self {
             store,
             lighting,
@@ -111,6 +126,10 @@ impl ConsoleApp {
             broadcast,
             audio,
             calibration,
+            mix_router,
+            virtual_io: LiveVirtualIoCoordinator::default(),
+            pa_scratch: vec![[0.0, 0.0]; 512],
+            stream_scratch: vec![[0.0, 0.0]; 512],
             mon_l: Vec::with_capacity(4096),
             mon_r: Vec::with_capacity(4096),
             ui_state,
@@ -156,6 +175,7 @@ impl eframe::App for ConsoleApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
 
+        self.ui_state.mix.plugin_rack.pump_editors();
         self.show_ctrl.poll_link_companion_actions();
         self.calibration
             .poll_soundcheck_scene_sync(&self.recorder, &self.show_ctrl);
@@ -169,10 +189,51 @@ impl eframe::App for ConsoleApp {
                 .audio
                 .drain_monitor_stereo(&mut self.mon_l, &mut self.mon_r, 4096);
             if drained > 0 {
+                let n = drained.min(self.pa_scratch.len());
+                let mut ch0 = Vec::with_capacity(n);
+                for i in 0..n {
+                    ch0.push([self.mon_l[i], self.mon_r[i]]);
+                }
+                self.mix_router.process_mix_block(
+                    &mut self.ui_state.mix,
+                    &[&ch0[..n]],
+                    n,
+                    &mut self.pa_scratch,
+                    &mut self.stream_scratch,
+                    None,
+                );
                 self.calibration
                     .process_foh_stereo_block(&mut self.mon_l, &mut self.mon_r);
             }
             let _ = self.show_ctrl.tick_live_ltc_chase(&mut self.audio);
+        }
+        if !self.store.demo {
+            self.virtual_io.tick_and_mix(
+                &mut self.ui_state.mix,
+                &self.audio,
+                &mut self.mix_router,
+                &mut self.pa_scratch,
+                &mut self.stream_scratch,
+            );
+        } else if self.ui_state.mix.qr_server.is_some() {
+            // Feed continuous stereo frames when QR web stream is active in demo/standby mode
+            let frames = 256usize;
+            let mut ch_buf = [[0.0f32; 2]; 256];
+            let phase = (now_epoch_ms() % 1000) as f32 * 0.00628;
+            for i in 0..frames {
+                let s = (phase + i as f32 * 0.03).sin() * 0.12;
+                ch_buf[i] = [s, s];
+            }
+            self.mix_router.process_mix_block(
+                &mut self.ui_state.mix,
+                &[&ch_buf[..]],
+                frames,
+                &mut self.pa_scratch,
+                &mut self.stream_scratch,
+                None,
+            );
+        }
+        if audio_running && !self.audio.is_demo() {
             if !self.audio.poll_stream_health() {
                 audio_running = false;
             } else {
@@ -286,6 +347,9 @@ struct CliArgs {
     demo: bool,
     screenshot: Option<PathBuf>,
     tab: WorkspaceTab,
+    zone_receiver: bool,
+    zone_bind: String,
+    zone_id: Option<u8>,
 }
 
 fn parse_tab_arg(s: &str) -> WorkspaceTab {
@@ -307,11 +371,25 @@ where
     let mut demo = false;
     let mut screenshot = None;
     let mut tab = WorkspaceTab::FohMonitor;
+    let mut zone_receiver = false;
+    let mut zone_bind = format!("0.0.0.0:{}", lan_zone::LAN_ZONE_DEFAULT_PORT);
+    let mut zone_id = None;
     let mut it = args.into_iter().skip(1);
     while let Some(arg) = it.next() {
         match arg.as_ref() {
             "--build-info" => build_info = true,
             "--demo" => demo = true,
+            "--zone-receiver" => zone_receiver = true,
+            "--zone-bind" => {
+                if let Some(b) = it.next() {
+                    zone_bind = b.as_ref().to_string();
+                }
+            }
+            "--zone-id" => {
+                if let Some(z) = it.next() {
+                    zone_id = z.as_ref().parse::<u8>().ok();
+                }
+            }
             "--screenshot" => {
                 if let Some(p) = it.next() {
                     screenshot = Some(PathBuf::from(p.as_ref()));
@@ -330,21 +408,36 @@ where
         demo,
         screenshot,
         tab,
+        zone_receiver,
+        zone_bind,
+        zone_id,
     }
 }
 
 fn main() -> eframe::Result<()> {
+    if std::env::args().any(|a| a == "--plugin-worker") {
+        if let Err(e) = combine_io::plugin_host::run_plugin_worker_stdio() {
+            eprintln!("[combine-console] plugin worker failed: {e}");
+        }
+        return Ok(());
+    }
     let cli = parse_args(std::env::args());
     if cli.build_info {
         use std::io::Write;
         let _ = writeln!(std::io::stdout(), "{BUILD_INFO}");
         return Ok(());
     }
+    if cli.zone_receiver {
+        if let Err(e) = lan_zone::run_zone_receiver_cli(&cli.zone_bind, cli.zone_id) {
+            eprintln!("{e}");
+        }
+        return Ok(());
+    }
 
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("Combine : Console")
-            .with_inner_size([1440.0, 860.0])
+            .with_inner_size([1440.0, 960.0])
             .with_min_inner_size([1280.0, 800.0]),
         ..Default::default()
     };

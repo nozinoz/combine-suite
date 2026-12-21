@@ -37,6 +37,30 @@ pub struct AudioDeviceInfo {
     pub default_sample_rate: u32,
 }
 
+pub fn is_virtual_cable_name(name: &str) -> bool {
+    let l = name.to_ascii_lowercase();
+    l.contains("vb-audio")
+        || l.contains("cable input")
+        || l.contains("cable output")
+        || l.contains("voicemeeter")
+        || l.contains("virtual audio")
+        || l.contains("hi-fi cable")
+}
+
+pub fn is_bluetooth_device_name(name: &str) -> bool {
+    let l = name.to_ascii_lowercase();
+    l.contains("bluetooth")
+        || l.contains("hands-free")
+        || l.contains("airpods")
+        || l.contains("soundcore")
+        || l.contains("bose ")
+        || l.contains("jbl ")
+        || l.contains("beats ")
+        || l.contains("buds")
+        || l.contains("wh-")
+        || l.contains("wf-")
+}
+
 /// Configuration for the master hardware audio I/O engine.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ConsoleAudioConfig {
@@ -343,6 +367,26 @@ impl ConsoleAudioEngine {
                 supported_sample_rates: vec![48_000],
                 default_sample_rate: 48_000,
             },
+            AudioDeviceInfo {
+                id: "demo-vb-cable".to_string(),
+                name: "CABLE Input (VB-Audio Virtual Cable)".to_string(),
+                host_name: "WASAPI".to_string(),
+                is_asio: false,
+                max_input_channels: 0,
+                max_output_channels: 2,
+                supported_sample_rates: vec![48_000],
+                default_sample_rate: 48_000,
+            },
+            AudioDeviceInfo {
+                id: "demo-bt-jbl".to_string(),
+                name: "Bluetooth JBL Speaker (WASAPI)".to_string(),
+                host_name: "WASAPI".to_string(),
+                is_asio: false,
+                max_input_channels: 0,
+                max_output_channels: 2,
+                supported_sample_rates: vec![48_000],
+                default_sample_rate: 48_000,
+            },
         ];
         self.config.input_device = Some("demo-xone-db2-asio".to_string());
         self.config.output_device = Some("demo-xone-db2-asio".to_string());
@@ -368,6 +412,20 @@ impl ConsoleAudioEngine {
 
     pub fn devices(&self) -> &[AudioDeviceInfo] {
         &self.devices
+    }
+
+    pub fn detected_virtual_cables(&self) -> Vec<&AudioDeviceInfo> {
+        self.devices
+            .iter()
+            .filter(|d| d.max_output_channels > 0 && is_virtual_cable_name(&d.name))
+            .collect()
+    }
+
+    pub fn detected_bluetooth_outputs(&self) -> Vec<&AudioDeviceInfo> {
+        self.devices
+            .iter()
+            .filter(|d| d.max_output_channels > 0 && is_bluetooth_device_name(&d.name))
+            .collect()
     }
 
     pub fn status(&self) -> ConsoleAudioStatus {

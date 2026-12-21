@@ -7,6 +7,7 @@ pub mod console;
 pub mod crate_sync;
 pub mod pipe_door;
 pub mod plugin_host;
+pub mod qr;
 pub mod stems;
 pub mod trellis;
 pub mod ws_door;

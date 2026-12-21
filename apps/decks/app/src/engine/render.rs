@@ -1288,6 +1288,7 @@ impl Engine {
             }
         }
 
+        self.tap_master_scratch.clear();
         for n in 0..frames {
             if let Some(tgt) = self.xf_target {
                 if (self.xfader - tgt).abs() <= fade_step {
@@ -1573,6 +1574,9 @@ impl Engine {
                 }
             }
             let mix = main;
+            if self.tap_master_scratch.len() < self.tap_master_scratch.capacity() {
+                self.tap_master_scratch.push(mix);
+            }
             let o = &mut out[n * channels..(n + 1) * channels];
             o.fill(0.0);
             if channels == 1 {
@@ -1638,6 +1642,15 @@ impl Engine {
             self.rec_meter[c] = rmeter[c].max(self.rec_meter[c] * 0.85);
         }
         self.aux_meter = ameter.max(self.aux_meter * 0.85);
+        if let Some(ref mut tap) = self.decks_pcm_tap {
+            let n = self.tap_master_scratch.len();
+            tap.push_block(
+                self.out_sr.round() as u32,
+                n,
+                &self.tap_master_scratch,
+                &self.deck_buf,
+            );
+        }
         crate::cbmarks::mark(crate::cbmarks::Sec::Mixer);
     }
 }

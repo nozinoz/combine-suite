@@ -27,6 +27,7 @@ pub enum HealthStatus {
 }
 
 impl HealthStatus {
+    #[allow(dead_code)]
     pub fn label(self) -> &'static str {
         match self {
             Self::Live => "LIVE",

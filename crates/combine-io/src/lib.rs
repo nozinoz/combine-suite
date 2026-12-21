@@ -2,6 +2,7 @@
 //!
 //! Boundary rule: zero `egui` or `eframe`.
 
+pub mod decks_audio_tap;
 pub mod door_io;
 pub mod msgpack;
 pub mod photon_ipc;
