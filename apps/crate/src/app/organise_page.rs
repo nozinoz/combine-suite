@@ -423,8 +423,8 @@ impl CrateApp {
                             let (b, _) = ui.allocate_exact_size(egui::vec2(3.0, 22.0), egui::Sense::hover());
                             ui.painter().rect_filled(b, 2.0, colour);
                             ui.vertical(|ui| {
-                                ui.label(RichText::new(title).size(12.5).color(theme::TEXT));
-                                ui.label(RichText::new(sub).size(11.0).color(theme::GREY));
+                                ui.add(egui::Label::new(RichText::new(title).size(12.5).color(theme::TEXT)).truncate());
+                                ui.add(egui::Label::new(RichText::new(sub).size(11.0).color(theme::GREY)).truncate());
                             });
                         });
                     })

@@ -816,4 +816,80 @@ mod tests {
         drop(app);
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    #[test]
+    fn right_panel_stays_340px_with_long_compatibility_partner_title() {
+        let dir = std::env::temp_dir().join(format!("crate-panel-width-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let ctx = egui::Context::default();
+        let mut app = CrateApp::with_ctx(&ctx, dir.clone(), None);
+        let h = app.library.as_ref().ok().expect("library").handle.clone();
+        let run = h.begin_import(combine_library::Role::Prep, "t", "synthetic").unwrap();
+        let p1 = dir.join("track1.wav").display().to_string();
+        let p2 = dir.join("track2.wav").display().to_string();
+        h.import_records(
+            combine_library::Role::Prep,
+            run,
+            vec![
+                combine_library::api::ImportRecord {
+                    title: "Always Wish I Didnt Miss You (Glenn-D Underground Vocal)".into(),
+                    artist: "Tasha LaRae, DJ Spen, John Morales".into(),
+                    bpm: Some(124.0),
+                    key: "8A".into(),
+                    path: p1.clone(),
+                    length_s: Some(385.0),
+                    ..Default::default()
+                },
+                combine_library::api::ImportRecord {
+                    title: "A Very Long Compatible Partner Track Title That Must Ellipsize Inside Badge".into(),
+                    artist: "Partner Artist".into(),
+                    bpm: Some(124.0),
+                    key: "9A".into(),
+                    path: p2.clone(),
+                    length_s: Some(240.0),
+                    ..Default::default()
+                },
+            ],
+        )
+        .unwrap();
+        let uid1 = h.find_by_path(&p1).unwrap().expect("in1");
+        crate::related::forget();
+        app.table.reload_keep(&crate::table::LibrarySource(h));
+        app.sel_row = Some(uid1);
+
+        let mut panel_rect = egui::Rect::NOTHING;
+        let mut input = egui::RawInput::default();
+        input.screen_rect = Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1440.0, 800.0)));
+        let mut out = ctx.run_ui(input, |ui| {
+            panel_rect = egui::Panel::right("details")
+                .exact_size(340.0)
+                .show(ui, |ui| {
+                    app.track_panel_ui(ui);
+                })
+                .response
+                .rect;
+            egui::CentralPanel::default().show(ui, |_ui| {});
+        });
+        out.textures_delta.clear();
+        assert!(
+            (panel_rect.width() - 340.0).abs() <= 1.0 && (panel_rect.left() - 1100.0).abs() <= 1.0,
+            "right panel shrunk/shifted due to overflow: rect={panel_rect:?}"
+        );
+        let mut header_left = None;
+        for cs in &out.shapes {
+            if let egui::epaint::Shape::Text(t) = &cs.shape {
+                if t.galley.text() == "SELECTED TRACK" {
+                    header_left = Some(t.pos.x);
+                }
+            }
+        }
+        let hl = header_left.expect("SELECTED TRACK header rendered");
+        assert!(
+            hl >= panel_rect.left(),
+            "SELECTED TRACK header ({hl}) clipped left of panel ({})",
+            panel_rect.left()
+        );
+        drop(app);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

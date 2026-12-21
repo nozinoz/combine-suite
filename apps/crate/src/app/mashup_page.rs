@@ -194,13 +194,22 @@ pub(super) fn compat_badge_ui(ui: &mut egui::Ui, compat: &mashup::StemCompatibil
         None if compat.severity == mashup::ClashSeverity::Clean => format!("{}% {}", compat.score, compat.severity.mashup_label()),
         None => compat.badge.clone(),
     };
+    let hover = if prefix.is_some() {
+        format!("{label}\n{}", compat.detail)
+    } else {
+        compat.detail.clone()
+    };
+    // Keep the badge within remaining row width so long partner titles never widen a fixed right panel.
+    let max_inner = (ui.available_width() - 18.0).max(24.0);
     egui::Frame::new()
         .fill(fill)
         .stroke(egui::Stroke::new(1.0, stroke))
         .corner_radius(11.0)
         .inner_margin(egui::Margin::symmetric(8, 2))
         .show(ui, |ui| {
-            ui.label(RichText::new(label).size(11.0).color(text_col)).on_hover_text(&compat.detail);
+            ui.set_max_width(max_inner);
+            ui.add(egui::Label::new(RichText::new(label).size(11.0).color(text_col)).truncate())
+                .on_hover_text(hover);
         });
 }
 

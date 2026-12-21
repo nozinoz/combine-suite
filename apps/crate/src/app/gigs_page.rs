@@ -2828,7 +2828,7 @@ impl CrateApp {
         });
         let Some(g) = sel.filter(|_| past) else { return };
         ui.add_space(8.0);
-        ui.label(RichText::new(&g.name).size(15.0).color(theme::TEXT));
+        ui.add(egui::Label::new(RichText::new(&g.name).size(15.0).color(theme::TEXT)).wrap());
         ui.add_space(6.0);
         let (sr, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 10.0), egui::Sense::hover());
         strip(ui.painter(), sr, &g.slots);
@@ -2838,7 +2838,7 @@ impl CrateApp {
                 ui.allocate_ui_with_layout(egui::vec2(110.0, 18.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
                     ui.label(RichText::new(k).size(12.0).color(theme::GREY));
                 });
-                ui.label(RichText::new(v).size(12.0).color(theme::TEXT));
+                ui.add(egui::Label::new(RichText::new(v).size(12.0).color(theme::TEXT)).truncate());
             });
         };
         if let Some(d) = &g.date {
