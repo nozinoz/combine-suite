@@ -5,22 +5,24 @@ Architecture, requirements, user guides, and archived planning/handoff records f
 - **Repository:** `nozinoz/combine-suite` (monorepo)
 - **Releases:** `nozinoz/combine-suite-releases` (signed manifests & component archives)
 
-## Current Shipped Versions
+## Current Shipped Versions *(per [CHANGELOG.md](../CHANGELOG.md))*
 
 | Component | App Path | Current Version | Role |
 |---|---|---:|---|
-| **DECKS** | `apps/decks/` | `v2.1.4` | 4/8-deck live DJ performance, stems, mixer & ASIO engine |
-| **Combine Crate** | `apps/crate/` | `v0.5.4` | 100k-track library, forensics, stem mashups, gigs & export |
-| **Combine Console** | `apps/console/` | `v0.5.2` | FOH workstation, Show Control, Show Recorder & broadcast |
-| **Combine Package Manager** | `apps/package-manager/` | `v0.5.5` | Unified installer, delta updater, diagnostics & community hub |
-| **Combine Link** | `apps/combine-link/` | `v0.3.2` | LAN sync, Pro DJ Link, Stage Link clock/audio & Assist bridge |
-| **Combine Assist** | `apps/assist/` | `v0.3.1` | Local MCP co-pilot (strictly read-only SQLite) |
-| **Combine Synth** | `apps/synth/` | `v0.3.1` | 16-pad Drum/Synth Groovebox & 16-step sequencer |
-| **Trellis** | `apps/trellis/` | `v0.3.1` | Controller cue & BeatTick automation studio |
-| **Combine Kit** | `apps/kit/` | `v0.3.1` | Clean-room DSP, Stage Link & plugin verification bench |
+| **DECKS** | `apps/decks/` | `v2.3.1` | 4/8-deck live DJ performance, stems, ASIO, VST3/CLAP rack & SHM tap |
+| **Combine Crate** | `apps/crate/` | `v0.7.1` | 100k-track library, forensics, stem mashups, gigs & export |
+| **Combine Console** | `apps/console/` | `v0.7.1` | Session View FOH desk, loopback router, bus DSP, VST3/CLAP rack & broadcast |
+| **Combine Package Manager** | `apps/package-manager/` | `v0.7.0` | Unified installer, Ed25519 signing, `.cdelta` rollback & diagnostics |
+| **Combine Link** | `apps/combine-link/` | `v0.5.0` | LAN sync, Pro DJ Link, Stage Link clock/audio & Assist bridge |
+| **Combine Assist** | `apps/assist/` | `v0.5.0` | Local MCP co-pilot (strictly read-only SQLite) |
+| **Combine:Forage** *(was `Combine Synth`)* | `apps/synth/` | `v0.5.0` | Merging `Forage` (`V2-122`/`V2-097`) & `Synth`; transitioning to clean-room Maschine 3 parity ([CHARTER](../apps/synth/CHARTER.md)) |
+| **Trellis** | `apps/trellis/` | `v0.5.0` | Controller cue & BeatTick automation studio |
+| **Combine Kit** | `apps/kit/` | `v0.3.3` | Clean-room DSP, Stage Link & plugin verification bench |
+| **Bloom (`V2-096`)** | — | *Parked* | Standalone synth + plugin workstation (parked per `2026-12-22` decision) |
 
 ## Key Documentation
 
+- [Active Roadmap](ROADMAP.md) — reconciled suite baseline, `Combine:Forage` decisions (`2026-12-22`), and ordered execution plan.
 - [Executable Operating Model](OPERATING-MODEL.md) — workspace concurrency, compute allocation, and build-slot rules.
 - [User Guide](docs/USER-GUIDE.md) & [Any-Rig User Guide](docs/USER-GUIDE-any-rig.md) — setup and live-rig guidance.
 - [Requirements](requirements/) — active feature specs (`console-live-sound-expansion.md`, `lan-device-sync.md`, `unified-deck-editor.md`).
