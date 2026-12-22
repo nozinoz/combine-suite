@@ -60,7 +60,7 @@ impl ComponentId {
             Self::Assist => "Combine Assist",
             Self::Link => "Combine Link",
             Self::PackageManager => "Package Manager",
-            Self::Synth => "Combine Synth",
+            Self::Synth => "Combine:Forage",
         }
     }
 
@@ -74,7 +74,7 @@ impl ComponentId {
             Self::Assist => "Local MCP assistant for set prep.",
             Self::Link => "LAN library/gig sync, audio, MIDI, telemetry & Combine Assist bridge.",
             Self::PackageManager => "Unified suite installer & updater.",
-            Self::Synth => "16-pad Drum & Synth Groovebox, 2-op FM Poly Synth & 16-step sequencer.",
+            Self::Synth => "Beat-making workstation, 16-Sound sampler/synth, and FX rack (FreqShifter, Reflex, EQ).",
         }
     }
 
@@ -175,5 +175,12 @@ mod tests {
             ..rel
         };
         assert_eq!(check_update(Some(SemVer::parse("1.2.0").unwrap()), &future), UpdateStatus::IncompatibleApi);
+    }
+
+    #[test]
+    fn synth_component_uses_forage_branding_with_synth_slug() {
+        assert_eq!(ComponentId::Synth.slug(), "synth");
+        assert_eq!(ComponentId::Synth.display_name(), "Combine:Forage");
+        assert!(ComponentId::Synth.description().contains("FX rack"));
     }
 }

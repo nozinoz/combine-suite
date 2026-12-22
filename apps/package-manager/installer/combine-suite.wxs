@@ -96,7 +96,7 @@
       </Component>
       <Component Id="CmpSynthExe" Directory="DIR_SYNTH" Guid="3F5F29D2-1208-49A1-A9DE-0A2E4B5D7F07">
         <File Id="FileSynthExe" Source="$(var.StageDir)\bin\synth\synth.exe" KeyPath="yes" />
-        <Shortcut Id="ShortcutSynth" Directory="STARTMENU_COMBINE" Name="Combine Synth" WorkingDirectory="DIR_SYNTH" Advertise="no" />
+        <Shortcut Id="ShortcutSynth" Directory="STARTMENU_COMBINE" Name="Combine:Forage" WorkingDirectory="DIR_SYNTH" Advertise="no" />
       </Component>
       <Component Id="CmpTrellisExe" Directory="DIR_TRELLIS" Guid="3F5F29D2-1208-49A1-A9DE-0A2E4B5D7F08">
         <File Id="FileTrellisExe" Source="$(var.StageDir)\bin\trellis\trellis.exe" KeyPath="yes" />

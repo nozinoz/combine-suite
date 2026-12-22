@@ -44,7 +44,7 @@ Name: "crate"; Description: "Crate — 100k-Track Library, Forensics & Mashup"; 
 Name: "console"; Description: "Combine Console — FOH Workstation & Broadcast"; Types: full foh
 Name: "link"; Description: "Combine Link — LAN Sync, Pro DJ Link & Mobile Bus"; Types: full dj foh
 Name: "assist"; Description: "Combine Assist — Local MCP Set-Prep Co-Pilot"; Types: full
-Name: "synth"; Description: "Combine Synth — 16-Pad Groovebox & FM Synth"; Types: full
+Name: "synth"; Description: "Combine:Forage — Beat Workstation, 16-Sound Groovebox & FX Rack"; Types: full
 Name: "trellis"; Description: "Trellis — Controller Cue & BeatTick Studio"; Types: full
 Name: "kit"; Description: "Combine Kit — DSP & Stage Link Test Bench"; Types: full
 
@@ -70,7 +70,7 @@ Name: "{group}\Combine Crate"; Filename: "{app}\bin\crate\crate.exe"; Components
 Name: "{group}\Combine Console"; Filename: "{app}\bin\console\console.exe"; Components: console
 Name: "{group}\Combine Link"; Filename: "{app}\bin\link\combine-link.exe"; Components: link
 Name: "{group}\Combine Assist"; Filename: "{app}\bin\assist\combine-assist.exe"; Components: assist
-Name: "{group}\Combine Synth"; Filename: "{app}\bin\synth\synth.exe"; Components: synth
+Name: "{group}\Combine:Forage"; Filename: "{app}\bin\synth\synth.exe"; Components: synth
 Name: "{group}\Trellis"; Filename: "{app}\bin\trellis\trellis.exe"; Components: trellis
 Name: "{group}\Combine Kit"; Filename: "{app}\bin\kit\combine-kit.exe"; Components: kit
 

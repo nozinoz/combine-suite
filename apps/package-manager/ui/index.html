@@ -788,7 +788,7 @@
       { slug: "trellis", name: "Trellis", description: "Controller cue, BeatTick automation & PerfCapture studio.", status: "not_installed", installed_version: null, available_version: "0.5.0", download_url: "https://github.com/nozinoz/combine-suite-releases/releases/download/trellis-v0.5.0/trellis-v0.5.0-win64.zip", published_at: "2026-12-20T00:00:00Z", size_bytes: 11779583, disk_bytes: 0 },
       { slug: "kit", name: "Combine Kit", description: "Clean-room DSP, Stage Link & VST3 IPC verification bench.", status: "not_installed", installed_version: null, available_version: "0.3.3", download_url: "https://github.com/nozinoz/combine-suite-releases/releases/download/kit-v0.3.3/kit-v0.3.3-win64.zip", published_at: "2026-12-20T00:00:00Z", size_bytes: 13373616, disk_bytes: 0 },
       { slug: "assist", name: "Combine Assist", description: "Read-only autonomous studio drafts, forensics & MCP co-pilot.", status: "not_installed", installed_version: null, available_version: "0.5.0", download_url: "https://github.com/nozinoz/combine-suite-releases/releases/download/assist-v0.5.0/assist-v0.5.0-win64.zip", published_at: "2026-12-20T00:00:00Z", size_bytes: 12156968, disk_bytes: 0 },
-      { slug: "synth", name: "Combine Synth", description: "16-pad Drum & Synth Groovebox, 2-op FM Poly Synth & 16-step sequencer.", status: "not_installed", installed_version: null, available_version: "0.5.0", download_url: "https://github.com/nozinoz/combine-suite-releases/releases/download/synth-v0.5.0/synth-v0.5.0-win64.zip", published_at: "2026-12-20T00:00:00Z", size_bytes: 11980198, disk_bytes: 0 }
+      { slug: "synth", name: "Combine:Forage", description: "Beat-making workstation, 16-Sound sampler/synth, and FX rack (FreqShifter, Reflex, EQ).", status: "not_installed", installed_version: null, available_version: "0.5.0", download_url: "https://github.com/nozinoz/combine-suite-releases/releases/download/synth-v0.5.0/synth-v0.5.0-win64.zip", published_at: "2026-12-20T00:00:00Z", size_bytes: 11980198, disk_bytes: 0 }
     ];
 
     let currentApps = [];
@@ -835,6 +835,15 @@
       if (!bytes || bytes <= 0) return "";
       const mb = bytes / (1024 * 1024);
       return mb >= 1 ? `${mb.toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`;
+    }
+
+    function formatLibrarySize(bytes) {
+      if (!bytes || bytes <= 0) return "0 KB";
+      const gb = bytes / (1024 * 1024 * 1024);
+      if (gb >= 1) return `${gb.toFixed(2)} GB`;
+      const mb = bytes / (1024 * 1024);
+      if (mb >= 1) return `${mb.toFixed(1)} MB`;
+      return `${Math.max(1, Math.round(bytes / 1024))} KB`;
     }
 
     function formatReleaseDate(iso) {
@@ -1749,8 +1758,26 @@
       let packsNotice = null;
       let communityNotice = null;
       let stemsBusy = false;
+      let forageBusy = false;
+      let forageProgressState = null;
       let stemsStatus = { installed: false, models_dir: "AppData\\Roaming\\Harvesta\\models", file_count: 0, disk_bytes: 0 };
       let photonStatus = { installed: false, exe_path: "", models_dir: "C:\\Users\\Public\\Documents\\BorisFX\\iZotope\\models", model_count: 0, backends: [] };
+      let forageStatus = {
+        installed: false,
+        managed_installed: false,
+        local_linked: false,
+        status_kind: "ready",
+        pack_dir: "AppData\\Local\\Combine\\packs\\forage-library",
+        local_library_dir: "C:\\Users\\Public\\Documents\\Maschine 2 Library",
+        active_paths: [],
+        managed_sample_count: 0,
+        managed_disk_bytes: 0,
+        local_sample_count: 0,
+        local_disk_bytes: 0,
+        sample_count: 0,
+        disk_bytes: 0,
+        manifest_url: ""
+      };
       let communityKindFilter = "all"; // "all" | "preset" | "controller_map" | "theme"
       let communityItems = [];
 
@@ -1804,7 +1831,7 @@
                   <select id="imp-app" style="width:100%;margin-top:4px;background:#0e0e11;border:1px solid #27272f;border-radius:5px;padding:7px;color:#f4f4f5;">
                     <option value="decks">DECKS</option>
                     <option value="console">Combine Console</option>
-                    <option value="synth">Combine Synth</option>
+                    <option value="synth">Combine:Forage</option>
                     <option value="crate">Crate</option>
                     <option value="package-manager">Package Manager</option>
                   </select>
@@ -1971,6 +1998,90 @@
         renderCommunityPanel();
       };
 
+      const openImportForageModal = () => {
+        closeAllModalsAndMenus();
+        const modal = document.createElement("div");
+        modal.className = "modal-backdrop";
+        const defaultLib = forageStatus?.local_library_dir || "C:\\Users\\Public\\Documents\\Maschine 2 Library";
+        modal.innerHTML = `
+          <div style="width:500px;max-width:92vw;background:#141418;border:1px solid #2e2e36;border-radius:10px;padding:22px;color:#f4f4f5;box-shadow:0 24px 64px rgba(0,0,0,0.75);">
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
+              <strong>Import / Link Combine:Forage Sound Library</strong>
+              <button id="forage-imp-close" class="icon-btn">✕</button>
+            </div>
+            <div style="font-size:12px;color:#a1a1aa;line-height:1.5;margin-bottom:12px;">
+              Install a local <span class="mono">.zip</span> sound pack into <span class="mono">${escapeHtml(forageStatus?.pack_dir || "packs\\forage-library")}</span>, or link an existing sample library folder read-only (such as <span class="mono">Maschine 2 Library</span>).
+            </div>
+            <div style="display:flex;flex-direction:column;gap:10px;font-size:12px;">
+              <label>Pack Archive (.zip) or Library Folder Path
+                <input id="forage-imp-src" type="text" value="${escapeHtml(defaultLib)}" placeholder="Choose a .zip pack or paste a library folder path…" style="width:100%;margin-top:5px;font-family:Consolas,monospace;font-size:11px;background:#0e0e11;border:1px solid #27272f;border-radius:5px;padding:7px 8px;color:#e4e4e7;" />
+              </label>
+              <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                <button id="forage-pick-zip" type="button" class="btn-open" style="flex:1;min-width:130px;padding:6px 10px;">Choose .zip Pack…</button>
+                <button id="forage-pick-dir" type="button" class="btn-open" style="flex:1;min-width:130px;padding:6px 10px;">Choose Folder…</button>
+              </div>
+              <div id="forage-imp-err" style="font-size:11px;color:var(--danger);min-height:14px;"></div>
+              <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:4px;">
+                <button id="forage-imp-cancel" class="btn-open" style="min-width:80px;">Cancel</button>
+                <button id="forage-imp-submit" class="btn-install" style="min-width:132px;">Import / Link</button>
+              </div>
+            </div>
+          </div>
+        `;
+        modal.onclick = (e) => { if (e.target === modal) modal.remove(); };
+        document.body.appendChild(modal);
+        document.getElementById("forage-imp-close").onclick = () => modal.remove();
+        document.getElementById("forage-imp-cancel").onclick = () => modal.remove();
+
+        const pickSource = async (pickFolder) => {
+          const errEl = document.getElementById("forage-imp-err");
+          errEl.textContent = "";
+          const p = invokeTauri("pick_forage_pack_source", { pickFolder });
+          if (!p) {
+            errEl.textContent = "Native file picker requires the desktop app.";
+            return;
+          }
+          try {
+            const picked = await p;
+            if (picked) document.getElementById("forage-imp-src").value = picked;
+          } catch (err) {
+            errEl.textContent = `${err}`;
+          }
+        };
+        document.getElementById("forage-pick-zip").onclick = () => pickSource(false);
+        document.getElementById("forage-pick-dir").onclick = () => pickSource(true);
+
+        document.getElementById("forage-imp-submit").onclick = async () => {
+          const srcPath = document.getElementById("forage-imp-src").value.trim();
+          const errEl = document.getElementById("forage-imp-err");
+          if (!srcPath) {
+            errEl.textContent = "Please choose a .zip sound pack or local library folder.";
+            return;
+          }
+          if (currentConfig.gig_lock) {
+            errEl.textContent = "Gig Lock is enabled — library imports and links are paused.";
+            return;
+          }
+          const submitBtn = document.getElementById("forage-imp-submit");
+          submitBtn.disabled = true;
+          submitBtn.textContent = "WORKING…";
+          errEl.textContent = "";
+          try {
+            const p = invokeTauri("import_forage_library_pack", { sourcePath: srcPath });
+            if (!p) throw new Error("Tauri backend unavailable");
+            const msg = await p;
+            modal.remove();
+            logActivity(msg);
+            setStatus(msg);
+            await refreshStemsStatus();
+          } catch (err) {
+            errEl.textContent = `${err}`;
+            submitBtn.disabled = false;
+            submitBtn.textContent = "Import / Link";
+          }
+        };
+      };
+
       const renderPacksCard = () => {
         if (!packsNotice) return;
         const installed = Boolean(stemsStatus?.installed);
@@ -2007,15 +2118,45 @@
           ? `Detected ${photonStatus.model_count} .model4 model(s) · Backends: <span class="mono">${escapeHtml(photonBackends)}</span><br/>Executable: <span class="mono">${escapeHtml(photonStatus.exe_path)}</span><br/>Models: <span class="mono">${escapeHtml(photonStatus.models_dir)}</span>`
           : `Optional third-party authorized runtime (checked at <span class="mono">${escapeHtml(photonStatus?.models_dir || "C:\\Users\\Public\\Documents\\BorisFX\\iZotope\\models")}</span>). When not installed, DECKS and Crate automatically use the built-in Stems Engine above.`;
 
+        const fManaged = Boolean(forageStatus?.managed_installed);
+        const fLocal = Boolean(forageStatus?.local_linked);
+        const fPillClass = forageBusy ? "avail" : (fManaged || fLocal) ? "installed" : "ready";
+        const fPillText = forageBusy
+          ? "INSTALLING…"
+          : fManaged
+            ? "INSTALLED"
+            : fLocal
+              ? "LOCAL LIBRARY LINKED"
+              : "READY TO INSTALL";
+        const fPrimaryClass = forageBusy ? "btn-install btn-busy" : (fManaged || fLocal) ? "btn-open" : "btn-install";
+        const fPrimaryText = forageBusy ? "INSTALLING…" : fManaged ? "VERIFY / REPAIR" : "INSTALL";
+
+        const fMetaParts = [];
+        if (fManaged) {
+          fMetaParts.push(`Managed pack: <strong>${forageStatus.managed_sample_count.toLocaleString()}</strong> audio samples (${formatLibrarySize(forageStatus.managed_disk_bytes)}) at <span class="mono">${escapeHtml(forageStatus.pack_dir)}</span>`);
+        }
+        if (fLocal) {
+          fMetaParts.push(`Local library: <strong>${forageStatus.local_sample_count.toLocaleString()}</strong> audio samples (${formatLibrarySize(forageStatus.local_disk_bytes)}) at <span class="mono">${escapeHtml(forageStatus.local_library_dir)}</span>`);
+        }
+        if (!fManaged && !fLocal) {
+          fMetaParts.push(`Installs clean-room factory drums, synths &amp; one-shots to <span class="mono">${escapeHtml(forageStatus.pack_dir)}</span>, or links an authorized local library (<span class="mono">${escapeHtml(forageStatus.local_library_dir)}</span>).`);
+        }
+        if (Array.isArray(forageStatus?.active_paths) && forageStatus.active_paths.length > 0) {
+          fMetaParts.push(`Active discovery: <span class="mono">${escapeHtml(forageStatus.active_paths.join(" · "))}</span>`);
+        }
+        const fProgShow = forageBusy || Boolean(forageProgressState);
+        const fProgText = forageProgressState?.text || "Checking Forage Sound Library manifest…";
+        const fProgPct = Number.isFinite(forageProgressState?.pct) ? forageProgressState.pct : 15;
+
         packsNotice.innerHTML = `
-          <div style="display:flex;flex-direction:column;gap:12px;">
-            <div style="border:1px solid var(--border-subtle);background:var(--bg-surface);border-radius:8px;padding:16px 20px;display:flex;justify-content:space-between;align-items:center;gap:16px;">
-              <div>
-                <div style="display:flex;align-items:center;gap:10px;">
+          <div style="display:flex;flex-direction:column;gap:10px;">
+            <div style="border:1px solid var(--border-subtle);background:var(--bg-surface);border-radius:8px;padding:14px 18px;display:flex;justify-content:space-between;align-items:center;gap:14px;">
+              <div style="min-width:0;flex:1;">
+                <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
                   <div style="font-size:14px;font-weight:700;color:var(--text-primary);">Stems Engine (HT-Demucs + ONNX Runtime)</div>
                   <span class="status-pill ${pillClass}">${pillText}</span>
                 </div>
-                <div style="font-size:12px;color:var(--text-muted);margin-top:4px;">Enables 4-stem separation (Vocals, Drums, Bass, Other) in <strong>DECKS</strong> and <strong>Crate</strong>. Requires <span class="mono">onnxruntime.dll</span>, <span class="mono">htdemucs.onnx</span>, <span class="mono">htdemucs_ft-3.onnx</span>, and OpenVINO runtime in <span class="mono">${escapeHtml(dirText)}</span>${escapeHtml(sizeText)}.</div>
+                <div style="font-size:11.5px;color:var(--text-muted);margin-top:4px;line-height:1.45;">Enables 4-stem separation (Vocals, Drums, Bass, Other) in <strong>DECKS</strong> and <strong>Crate</strong>. Requires <span class="mono">onnxruntime.dll</span>, <span class="mono">htdemucs.onnx</span>, <span class="mono">htdemucs_ft-3.onnx</span>, and OpenVINO runtime in <span class="mono">${escapeHtml(dirText)}</span>${escapeHtml(sizeText)}.</div>
                 <div id="stems-progress-line" style="font-size:11px;color:var(--accent);margin-top:6px;display:none;"></div>
               </div>
               <div style="display:flex;align-items:center;gap:8px;flex-shrink:0;">
@@ -2023,17 +2164,38 @@
                 <button id="btn-install-stems" class="${btnClass}" style="min-width:142px;" ${stemsBusy ? "disabled" : ""}>${btnText}</button>
               </div>
             </div>
-            <div style="border:1px solid var(--border-subtle);background:var(--bg-surface);border-radius:8px;padding:16px 20px;display:flex;justify-content:space-between;align-items:center;gap:16px;">
-              <div>
-                <div style="display:flex;align-items:center;gap:10px;">
+            <div style="border:1px solid var(--border-subtle);background:var(--bg-surface);border-radius:8px;padding:14px 18px;display:flex;justify-content:space-between;align-items:center;gap:14px;">
+              <div style="min-width:0;flex:1;">
+                <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
                   <div style="font-size:14px;font-weight:700;color:var(--text-primary);">Photon Stems Runtime (BorisFX / iZotope Photon)</div>
                   <span class="status-pill ${photonPillClass}">${photonPillText}</span>
                 </div>
-                <div style="font-size:12px;color:var(--text-muted);margin-top:4px;line-height:1.5;">${photonMeta}</div>
+                <div style="font-size:11.5px;color:var(--text-muted);margin-top:4px;line-height:1.45;">${photonMeta}</div>
               </div>
               <div style="display:flex;align-items:center;gap:8px;flex-shrink:0;">
                 ${photonInstalled ? `<button id="btn-open-photon-folder" class="btn-open" style="min-width:118px;">OPEN MODELS</button>` : ""}
                 <button id="btn-rescan-photon" class="btn-open" style="min-width:96px;">RE-SCAN</button>
+              </div>
+            </div>
+            <div id="forage-library-card" style="border:1px solid var(--border-subtle);background:var(--bg-surface);border-radius:8px;padding:14px 18px;display:flex;justify-content:space-between;align-items:center;gap:16px;">
+              <div style="min-width:0;flex:1;">
+                <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+                  <div style="font-size:14px;font-weight:700;color:var(--text-primary);">Combine:Forage Sound &amp; Sample Library</div>
+                  <span id="forage-status-pill" class="status-pill ${fPillClass}">${fPillText}</span>
+                </div>
+                <div style="font-size:11.5px;color:var(--text-muted);margin-top:4px;line-height:1.45;">${fMetaParts.join("<br/>")}</div>
+                <div id="forage-progress-wrap" style="margin-top:7px;display:${fProgShow ? "block" : "none"};">
+                  <div id="forage-progress-line" style="font-size:11px;color:var(--accent);margin-bottom:4px;">${escapeHtml(fProgText)}</div>
+                  <div style="height:5px;background:var(--bg-canvas);border:1px solid var(--border-subtle);border-radius:999px;overflow:hidden;">
+                    <div id="forage-progress-bar" style="height:100%;width:${fProgPct}%;background:var(--accent);transition:width 0.15s ease;"></div>
+                  </div>
+                </div>
+              </div>
+              <div style="display:grid;grid-template-columns:repeat(2,auto);gap:6px;flex-shrink:0;">
+                <button id="btn-install-forage" class="${fPrimaryClass}" style="min-width:124px;padding:6px 11px;" ${forageBusy ? "disabled" : ""}>${fPrimaryText}</button>
+                <button id="btn-import-forage" class="btn-open" style="min-width:124px;padding:6px 11px;" ${forageBusy ? "disabled" : ""}>IMPORT / LINK…</button>
+                <button id="btn-open-forage-folder" class="btn-open" style="min-width:124px;padding:6px 11px;" ${forageBusy ? "disabled" : ""}>OPEN FOLDER</button>
+                <button id="btn-rescan-forage" class="btn-open" style="min-width:124px;padding:6px 11px;" ${forageBusy ? "disabled" : ""}>RE-SCAN</button>
               </div>
             </div>
           </div>`;
@@ -2104,11 +2266,75 @@
             await refreshStemsStatus();
           }
         };
+
+        const openForageBtn = document.getElementById("btn-open-forage-folder");
+        if (openForageBtn) {
+          openForageBtn.onclick = async () => {
+            try {
+              const msg = await invokeTauri("open_install_folder", { slug: "forage-library" });
+              if (msg) setStatus(msg);
+            } catch (err) {
+              setStatus(`Failed to open Forage library folder: ${err}`);
+            }
+          };
+        }
+
+        const rescanForageBtn = document.getElementById("btn-rescan-forage");
+        if (rescanForageBtn) {
+          rescanForageBtn.onclick = async () => {
+            setStatus("Scanning Combine:Forage Sound & Sample Library paths…");
+            await refreshStemsStatus();
+            if (forageStatus?.managed_installed) {
+              setStatus(`Combine:Forage Sound Library installed (${forageStatus.managed_sample_count.toLocaleString()} samples)`);
+            } else if (forageStatus?.local_linked) {
+              setStatus(`Local sound library linked (${forageStatus.local_sample_count.toLocaleString()} samples at ${forageStatus.local_library_dir})`);
+            } else {
+              setStatus("Combine:Forage Sound Library ready to install or link");
+            }
+          };
+        }
+
+        const importForageBtn = document.getElementById("btn-import-forage");
+        if (importForageBtn) {
+          importForageBtn.onclick = () => openImportForageModal();
+        }
+
+        const installForageBtn = document.getElementById("btn-install-forage");
+        if (installForageBtn) {
+          installForageBtn.onclick = async () => {
+            if (forageBusy) return;
+            if (currentConfig.gig_lock) {
+              setStatus("Gig Lock is enabled — Combine:Forage Sound Library install is frozen.");
+              return;
+            }
+            forageBusy = true;
+            forageProgressState = { text: "Checking Combine:Forage Sound Library manifest…", pct: 8 };
+            renderPacksCard();
+            setStatus("Installing Combine:Forage Sound & Sample Library…");
+            try {
+              const p = invokeTauri("install_forage_library_pack", { manifestUrl: null });
+              if (!p) throw new Error("Tauri backend unavailable");
+              const msg = await p;
+              forageProgressState = { text: msg, pct: 100 };
+              setStatus(msg);
+              logActivity(msg);
+            } catch (err) {
+              const msg = `Forage Sound Library install failed: ${err}`;
+              forageProgressState = null;
+              setStatus(msg);
+              logActivity(msg);
+            } finally {
+              forageBusy = false;
+              await refreshStemsStatus();
+            }
+          };
+        }
       };
 
       const refreshStemsStatus = async () => {
         const pStems = invokeTauri("get_stems_status");
         const pPhoton = invokeTauri("get_photon_runtime_status");
+        const pForage = invokeTauri("get_forage_pack_status");
         if (pStems) {
           try {
             stemsStatus = await pStems;
@@ -2117,6 +2343,11 @@
         if (pPhoton) {
           try {
             photonStatus = await pPhoton;
+          } catch {}
+        }
+        if (pForage) {
+          try {
+            forageStatus = await pForage;
           } catch {}
         }
         renderPacksCard();
@@ -2140,6 +2371,33 @@
             progLine.textContent = msg;
           }
         });
+
+        window.__TAURI__.event.listen("forage-pack-progress", (ev) => {
+          const d = ev?.payload;
+          if (!d) return;
+          let msg = "Checking Combine:Forage Sound Library manifest…";
+          let pct = 10;
+          if (d.stage === "downloading" && d.file) {
+            pct = d.total_bytes > 0 ? Math.min(100, Math.round((d.done_bytes * 100) / d.total_bytes)) : 25;
+            const mbDone = (d.done_bytes / (1024 * 1024)).toFixed(1);
+            const mbTotal = d.total_bytes > 0 ? ` / ${(d.total_bytes / (1024 * 1024)).toFixed(1)} MB` : "";
+            msg = `Downloading ${d.file} (${d.index + 1}/${Math.max(1, d.count)}) · ${mbDone}${mbTotal} (${pct}%)`;
+          } else if (d.stage === "extracting") {
+            pct = 92;
+            msg = `Extracting ${d.file || "Forage Sound Library"}…`;
+          } else if (d.stage === "done") {
+            pct = 100;
+            msg = "Verified and activated Combine:Forage Sound Library.";
+          }
+          forageProgressState = { text: msg, pct };
+          setStatus(msg);
+          const wrapEl = document.getElementById("forage-progress-wrap");
+          const lineEl = document.getElementById("forage-progress-line");
+          const barEl = document.getElementById("forage-progress-bar");
+          if (wrapEl) wrapEl.style.display = "block";
+          if (lineEl) lineEl.textContent = msg;
+          if (barEl) barEl.style.width = `${pct}%`;
+        });
       }
 
       const activateTab = async (tabName) => {
@@ -2154,7 +2412,7 @@
         if (tabName === "packs") {
           if (!packsNotice) {
             packsNotice = document.createElement("div");
-            packsNotice.style.cssText = "padding:24px 0;color:var(--text-secondary);";
+            packsNotice.style.cssText = "padding:14px 0;color:var(--text-secondary);";
             tableEl.parentElement.appendChild(packsNotice);
           }
           packsNotice.style.display = "block";
@@ -2173,6 +2431,11 @@
       tabPacks.onclick = () => activateTab("packs");
       tabCommunity.onclick = () => activateTab("community");
       tabApps.onclick = () => activateTab("apps");
+
+      const initialTab = (new URLSearchParams(window.location.search).get("tab") || window.location.hash.replace(/^#/, "")).toLowerCase();
+      if (initialTab === "packs" || initialTab === "community") {
+        activateTab(initialTab);
+      }
     }
 
     async function runOneClickDiagnosticsExport(feedbackEl = null) {

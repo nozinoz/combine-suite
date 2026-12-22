@@ -13,16 +13,20 @@ use combine_package_manager::manifest::{
     archive_for_rollback, build_component_views, build_component_views_from_manifest,
     component_exe_name, config_path, default_suite_manifest, download_release_asset,
     ensure_start_menu_shortcut, export_offline_bundle as write_offline_bundle,
-    fetch_github_releases_manifest, fetch_manifest_url, get_photon_runtime_status as probe_photon_runtime_status,
-    get_stems_engine_status, import_offline_bundle as read_offline_bundle, install_dir_for,
+    fetch_github_releases_manifest, fetch_manifest_url, forage_library_paths_file,
+    forage_local_library_dir, forage_pack_dir, get_forage_pack_status_in,
+    get_photon_runtime_status as probe_photon_runtime_status, get_stems_engine_status,
+    import_forage_library_pack_in, import_offline_bundle as read_offline_bundle, install_dir_for,
     install_downloaded_asset, installed_state_path, is_component_process_running, keygen_ed25519,
-    list_component_releases as fetch_component_releases, load_config, load_installed_versions,
-    load_manifest_file, manifest_cache_path, record_installed_version, remove_start_menu_shortcut,
+    link_local_forage_library_in, list_component_releases as fetch_component_releases, load_config,
+    load_forage_library_paths_in, load_installed_versions, load_manifest_file,
+    manifest_cache_path, record_installed_version, remove_start_menu_shortcut,
     resolve_install_root, restore_rollback, save_config as write_config, save_manifest_file,
-    sign_manifest_ed25519, stems_models_dir, sync_stems_models, sync_windows_startup,
-    verify_manifest_ed25519, ComponentView, PackageManagerConfig, PhotonRuntimeStatus,
-    ReleaseEntry, StemsStatus, DEFAULT_GITHUB_REPO, RELEASE_PUBLIC_KEY_ED25519,
-    STEMS_MODEL_MANIFEST_URL,
+    sign_manifest_ed25519, stems_models_dir, sync_forage_library_pack_and_paths_in,
+    sync_forage_library_paths_in, sync_stems_models, sync_windows_startup, verify_manifest_ed25519,
+    ComponentView, ForageLibraryPackStatus, PackageManagerConfig, PhotonRuntimeStatus,
+    ReleaseEntry, StemsStatus, DEFAULT_GITHUB_REPO, FORAGE_PACK_MANIFEST_URL,
+    RELEASE_PUBLIC_KEY_ED25519, STEMS_MODEL_MANIFEST_URL,
 };
 use combine_package_manager::registry::{
     community_root_for, default_community_registry_path, import_local_community_file,
@@ -469,6 +473,114 @@ fn get_photon_runtime_status() -> PhotonRuntimeStatus {
 }
 
 #[tauri::command]
+async fn get_forage_pack_status() -> Result<ForageLibraryPackStatus, String> {
+    tauri::async_runtime::spawn_blocking(|| {
+        let managed = forage_pack_dir();
+        let local = forage_local_library_dir();
+        let paths_file = forage_library_paths_file();
+        let status = get_forage_pack_status_in(&managed, &local, &paths_file);
+        if status.managed_installed || status.local_linked {
+            let existing = load_forage_library_paths_in(&paths_file);
+            if !paths_file.is_file() || existing.active_sample_paths != status.active_paths {
+                let _ = sync_forage_library_paths_in(&paths_file, &managed, &local);
+                return get_forage_pack_status_in(&managed, &local, &paths_file);
+            }
+        }
+        status
+    })
+    .await
+    .map_err(|e| format!("Forage library probe failed: {e}"))
+}
+
+#[tauri::command]
+async fn install_forage_library_pack(
+    app: tauri::AppHandle,
+    manifest_url: Option<String>,
+) -> Result<String, String> {
+    if load_config(&config_path()).gig_lock {
+        return Err("Gig Lock is enabled — installs and updates are frozen.".to_string());
+    }
+    let _lock = InstallLockGuard::acquire("forage-library")?;
+    let url = manifest_url
+        .filter(|u| !u.trim().is_empty())
+        .unwrap_or_else(|| FORAGE_PACK_MANIFEST_URL.to_string());
+
+    tauri::async_runtime::spawn_blocking(move || {
+        let managed = forage_pack_dir();
+        let local = forage_local_library_dir();
+        let paths_file = forage_library_paths_file();
+        sync_forage_library_pack_and_paths_in(&url, &managed, &local, &paths_file, |prog| {
+            let _ = app.emit("forage-pack-progress", prog);
+        })
+    })
+    .await
+    .map_err(|e| format!("Forage Sound Library install task failed: {e}"))?
+}
+
+#[tauri::command]
+async fn import_forage_library_pack(source_path: String) -> Result<String, String> {
+    if load_config(&config_path()).gig_lock {
+        return Err("Gig Lock is enabled — library imports are frozen.".to_string());
+    }
+    let _lock = InstallLockGuard::acquire("forage-library")?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let src = PathBuf::from(source_path.trim().trim_matches('"'));
+        import_forage_library_pack_in(
+            &src,
+            &forage_pack_dir(),
+            &forage_library_paths_file(),
+            &forage_local_library_dir(),
+        )
+    })
+    .await
+    .map_err(|e| format!("Forage library import task failed: {e}"))?
+}
+
+#[tauri::command]
+async fn link_local_forage_library(folder_path: Option<String>) -> Result<String, String> {
+    if load_config(&config_path()).gig_lock {
+        return Err("Gig Lock is enabled — library linking is frozen.".to_string());
+    }
+    let _lock = InstallLockGuard::acquire("forage-library")?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let target = folder_path
+            .as_deref()
+            .map(|s| s.trim().trim_matches('"'))
+            .filter(|s| !s.is_empty())
+            .map(PathBuf::from)
+            .unwrap_or_else(forage_local_library_dir);
+        link_local_forage_library_in(
+            &target,
+            &forage_library_paths_file(),
+            &forage_pack_dir(),
+            &forage_local_library_dir(),
+        )
+    })
+    .await
+    .map_err(|e| format!("Forage library link task failed: {e}"))?
+}
+
+#[tauri::command]
+async fn pick_forage_pack_source(pick_folder: bool) -> Result<Option<String>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let picked = if pick_folder {
+            rfd::FileDialog::new()
+                .set_title("Select Local Sample Library Folder")
+                .pick_folder()
+        } else {
+            rfd::FileDialog::new()
+                .set_title("Select Forage Sound Pack (.zip)")
+                .add_filter("Sound Pack Archive", &["zip"])
+                .add_filter("All Files", &["*"])
+                .pick_file()
+        };
+        Ok(picked.map(|p| p.to_string_lossy().to_string()))
+    })
+    .await
+    .map_err(|e| format!("File picker failed: {e}"))?
+}
+
+#[tauri::command]
 async fn install_stems_engine(app: tauri::AppHandle) -> Result<String, String> {
     if load_config(&config_path()).gig_lock {
         return Err("Gig Lock is enabled — installs and updates are frozen.".to_string());
@@ -506,6 +618,23 @@ fn open_install_folder(slug: String) -> Result<String, String> {
                 "Photon models folder not found ({})",
                 st.models_dir
             ));
+        }
+    } else if slug == "forage-library" {
+        let st = get_forage_pack_status_in(
+            &forage_pack_dir(),
+            &forage_local_library_dir(),
+            &forage_library_paths_file(),
+        );
+        if st.managed_installed {
+            let dir = PathBuf::from(&st.pack_dir);
+            let _ = std::fs::create_dir_all(&dir);
+            dir
+        } else if st.local_linked && Path::new(&st.local_library_dir).is_dir() {
+            PathBuf::from(&st.local_library_dir)
+        } else {
+            let dir = forage_pack_dir();
+            let _ = std::fs::create_dir_all(&dir);
+            dir
         }
     } else {
         let dir = install_dir_for(&slug);
@@ -1271,6 +1400,11 @@ fn main() {
             get_stems_status,
             get_photon_runtime_status,
             install_stems_engine,
+            get_forage_pack_status,
+            install_forage_library_pack,
+            import_forage_library_pack,
+            link_local_forage_library,
+            pick_forage_pack_source,
             run_health_check,
             apply_delta_patch,
             export_diagnostic_bundle,
