@@ -1126,7 +1126,24 @@ fn render_pad_matrix(
             let choke_grp = snd.choke_group;
             let base_note = snd.base_note;
             let has_content = snd.sample_path.is_some() || !snd.slots.is_empty();
-            let snd_label: String = snd.display_strip_title().chars().take(6).collect();
+            let full_title = snd.display_strip_title();
+            let label_font = FontId::proportional(if pw >= 56.0 {
+                9.0
+            } else if pw >= 44.0 {
+                8.0
+            } else {
+                7.5
+            });
+            let (snd_label, was_truncated) = fit_pad_label_to_width(
+                &painter,
+                &full_title,
+                &label_font,
+                (pr.width() - 6.0).max(8.0),
+            );
+            let mut resp = resp;
+            if was_truncated {
+                resp = resp.on_hover_text(&full_title);
+            }
 
             let fill = if flash > 0.15 {
                 Color32::WHITE.lerp_to_gamma(s_col, 1.0 - flash * 0.65)
@@ -1187,7 +1204,7 @@ fn render_pad_matrix(
                 Pos2::new(pr.left() + 3.0, pr.bottom() - 2.0),
                 egui::Align2::LEFT_BOTTOM,
                 snd_label,
-                FontId::proportional(7.5),
+                label_font,
                 if focused || flash > 0.4 {
                     CONTENT_DARK
                 } else if is_muted {
@@ -3322,7 +3339,7 @@ fn render_sampling_zone_tab(
         painter.hline(map_r.x_range(), y, Stroke::new(1.0, TIME_GRID_STEP_LINE));
     }
 
-    // Zone Map Grid (`C1..C5`, MIDI 36..84)
+    // Zone Map Grid (`C2..C6`, MIDI 36..84)
     painter.rect_filled(map_r, 0.0, SURFACE_DEEP);
     let num_keys = 49usize;
     let kw = map_r.width() / num_keys as f32;
@@ -3387,7 +3404,7 @@ fn render_sampling_zone_tab(
         }
     }
 
-    // Horizontal C1..C5 Piano Keyboard (`rgb(53,53,53)` / `rgb(47,47,47)` keys)
+    // Horizontal C2..C6 Piano Keyboard (`rgb(53,53,53)` / `rgb(47,47,47)` keys)
     let active_root = zones.get(sel_zi).map(|z| z.root_note).unwrap_or(project.active_sound().base_note);
     for k in 0..num_keys {
         let midi = 36 + k as u8;
@@ -3403,12 +3420,11 @@ fn render_sampling_zone_tab(
         };
         painter.rect_filled(kr, 0.0, col);
         painter.rect_stroke(kr, 0.0, Stroke::new(0.8, BLACK), StrokeKind::Inside);
-        if midi % 12 == 0 {
-            let oct = (midi as i32 / 12) - 2;
+        if let Some(c_lbl) = zone_keyboard_c_label(midi) {
             painter.text(
                 Pos2::new(kr.center().x, kr.bottom() - 2.0),
                 egui::Align2::CENTER_BOTTOM,
-                format!("C{oct}"),
+                c_lbl,
                 FontId::proportional(7.5),
                 if midi == active_root { CONTENT_DARK } else { CONTENT_MED },
             );
@@ -3714,6 +3730,61 @@ fn sanitize_filename(name: &str) -> String {
     }
 }
 
+fn zone_keyboard_c_label(midi: u8) -> Option<String> {
+    if midi % 12 == 0 {
+        Some(midi_note_name(midi))
+    } else {
+        None
+    }
+}
+
+fn fit_pad_label_to_width(
+    painter: &egui::Painter,
+    title: &str,
+    font: &FontId,
+    max_width: f32,
+) -> (String, bool) {
+    let fits = |text: &str| -> bool {
+        painter
+            .layout_no_wrap(text.to_string(), font.clone(), Color32::WHITE)
+            .size()
+            .x
+            <= max_width
+    };
+    if fits(title) {
+        return (title.to_string(), false);
+    }
+
+    let chars: Vec<char> = title.chars().collect();
+    let digit_count = chars.iter().rev().take_while(|c| c.is_ascii_digit()).count();
+    if digit_count > 0 && digit_count <= 3 && digit_count < chars.len() {
+        let suffix: String = chars[chars.len() - digit_count..].iter().collect();
+        let prefix_chars = &chars[..chars.len() - digit_count];
+        for take in (1..=prefix_chars.len()).rev() {
+            let trimmed: String = prefix_chars[..take].iter().collect();
+            let trimmed = trimmed.trim_end();
+            if trimmed.is_empty() {
+                continue;
+            }
+            let cand = format!("{trimmed}..{suffix}");
+            if fits(&cand) {
+                return (cand, true);
+            }
+        }
+    }
+
+    for take in (1..chars.len()).rev() {
+        let prefix: String = chars[..take].iter().collect();
+        let cand = format!("{}..", prefix.trim_end());
+        if fits(&cand) {
+            return (cand, true);
+        }
+    }
+
+    let fallback = chars.first().map(|c| c.to_string()).unwrap_or_default();
+    (fallback, true)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3774,5 +3845,53 @@ mod tests {
         }
 
         let _ = std::fs::remove_file(&wav_path);
+    }
+
+    #[test]
+    fn zone_keyboard_labels_match_midi_note_name_octave_convention() {
+        assert_eq!(zone_keyboard_c_label(36).as_deref(), Some("C2"));
+        assert_eq!(zone_keyboard_c_label(48).as_deref(), Some("C3"));
+        assert_eq!(zone_keyboard_c_label(60).as_deref(), Some("C4"));
+        assert_eq!(zone_keyboard_c_label(72).as_deref(), Some("C5"));
+        assert_eq!(zone_keyboard_c_label(84).as_deref(), Some("C6"));
+        assert_eq!(zone_keyboard_c_label(49), None);
+        assert_eq!(
+            zone_keyboard_c_label(48).as_deref(),
+            Some(midi_note_name(48).as_str())
+        );
+    }
+
+    #[test]
+    fn pad_matrix_label_fitting_preserves_sound_numbers_and_truncates_long_names() {
+        let ctx = egui::Context::default();
+        let mut raw = egui::RawInput::default();
+        raw.screen_rect = Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(400.0, 200.0)));
+        let mut out = ctx.run_ui(raw, |ui| {
+            let painter = ui.painter();
+
+            // Standard 60..90px pad width at 9.0px font keeps Sound 1..16 unbroken
+            let wide_font = FontId::proportional(9.0);
+            let (s1, t1) = fit_pad_label_to_width(painter, "Sound 1", &wide_font, 60.0);
+            let (s16, t16) = fit_pad_label_to_width(painter, "Sound 16", &wide_font, 60.0);
+            assert_eq!(s1, "Sound 1");
+            assert!(!t1);
+            assert_eq!(s16, "Sound 16");
+            assert!(!t16);
+
+            // Narrower width truncates "Freq Shifter" with ".." and marks truncated
+            let (fx, tx) = fit_pad_label_to_width(painter, "Freq Shifter", &wide_font, 46.0);
+            assert!(tx);
+            assert!(fx.ends_with(".."), "expected '..' suffix, got {fx:?}");
+            assert!(fx.starts_with("Freq"), "expected readable prefix, got {fx:?}");
+
+            // Compact 163px column pad width (pw=35.125, max_w=29.125) keeps Sound 1..16 distinguishable
+            let compact_font = FontId::proportional(7.5);
+            let (c1, _) = fit_pad_label_to_width(painter, "Sound 1", &compact_font, 29.125);
+            let (c16, _) = fit_pad_label_to_width(painter, "Sound 16", &compact_font, 29.125);
+            assert_ne!(c1, c16);
+            assert!(c1.ends_with('1'));
+            assert!(c16.ends_with("16"));
+        });
+        out.textures_delta.clear();
     }
 }

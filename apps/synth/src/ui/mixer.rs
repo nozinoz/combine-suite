@@ -397,9 +397,24 @@ fn render_mixer_section(
         Pos2::new(rail_r.right() + 1.0, grp_bar.bottom() + 1.0),
         Pos2::new(master_strip.left() - 1.0, rect.bottom()),
     );
+    let strip_count = match bank {
+        MixerBank::Sounds => SOUNDS_PER_GROUP,
+        MixerBank::Groups => project.data.groups.len(),
+    };
+    let strip_layout = compute_mixer_strip_layout(strips_area, strip_count);
     let mut strips_ui = ui.new_child(egui::UiBuilder::new().max_rect(strips_area));
+    let scroll_vis = if strip_layout.overflow {
+        strips_ui.style_mut().spacing.scroll.floating = false;
+        strips_ui.style_mut().spacing.scroll.bar_width = 6.0;
+        strips_ui.style_mut().spacing.scroll.bar_inner_margin = 1.0;
+        strips_ui.style_mut().spacing.scroll.bar_outer_margin = 1.0;
+        egui::scroll_area::ScrollBarVisibility::AlwaysVisible
+    } else {
+        egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded
+    };
     egui::ScrollArea::horizontal()
         .id_salt(("mix_strips_hscroll", bank == MixerBank::Groups))
+        .scroll_bar_visibility(scroll_vis)
         .auto_shrink([false, false])
         .show(&mut strips_ui, |ui| {
             ui.horizontal(|ui| {
@@ -408,7 +423,7 @@ fn render_mixer_section(
                     MixerBank::Sounds => {
                         for s_idx in 0..SOUNDS_PER_GROUP {
                             let (strip_rect, _) = ui.allocate_exact_size(
-                                Vec2::new(MIXER_STRIP_W, strips_area.height()),
+                                Vec2::new(MIXER_STRIP_W, strip_layout.strip_h),
                                 Sense::hover(),
                             );
                             render_sound_channel_strip(ui, project, mixer_ui, telemetry, s_idx, strip_rect);
@@ -418,7 +433,7 @@ fn render_mixer_section(
                         let g_count = project.data.groups.len();
                         for g_idx in 0..g_count {
                             let (strip_rect, _) = ui.allocate_exact_size(
-                                Vec2::new(MIXER_STRIP_W, strips_area.height()),
+                                Vec2::new(MIXER_STRIP_W, strip_layout.strip_h),
                                 Sense::hover(),
                             );
                             render_group_channel_strip(ui, project, mixer_ui, telemetry, g_idx, strip_rect);
@@ -2522,6 +2537,30 @@ fn ellipsize_slot_name(name: &str) -> String {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct MixerStripLayout {
+    strip_count: usize,
+    total_w: f32,
+    overflow: bool,
+    strip_h: f32,
+}
+
+fn compute_mixer_strip_layout(strips_area: Rect, strip_count: usize) -> MixerStripLayout {
+    let total_w = strip_count as f32 * MIXER_STRIP_W;
+    let overflow = total_w > strips_area.width() + 0.5;
+    let strip_h = if overflow {
+        (strips_area.height() - 8.0).max(160.0)
+    } else {
+        strips_area.height()
+    };
+    MixerStripLayout {
+        strip_count,
+        total_w,
+        overflow,
+        strip_h,
+    }
+}
+
 fn truncate_text(s: &str, max_chars: usize) -> String {
     if s.chars().count() <= max_chars {
         s.to_string()
@@ -2556,7 +2595,7 @@ mod tests {
         let mut mixer_ui = MixerUiState::default();
         let telemetry = ForageTelemetry::default();
 
-        for size in [Vec2::new(1500.0, 930.0), Vec2::new(1129.0, 631.0)] {
+        for size in [Vec2::new(1913.0, 1019.0), Vec2::new(1500.0, 930.0), Vec2::new(1129.0, 631.0)] {
             let mut raw = egui::RawInput::default();
             raw.screen_rect = Some(Rect::from_min_size(Pos2::ZERO, size));
             let mut out = ctx.run_ui(raw, |ui| {
@@ -2565,5 +2604,26 @@ mod tests {
             });
             out.textures_delta.clear();
         }
+    }
+
+    #[test]
+    fn mixer_strip_layout_reserves_scrollbar_height_only_on_horizontal_overflow() {
+        // 1500x930 with browser open (324px) -> strips_area width ~1050 < 16 * 72 (1152)
+        let narrow_area = Rect::from_min_size(Pos2::ZERO, Vec2::new(1050.0, 400.0));
+        let narrow = compute_mixer_strip_layout(narrow_area, SOUNDS_PER_GROUP);
+        assert!(narrow.overflow);
+        assert_eq!(narrow.total_w, 16.0 * MIXER_STRIP_W);
+        assert_eq!(narrow.strip_h, 392.0);
+
+        // 1913x1019 with browser open -> strips_area width ~1465 > 1152 (no overflow)
+        let wide_area = Rect::from_min_size(Pos2::ZERO, Vec2::new(1465.0, 440.0));
+        let wide = compute_mixer_strip_layout(wide_area, SOUNDS_PER_GROUP);
+        assert!(!wide.overflow);
+        assert_eq!(wide.strip_h, 440.0);
+
+        // Groups bank with 2 groups fits cleanly even in narrow windows
+        let groups_narrow = compute_mixer_strip_layout(narrow_area, 2);
+        assert!(!groups_narrow.overflow);
+        assert_eq!(groups_narrow.strip_h, 400.0);
     }
 }
