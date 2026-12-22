@@ -13,7 +13,7 @@ param(
     [string]$YogaIp = "192.168.0.218",
     [string]$YogaHost = "nozzi@192.168.0.218",
     [int]$SshPort = 22,
-    [int]$SshTimeoutSec = 3,
+    [int]$SshTimeoutSec = 10,
     [string]$DecksExe = "target/release/decks.exe",
     [string]$CrateExe = "target/release/crate.exe",
     [int]$BenchSeconds = 1,

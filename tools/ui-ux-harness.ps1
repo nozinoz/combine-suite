@@ -367,7 +367,7 @@ try {
         }
     }
 
-    # ---------------- 9. Combine Synth ----------------
+    # ---------------- 9. Combine:Forage (synth.exe) ----------------
     if ($Component -eq "all" -or $Component -eq "synth") {
         $synthZip = Get-ChildItem (Join-Path $ArtifactsRoot "target\release\synth-v*-win64.zip") -ErrorAction SilentlyContinue |
             Sort-Object LastWriteTime -Descending | Select-Object -First 1
@@ -382,6 +382,9 @@ try {
             $sPng = Join-Path $OutDir "synth-main.png"
             $r = Invoke-ShotProcess -ExePath $synthExe -WorkingDir $synthDir -Arguments "--demo --screenshot `"$sPng`"" -OutPng $sPng -MinWidth 800 -MinHeight 500
             Add-Result "synth-main" $r.Ok $sPng $r.Detail
+            $sMixPng = Join-Path $OutDir "synth-mixer.png"
+            $rMix = Invoke-ShotProcess -ExePath $synthExe -WorkingDir $synthDir -Arguments "--view mixer --demo --screenshot `"$sMixPng`"" -OutPng $sMixPng -MinWidth 800 -MinHeight 500
+            Add-Result "synth-mixer" $rMix.Ok $sMixPng $rMix.Detail
         }
     }
 } finally {
