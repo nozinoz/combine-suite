@@ -1234,12 +1234,68 @@ fn parse_uid_hex(hex: &str) -> Option<Uid> {
     Some(out)
 }
 
+fn sqlite_immutable_uri(db_path: &Path) -> Option<String> {
+    let abs = if db_path.is_absolute() {
+        db_path.to_path_buf()
+    } else {
+        std::fs::canonicalize(db_path).ok()?
+    };
+    let raw = abs.to_string_lossy();
+    let trimmed = raw.strip_prefix(r"\\?\").unwrap_or(&raw);
+    let normalized = trimmed.replace('\\', "/");
+    let mut encoded = String::with_capacity(normalized.len() + 24);
+    if let Some(unc_tail) = normalized.strip_prefix("//") {
+        encoded.push_str("file://");
+        for ch in unc_tail.chars() {
+            match ch {
+                '%' => encoded.push_str("%25"),
+                '?' => encoded.push_str("%3F"),
+                '#' => encoded.push_str("%23"),
+                ' ' => encoded.push_str("%20"),
+                _ => encoded.push(ch),
+            }
+        }
+    } else {
+        encoded.push_str("file:///");
+        for ch in normalized.trim_start_matches('/').chars() {
+            match ch {
+                '%' => encoded.push_str("%25"),
+                '?' => encoded.push_str("%3F"),
+                '#' => encoded.push_str("%23"),
+                ' ' => encoded.push_str("%20"),
+                _ => encoded.push(ch),
+            }
+        }
+    }
+    encoded.push_str("?immutable=1");
+    Some(encoded)
+}
+
+fn open_readonly_non_mutating(db_path: &Path) -> rusqlite::Result<Connection> {
+    let mut wal_os = db_path.as_os_str().to_os_string();
+    wal_os.push("-wal");
+    let wal_has_frames = std::fs::metadata(PathBuf::from(wal_os))
+        .map(|m| m.len() > 0)
+        .unwrap_or(false);
+    if !wal_has_frames {
+        if let Some(uri) = sqlite_immutable_uri(db_path) {
+            if let Ok(conn) = Connection::open_with_flags(
+                uri,
+                OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_URI,
+            ) {
+                return Ok(conn);
+            }
+        }
+    }
+    Connection::open_with_flags(db_path, OpenFlags::SQLITE_OPEN_READ_ONLY)
+}
+
 /// Counts visible tracks in an existing Crate SQLite database without modifying or creating it.
 pub fn count_library_tracks(db_path: &Path) -> Option<u64> {
     if !db_path.is_file() {
         return None;
     }
-    let conn = Connection::open_with_flags(db_path, OpenFlags::SQLITE_OPEN_READ_ONLY).ok()?;
+    let conn = open_readonly_non_mutating(db_path).ok()?;
     let count: i64 = conn
         .query_row(
             "SELECT count(*) FROM record WHERE state NOT IN ('hidden', 'removed')",
@@ -1270,7 +1326,7 @@ pub fn browse_library_readonly(
         resp.error = Some(format!("No Crate library database found at {}", db_path.display()));
         return resp;
     }
-    let conn = match Connection::open_with_flags(db_path, OpenFlags::SQLITE_OPEN_READ_ONLY) {
+    let conn = match open_readonly_non_mutating(db_path) {
         Ok(c) => c,
         Err(e) => {
             resp.error = Some(format!("Cannot open library read-only: {e}"));

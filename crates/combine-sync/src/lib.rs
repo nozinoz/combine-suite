@@ -2235,4 +2235,76 @@ mod tests {
         req_client.close();
         server.stop();
     }
+
+    #[test]
+    fn readonly_poll_does_not_touch_quiescent_wal_or_shm_mtime() {
+        let root = std::env::temp_dir().join(format!(
+            "combine-sync-ro-mtime-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        std::fs::create_dir_all(&root).unwrap();
+        let db_path = root.join("library.db");
+        let session_path = root.join("session.db");
+
+        {
+            let (svc, handle) = LibraryService::start(&db_path, &session_path).unwrap();
+            let run = handle
+                .begin_import(combine_library::Role::Prep, "test", "sync-test")
+                .unwrap();
+            handle
+                .import_records(
+                    combine_library::Role::Prep,
+                    run,
+                    vec![combine_library::api::ImportRecord {
+                        uid: Some([7u8; 16]),
+                        path: root.join("track.flac").to_string_lossy().to_string(),
+                        title: "Track One".into(),
+                        artist: "Artist".into(),
+                        bpm: Some(124.0),
+                        key: "8A".into(),
+                        length_s: Some(180.0),
+                        rating: Some(5),
+                        year: Some(2026),
+                        ..Default::default()
+                    }],
+                )
+                .unwrap();
+            let _ = handle.finish_import(combine_library::Role::Prep, run, "{}");
+            let _ = handle.close();
+            svc.join();
+        }
+
+        // Leave a checkpointed (0-byte or absent) WAL + pre-existing -shm sidecar on disk to verify neither is touched.
+        let wal_path = root.join("library.db-wal");
+        let shm_path = root.join("library.db-shm");
+        {
+            let c = rusqlite::Connection::open(&db_path).unwrap();
+            let _ = c.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()));
+        }
+        assert_eq!(
+            std::fs::metadata(&wal_path).map(|m| m.len()).unwrap_or(0),
+            0,
+            "expected checkpointed WAL to be absent or empty"
+        );
+        std::fs::write(&shm_path, b"shm-stub").unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(60));
+
+        let db_mtime_before = std::fs::metadata(&db_path).unwrap().modified().unwrap();
+        let shm_mtime_before = std::fs::metadata(&shm_path).unwrap().modified().unwrap();
+
+        assert_eq!(count_library_tracks(&db_path), Some(1));
+        let browse = browse_library_readonly(&db_path, "test", None, None, 0, 10);
+        assert!(browse.available);
+        assert_eq!(browse.total_tracks, 1);
+
+        let db_mtime_after = std::fs::metadata(&db_path).unwrap().modified().unwrap();
+        let shm_mtime_after = std::fs::metadata(&shm_path).unwrap().modified().unwrap();
+        assert_eq!(db_mtime_before, db_mtime_after, "library.db mtime changed");
+        assert_eq!(shm_mtime_before, shm_mtime_after, "library.db-shm mtime changed");
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }

@@ -9,7 +9,7 @@ use std::process::Command;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 #[cfg(windows)]
 use std::os::windows::process::CommandExt;
@@ -116,11 +116,12 @@ impl ConnectivityMonitor {
             let tc_ref = Arc::clone(&track_count_out);
             let stop_ref = Arc::clone(&stop_flag);
             Some(std::thread::spawn(move || {
+                let mut cache = LibraryCountCache::default();
                 while !stop_ref.load(Ordering::Relaxed) {
                     let s = s_ref.lock().unwrap().clone();
                     let db = db_ref.lock().unwrap().clone();
                     let peers = peers_ref.load(Ordering::Relaxed);
-                    let snap = compute_snapshot(&s, &db, peers, true);
+                    let snap = compute_snapshot_with_cache(&s, &db, peers, true, Some(&mut cache));
                     if let Some(count) = snap.library_track_count {
                         tc_ref.store(count, Ordering::Relaxed);
                     }
@@ -199,13 +200,73 @@ fn format_bridge_peer_status(enabled: bool, online_peers: u64) -> String {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct LibraryFileStamp {
+    db_len: u64,
+    db_mtime: Option<SystemTime>,
+    wal_len: u64,
+    wal_mtime: Option<SystemTime>,
+}
+
+#[derive(Default)]
+struct LibraryCountCache {
+    path: Option<PathBuf>,
+    stamp: Option<LibraryFileStamp>,
+    count: Option<u64>,
+}
+
+fn read_library_stamp(db_path: &Path) -> Option<LibraryFileStamp> {
+    let db_meta = std::fs::metadata(db_path).ok()?;
+    if !db_meta.is_file() {
+        return None;
+    }
+    let mut wal_os = db_path.as_os_str().to_os_string();
+    wal_os.push("-wal");
+    let wal_meta = std::fs::metadata(PathBuf::from(wal_os)).ok();
+    Some(LibraryFileStamp {
+        db_len: db_meta.len(),
+        db_mtime: db_meta.modified().ok(),
+        wal_len: wal_meta.as_ref().map(|m| m.len()).unwrap_or(0),
+        wal_mtime: wal_meta.and_then(|m| m.modified().ok()),
+    })
+}
+
 pub(crate) fn compute_snapshot(
     settings: &BridgeSettings,
     library_db_path: &Path,
     online_peers: u64,
     run_network_probes: bool,
 ) -> LiveConnectivitySnapshot {
-    let library_track_count = count_library_tracks(library_db_path);
+    compute_snapshot_with_cache(settings, library_db_path, online_peers, run_network_probes, None)
+}
+
+fn compute_snapshot_with_cache(
+    settings: &BridgeSettings,
+    library_db_path: &Path,
+    online_peers: u64,
+    run_network_probes: bool,
+    cache: Option<&mut LibraryCountCache>,
+) -> LiveConnectivitySnapshot {
+    let library_track_count = match cache {
+        Some(c) => {
+            let stamp = read_library_stamp(library_db_path);
+            let same_path = c.path.as_deref() == Some(library_db_path);
+            if same_path && c.stamp == stamp && stamp.is_some() {
+                c.count
+            } else {
+                let fresh = if stamp.is_some() {
+                    count_library_tracks(library_db_path)
+                } else {
+                    None
+                };
+                c.path = Some(library_db_path.to_path_buf());
+                c.stamp = stamp;
+                c.count = fresh;
+                fresh
+            }
+        }
+        None => count_library_tracks(library_db_path),
+    };
     let library_status = match library_track_count {
         Some(n) => format!("Crate DB ready ({n} tracks)"),
         None => "No Crate DB at configured path".to_string(),
