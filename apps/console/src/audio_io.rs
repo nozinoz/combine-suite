@@ -135,6 +135,24 @@ pub fn enumerate_audio_devices() -> Vec<AudioDeviceInfo> {
                 .map(|i| i.to_string())
                 .unwrap_or_else(|_| format!("{host_name}:{name}"));
 
+            if is_asio {
+                // Never load third-party ASIO COM DLLs (e.g. nimc3asio64.dll) just to list
+                // installed drivers: loading an idle driver DLL into the UI process causes
+                // DllMain/LdrShutdownProcess teardown crashes (0xC0000005) on process exit.
+                // Channels and sample rates are queried only when opening the chosen device.
+                out.push(AudioDeviceInfo {
+                    id,
+                    name,
+                    host_name: host_name.clone(),
+                    is_asio: true,
+                    max_input_channels: 0,
+                    max_output_channels: 0,
+                    supported_sample_rates: STANDARD_RATES.to_vec(),
+                    default_sample_rate: 48_000,
+                });
+                continue;
+            }
+
             let in_ranges: Vec<SupportedStreamConfigRange> = dev
                 .supported_input_configs()
                 .map(|it| it.collect())
@@ -1259,6 +1277,15 @@ fn resolve_cpal_device(
                 .id()
                 .map(|i| i.to_string())
                 .unwrap_or_else(|_| format!("{host_name}:{name}"));
+
+            // When a specific device hint is provided, match name/id before probing configs
+            // so unrelated ASIO drivers are never DLL-loaded via COM.
+            if let Some(ref q) = needle {
+                if id.to_ascii_lowercase() != *q && !name.to_ascii_lowercase().contains(q) {
+                    continue;
+                }
+            }
+
             let max_in = dev
                 .supported_input_configs()
                 .map(|it| it.map(|r| r.channels()).max().unwrap_or(0))
@@ -1599,6 +1626,12 @@ mod tests {
         for d in &devices {
             assert!(!d.name.is_empty());
             assert!(!d.host_name.is_empty());
+            if d.is_asio {
+                // ASIO enumeration must stay registry/name-only without loading driver DLLs.
+                assert_eq!(d.max_input_channels, 0);
+                assert_eq!(d.max_output_channels, 0);
+                assert_eq!(d.default_sample_rate, 48_000);
+            }
         }
     }
 

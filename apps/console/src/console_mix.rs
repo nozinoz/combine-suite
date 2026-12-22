@@ -22,6 +22,7 @@ pub enum AppAudioKind {
     MusicBrowser,
     CommsVoice,
     MediaPlayer,
+    ForageSynth,
 }
 
 impl AppAudioKind {
@@ -31,6 +32,7 @@ impl AppAudioKind {
             Self::MusicBrowser => "App · Music / Browser",
             Self::CommsVoice => "App · Discord / Calls",
             Self::MediaPlayer => "App · Media Player",
+            Self::ForageSynth => "App · Combine:Forage",
         }
     }
 }
@@ -79,6 +81,7 @@ impl ChannelSource {
         opts.push(Self::ProcessLoopback(AppAudioKind::MusicBrowser));
         opts.push(Self::ProcessLoopback(AppAudioKind::CommsVoice));
         opts.push(Self::ProcessLoopback(AppAudioKind::MediaPlayer));
+        opts.push(Self::ProcessLoopback(AppAudioKind::ForageSynth));
         for inst in 2..4u8 {
             opts.push(Self::DecksMainMix { instance: inst });
         }
@@ -1691,6 +1694,7 @@ impl ConsoleMixState {
                         AppAudioKind::MusicBrowser => 0.62,
                         AppAudioKind::CommsVoice => 0.34,
                         AppAudioKind::MediaPlayer => 0.42,
+                        AppAudioKind::ForageSynth => 0.56,
                     };
                     audio.input_peak(2).max(snap.master_level * base)
                 }
@@ -2122,5 +2126,18 @@ mod tests {
         mix.apply_preset(ConsolePresetMode::ChurchLivePaQr);
         assert_eq!(mix.buses[1].bus_output, BusOutputTarget::QrWebStream);
         assert_eq!(mix.buses[0].xover_mode, CrossoverBandMode::MidHighTops);
+    }
+
+    #[test]
+    fn forage_synth_process_loopback_source_is_selectable_and_routable() {
+        let src = ChannelSource::ProcessLoopback(AppAudioKind::ForageSynth);
+        assert_eq!(src.label(), "App · Combine:Forage");
+        assert!(ChannelSource::common_input_options().contains(&src));
+
+        let mut mix = ConsoleMixState::default();
+        let idx = mix.add_channel(src).expect("should add ForageSynth strip");
+        assert_eq!(mix.channels[idx].short_type, "APP");
+        assert_eq!(mix.channels[idx].source, src);
+        assert!(mix.channels[idx].name.contains("Combine:Forage"));
     }
 }

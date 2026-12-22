@@ -2158,10 +2158,14 @@ fn draw_audio_device_combo(ui: &mut egui::Ui, id_salt: &str, audio: &mut Console
                     .input_device
                     .as_deref()
                     .is_some_and(|s| s == dev.id || s == dev.name);
-                let label = format!(
-                    "[{}] {} ({} in / {} out)",
-                    dev.host_name, dev.name, dev.max_input_channels, dev.max_output_channels
-                );
+                let label = if dev.is_asio && dev.max_input_channels == 0 && dev.max_output_channels == 0 {
+                    format!("[{}] {} (ASIO — channels on open)", dev.host_name, dev.name)
+                } else {
+                    format!(
+                        "[{}] {} ({} in / {} out)",
+                        dev.host_name, dev.name, dev.max_input_channels, dev.max_output_channels
+                    )
+                };
                 if ui.selectable_label(is_sel, label).clicked() {
                     chosen = Some((dev.id.clone(), dev.default_sample_rate));
                 }

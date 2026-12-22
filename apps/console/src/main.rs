@@ -86,6 +86,7 @@ impl ConsoleApp {
         let mut calibration = FohCalibrationEngine::new(audio.config.sample_rate as f32);
         let mut ui_state = ConsoleUiState::default();
         ui_state.active_tab = tab;
+        let is_screenshot = shot_path.is_some();
         if demo {
             audio.populate_demo_state();
             recorder.populate_demo_state();
@@ -104,7 +105,7 @@ impl ConsoleApp {
                 );
                 lighting.process_show_frame(snap, &drive, now_epoch_ms());
             }
-        } else {
+        } else if should_scan_hardware_on_startup(demo, is_screenshot) {
             audio.rescan_devices();
             ui_state.mix.rescan_vst3_catalog();
         }
@@ -341,6 +342,10 @@ impl eframe::App for ConsoleApp {
     }
 }
 
+fn should_scan_hardware_on_startup(demo: bool, is_screenshot: bool) -> bool {
+    !demo && !is_screenshot
+}
+
 #[derive(Debug, PartialEq, Eq)]
 struct CliArgs {
     build_info: bool,
@@ -491,5 +496,53 @@ mod tests {
             BUILD_INFO,
             concat!("app=combine-console version=", env!("CARGO_PKG_VERSION"), " scope=observe+control transport=pipe+file")
         );
+    }
+
+    #[test]
+    fn live_telemetry_screenshot_skips_hardware_probe_and_loads_snapshot() {
+        let cli = parse_args(["console.exe", "--screenshot", "console-live.png"]);
+        assert!(!cli.demo);
+        assert_eq!(cli.screenshot, Some(PathBuf::from("console-live.png")));
+        assert!(!should_scan_hardware_on_startup(cli.demo, cli.screenshot.is_some()));
+        assert!(!should_scan_hardware_on_startup(true, false));
+        assert!(should_scan_hardware_on_startup(false, false));
+
+        let temp_dir = std::env::temp_dir().join(format!(
+            "combine-console-live-shot-test-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::create_dir_all(&temp_dir);
+        let tel_path = temp_dir.join("console-telemetry.json");
+        let now_ms = now_epoch_ms();
+        let payload = serde_json::json!({
+            "api_version": combine_api::API_VERSION,
+            "timestamp_ms": now_ms,
+            "epoch": 1,
+            "master_bpm": 126.0,
+            "clock_source": "Master",
+            "audio_device": "No device",
+            "sample_rate": 48000,
+            "buffer_frames": 512,
+            "overload": {
+                "overloaded": false,
+                "overload_count": 0,
+                "busy_ratio": 0.05
+            },
+            "decks": [
+                { "id": "A", "title": "Live Test Track", "playing": true, "bpm": 126.0 }
+            ]
+        });
+        std::fs::write(&tel_path, payload.to_string()).expect("write live telemetry fixture");
+
+        let store = TelemetryStore::with_paths(tel_path.clone(), temp_dir.clone(), cli.demo);
+        assert!(!store.demo);
+        assert!(store.parse_warning.is_none());
+        assert_eq!(store.status, telemetry::HealthStatus::Live);
+        let snap = store.snapshot.as_ref().expect("live snapshot loaded");
+        assert_eq!(snap.master_bpm, 126.0);
+        assert_eq!(snap.decks.len(), 1);
+        assert_eq!(snap.decks[0].title, "Live Test Track");
+
+        let _ = std::fs::remove_dir_all(&temp_dir);
     }
 }

@@ -646,6 +646,16 @@ impl Default for LiveVirtualIoCoordinator {
     }
 }
 
+pub fn app_process_patterns(app: AppAudioKind) -> &'static [&'static str] {
+    match app {
+        AppAudioKind::Game => &["game", "valorant", "cs2", "eldenring", "cyberpunk"],
+        AppAudioKind::MusicBrowser => &["spotify", "chrome", "msedge", "firefox", "decks"],
+        AppAudioKind::CommsVoice => &["discord", "zoom", "teams"],
+        AppAudioKind::MediaPlayer => &["vlc", "foobar", "itunes"],
+        AppAudioKind::ForageSynth => &["synth.exe", "forage"],
+    }
+}
+
 impl LiveVirtualIoCoordinator {
     /// Ensures any active `SystemLoopback` / `ProcessLoopback` channel and `VirtualMicCable` / `Bluetooth`
     /// bus targets have their WASAPI workers attached, and drains captured frames cleanly.
@@ -682,12 +692,7 @@ impl LiveVirtualIoCoordinator {
                         tx,
                     ),
                     Some(app) => {
-                        let pats: &[&str] = match app {
-                            AppAudioKind::Game => &["game", "valorant", "cs2", "eldenring", "cyberpunk"],
-                            AppAudioKind::MusicBrowser => &["spotify", "chrome", "msedge", "firefox", "decks"],
-                            AppAudioKind::CommsVoice => &["discord", "zoom", "teams"],
-                            AppAudioKind::MediaPlayer => &["vlc", "foobar", "itunes"],
-                        };
+                        let pats = app_process_patterns(app);
                         if let Some(hit) = find_pid_by_patterns(pats) {
                             LoopbackTapHandle::start(
                                 format!("App: {}", hit.exe_name),
@@ -905,5 +910,12 @@ mod tests {
         if let Some(mut s) = mix.qr_server.take() {
             s.stop();
         }
+    }
+
+    #[test]
+    fn app_process_patterns_include_forage_synth_exe() {
+        let pats = app_process_patterns(AppAudioKind::ForageSynth);
+        assert!(pats.contains(&"synth.exe"));
+        assert!(pats.contains(&"forage"));
     }
 }
