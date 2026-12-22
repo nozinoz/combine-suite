@@ -1,15 +1,18 @@
-//! Custom clean-room vector icons, rotary arc knobs, faders, and meters
-//! matching Combine:Forage / Maschine 3 visual metrics without external assets.
+//! Custom clean-room vector icons, rotary arc knobs, faders, etched separators,
+//! and meters matching Combine:Forage / Maschine 3 visual metrics without external assets.
 
 use combine_synth::theme::*;
 use eframe::egui::{self, Color32, FontId, Painter, Pos2, Rect, Response, Sense, Stroke, StrokeKind, Vec2};
 use std::f32::consts::PI;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[allow(dead_code)]
 pub enum IconKind {
     MenuDots,
     BrowserToggle,
+    BrowserBooks,
     MixerToggle,
+    MixerSliders,
     Rewind,
     Play,
     Restart,
@@ -17,9 +20,11 @@ pub enum IconKind {
     Loop,
     Metronome,
     FollowPlay,
+    FollowArrowDots,
     MidiKeyboard,
     Power,
     Search,
+    QuickBrowse,
     Star(bool),
     Speaker(bool),
     Headphones,
@@ -32,17 +37,31 @@ pub enum IconKind {
     CatFx,
     CatLoops,
     CatSamples,
+    CrateCube,
     UserSilhouette,
+    UserIcon,
     Eye,
     InfoI,
     IdeasGrid,
+    IdeasMatrix,
     ArrangerTimeline,
+    SongClipArranger,
     ClockMacro,
+    ChannelTile,
     PlugSlot,
+    PlugInPlug,
     PadGrid,
+    PadMatrix4x4,
     PianoKeys,
     Waveform,
+    SamplingWave,
+    DragAudio,
+    DragMidi,
     Pencil,
+    PencilTool,
+    EraserTool,
+    SliceScissors,
+    UndockWindow,
     ChevronDown,
     ChevronRight,
     ChevronUp,
@@ -61,43 +80,42 @@ pub fn paint_icon(painter: &Painter, center: Pos2, sz: f32, kind: IconKind, colo
                 painter.circle_filled(Pos2::new(center.x + dx, center.y), 1.3, color);
             }
         }
-        IconKind::BrowserToggle => {
-            // Left sidebar + magnifier/bars icon
-            let r = Rect::from_center_size(center, Vec2::new(sz * 0.9, sz * 0.78));
-            painter.line_segment(
-                [Pos2::new(r.left() + 2.0, r.top()), Pos2::new(r.left() + 2.0, r.bottom())],
-                Stroke::new(1.4, color),
-            );
-            painter.line_segment(
-                [Pos2::new(r.left() + 6.0, r.top()), Pos2::new(r.left() + 6.0, r.bottom())],
-                Stroke::new(1.4, color),
-            );
-            for i in 0..3 {
-                let y = r.top() + 2.0 + i as f32 * (r.height() - 4.0) / 2.0;
-                painter.line_segment(
-                    [Pos2::new(r.left() + 9.0, y), Pos2::new(r.right() - 1.0, y)],
-                    Stroke::new(1.2, color),
-                );
-            }
+        IconKind::BrowserToggle | IconKind::BrowserBooks => {
+            // Maschine 3 Browser books: two upright spines + third leaning right
+            let h = sz * 0.78;
+            let top = center.y - h * 0.5;
+            let bot = center.y + h * 0.5;
+            let b1 = Rect::from_min_max(Pos2::new(center.x - s * 0.72, top), Pos2::new(center.x - s * 0.36, bot));
+            let b2 = Rect::from_min_max(Pos2::new(center.x - s * 0.22, top + 1.0), Pos2::new(center.x + s * 0.14, bot));
+            painter.rect_filled(b1, 0.5, color);
+            painter.rect_filled(b2, 0.5, color);
+            // Leaning third book
+            let lean = vec![
+                Pos2::new(center.x + s * 0.24, top + 1.2),
+                Pos2::new(center.x + s * 0.56, top + 0.4),
+                Pos2::new(center.x + s * 0.86, bot),
+                Pos2::new(center.x + s * 0.52, bot),
+            ];
+            painter.add(egui::Shape::convex_polygon(lean, color, Stroke::NONE));
         }
-        IconKind::MixerToggle => {
-            // 3 vertical faders with caps
-            let xs = [center.x - s * 0.52, center.x, center.x + s * 0.52];
-            let caps = [0.25, -0.35, 0.1];
+        IconKind::MixerToggle | IconKind::MixerSliders => {
+            // 3 vertical sliders with horizontal caps
+            let xs = [center.x - s * 0.56, center.x, center.x + s * 0.56];
+            let caps = [0.22, -0.34, 0.08];
             for (x, cy) in xs.iter().zip(caps.iter()) {
                 painter.line_segment(
-                    [Pos2::new(*x, center.y - s * 0.65), Pos2::new(*x, center.y + s * 0.65)],
+                    [Pos2::new(*x, center.y - s * 0.68), Pos2::new(*x, center.y + s * 0.68)],
                     thin,
                 );
                 let y = center.y + cy * s;
-                painter.line_segment(
-                    [Pos2::new(*x - 2.2, y), Pos2::new(*x + 2.2, y)],
-                    Stroke::new(2.0, color),
+                painter.rect_filled(
+                    Rect::from_center_size(Pos2::new(*x, y), Vec2::new(4.4, 2.2)),
+                    0.5,
+                    color,
                 );
             }
         }
         IconKind::Rewind => {
-            // |<<
             let x0 = center.x - s * 0.65;
             painter.line_segment(
                 [Pos2::new(x0, center.y - s * 0.55), Pos2::new(x0, center.y + s * 0.55)],
@@ -141,10 +159,15 @@ pub fn paint_icon(painter: &Painter, center: Pos2, sz: f32, kind: IconKind, colo
             painter.circle_filled(center, s * 0.48, color);
         }
         IconKind::Loop => {
-            let r = Rect::from_center_size(center, Vec2::new(sz * 0.85, sz * 0.52));
-            painter.rect_stroke(r, 4.0, st, StrokeKind::Middle);
-            // small arrowhead break
-            painter.circle_filled(Pos2::new(r.right(), center.y - 1.5), 1.6, color);
+            let r = Rect::from_center_size(center, Vec2::new(sz * 0.84, sz * 0.52));
+            painter.rect_stroke(r, 3.5, st, StrokeKind::Middle);
+            let tip = Pos2::new(r.right(), center.y - 0.5);
+            let arrow = vec![
+                Pos2::new(tip.x, tip.y + 2.4),
+                Pos2::new(tip.x - 2.6, tip.y - 1.4),
+                Pos2::new(tip.x + 2.6, tip.y - 1.4),
+            ];
+            painter.add(egui::Shape::convex_polygon(arrow, color, Stroke::NONE));
         }
         IconKind::Metronome => {
             let pts = vec![
@@ -161,23 +184,23 @@ pub fn paint_icon(painter: &Painter, center: Pos2, sz: f32, kind: IconKind, colo
                 Stroke::new(1.5, color),
             );
         }
-        IconKind::FollowPlay => {
+        IconKind::FollowPlay | IconKind::FollowArrowDots => {
             painter.line_segment(
-                [Pos2::new(center.x - s * 0.65, center.y), Pos2::new(center.x + s * 0.15, center.y)],
+                [Pos2::new(center.x - s * 0.72, center.y), Pos2::new(center.x + s * 0.02, center.y)],
                 st,
             );
             let arrow = vec![
-                Pos2::new(center.x + s * 0.25, center.y),
-                Pos2::new(center.x - s * 0.05, center.y - s * 0.35),
-                Pos2::new(center.x - s * 0.05, center.y + s * 0.35),
+                Pos2::new(center.x + s * 0.22, center.y),
+                Pos2::new(center.x - s * 0.14, center.y - s * 0.34),
+                Pos2::new(center.x - s * 0.14, center.y + s * 0.34),
             ];
             painter.add(egui::Shape::convex_polygon(arrow, color, Stroke::NONE));
-            for dx in [s * 0.45, s * 0.7] {
+            for dx in [s * 0.42, s * 0.64, s * 0.86] {
                 painter.circle_filled(Pos2::new(center.x + dx, center.y), 1.0, color);
             }
         }
-        IconKind::MidiKeyboard => {
-            let r = Rect::from_center_size(center, Vec2::new(sz * 0.85, sz * 0.62));
+        IconKind::MidiKeyboard | IconKind::PianoKeys => {
+            let r = Rect::from_center_size(center, Vec2::new(sz * 0.86, sz * 0.64));
             painter.rect_stroke(r, 1.0, thin, StrokeKind::Middle);
             for i in 1..4 {
                 let x = r.left() + i as f32 * r.width() / 4.0;
@@ -186,7 +209,7 @@ pub fn paint_icon(painter: &Painter, center: Pos2, sz: f32, kind: IconKind, colo
             for i in [1, 2] {
                 let x = r.left() + i as f32 * r.width() / 4.0;
                 painter.rect_filled(
-                    Rect::from_min_size(Pos2::new(x - 1.5, r.top()), Vec2::new(3.0, r.height() * 0.55)),
+                    Rect::from_min_size(Pos2::new(x - 1.5, r.top()), Vec2::new(3.0, r.height() * 0.56)),
                     0.0,
                     color,
                 );
@@ -199,7 +222,7 @@ pub fn paint_icon(painter: &Painter, center: Pos2, sz: f32, kind: IconKind, colo
                 Stroke::new(1.6, color),
             );
         }
-        IconKind::Search => {
+        IconKind::Search | IconKind::QuickBrowse => {
             let c = Pos2::new(center.x - s * 0.16, center.y - s * 0.16);
             painter.circle_stroke(c, s * 0.42, st);
             painter.line_segment(
@@ -218,7 +241,7 @@ pub fn paint_icon(painter: &Painter, center: Pos2, sz: f32, kind: IconKind, colo
                 pts.push(Pos2::new(center.x + r_cur * ang.cos(), center.y + r_cur * ang.sin()));
             }
             if filled {
-                painter.add(egui::Shape::closed_line(pts.clone(), Stroke::new(1.2, color)));
+                painter.add(egui::Shape::closed_line(pts, Stroke::new(1.2, color)));
                 painter.circle_filled(center, s * 0.32, color);
             } else {
                 painter.add(egui::Shape::closed_line(pts, thin));
@@ -267,9 +290,12 @@ pub fn paint_icon(painter: &Painter, center: Pos2, sz: f32, kind: IconKind, colo
             );
         }
         IconKind::CatProjects => {
-            let r = Rect::from_center_size(center, Vec2::new(sz * 0.78, sz * 0.6));
+            let r = Rect::from_center_size(center, Vec2::new(sz * 0.82, sz * 0.64));
             painter.rect_stroke(r, 1.0, st, StrokeKind::Middle);
-            painter.line_segment([Pos2::new(r.left(), r.top() + 3.5), Pos2::new(r.right(), r.top() + 3.5)], thin);
+            painter.line_segment(
+                [Pos2::new(r.left(), r.top() + r.height() * 0.34), Pos2::new(r.right(), r.top() + r.height() * 0.34)],
+                thin,
+            );
         }
         IconKind::CatGroups => {
             for row in 0..3 {
@@ -280,34 +306,62 @@ pub fn paint_icon(painter: &Painter, center: Pos2, sz: f32, kind: IconKind, colo
                 }
             }
         }
-        IconKind::CatSounds => {
+        IconKind::CatSounds | IconKind::PadGrid | IconKind::PadMatrix4x4 => {
             for row in 0..4 {
                 for col in 0..4 {
-                    let x = center.x + (col as f32 - 1.5) * (s * 0.36);
-                    let y = center.y + (row as f32 - 1.5) * (s * 0.36);
+                    let x = center.x + (col as f32 - 1.5) * (s * 0.38);
+                    let y = center.y + (row as f32 - 1.5) * (s * 0.38);
                     painter.rect_filled(Rect::from_center_size(Pos2::new(x, y), Vec2::splat(2.3)), 0.0, color);
                 }
             }
         }
         IconKind::CatInstruments => {
-            paint_icon(painter, center, sz * 0.9, IconKind::MidiKeyboard, color);
+            paint_icon(painter, center, sz * 0.92, IconKind::PianoKeys, color);
         }
         IconKind::CatFx => {
-            let r = Rect::from_center_size(center, Vec2::new(sz * 0.86, sz * 0.62));
+            let r = Rect::from_center_size(center, Vec2::new(sz * 0.88, sz * 0.64));
             painter.rect_stroke(r, 1.5, thin, StrokeKind::Middle);
-            painter.text(center, egui::Align2::CENTER_CENTER, "FX", FontId::proportional(9.5), color);
+            // Clean vector "FX" glyph
+            let fx_h = r.height() * 0.54;
+            let yt = center.y - fx_h * 0.5;
+            let yb = center.y + fx_h * 0.5;
+            let f_x = center.x - r.width() * 0.24;
+            let f_w = r.width() * 0.18;
+            let v_st = Stroke::new(1.2, color);
+            painter.line_segment([Pos2::new(f_x, yt), Pos2::new(f_x, yb)], v_st);
+            painter.line_segment([Pos2::new(f_x, yt), Pos2::new(f_x + f_w, yt)], v_st);
+            painter.line_segment([Pos2::new(f_x, center.y), Pos2::new(f_x + f_w * 0.85, center.y)], v_st);
+            let x_l = center.x + r.width() * 0.04;
+            let x_r = x_l + f_w * 1.1;
+            painter.line_segment([Pos2::new(x_l, yt), Pos2::new(x_r, yb)], v_st);
+            painter.line_segment([Pos2::new(x_r, yt), Pos2::new(x_l, yb)], v_st);
         }
         IconKind::CatLoops => {
             paint_icon(painter, center, sz * 0.95, IconKind::Loop, color);
         }
-        IconKind::CatSamples => {
-            for (i, h) in [0.35, 0.8, 0.55, 0.9, 0.4].iter().enumerate() {
-                let x = center.x + (i as f32 - 2.0) * (s * 0.34);
+        IconKind::CatSamples | IconKind::Waveform | IconKind::SamplingWave => {
+            for (i, h) in [0.30, 0.72, 0.95, 0.52, 0.85, 0.42].iter().enumerate() {
+                let x = center.x + (i as f32 - 2.5) * (s * 0.28);
                 let hh = s * 0.72 * *h;
                 painter.line_segment([Pos2::new(x, center.y - hh), Pos2::new(x, center.y + hh)], st);
             }
         }
-        IconKind::UserSilhouette => {
+        IconKind::CrateCube => {
+            // Isometric 3D crate/cube for Combine Crate browser tab
+            let rx = s * 0.68;
+            let ry = s * 0.36;
+            let top = Pos2::new(center.x, center.y - s * 0.74);
+            let tr = Pos2::new(center.x + rx, center.y - ry);
+            let br = Pos2::new(center.x + rx, center.y + ry);
+            let bot = Pos2::new(center.x, center.y + s * 0.74);
+            let bl = Pos2::new(center.x - rx, center.y + ry);
+            let tl = Pos2::new(center.x - rx, center.y - ry);
+            painter.add(egui::Shape::closed_line(vec![top, tr, br, bot, bl, tl], thin));
+            painter.line_segment([tl, center], thin);
+            painter.line_segment([tr, center], thin);
+            painter.line_segment([center, bot], thin);
+        }
+        IconKind::UserSilhouette | IconKind::UserIcon => {
             painter.circle_stroke(Pos2::new(center.x, center.y - s * 0.32), s * 0.28, st);
             draw_arc(painter, Pos2::new(center.x, center.y + s * 0.65), s * 0.52, PI * 1.15, PI * 1.85, st, 10);
         }
@@ -320,7 +374,7 @@ pub fn paint_icon(painter: &Painter, center: Pos2, sz: f32, kind: IconKind, colo
             painter.circle_stroke(center, s * 0.72, thin);
             painter.text(center, egui::Align2::CENTER_CENTER, "i", FontId::proportional(10.5), color);
         }
-        IconKind::IdeasGrid => {
+        IconKind::IdeasGrid | IconKind::IdeasMatrix => {
             for row in 0..3 {
                 for col in 0..3 {
                     let r = Rect::from_center_size(
@@ -331,7 +385,7 @@ pub fn paint_icon(painter: &Painter, center: Pos2, sz: f32, kind: IconKind, colo
                 }
             }
         }
-        IconKind::ArrangerTimeline => {
+        IconKind::ArrangerTimeline | IconKind::SongClipArranger => {
             for (i, (ox, w)) in [(-4.5, 6.0), (-2.0, 9.0), (-4.0, 5.0)].iter().enumerate() {
                 let y = center.y + (i as f32 - 1.0) * 4.2;
                 painter.rect_filled(Rect::from_min_size(Pos2::new(center.x + ox, y - 1.2), Vec2::new(*w, 2.4)), 0.0, color);
@@ -342,28 +396,93 @@ pub fn paint_icon(painter: &Painter, center: Pos2, sz: f32, kind: IconKind, colo
             painter.line_segment([center, Pos2::new(center.x, center.y - s * 0.38)], thin);
             painter.line_segment([center, Pos2::new(center.x + s * 0.32, center.y + s * 0.1)], thin);
         }
-        IconKind::PlugSlot => {
+        IconKind::ChannelTile => {
+            // Maschine 3 Channel Mode icon: 2x2 mixer/knob control matrix tile
+            let r = Rect::from_center_size(center, Vec2::splat(sz * 0.78));
+            painter.rect_stroke(r, 1.0, thin, StrokeKind::Middle);
+            let x1 = center.x - s * 0.28;
+            let x2 = center.x + s * 0.28;
+            painter.line_segment([Pos2::new(x1, r.top() + 2.0), Pos2::new(x1, r.bottom() - 2.0)], thin);
+            painter.line_segment([Pos2::new(x2, r.top() + 2.0), Pos2::new(x2, r.bottom() - 2.0)], thin);
+            painter.rect_filled(Rect::from_center_size(Pos2::new(x1, center.y - 1.8), Vec2::new(3.6, 2.0)), 0.0, color);
+            painter.rect_filled(Rect::from_center_size(Pos2::new(x2, center.y + 1.8), Vec2::new(3.6, 2.0)), 0.0, color);
+        }
+        IconKind::PlugSlot | IconKind::PlugInPlug => {
             let r = Rect::from_center_size(center, Vec2::new(sz * 0.44, sz * 0.48));
             painter.rect_filled(r, 1.5, color);
             painter.line_segment([Pos2::new(r.left() + 1.5, r.top() - 3.0), Pos2::new(r.left() + 1.5, r.top())], st);
             painter.line_segment([Pos2::new(r.right() - 1.5, r.top() - 3.0), Pos2::new(r.right() - 1.5, r.top())], st);
             painter.line_segment([Pos2::new(center.x, r.bottom()), Pos2::new(center.x, r.bottom() + 3.0)], st);
         }
-        IconKind::PadGrid => {
-            paint_icon(painter, center, sz, IconKind::CatSounds, color);
+        IconKind::DragAudio => {
+            // Audio waveform bars + subtle crosshair drag corners
+            for (i, h) in [0.35, 0.78, 0.55, 0.85, 0.4].iter().enumerate() {
+                let x = center.x + (i as f32 - 2.0) * (s * 0.28);
+                let hh = s * 0.48 * *h;
+                painter.line_segment([Pos2::new(x, center.y - hh), Pos2::new(x, center.y + hh)], thin);
+            }
+            let r = Rect::from_center_size(center, Vec2::splat(sz * 0.84));
+            painter.rect_stroke(r, 1.5, Stroke::new(1.0, with_alpha(color, 180)), StrokeKind::Middle);
         }
-        IconKind::PianoKeys => {
-            paint_icon(painter, center, sz * 0.9, IconKind::MidiKeyboard, color);
+        IconKind::DragMidi => {
+            // Staggered MIDI event bars inside drag badge
+            let r = Rect::from_center_size(center, Vec2::splat(sz * 0.84));
+            painter.rect_stroke(r, 1.5, Stroke::new(1.0, with_alpha(color, 180)), StrokeKind::Middle);
+            for (i, (ox, w)) in [(-0.46, 0.44), (-0.12, 0.54), (-0.36, 0.36)].iter().enumerate() {
+                let y = center.y + (i as f32 - 1.0) * (s * 0.36);
+                painter.line_segment(
+                    [Pos2::new(center.x + *ox * s, y), Pos2::new(center.x + (*ox + *w) * s, y)],
+                    Stroke::new(1.6, color),
+                );
+            }
         }
-        IconKind::Waveform => {
-            paint_icon(painter, center, sz, IconKind::CatSamples, color);
+        IconKind::Pencil | IconKind::PencilTool => {
+            let p0 = Pos2::new(center.x - s * 0.52, center.y + s * 0.52);
+            let p1 = Pos2::new(center.x + s * 0.52, center.y - s * 0.52);
+            painter.line_segment([p0, p1], Stroke::new(2.2, color));
+            let nib = vec![
+                Pos2::new(center.x - s * 0.66, center.y + s * 0.66),
+                Pos2::new(center.x - s * 0.38, center.y + s * 0.56),
+                Pos2::new(center.x - s * 0.56, center.y + s * 0.38),
+            ];
+            painter.add(egui::Shape::convex_polygon(nib, color, Stroke::NONE));
         }
-        IconKind::Pencil => {
+        IconKind::EraserTool => {
+            let pts = vec![
+                Pos2::new(center.x - s * 0.15, center.y - s * 0.55),
+                Pos2::new(center.x + s * 0.55, center.y - s * 0.05),
+                Pos2::new(center.x + s * 0.10, center.y + s * 0.55),
+                Pos2::new(center.x - s * 0.55, center.y + s * 0.10),
+            ];
+            painter.add(egui::Shape::closed_line(pts, st));
             painter.line_segment(
-                [Pos2::new(center.x - s * 0.5, center.y + s * 0.5), Pos2::new(center.x + s * 0.5, center.y - s * 0.5)],
-                Stroke::new(2.0, color),
+                [
+                    Pos2::new(center.x - s * 0.35, center.y - s * 0.22),
+                    Pos2::new(center.x + s * 0.32, center.y + s * 0.25),
+                ],
+                thin,
             );
-            painter.circle_filled(Pos2::new(center.x - s * 0.52, center.y + s * 0.52), 1.2, color);
+        }
+        IconKind::SliceScissors => {
+            // Crossed blades + finger loops
+            painter.line_segment(
+                [Pos2::new(center.x - s * 0.35, center.y + s * 0.35), Pos2::new(center.x + s * 0.62, center.y - s * 0.55)],
+                st,
+            );
+            painter.line_segment(
+                [Pos2::new(center.x - s * 0.35, center.y - s * 0.35), Pos2::new(center.x + s * 0.62, center.y + s * 0.55)],
+                st,
+            );
+            painter.circle_stroke(Pos2::new(center.x - s * 0.48, center.y + s * 0.45), s * 0.22, thin);
+            painter.circle_stroke(Pos2::new(center.x - s * 0.48, center.y - s * 0.45), s * 0.22, thin);
+        }
+        IconKind::UndockWindow => {
+            let back = Rect::from_center_size(Pos2::new(center.x - s * 0.12, center.y + s * 0.12), Vec2::splat(sz * 0.56));
+            painter.rect_stroke(back, 1.0, thin, StrokeKind::Middle);
+            let tr = Pos2::new(center.x + s * 0.62, center.y - s * 0.62);
+            painter.line_segment([Pos2::new(center.x - s * 0.05, center.y + s * 0.05), tr], st);
+            painter.line_segment([tr, Pos2::new(tr.x - s * 0.36, tr.y)], st);
+            painter.line_segment([tr, Pos2::new(tr.x, tr.y + s * 0.36)], st);
         }
         IconKind::ChevronDown => {
             let pts = vec![
@@ -457,9 +576,272 @@ pub fn paint_combine_badge(painter: &Painter, rect: Rect) {
 }
 
 // ---------------------------------------------------------------------------
-// Rotary Arc Knob (FXR-005)
+// Etched Separators & Card Preset Bar
 // ---------------------------------------------------------------------------
 
+/// Draws an etched vertical separator (1px dark seam + 1px subtle light highlight).
+#[allow(dead_code)]
+pub fn draw_etched_vsep(painter: &Painter, x: f32, y_range: impl Into<egui::Rangef>) {
+    let r = y_range.into();
+    painter.vline(x, r, Stroke::new(1.0, BLACK));
+    painter.vline(x + 1.0, r, Stroke::new(1.0, STROKE_SUB_LIGHT));
+}
+
+/// Draws an etched horizontal separator (1px dark seam + 1px subtle light highlight).
+#[allow(dead_code)]
+pub fn draw_etched_hsep(painter: &Painter, x_range: impl Into<egui::Rangef>, y: f32) {
+    let r = x_range.into();
+    painter.hline(r, y, Stroke::new(1.0, BLACK));
+    painter.hline(r, y + 1.0, Stroke::new(1.0, STROKE_SUB_LIGHT));
+}
+
+/// Draws the Maschine 3 FX/Parameter card preset bar (`#2B2B2B` fill, dark bottom seam,
+/// preset label on left, search icon on right) and returns its click `Response`.
+#[allow(dead_code)]
+pub fn draw_card_preset_bar(
+    ui: &mut egui::Ui,
+    id_salt: impl std::hash::Hash + std::fmt::Debug,
+    rect: Rect,
+    preset_name: &str,
+    enabled: bool,
+) -> Response {
+    let resp = ui.interact(rect, ui.make_persistent_id(id_salt), Sense::click());
+    let painter = ui.painter_at(rect);
+
+    painter.rect_filled(rect, 1.0, SURFACE_PRESET_BAR);
+    if resp.hovered() {
+        painter.rect_filled(rect, 1.0, STATE_HOVERED);
+    }
+    painter.rect_stroke(rect, 1.0, Stroke::new(1.0, BORDER_SUB), StrokeKind::Inside);
+    painter.hline(rect.x_range(), rect.bottom() - 0.5, Stroke::new(1.0, BLACK));
+
+    painter.text(
+        Pos2::new(rect.left() + 8.0, rect.center().y),
+        egui::Align2::LEFT_CENTER,
+        if enabled { preset_name } else { "<bypassed>" },
+        FontId::proportional(11.0),
+        if enabled { CONTENT_MED } else { CONTENT_SUB },
+    );
+    paint_icon(
+        &painter,
+        Pos2::new(rect.right() - 14.0, rect.center().y),
+        12.0,
+        IconKind::QuickBrowse,
+        if resp.hovered() { CONTENT_HIGH } else { CONTENT_MED },
+    );
+    resp
+}
+
+// ---------------------------------------------------------------------------
+// NI Maschine 3 Rotary Arc Knob (50px BigKnob / 34px SmallKnob)
+// ---------------------------------------------------------------------------
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum KnobSize {
+    /// 50 px outer diameter (`diameter-outer: 50`, `diameter-inner: 40`).
+    Big,
+    /// 34 px outer diameter (`diameter-outer: 34`, `diameter-inner: 26`).
+    Small,
+}
+
+impl KnobSize {
+    #[inline]
+    pub const fn outer_diameter(self) -> f32 {
+        match self {
+            Self::Big => 50.0,
+            Self::Small => 34.0,
+        }
+    }
+
+    #[inline]
+    pub const fn track_radius(self) -> f32 {
+        match self {
+            Self::Big => 22.5,
+            Self::Small => 15.0,
+        }
+    }
+
+    #[inline]
+    pub const fn cap_radius(self) -> f32 {
+        match self {
+            Self::Big => 18.0,
+            Self::Small => 11.5,
+        }
+    }
+
+    #[inline]
+    pub const fn track_stroke(self) -> f32 {
+        match self {
+            Self::Big => 3.5,
+            Self::Small => 2.8,
+        }
+    }
+
+    #[inline]
+    pub const fn needle_stroke(self) -> f32 {
+        match self {
+            Self::Big => 1.8,
+            Self::Small => 1.5,
+        }
+    }
+}
+
+/// Computes `(start_angle, end_angle)` for a 270-deg knob arc (`norm` in `0.0..=1.0`).
+/// When `bipolar` is true, anchors at 12 o'clock (`1.5 * PI`).
+#[inline]
+pub fn knob_arc_angles(norm: f32, bipolar: bool) -> Option<(f32, f32)> {
+    const START_A: f32 = 0.75 * PI; // 7:30 o'clock
+    const SPAN_A: f32 = 1.5 * PI;   // 270 deg clockwise to 4:30 o'clock
+    const MID_A: f32 = 1.5 * PI;    // 12 o'clock
+
+    let v = norm.clamp(0.0, 1.0);
+    let cur_a = START_A + v * SPAN_A;
+    if bipolar {
+        if (v - 0.5).abs() <= 0.008 {
+            None
+        } else if v >= 0.5 {
+            Some((MID_A, cur_a))
+        } else {
+            Some((cur_a, MID_A))
+        }
+    } else if v > 0.008 {
+        Some((START_A, cur_a))
+    } else {
+        None
+    }
+}
+
+/// Draws a NI Maschine 3 style rotary knob (`50px` BigKnob / `34px` SmallKnob):
+/// `#111111` 270-deg track, `#181818` recessed cap, `#343434` rim,
+/// `#FA7242` (or custom accent) outer arc supporting true 12-o'clock bipolar centering,
+/// and crisp white radial needle.
+pub fn draw_maschine_knob(
+    painter: &Painter,
+    center: Pos2,
+    norm: f32,
+    bipolar: bool,
+    size: KnobSize,
+    accent: Color32,
+    highlighted: bool,
+) {
+    const START_A: f32 = 0.75 * PI;
+    const SPAN_A: f32 = 1.5 * PI;
+    const MID_A: f32 = 1.5 * PI;
+
+    let v = norm.clamp(0.0, 1.0);
+    let track_r = size.track_radius();
+    let cap_r = size.cap_radius();
+    let arc_w = size.track_stroke();
+
+    // 1. #111111 270-degree recessed track
+    draw_arc(
+        painter,
+        center,
+        track_r,
+        START_A,
+        START_A + SPAN_A,
+        Stroke::new(arc_w + 0.6, KNOB_TRACK_BG),
+        28,
+    );
+
+    // 2. Active value arc (unipolar from 7:30 or bipolar centered at 12:00)
+    if let Some((a0, a1)) = knob_arc_angles(v, bipolar) {
+        draw_arc(painter, center, track_r, a0, a1, Stroke::new(arc_w, accent), 24);
+    } else if bipolar {
+        // Subtle 12 o'clock center pip when bipolar is at exact 0 / 50%
+        painter.circle_filled(
+            Pos2::new(center.x + track_r * MID_A.cos(), center.y + track_r * MID_A.sin()),
+            1.4,
+            accent,
+        );
+    }
+
+    // 3. #181818 recessed cap + #343434 rim
+    painter.circle_filled(center, cap_r, KNOB_CAP_FILL);
+    let rim_col = if highlighted { BORDER_MED } else { KNOB_RIM_STROKE };
+    painter.circle_stroke(center, cap_r, Stroke::new(1.0, rim_col));
+
+    // 4. Crisp white radial needle
+    let cur_a = START_A + v * SPAN_A;
+    let (s, c) = (cur_a.sin(), cur_a.cos());
+    let tick_inner = cap_r * 0.24;
+    let tick_outer = cap_r - 1.2;
+    let needle_col = if highlighted {
+        Color32::WHITE
+    } else {
+        Color32::from_rgb(0xEE, 0xEE, 0xEE)
+    };
+    painter.line_segment(
+        [
+            Pos2::new(center.x + tick_inner * c, center.y + tick_inner * s),
+            Pos2::new(center.x + tick_outer * c, center.y + tick_outer * s),
+        ],
+        Stroke::new(size.needle_stroke(), needle_col),
+    );
+}
+
+/// Interactive NI Maschine knob widget using `KnobSize::Big` (50px) or `KnobSize::Small` (34px).
+#[allow(dead_code)]
+pub fn maschine_knob_at(
+    ui: &mut egui::Ui,
+    id_salt: impl std::hash::Hash + std::fmt::Debug,
+    top_left: Pos2,
+    box_w: f32,
+    size: KnobSize,
+    norm: &mut f32,
+    default_norm: f32,
+    label: &str,
+    value_text: &str,
+    bipolar: bool,
+    accent: Color32,
+) -> (Response, bool) {
+    let radius = size.outer_diameter() * 0.5;
+    let total_h = size.outer_diameter() + 20.0;
+    let rect = Rect::from_min_size(top_left, Vec2::new(box_w, total_h));
+    let id = ui.make_persistent_id(id_salt);
+    let resp = ui.interact(rect, id, Sense::click_and_drag());
+
+    let mut changed = false;
+    if resp.dragged() {
+        let dy = resp.drag_delta().y;
+        if dy.abs() > 0.0 {
+            let sens = if ui.input(|i| i.modifiers.shift) { 0.0015 } else { 0.005 };
+            *norm = (*norm - dy * sens).clamp(0.0, 1.0);
+            changed = true;
+        }
+    }
+    if resp.double_clicked() {
+        *norm = default_norm.clamp(0.0, 1.0);
+        changed = true;
+    }
+
+    let painter = ui.painter_at(rect.expand(4.0));
+    let center = Pos2::new(rect.center().x, rect.top() + radius + 2.0);
+    draw_maschine_knob(
+        &painter,
+        center,
+        *norm,
+        bipolar,
+        size,
+        accent,
+        resp.hovered() || resp.dragged(),
+    );
+
+    painter.text(
+        Pos2::new(rect.center().x, rect.top() + size.outer_diameter() + 6.0),
+        egui::Align2::CENTER_TOP,
+        label,
+        FontId::proportional(10.5),
+        if resp.hovered() { CONTENT_HIGH } else { CONTENT_MED },
+    );
+
+    let resp = resp.on_hover_text(format!("{label}: {value_text}"));
+    (resp, changed)
+}
+
+/// Legacy signature preserved for Wave A standalone compatibility;
+/// renders using the upgraded Maschine 3 knob aesthetics (`#111111` track, `#181818` cap,
+/// `#343434` rim, bipolar 12-o'clock arc, and crisp white radial needle).
 pub fn rotary_knob_at(
     ui: &mut egui::Ui,
     id_salt: impl std::hash::Hash + std::fmt::Debug,
@@ -494,63 +876,15 @@ pub fn rotary_knob_at(
 
     let painter = ui.painter_at(rect.expand(4.0));
     let center = Pos2::new(rect.center().x, rect.top() + radius + 2.0);
-    const START_A: f32 = 0.75 * PI; // 7:30 o'clock
-    const SPAN_A: f32 = 1.5 * PI;   // 270 deg clockwise to 4:30 o'clock
-
-    // Outer dark arc track
-    let track_r = radius;
-    draw_arc(
+    let size = if radius >= 18.0 { KnobSize::Big } else { KnobSize::Small };
+    draw_maschine_knob(
         &painter,
         center,
-        track_r,
-        START_A,
-        START_A + SPAN_A,
-        Stroke::new(3.2, Color32::from_rgb(0x16, 0x16, 0x16)),
-        28,
-    );
-    draw_arc(
-        &painter,
-        center,
-        track_r,
-        START_A,
-        START_A + SPAN_A,
-        Stroke::new(1.5, Color32::from_rgb(0x36, 0x36, 0x36)),
-        28,
-    );
-
-    // Value arc
-    let v = norm.clamp(0.0, 1.0);
-    let cur_a = START_A + v * SPAN_A;
-    if bipolar {
-        let mid_a = START_A + 0.5 * SPAN_A;
-        if (v - 0.5).abs() > 0.01 {
-            let (a0, a1) = if v >= 0.5 { (mid_a, cur_a) } else { (cur_a, mid_a) };
-            draw_arc(&painter, center, track_r, a0, a1, Stroke::new(3.2, accent), 20);
-        }
-    } else if v > 0.01 {
-        draw_arc(&painter, center, track_r, START_A, cur_a, Stroke::new(3.2, accent), 24);
-    }
-
-    // Inner recessed knob cap
-    let cap_r = (radius - 4.5).max(6.0);
-    painter.circle_filled(center, cap_r, Color32::from_rgb(0x1E, 0x1E, 0x1E));
-    painter.circle_stroke(center, cap_r, Stroke::new(1.0, Color32::from_rgb(0x30, 0x30, 0x30)));
-
-    // Pointer tick
-    let tick_inner = cap_r * 0.28;
-    let tick_outer = cap_r - 1.5;
-    let (s, c) = (cur_a.sin(), cur_a.cos());
-    let tick_col = if resp.hovered() || resp.dragged() {
-        Color32::WHITE
-    } else {
-        CONTENT_MED
-    };
-    painter.line_segment(
-        [
-            Pos2::new(center.x + tick_inner * c, center.y + tick_inner * s),
-            Pos2::new(center.x + tick_outer * c, center.y + tick_outer * s),
-        ],
-        Stroke::new(1.6, tick_col),
+        *norm,
+        bipolar,
+        size,
+        accent,
+        resp.hovered() || resp.dragged(),
     );
 
     // Label below
@@ -593,18 +927,46 @@ pub fn mini_aux_knob(
     let r = (rect.width().min(rect.height()) * 0.5 - 1.5).max(4.0);
     const START_A: f32 = 0.75 * PI;
     const SPAN_A: f32 = 1.5 * PI;
-    draw_arc(&painter, c, r, START_A, START_A + SPAN_A, Stroke::new(1.8, SURFACE_03), 14);
+    draw_arc(&painter, c, r, START_A, START_A + SPAN_A, Stroke::new(1.8, KNOB_TRACK_BG), 14);
     let v = val.clamp(0.0, 1.0);
     if v > 0.01 {
         draw_arc(&painter, c, r, START_A, START_A + v * SPAN_A, Stroke::new(1.8, accent), 14);
     }
-    painter.circle_filled(c, (r - 2.0).max(2.0), SURFACE_00);
+    painter.circle_filled(c, (r - 2.0).max(2.0), KNOB_CAP_FILL);
+    painter.circle_stroke(c, (r - 2.0).max(2.0), Stroke::new(0.8, KNOB_RIM_STROKE));
     let ang = START_A + v * SPAN_A;
     painter.line_segment(
         [c, Pos2::new(c.x + (r - 1.5) * ang.cos(), c.y + (r - 1.5) * ang.sin())],
-        Stroke::new(1.1, CONTENT_MED),
+        Stroke::new(1.1, Color32::WHITE),
     );
     changed
+}
+
+// ---------------------------------------------------------------------------
+// Mixer Fader Thumb (`16x7px`, `#EBEBEB` + `#2A2A2A` groove + `1px` shadow)
+// ---------------------------------------------------------------------------
+
+/// Draws Maschine 3's grooved metallic white mixer fader cap (`16x7px` default):
+/// `1px` drop shadow below, `#EBEBEB` body, subtle top highlight, and `#2A2A2A` center groove line.
+#[allow(dead_code)]
+pub fn draw_mixer_fader_thumb(painter: &Painter, center: Pos2, width: f32) {
+    let w = if width > 0.0 { width } else { 16.0 };
+    let h = 7.0;
+    let body_r = Rect::from_center_size(center, Vec2::new(w, h));
+    let shadow_r = Rect::from_center_size(Pos2::new(center.x, center.y + 1.0), Vec2::new(w, h));
+
+    painter.rect_filled(shadow_r, 1.0, Color32::from_rgba_unmultiplied(0, 0, 0, 150));
+    painter.rect_filled(body_r, 1.0, FADER_THUMB_BODY);
+    painter.hline(
+        (body_r.left() + 1.0)..=(body_r.right() - 1.0),
+        body_r.top() + 0.5,
+        Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 200)),
+    );
+    painter.hline(
+        (body_r.left() + 1.0)..=(body_r.right() - 1.0),
+        center.y,
+        Stroke::new(1.0, FADER_THUMB_GROOVE),
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -667,5 +1029,129 @@ pub fn draw_stereo_meter_h(painter: &Painter, rect: Rect, peak_l: f32, peak_r: f
             };
             painter.rect_filled(fill, 0.0, col);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn knob_sizes_and_bipolar_arc_angles_match_maschine_spec() {
+        assert_eq!(KnobSize::Big.outer_diameter(), 50.0);
+        assert_eq!(KnobSize::Small.outer_diameter(), 34.0);
+        assert!(knob_arc_angles(0.5, true).is_none());
+        let (a0, a1) = knob_arc_angles(0.75, true).expect("positive bipolar arc");
+        assert!((a0 - 1.5 * PI).abs() < 1e-4);
+        assert!(a1 > a0);
+        let (b0, b1) = knob_arc_angles(0.25, true).expect("negative bipolar arc");
+        assert!((b1 - 1.5 * PI).abs() < 1e-4);
+        assert!(b0 < b1);
+        assert!(knob_arc_angles(0.0, false).is_none());
+        assert!(knob_arc_angles(0.5, false).is_some());
+    }
+
+    #[test]
+    fn all_maschine_vector_icons_paint_headless_without_panic() {
+        let ctx = egui::Context::default();
+        let mut raw = egui::RawInput::default();
+        raw.screen_rect = Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(320.0, 240.0)));
+        let all_icons = [
+            IconKind::MenuDots,
+            IconKind::BrowserToggle,
+            IconKind::BrowserBooks,
+            IconKind::MixerToggle,
+            IconKind::MixerSliders,
+            IconKind::Rewind,
+            IconKind::Play,
+            IconKind::Restart,
+            IconKind::Record,
+            IconKind::Loop,
+            IconKind::Metronome,
+            IconKind::FollowPlay,
+            IconKind::FollowArrowDots,
+            IconKind::MidiKeyboard,
+            IconKind::Power,
+            IconKind::Search,
+            IconKind::QuickBrowse,
+            IconKind::Star(false),
+            IconKind::Star(true),
+            IconKind::Speaker(false),
+            IconKind::Speaker(true),
+            IconKind::Headphones,
+            IconKind::Folder,
+            IconKind::AudioFile,
+            IconKind::CatProjects,
+            IconKind::CatGroups,
+            IconKind::CatSounds,
+            IconKind::CatInstruments,
+            IconKind::CatFx,
+            IconKind::CatLoops,
+            IconKind::CatSamples,
+            IconKind::CrateCube,
+            IconKind::UserSilhouette,
+            IconKind::UserIcon,
+            IconKind::Eye,
+            IconKind::InfoI,
+            IconKind::IdeasGrid,
+            IconKind::IdeasMatrix,
+            IconKind::ArrangerTimeline,
+            IconKind::SongClipArranger,
+            IconKind::ClockMacro,
+            IconKind::ChannelTile,
+            IconKind::PlugSlot,
+            IconKind::PlugInPlug,
+            IconKind::PadGrid,
+            IconKind::PadMatrix4x4,
+            IconKind::PianoKeys,
+            IconKind::Waveform,
+            IconKind::SamplingWave,
+            IconKind::DragAudio,
+            IconKind::DragMidi,
+            IconKind::Pencil,
+            IconKind::PencilTool,
+            IconKind::EraserTool,
+            IconKind::SliceScissors,
+            IconKind::UndockWindow,
+            IconKind::ChevronDown,
+            IconKind::ChevronRight,
+            IconKind::ChevronUp,
+            IconKind::Plus,
+            IconKind::InvertCircle,
+        ];
+        let mut out = ctx.run_ui(raw, |ui| {
+            let p = ui.painter();
+            for (i, kind) in all_icons.iter().enumerate() {
+                let c = Pos2::new(16.0 + (i % 10) as f32 * 24.0, 16.0 + (i / 10) as f32 * 24.0);
+                paint_icon(p, c, 15.0, *kind, CONTENT_HIGH);
+            }
+            draw_maschine_knob(p, Pos2::new(50.0, 180.0), 0.72, true, KnobSize::Big, KNOB_ORANGE, true);
+            draw_maschine_knob(p, Pos2::new(110.0, 180.0), 0.25, false, KnobSize::Small, KNOB_ORANGE, false);
+            draw_mixer_fader_thumb(p, Pos2::new(170.0, 180.0), 16.0);
+            draw_etched_vsep(p, 200.0, 150.0..=210.0);
+            draw_etched_hsep(p, 150.0..=220.0, 212.0);
+            let _ = draw_card_preset_bar(
+                ui,
+                "test_preset_bar",
+                Rect::from_min_size(Pos2::new(210.0, 160.0), Vec2::new(100.0, 26.0)),
+                "<noname>",
+                true,
+            );
+            let mut kn = 0.5;
+            let _ = maschine_knob_at(
+                ui,
+                "test_maschine_knob",
+                Pos2::new(230.0, 180.0),
+                70.0,
+                KnobSize::Big,
+                &mut kn,
+                0.5,
+                "Gain",
+                "0.0 dB",
+                true,
+                KNOB_ORANGE,
+            );
+        });
+        out.textures_delta.clear();
     }
 }
