@@ -12,12 +12,12 @@ Per [CHANGELOG.md](../CHANGELOG.md) and [Cargo.toml](../Cargo.toml):
 |---|---|---|---|
 | **DECKS** | `apps/decks/` | `v2.3.1` | 4/8-deck live DJ performance, stems, ASIO, VST3/CLAP rack, SHM tap; `75` `#[ignore]` tests triaged (`42` `env`, `23` `perf-gate`, `5` `artifact-dump`, `5` `hardware`) |
 | **Combine Crate** | `apps/crate/` | `v0.7.1` | Library prep, mashup, gigs, export (`470` tests at `966803e`; `yoga-hardware-gate.ps1 -Run100kMeasure` `PASS` at `aae9e7e`) |
-| **Combine Console** | `apps/console/` | `v0.7.1` | Session View FOH desk, WASAPI loopback, bus DSP, VST3/CLAP rack, broadcast (`ffac3e8`: deferred ASIO COM probing + `AppAudioKind::ForageSynth`; `65` tests pass) |
-| **Combine Package Manager** | `apps/package-manager/` | `v0.7.0` | Unified installer, Ed25519 signing, `.cdelta` rollback, Photon probe, Stems & Packs Forage library manager (`47e4ffb`; `39+1` tests pass) |
-| **Combine Link** | `apps/combine-link/` | `v0.5.0` | LAN sync, Pro DJ Link, Stage Link clock/audio, Assist bridge (`dc65260`: `?immutable=1` read-only poll + file-stamp cache in `crates/combine-sync` / `apps/combine-link`; `37` + `23+1+7` tests pass) |
+| **Combine Console** | `apps/console/` | `v0.7.2` | Session View FOH desk, WASAPI loopback, bus DSP, VST3/CLAP rack, broadcast (`ffac3e8`: deferred ASIO COM probing + `AppAudioKind::ForageSynth`; `65` tests pass) |
+| **Combine Package Manager** | `apps/package-manager/` | `v0.7.1` | Unified installer, Ed25519 signing, `.cdelta` rollback, Photon probe, Stems & Packs Forage library manager (`47e4ffb`; `39+1` tests pass) |
+| **Combine Link** | `apps/combine-link/` | `v0.5.1` | LAN sync, Pro DJ Link, Stage Link clock/audio, Assist bridge (`dc65260`: `?immutable=1` read-only poll + file-stamp cache in `crates/combine-sync` / `apps/combine-link`; `37` + `23+1+7` tests pass) |
 | **Combine Assist** | `apps/assist/` | `v0.5.0` | Local MCP co-pilot (read-only SQLite) |
 | **Trellis** | `apps/trellis/` | `v0.5.0` | Controller cue & BeatTick automation |
-| **Combine:Forage** *(was `Combine Synth`)* | `apps/synth/` | `v0.5.0` | Clean-room Maschine 3 (`3.4.1`) UI, `symphonia` sampler, DSP, `.forage` save/open, WAV mixdown, read-only Crate browser & Link sync (`1dca025`; `39/39 PASS` in [apps/synth/spec/STATUS.md](../apps/synth/spec/STATUS.md); `51+25` = `76/76` tests) |
+| **Combine:Forage** *(was `Combine Synth`)* | `apps/synth/` | `v0.5.1` | Clean-room Maschine 3 (`3.4.1`) UI, `symphonia` sampler, DSP, `.forage` save/open, WAV mixdown, read-only Crate browser & Link sync (`1dca025`; `39/39 PASS` in [apps/synth/spec/STATUS.md](../apps/synth/spec/STATUS.md); `51+25` = `76/76` tests) |
 | **Combine Kit** | `apps/kit/` | `v0.3.3` | Clean-room DSP & Stage Link verification bench |
 | **Bloom (`V2-096`)** | — | *Parked* | Standalone synthesizer + plugin host; parked per 2026-11-19 and 2026-12-22 decisions |
 
