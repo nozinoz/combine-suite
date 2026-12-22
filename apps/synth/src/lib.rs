@@ -2,6 +2,7 @@
 
 pub mod audio;
 pub mod dsp;
+pub mod engines_dsp;
 pub mod forage_audio;
 pub mod fx_dsp;
 pub mod groovebox;
