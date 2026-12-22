@@ -842,6 +842,7 @@ pub fn maschine_knob_at(
 /// Legacy signature preserved for Wave A standalone compatibility;
 /// renders using the upgraded Maschine 3 knob aesthetics (`#111111` track, `#181818` cap,
 /// `#343434` rim, bipolar 12-o'clock arc, and crisp white radial needle).
+#[allow(dead_code)]
 pub fn rotary_knob_at(
     ui: &mut egui::Ui,
     id_salt: impl std::hash::Hash + std::fmt::Debug,

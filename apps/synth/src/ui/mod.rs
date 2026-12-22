@@ -3,6 +3,7 @@
 
 pub mod arranger;
 pub mod browser;
+pub mod dialogs;
 pub mod header;
 pub mod mixer;
 pub mod pattern;
@@ -11,10 +12,12 @@ pub mod widgets;
 use combine_synth::dsp::SynthPatch;
 use combine_synth::forage_audio::{enumerate_output_devices_safe, ForageAudioHost};
 use combine_synth::model::{
-    scan_library_roots, BrowserItem, BrowserState, BrowserTab, ForageProject, NoteEvent,
-    SOUNDS_PER_GROUP,
+    discover_library_roots, scan_library_roots, BrowserItem, BrowserState, BrowserTab,
+    ForageProject, GroupLeftMode, NoteEvent, PatternEditMode, PatternEditorMode, SamplingTab,
+    SlotScope, SongViewMode, SOUNDS_PER_GROUP,
 };
-use combine_synth::sequencer::{bounce_stem_wav, Sequencer};
+use combine_synth::sample_bank::{SampleBuffer, ZoneEntry};
+use combine_synth::sequencer::{bounce_stem_wav, write_wav_pcm16_stereo, Sequencer};
 use combine_synth::sync::{
     export_forage_audiolink_bundle, EhDeckTarget, MasterClockReceiver, SampleClockLock,
     StemChopKind, DEFAULT_STAGE_CLOCK_PORT,
@@ -22,7 +25,10 @@ use combine_synth::sync::{
 use combine_synth::theme::*;
 use arranger::{render_slot_strip, render_song_panel, ArrangerAction};
 use browser::{render_browser_panel, BrowserAction};
-use header::{render_header_bar, render_menu_bar, HeaderAction, MainView};
+use dialogs::{render_all_dialogs, DialogAction, DialogsState};
+use header::{
+    render_header_bar, render_menu_bar, take_header_menu_flags, HeaderAction, MainView,
+};
 use mixer::{render_mixer_and_fx_view, MixerUiState};
 use pattern::{render_group_pattern_panel, PatternAction};
 use eframe::egui::{self, Color32, Pos2, Rect, Sense, Stroke, Vec2};
@@ -43,6 +49,10 @@ pub struct Cli {
     pub tab: Option<String>,
     pub view: Option<String>,
     pub shot_view: Option<String>,
+    pub shot_state: Option<String>,
+    pub sampling_tab: Option<String>,
+    pub pad_matrix: bool,
+    pub arranger: bool,
     pub preset: Option<String>,
     pub width: Option<f32>,
     pub height: Option<f32>,
@@ -63,6 +73,10 @@ pub fn parse_args<I: IntoIterator<Item = String>>(args: I) -> Cli {
             "--tab" => cli.tab = it.next(),
             "--view" => cli.view = it.next(),
             "--shot-view" => cli.shot_view = it.next(),
+            "--shot-state" => cli.shot_state = it.next(),
+            "--sampling-tab" => cli.sampling_tab = it.next(),
+            "--pad-matrix" => cli.pad_matrix = true,
+            "--arranger" => cli.arranger = true,
             "--preset" => cli.preset = it.next(),
             "--width" => cli.width = it.next().and_then(|s| s.parse().ok()),
             "--height" => cli.height = it.next().and_then(|s| s.parse().ok()),
@@ -156,6 +170,87 @@ pub fn qwerty_pad_for_key(key: egui::Key, midi_kb: bool) -> Option<usize> {
     }
 }
 
+pub fn workspace_param_area_height(expanded: bool) -> f32 {
+    if expanded {
+        PARAM_AREA_H_MAX
+    } else {
+        PARAM_AREA_H_NORMAL
+    }
+}
+
+/// Computes `(song_h, param_h, pat_h)` for Workspace vertical layout, clamping
+/// `song_h` so the bottom Pattern Editor keeps `>= 174 px` even at `631 px` min window height.
+pub fn compute_workspace_heights(
+    work_h: f32,
+    requested_song_h: f32,
+    param_expanded: bool,
+) -> (f32, f32, f32) {
+    const MIN_PATTERN_PANEL_H: f32 = 174.0;
+    const SPLITTERS_H: f32 = 6.0;
+    let param_h = workspace_param_area_height(param_expanded);
+    let max_song_h = (work_h - param_h - SPLITTERS_H - MIN_PATTERN_PANEL_H)
+        .max(SONG_PANEL_MIN_H)
+        .min(SONG_PANEL_MAX_H);
+    let song_h = requested_song_h.clamp(SONG_PANEL_MIN_H, max_song_h);
+    let pat_h = (work_h - song_h - param_h - SPLITTERS_H).max(0.0);
+    (song_h, param_h, pat_h)
+}
+
+fn generate_demo_drumloop_buffer() -> (SampleBuffer, PathBuf) {
+    let sr = 44_100u32;
+    let total_secs = 2.0f32;
+    let frames = (sr as f32 * total_secs) as usize;
+    let mut stereo = vec![0.0f32; frames * 2];
+    let step_frames = frames / 8;
+
+    // 8 crisp rhythmic hits (kick, hat, snare, hat, kick, perc, snare, hat)
+    for hit in 0..8usize {
+        let start = hit * step_frames;
+        let kind = hit % 4;
+        let hit_len = match kind {
+            0 => (sr as f32 * 0.22) as usize,
+            2 => (sr as f32 * 0.18) as usize,
+            _ => (sr as f32 * 0.09) as usize,
+        };
+        let mut rng: u32 = 0xA511_E9B3u32.wrapping_add(hit as u32 * 7919);
+        for i in 0..hit_len.min(frames.saturating_sub(start)) {
+            let t = i as f32 / sr as f32;
+            let env = (-t * match kind {
+                0 => 14.0,
+                2 => 18.0,
+                _ => 34.0,
+            })
+            .exp();
+            rng ^= rng << 13;
+            rng ^= rng >> 17;
+            rng ^= rng << 5;
+            let noise = (rng as f32 / u32::MAX as f32) * 2.0 - 1.0;
+            let sample = match kind {
+                0 => {
+                    let freq = 52.0 + 110.0 * (-t * 28.0).exp();
+                    (t * freq * std::f32::consts::TAU).sin() * env * 0.85
+                }
+                2 => {
+                    let body = (t * 185.0 * std::f32::consts::TAU).sin() * 0.45;
+                    (body + noise * 0.55) * env * 0.75
+                }
+                _ => {
+                    let metallic = (t * 5400.0 * std::f32::consts::TAU).sin() * 0.25;
+                    (noise * 0.6 + metallic) * env * 0.55
+                }
+            };
+            let idx = (start + i) * 2;
+            stereo[idx] = (stereo[idx] + sample * 0.96).clamp(-1.0, 1.0);
+            stereo[idx + 1] = (stereo[idx + 1] + sample * 1.0).clamp(-1.0, 1.0);
+        }
+    }
+
+    let wav_path = std::env::temp_dir().join("forage_demo_drumloop.wav");
+    let _ = write_wav_pcm16_stereo(&wav_path, &stereo, sr);
+    let buf = SampleBuffer::from_stereo(sr, stereo, &wav_path);
+    (buf, wav_path)
+}
+
 pub struct ForageApp {
     pub project: ForageProject,
     pub project_path: Option<PathBuf>,
@@ -168,7 +263,11 @@ pub struct ForageApp {
     pub audio_host: ForageAudioHost,
     pub clock_receiver: MasterClockReceiver,
     pub audio_modal: AudioSettingsModal,
+    pub dialogs: DialogsState,
     pub pad_flash: [f32; SOUNDS_PER_GROUP],
+    held_pads: [bool; SOUNDS_PER_GROUP],
+    last_bank_drawer_proj: bool,
+    last_bank_drawer_browser: bool,
     pub status_note: Option<String>,
     library_rx: Option<mpsc::Receiver<Vec<BrowserItem>>>,
     shot: Option<ShotState>,
@@ -185,7 +284,7 @@ impl ForageApp {
         style.spacing.item_spacing = Vec2::ZERO;
         ctx.set_style_of(egui::Theme::Dark, style);
 
-        let project = ForageProject::default();
+        let mut project = ForageProject::default();
         let mut browser = BrowserState::default();
         if cli.files_tab {
             browser.tab = BrowserTab::Files;
@@ -208,6 +307,110 @@ impl ForageApp {
         }
 
         let mut audio_host = ForageAudioHost::new(&project);
+        let mut dialogs = DialogsState::default();
+
+        if cli.arranger {
+            project.data.song_view_mode = SongViewMode::Arranger;
+        }
+        if cli.pad_matrix {
+            project.data.group_left_mode = GroupLeftMode::PadMatrix;
+            project.data.pattern_edit_mode = PatternEditMode::PadMatrix;
+        }
+        if let Some(tab) = cli.sampling_tab.as_deref() {
+            project.data.pattern_editor_mode = PatternEditorMode::Sampling;
+            project.data.sampling_tab = match tab.to_ascii_lowercase().as_str() {
+                "record" => SamplingTab::Record,
+                "slice" => SamplingTab::Slice,
+                "zone" => SamplingTab::Zone,
+                _ => SamplingTab::Edit,
+            };
+        }
+        if let Some(state) = cli.shot_state.as_deref() {
+            match state.to_ascii_lowercase().as_str() {
+                "arranger" => {
+                    project.data.song_view_mode = SongViewMode::Arranger;
+                }
+                "pad-matrix" | "pad_matrix" | "padmatrix" => {
+                    project.data.group_left_mode = GroupLeftMode::PadMatrix;
+                    project.data.pattern_edit_mode = PatternEditMode::PadMatrix;
+                }
+                "param-expanded" | "param_expanded" | "expanded" => {
+                    project.data.param_area_expanded = true;
+                }
+                "sampling" | "sampling-edit" | "sampling_edit" => {
+                    project.data.pattern_editor_mode = PatternEditorMode::Sampling;
+                    project.data.sampling_tab = SamplingTab::Edit;
+                }
+                "sampling-record" | "sampling_record" => {
+                    project.data.pattern_editor_mode = PatternEditorMode::Sampling;
+                    project.data.sampling_tab = SamplingTab::Record;
+                }
+                "sampling-slice" | "sampling_slice" => {
+                    project.data.pattern_editor_mode = PatternEditorMode::Sampling;
+                    project.data.sampling_tab = SamplingTab::Slice;
+                }
+                "sampling-zone" | "sampling_zone" => {
+                    project.data.pattern_editor_mode = PatternEditorMode::Sampling;
+                    project.data.sampling_tab = SamplingTab::Zone;
+                }
+                "bank-drawer" | "bank_drawer" | "bankdrawer" => {
+                    project.data.bank_drawer_open = true;
+                    browser.product_drawer_open = true;
+                }
+                "preferences" | "prefs" => {
+                    dialogs.open_preferences(audio_host.device_name.as_deref());
+                }
+                "export-audio" | "export_audio" | "export" => {
+                    dialogs.open_export_audio(&project);
+                }
+                "about" => {
+                    dialogs.open_about();
+                }
+                "floating-plugin" | "floating_plugin" | "floating" => {
+                    let s_idx = project.data.active_sound_idx;
+                    if project.active_group().sounds[s_idx].slots.is_empty() {
+                        if let Some(first_with_slot) = project
+                            .active_group()
+                            .sounds
+                            .iter()
+                            .position(|s| !s.slots.is_empty())
+                        {
+                            project.data.active_sound_idx = first_with_slot;
+                        }
+                    }
+                    project.data.slot_scope = SlotScope::Sound;
+                    project.data.active_slot_idx = 0;
+                    project.data.floating_plugin_slot = Some((SlotScope::Sound, 0));
+                }
+                _ => {}
+            }
+        }
+
+        if cli.demo && project.data.pattern_editor_mode == PatternEditorMode::Sampling {
+            let (buf, wav_path) = generate_demo_drumloop_buffer();
+            let s_idx = project.data.active_sound_idx;
+            project.assign_sample_to_sound(s_idx, wav_path.clone(), Some("Demo Drum Loop".into()));
+            project.detect_slices_on_active(&buf, 0.65, None);
+            project.add_zone_to_active(ZoneEntry {
+                sample_path: wav_path.clone(),
+                root_note: 48,
+                low_note: 36,
+                high_note: 59,
+                low_vel: 1,
+                high_vel: 127,
+                ..Default::default()
+            });
+            project.add_zone_to_active(ZoneEntry {
+                sample_path: wav_path,
+                root_note: 60,
+                low_note: 60,
+                high_note: 84,
+                low_vel: 1,
+                high_vel: 127,
+                ..Default::default()
+            });
+        }
+
         let mut library_rx = None;
         if !cfg!(test) && cli.screenshot.is_none() {
             let _ = audio_host.start();
@@ -224,6 +427,9 @@ impl ForageApp {
         }
         audio_host.sync_project(&project);
 
+        let last_bank_drawer_proj = project.data.bank_drawer_open;
+        let last_bank_drawer_browser = browser.product_drawer_open;
+
         Self {
             project,
             project_path: None,
@@ -236,7 +442,11 @@ impl ForageApp {
             audio_host,
             clock_receiver: MasterClockReceiver::new(120.0),
             audio_modal: AudioSettingsModal::default(),
+            dialogs,
             pad_flash: [0.0; SOUNDS_PER_GROUP],
+            held_pads: [false; SOUNDS_PER_GROUP],
+            last_bank_drawer_proj,
+            last_bank_drawer_browser,
             status_note: None,
             library_rx,
             shot: cli.screenshot.clone().map(|path| ShotState {
@@ -250,7 +460,17 @@ impl ForageApp {
     }
 
     fn start_background_library_scan(&mut self) {
-        let roots = self.browser.effective_scan_roots();
+        self.start_background_library_scan_with_maschine(self.dialogs.include_maschine_library);
+    }
+
+    fn start_background_library_scan_with_maschine(&mut self, include_maschine: bool) {
+        let env_ov = std::env::var("FORAGE_LIBRARY_PATHS").ok();
+        let roots = discover_library_roots(
+            Some(&self.browser.library_paths_json),
+            env_ov.as_deref(),
+            &self.browser.user_folders,
+            include_maschine && !cfg!(test),
+        );
         self.browser.library_roots = roots.iter().map(|(p, _)| p.clone()).collect();
         self.browser.library_scanning = true;
         let (tx, rx) = mpsc::channel();
@@ -261,35 +481,56 @@ impl ForageApp {
         });
     }
 
+    fn record_pad_notes(&mut self, sound_idx: usize, pitch: u8, velocity: f32) {
+        if !(self.playing && self.recording) {
+            return;
+        }
+        let step_q = self.project.data.quantize.step_len();
+        let raw_step = self.audio_host.telemetry.playhead_step();
+        let total = self.project.active_pattern().total_steps(self.project.data.sig_num) as f32;
+        let quantized = ((raw_step / step_q).round() * step_q) % total.max(16.0);
+        let vel_u8 = (velocity * 127.0).round().clamp(1.0, 127.0) as u8;
+        let expanded = self.project.active_group().sounds[sound_idx]
+            .scale_chord
+            .expand_midi_notes(pitch);
+        self.project.apply_tx("Record Pad Hit", |d| {
+            let gi = d.active_group_idx;
+            let pi = d.groups[gi].active_pattern_idx;
+            let pat = &mut d.groups[gi].patterns[pi];
+            for note_pitch in expanded {
+                if !pat.notes.iter().any(|n| {
+                    n.sound_idx == sound_idx
+                        && (n.step - quantized).abs() < 0.1
+                        && n.pitch == note_pitch
+                }) {
+                    pat.notes.push(NoteEvent {
+                        sound_idx,
+                        step: quantized,
+                        len_steps: step_q,
+                        pitch: note_pitch,
+                        velocity: vel_u8,
+                    });
+                }
+            }
+        });
+    }
+
     fn trigger_pad(&mut self, sound_idx: usize, pitch: u8, velocity: f32) {
         let idx = sound_idx.min(SOUNDS_PER_GROUP - 1);
         self.project.data.active_sound_idx = idx;
         self.pad_flash[idx] = 1.0;
         self.audio_host.trigger_sound(idx, pitch, velocity);
-        if self.playing && self.recording {
-            let step_q = self.project.data.quantize.step_len();
-            let raw_step = self.audio_host.telemetry.playhead_step();
-            let total = self.project.active_pattern().total_steps(self.project.data.sig_num) as f32;
-            let quantized = ((raw_step / step_q).round() * step_q) % total.max(16.0);
-            let vel_u8 = (velocity * 127.0).round().clamp(1.0, 127.0) as u8;
-            self.project.apply_tx("Record Pad Hit", |d| {
-                let gi = d.active_group_idx;
-                let pi = d.groups[gi].active_pattern_idx;
-                let pat = &mut d.groups[gi].patterns[pi];
-                if !pat
-                    .notes
-                    .iter()
-                    .any(|n| n.sound_idx == idx && (n.step - quantized).abs() < 0.1 && n.pitch == pitch)
-                {
-                    pat.notes.push(NoteEvent {
-                        sound_idx: idx,
-                        step: quantized,
-                        len_steps: step_q,
-                        pitch,
-                        velocity: vel_u8,
-                    });
-                }
-            });
+        self.record_pad_notes(idx, pitch, velocity);
+    }
+
+    fn hold_pad(&mut self, sound_idx: usize, pressed: bool, pitch: u8, velocity: f32) {
+        let idx = sound_idx.min(SOUNDS_PER_GROUP - 1);
+        self.held_pads[idx] = pressed;
+        self.audio_host.set_pad_hold(idx, pressed, pitch, velocity);
+        if pressed {
+            self.project.data.active_sound_idx = idx;
+            self.pad_flash[idx] = 1.0;
+            self.record_pad_notes(idx, pitch, velocity);
         }
     }
 
@@ -529,7 +770,7 @@ impl ForageApp {
             ctx.request_repaint();
         }
 
-        // Keyboard shortcuts (Space, Ctrl+Z/Y/S/O, B, M, and QWERTY Pad keys)
+        // Keyboard shortcuts (Space, Ctrl+Z/Y/S/O, B, M, and QWERTY Pad keys with Note Repeat hold)
         if !ctx.egui_wants_keyboard_input() {
             if ui.input(|i| i.modifiers.ctrl && i.key_pressed(egui::Key::S)) {
                 self.save_project_dialog(false);
@@ -561,26 +802,28 @@ impl ForageApp {
                         MainView::Mixer => MainView::Workspace,
                     };
                 }
-                let pressed_pad = ui.input(|i| {
-                    if i.modifiers.ctrl || i.modifiers.alt || i.modifiers.command {
-                        return None;
-                    }
+                let pad_events: Vec<(usize, bool)> = ui.input(|i| {
+                    let mut out = Vec::new();
+                    let mod_blocked = i.modifiers.ctrl || i.modifiers.alt || i.modifiers.command;
                     for ev in &i.events {
                         if let egui::Event::Key {
                             key,
-                            pressed: true,
+                            pressed,
                             repeat: false,
                             ..
                         } = ev
                         {
+                            if *pressed && mod_blocked {
+                                continue;
+                            }
                             if let Some(pad) = qwerty_pad_for_key(*key, midi_kb) {
-                                return Some(pad);
+                                out.push((pad, *pressed));
                             }
                         }
                     }
-                    None
+                    out
                 });
-                if let Some(pad_idx) = pressed_pad {
+                for (pad_idx, pressed) in pad_events {
                     let pitch = self
                         .project
                         .active_group()
@@ -588,7 +831,24 @@ impl ForageApp {
                         .get(pad_idx)
                         .map(|s| s.base_note)
                         .unwrap_or(36 + pad_idx as u8);
-                    self.trigger_pad(pad_idx, pitch, 0.92);
+                    if pressed {
+                        self.hold_pad(pad_idx, true, pitch, 0.92);
+                    } else if self.held_pads[pad_idx] {
+                        self.hold_pad(pad_idx, false, pitch, 0.0);
+                    }
+                }
+            }
+        } else {
+            for pad_idx in 0..SOUNDS_PER_GROUP {
+                if self.held_pads[pad_idx] {
+                    let pitch = self
+                        .project
+                        .active_group()
+                        .sounds
+                        .get(pad_idx)
+                        .map(|s| s.base_note)
+                        .unwrap_or(36 + pad_idx as u8);
+                    self.hold_pad(pad_idx, false, pitch, 0.0);
                 }
             }
         }
@@ -640,6 +900,24 @@ impl ForageApp {
             cpu_pct,
         );
         self.handle_header_action(ctx, hdr_act);
+
+        let hdr_flags = take_header_menu_flags(ctx);
+        if hdr_flags.preferences_requested {
+            self.dialogs
+                .open_preferences(self.audio_host.device_name.as_deref());
+        }
+        if hdr_flags.export_dialog_requested {
+            self.dialogs.open_export_audio(&self.project);
+        }
+
+        // Keep View -> Show Bank Drawer and Browser product drawer state synchronized
+        if self.project.data.bank_drawer_open != self.last_bank_drawer_proj {
+            self.browser.product_drawer_open = self.project.data.bank_drawer_open;
+        } else if self.browser.product_drawer_open != self.last_bank_drawer_browser {
+            self.project.data.bank_drawer_open = self.browser.product_drawer_open;
+        }
+        self.last_bank_drawer_proj = self.project.data.bank_drawer_open;
+        self.last_bank_drawer_browser = self.browser.product_drawer_open;
 
         // 3. Outer 3 px Black Margin Body (SHL-002)
         let body_top = ui.cursor().min.y + OUTER_MARGIN;
@@ -754,9 +1032,15 @@ impl ForageApp {
 
         match self.main_view {
             MainView::Workspace => {
-                // Resizable Song/Ideas Panel (ARR-001) + Slot Strip (PAT-001) + Group/Pattern Panel (PAT-002..007)
-                let max_song_h = (work_rect.height() - SLOT_STRIP_H - 340.0).max(SONG_PANEL_MIN_H);
-                let song_h = self.song_panel_h.clamp(SONG_PANEL_MIN_H, max_song_h.min(SONG_PANEL_MAX_H));
+                // Resizable Song/Ideas Panel (ARR-001) + Dynamic Parameter Area (140/192 px) + Group/Pattern Panel (PAT-002..007)
+                let (song_h, param_h, _pat_h) = compute_workspace_heights(
+                    work_rect.height(),
+                    self.song_panel_h,
+                    self.project.data.param_area_expanded,
+                );
+                let max_song_h = (work_rect.height() - param_h - 6.0 - 174.0)
+                    .max(SONG_PANEL_MIN_H)
+                    .min(SONG_PANEL_MAX_H);
                 let song_rect = Rect::from_min_size(work_rect.min, Vec2::new(work_rect.width(), song_h));
                 render_song_panel(ui, &mut self.project, song_rect, playhead_step);
 
@@ -768,13 +1052,13 @@ impl ForageApp {
                 let sp1_resp = ui.interact(sp1_r, ui.make_persistent_id("ws_song_split"), Sense::drag());
                 if sp1_resp.dragged() {
                     self.song_panel_h = (self.song_panel_h + sp1_resp.drag_delta().y)
-                        .clamp(SONG_PANEL_MIN_H, SONG_PANEL_MAX_H);
+                        .clamp(SONG_PANEL_MIN_H, max_song_h);
                 }
                 ui.painter().rect_filled(sp1_r, 0.0, BLACK);
 
                 let slot_rect = Rect::from_min_size(
                     Pos2::new(work_rect.left(), sp1_r.bottom()),
-                    Vec2::new(work_rect.width(), SLOT_STRIP_H),
+                    Vec2::new(work_rect.width(), param_h),
                 );
                 match render_slot_strip(ui, &mut self.project, slot_rect) {
                     ArrangerAction::None => {}
@@ -812,6 +1096,50 @@ impl ForageApp {
                     &self.audio_host.telemetry,
                     work_rect,
                 );
+            }
+        }
+
+        // Sync Browser drawer back if toggled interactively inside render_browser_panel
+        if self.browser.product_drawer_open != self.last_bank_drawer_browser {
+            self.project.data.bank_drawer_open = self.browser.product_drawer_open;
+            self.last_bank_drawer_proj = self.project.data.bank_drawer_open;
+            self.last_bank_drawer_browser = self.browser.product_drawer_open;
+        }
+
+        match render_all_dialogs(
+            ctx,
+            &mut self.dialogs,
+            &mut self.project,
+            &mut self.browser,
+            &self.audio_host,
+            self.main_view == MainView::Workspace,
+        ) {
+            DialogAction::None => {}
+            DialogAction::RestartAudio(sel) => {
+                match self.audio_host.start_with_device(sel.as_deref()) {
+                    Ok(()) => {
+                        self.status_note = Some(format!(
+                            "Audio started: {}",
+                            self.audio_host
+                                .device_name
+                                .as_deref()
+                                .unwrap_or("Default")
+                        ));
+                    }
+                    Err(e) => {
+                        self.status_note = Some(format!("Audio start failed: {e}"));
+                    }
+                }
+            }
+            DialogAction::StopAudio => {
+                self.audio_host.stop();
+            }
+            DialogAction::RescanLibrary { include_maschine } => {
+                self.start_background_library_scan_with_maschine(include_maschine);
+                self.status_note = Some("Rescanning sample libraries...".into());
+            }
+            DialogAction::StatusNote(note) => {
+                self.status_note = Some(note);
             }
         }
 
@@ -1105,5 +1433,80 @@ mod tests {
         });
         out.textures_delta.clear();
         assert!(app.audio_modal.open);
+    }
+
+    #[test]
+    fn cli_shot_states_and_dynamic_parameter_area_heights_work() {
+        let c_arr = parse_args(["synth.exe".into(), "--shot-state".into(), "arranger".into()]);
+        assert_eq!(c_arr.shot_state.as_deref(), Some("arranger"));
+        let c_mtx = parse_args(["synth.exe".into(), "--pad-matrix".into()]);
+        assert!(c_mtx.pad_matrix);
+        let c_samp = parse_args([
+            "synth.exe".into(),
+            "--demo".into(),
+            "--shot-state".into(),
+            "sampling-slice".into(),
+        ]);
+        assert_eq!(c_samp.shot_state.as_deref(), Some("sampling-slice"));
+
+        // Verify 140px normal / 192px expanded Parameter Area and >=174px Pattern Editor at 631px min height
+        let work_h_631 = 631.0 - MENU_BAR_HEIGHT - 35.0 - OUTER_MARGIN * 2.0;
+        let (_s1, p1, pat1) = compute_workspace_heights(work_h_631, 252.0, false);
+        assert_eq!(p1, PARAM_AREA_H_NORMAL);
+        assert!(pat1 >= 174.0, "pat1={pat1}");
+        let (_s2, p2, pat2) = compute_workspace_heights(work_h_631, 252.0, true);
+        assert_eq!(p2, PARAM_AREA_H_MAX);
+        assert!(pat2 >= 174.0, "pat2={pat2}");
+
+        // Headless verification of all --shot-state variants
+        for state in [
+            "arranger",
+            "pad-matrix",
+            "sampling-slice",
+            "sampling-zone",
+            "bank-drawer",
+            "preferences",
+            "export-audio",
+            "floating-plugin",
+        ] {
+            let ctx = egui::Context::default();
+            let cli = Cli {
+                demo: true,
+                shot_state: Some(state.into()),
+                screenshot: Some(PathBuf::from("headless_shot.png")),
+                ..Default::default()
+            };
+            let mut app = ForageApp::new(&ctx, &cli);
+            let mut raw = egui::RawInput::default();
+            raw.screen_rect = Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1500.0, 930.0)));
+            let mut out = ctx.run_ui(raw, |ui| {
+                app.render_ui(&ctx, ui);
+            });
+            out.textures_delta.clear();
+
+            match state {
+                "arranger" => assert_eq!(app.project.data.song_view_mode, SongViewMode::Arranger),
+                "pad-matrix" => assert_eq!(app.project.data.group_left_mode, GroupLeftMode::PadMatrix),
+                "sampling-slice" => {
+                    assert_eq!(app.project.data.pattern_editor_mode, PatternEditorMode::Sampling);
+                    assert_eq!(app.project.data.sampling_tab, SamplingTab::Slice);
+                    assert!(app.project.active_sound().sample_path.is_some());
+                    assert!(!app.project.active_sound().active_slices.is_empty());
+                }
+                "sampling-zone" => {
+                    assert_eq!(app.project.data.pattern_editor_mode, PatternEditorMode::Sampling);
+                    assert_eq!(app.project.data.sampling_tab, SamplingTab::Zone);
+                    assert!(!app.project.active_sound().zones.zones.is_empty());
+                }
+                "bank-drawer" => {
+                    assert!(app.project.data.bank_drawer_open);
+                    assert!(app.browser.product_drawer_open);
+                }
+                "preferences" => assert!(app.dialogs.preferences_open),
+                "export-audio" => assert!(app.dialogs.export_audio_open),
+                "floating-plugin" => assert!(app.project.data.floating_plugin_slot.is_some()),
+                _ => {}
+            }
+        }
     }
 }
