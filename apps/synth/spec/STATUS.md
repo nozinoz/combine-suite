@@ -4,28 +4,34 @@
 
 ## Verification Metadata
 
-- **Verifiers:** `forage-verifier` (baseline `39/39`) + `wave2-verifier` (Wave 2 + Suite integration; zero source edits to `apps/synth/src/`)
-- **Verified Commit:** `54dddd6` (`apps/synth/` Wave 2) at Suite `HEAD` `aae9e7e` (`dc65260`, `ffac3e8`, `54dddd6`, `47e4ffb`, `aae9e7e`)
-- **Automated Tests (`with-build-slot.ps1`):** `cargo test --release --offline -p combine-synth` → **31 lib tests + 5 bin tests passed (`0` failed, `0` warnings)** (`fx_dsp` EQ/FreqShifter/Reflex DSP, `sample_bank` `symphonia` WAV decode/cache, `forage_audio` Sampler + WAV mixdown bounce + clock-lock, `model` transactional Undo/Redo + Group/Scene sync + `.forage` save/open + library indexer/favorites + strictly read-only scratch Crate DB, `sync` `SO_REUSEADDR`/fallback + `AudioLink` bundle, `sequencer`, `groovebox`, `ui` QWERTY pads & safe Audio Settings modal).
-- **Suite & Harness Gates (`aae9e7e`):** `ui-ux-harness.ps1 -Component all` → **45/45 PASS (`failures=0`)**; `suite-integration-test.ps1` → **PASS (`exit 0`)**; `yoga-hardware-gate.ps1 -Run100kMeasure` → **PASS (`failures=0`, `yoga-ssh-reachability=REACHABLE`, `crate-library-untouched=PASS`)**; `build-installer.ps1 -DryRun` → **9/9 binaries**; `audit-legacy-cleanup.ps1` → **exit 0**.
+- **Verifiers:** `forage-verifier` (baseline `39/39`) + `wave2-verifier` (`54dddd6` / `aae9e7e`) + `parity-verifier` (Maschine 3 `3.4.1` Wave A/B/C parity audit & fix verification at `1dca025`; zero source edits to `apps/synth/src/`)
+- **Verified Commit:** `1dca025` (including `bc39bce` and `e6241ac` parity fixes over `54dddd6` / `aae9e7e`)
+- **Automated Tests (`with-build-slot.ps1`):** `cargo test --release --offline -p combine-synth` → **51 lib tests + 25 bin tests = 76/76 passed (`0` failed, `0` warnings)** (`fx_dsp` EQ/FreqShifter/Reflex/Transient/PerformFX DSP, `engines_dsp` DrumSynth/BassSynth/AudioLoop, `sample_bank` `symphonia` WAV decode/edit/slice/zone, `forage_audio` Sampler + Aux1/2 sends + choke groups + swing + WAV mixdown bounce + clock-lock, `model` transactional Undo/Redo + Group/Scene sync + `.forage` save/open + library indexer/favorites + strictly read-only scratch Crate DB, `theme` NWL tokens, `sync` `SO_REUSEADDR`/fallback + `AudioLink` bundle, `sequencer`, `groovebox`, `ui` widgets/header/browser/arranger/pattern/mixer/dialogs/shot-states).
+- **Suite & Harness Gates (`1dca025`):** `ui-ux-harness.ps1 -Component all` → **45/45 PASS (`failures=0`)**; `suite-integration-test.ps1` → **PASS (`exit 0`)**; `yoga-hardware-gate.ps1 -Run100kMeasure` → **PASS (`failures=0`, `yoga-ssh-reachability=REACHABLE`, `crate-library-untouched=PASS`)**; `build-installer.ps1 -DryRun` → **9/9 binaries (`exit 0`)**; `audit-legacy-cleanup.ps1` → **exit 0**.
 - **CLI & Harness Compatibility:**
   - `target/release/synth.exe --build-info` → `app=combine-synth version=0.5.0 scope=standalone name=Combine:Forage transport=cpal+wav+cscript` (`exit=0`)
-  - `target/release/synth.exe --demo --screenshot <png>` → `exit=0`, `1500x930` PNG (`191,176` B, `>= 800x500`)
-  - `target/release/synth.exe --view mixer --demo --screenshot <png>` → `exit=0`, `1500x930` PNG (`297,262` B, `>= 800x500`)
+  - `target/release/synth.exe --demo --screenshot <png>` → `exit=0`, `1500x930` PNG (`375,936` B, `>= 800x500`)
+  - `target/release/synth.exe --view mixer --demo --screenshot <png>` → `exit=0`, `1500x930` PNG (`354,527` B, `>= 800x500`)
 - **Clean-Room Audit:** `0` NI binaries, `.png`, `.webp`, or `.ttf` files in `apps/synth/` or `apps/package-manager/`; `brand/` untouched (`git status -s -- brand` clean); `C:\CrateLibrary` untouched.
-- **Inspected Independent Screenshots (Wave 2 @ `aae9e7e` + Baseline):**
-  - `C:\Users\nosta\.gemini\antigravity\brain\8d6e7bc3-040d-48eb-89b9-234735a90616\scratch\ui-ux-run\synth-main.png` (`1500x930`, Wave 2 Workspace)
-  - `C:\Users\nosta\.gemini\antigravity\brain\8d6e7bc3-040d-48eb-89b9-234735a90616\scratch\ui-ux-run\synth-mixer.png` (`1500x930`, Wave 2 Mixer + FX Rack)
-  - `C:\Users\nosta\.gemini\antigravity\brain\4ae4f7c0-6d3b-43a8-8e1d-3849511065d4\verify3_workspace_1500x930.png` (`1500x930`, Step 3 `Library | Files | Crate` tabs)
-  - `C:\Users\nosta\.gemini\antigravity\brain\4ae4f7c0-6d3b-43a8-8e1d-3849511065d4\verify3_crate_1500x930.png` (`1500x930`, Step 3 read-only `Crate` tab via scratch `COMBINE_CRATE_DB_PATH`)
-  - `C:\Users\nosta\.gemini\antigravity\brain\4ae4f7c0-6d3b-43a8-8e1d-3849511065d4\verify3_mixer_1500x930.png` (`1500x930`, Step 3 Mixer + FX Rack)
-  - `C:\Users\nosta\.gemini\antigravity\brain\4ae4f7c0-6d3b-43a8-8e1d-3849511065d4\verify2_demo_default.png` (`1500x930`)
-  - `C:\Users\nosta\.gemini\antigravity\brain\4ae4f7c0-6d3b-43a8-8e1d-3849511065d4\verify2_workspace_1500x930.png` (`1500x930`)
-  - `C:\Users\nosta\.gemini\antigravity\brain\4ae4f7c0-6d3b-43a8-8e1d-3849511065d4\verify2_workspace_1210x758.png` (`1210x758`)
-  - `C:\Users\nosta\.gemini\antigravity\brain\4ae4f7c0-6d3b-43a8-8e1d-3849511065d4\verify2_workspace_1194x631.png` (`1194x631`)
-  - `C:\Users\nosta\.gemini\antigravity\brain\4ae4f7c0-6d3b-43a8-8e1d-3849511065d4\verify2_mixer_1500x930.png` (`1500x930`)
-  - `C:\Users\nosta\.gemini\antigravity\brain\4ae4f7c0-6d3b-43a8-8e1d-3849511065d4\verify2_mixer_1210x758.png` (`1210x758`)
-  - `C:\Users\nosta\.gemini\antigravity\brain\4ae4f7c0-6d3b-43a8-8e1d-3849511065d4\verify2_mixer_nobrowser_1129x631.png` (`1129x631`)
+- **Inspected Independent Screenshots (Maschine 3 Parity Pass @ `1dca025`):**
+  - `C:\Users\nosta\.gemini\antigravity\brain\2e6dfb18-cceb-43ff-9f68-eea7246bf3ea\forage_1909x1035_workspace.png` (`1909x1035`, `508,592` B — Workspace parity vs NI `1909x1035`)
+  - `C:\Users\nosta\.gemini\antigravity\brain\2e6dfb18-cceb-43ff-9f68-eea7246bf3ea\forage_1913x1019_mixer.png` (`1913x1019`, `393,923` B — Mixer + FX Rack parity vs NI `1913x1019`)
+  - `C:\Users\nosta\.gemini\antigravity\brain\2e6dfb18-cceb-43ff-9f68-eea7246bf3ea\forage_1913x1019_mixer_files.png` (`1913x1019`, `373,675` B — Mixer + Files tab parity)
+  - `C:\Users\nosta\.gemini\antigravity\brain\2e6dfb18-cceb-43ff-9f68-eea7246bf3ea\forage_1500x930_workspace.png` (`1500x930`, `375,936` B — Workspace preset, white `Sound 5` header, 3 slots + `+`, `Invert` toggle cell)
+  - `C:\Users\nosta\.gemini\antigravity\brain\2e6dfb18-cceb-43ff-9f68-eea7246bf3ea\forage_1500x930_mixer.png` (`1500x930`, `354,527` B — Mixer preset with overflow horizontal scrollbar)
+  - `C:\Users\nosta\.gemini\antigravity\brain\2e6dfb18-cceb-43ff-9f68-eea7246bf3ea\forage_1210x758_workspace.png` (`1210x758`, `257,168` B — Compact `CF` header + Workspace preset)
+  - `C:\Users\nosta\.gemini\antigravity\brain\2e6dfb18-cceb-43ff-9f68-eea7246bf3ea\forage_1210x758_mixer.png` (`1210x758`, `268,754` B — Compact Mixer preset with overflow horizontal scrollbar)
+  - `C:\Users\nosta\.gemini\antigravity\brain\2e6dfb18-cceb-43ff-9f68-eea7246bf3ea\forage_1129x631_mixer_nobrowser.png` (`1129x631`, `219,128` B — Min-width Mixer without Browser)
+  - `C:\Users\nosta\.gemini\antigravity\brain\2e6dfb18-cceb-43ff-9f68-eea7246bf3ea\forage_1500x930_arranger.png` (`1500x930`, `414,631` B — Song Arranger mode)
+  - `C:\Users\nosta\.gemini\antigravity\brain\2e6dfb18-cceb-43ff-9f68-eea7246bf3ea\forage_1500x930_pad_matrix.png` (`1500x930`, `386,518` B — 4x4 Pad Matrix with width-aware `Sound 1..16` labels)
+  - `C:\Users\nosta\.gemini\antigravity\brain\2e6dfb18-cceb-43ff-9f68-eea7246bf3ea\forage_1500x930_sampling_edit.png` (`1500x930`, `225,820` B — Sampling Edit waveform & non-destructive tools)
+  - `C:\Users\nosta\.gemini\antigravity\brain\2e6dfb18-cceb-43ff-9f68-eea7246bf3ea\forage_1500x930_sampling_slice.png` (`1500x930`, `237,880` B — Sampling Slice transients & Apply to Group)
+  - `C:\Users\nosta\.gemini\antigravity\brain\2e6dfb18-cceb-43ff-9f68-eea7246bf3ea\forage_1500x930_sampling_zone.png` (`1500x930`, `579,684` B — Sampling Zone map with `C2..C6` piano alignment to `Z1 (C2-B3)` / `Root: C3`)
+  - `C:\Users\nosta\.gemini\antigravity\brain\2e6dfb18-cceb-43ff-9f68-eea7246bf3ea\forage_1500x930_bank_drawer.png` (`1500x930`, `375,105` B — Browser Bank Cards drawer)
+  - `C:\Users\nosta\.gemini\antigravity\brain\2e6dfb18-cceb-43ff-9f68-eea7246bf3ea\forage_1500x930_preferences.png` (`1500x930`, `379,222` B — Preferences vertical top-down stacking across tabs)
+  - `C:\Users\nosta\.gemini\antigravity\brain\2e6dfb18-cceb-43ff-9f68-eea7246bf3ea\forage_1500x930_export_audio.png` (`1500x930`, `381,608` B — Export Audio modal)
+  - `C:\Users\nosta\.gemini\antigravity\brain\2e6dfb18-cceb-43ff-9f68-eea7246bf3ea\forage_1500x930_floating_plugin.png` (`1500x930`, `373,056` B — Floating plugin editor window)
+  - `C:\Users\nosta\.gemini\antigravity\brain\2e6dfb18-cceb-43ff-9f68-eea7246bf3ea\forage_1500x930_param_expanded.png` (`1500x930`, `365,293` B — `192px` expanded Parameter Area with interactive `Macro | MIDI CC | Host Auto` strip)
 
 ## Summary
 
