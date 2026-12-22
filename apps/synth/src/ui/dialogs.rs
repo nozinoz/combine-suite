@@ -450,7 +450,11 @@ pub fn render_preferences_dialog(
                     ui.painter_at(content_r).rect_filled(content_r, 0.0, SURFACE_05);
 
                     let inner = content_r.shrink2(Vec2::new(20.0, 14.0));
-                    let mut cui = ui.new_child(egui::UiBuilder::new().max_rect(inner));
+                    let mut cui = ui.new_child(
+                        egui::UiBuilder::new()
+                            .max_rect(inner)
+                            .layout(egui::Layout::top_down(egui::Align::Min)),
+                    );
                     cui.spacing_mut().item_spacing = Vec2::new(8.0, 9.0);
                     egui::ScrollArea::vertical()
                         .id_salt("pref_content_scroll")
@@ -1085,7 +1089,9 @@ pub fn render_export_audio_dialog(
             ui.painter_at(body_r).rect_filled(body_r, 0.0, SURFACE_05);
 
             let mut bui = ui.new_child(
-                egui::UiBuilder::new().max_rect(body_r.shrink2(Vec2::new(16.0, 12.0))),
+                egui::UiBuilder::new()
+                    .max_rect(body_r.shrink2(Vec2::new(16.0, 12.0)))
+                    .layout(egui::Layout::top_down(egui::Align::Min)),
             );
             bui.spacing_mut().item_spacing = Vec2::new(12.0, 10.0);
 
@@ -1753,7 +1759,9 @@ pub fn render_about_dialog(ctx: &egui::Context, dialogs: &mut DialogsState) {
                 ui.allocate_exact_size(Vec2::new(ui.available_width(), 118.0), Sense::hover());
             ui.painter_at(body_r).rect_filled(body_r, 0.0, SURFACE_05);
             let mut bui = ui.new_child(
-                egui::UiBuilder::new().max_rect(body_r.shrink2(Vec2::new(16.0, 12.0))),
+                egui::UiBuilder::new()
+                    .max_rect(body_r.shrink2(Vec2::new(16.0, 12.0)))
+                    .layout(egui::Layout::top_down(egui::Align::Min)),
             );
             bui.spacing_mut().item_spacing = Vec2::new(6.0, 6.0);
             bui.label(
@@ -1897,5 +1905,116 @@ mod tests {
         }
         assert!(project.data.floating_plugin_slot.is_some());
         assert!(dialogs.about_open);
+    }
+
+    fn collect_text_shapes(shape: &egui::Shape, out: &mut Vec<(String, Pos2)>) {
+        match shape {
+            egui::Shape::Text(ts) => {
+                out.push((ts.galley.text().to_string(), ts.pos));
+            }
+            egui::Shape::Vec(items) => {
+                for item in items {
+                    collect_text_shapes(item, out);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn text_y(texts: &[(String, Pos2)], needle: &str) -> Pos2 {
+        texts
+            .iter()
+            .find(|(s, _)| s.contains(needle))
+            .map(|(_, pos)| *pos)
+            .unwrap_or_else(|| panic!("expected rendered text containing '{needle}'"))
+    }
+
+    #[test]
+    fn preferences_right_pane_and_dialogs_stack_vertically() {
+        let ctx = egui::Context::default();
+        let mut project = ForageProject::default();
+        let mut browser = BrowserState::default();
+        let audio_host = ForageAudioHost::new(&project);
+        let mut dialogs = DialogsState::default();
+        dialogs.preferences_open = true;
+        dialogs.preferences_tab = PreferencesTab::General;
+
+        let mut texts = Vec::new();
+        for _ in 0..2 {
+            let mut raw = egui::RawInput::default();
+            raw.screen_rect = Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1500.0, 930.0)));
+            let mut out = ctx.run_ui(raw, |_| {
+                let _ = render_all_dialogs(
+                    &ctx,
+                    &mut dialogs,
+                    &mut project,
+                    &mut browser,
+                    &audio_host,
+                    true,
+                );
+            });
+            texts.clear();
+            for cs in &out.shapes {
+                collect_text_shapes(&cs.shape, &mut texts);
+            }
+            out.textures_delta.clear();
+        }
+
+        let p_head = text_y(&texts, "Startup & Library Behavior");
+        let p_chk = text_y(&texts, "Scan user & factory sample libraries on startup");
+        let p_link = text_y(&texts, "Auto-enable AudioLink UDP stage clock sync on startup");
+        let p_metro = text_y(&texts, "Metronome & Count-In");
+
+        assert!(
+            p_chk.y > p_head.y + 8.0,
+            "checkbox must stack below heading: head={p_head:?}, chk={p_chk:?}"
+        );
+        assert!(
+            p_link.y > p_chk.y + 8.0,
+            "second checkbox must stack below first: chk={p_chk:?}, link={p_link:?}"
+        );
+        assert!(
+            p_metro.y > p_link.y + 8.0,
+            "second section must stack below checkboxes: link={p_link:?}, metro={p_metro:?}"
+        );
+
+        // Verify Export Audio & About body sections also stack vertically
+        dialogs.preferences_open = false;
+        dialogs.open_export_audio(&project);
+        dialogs.about_open = true;
+        let mut texts2 = Vec::new();
+        for _ in 0..2 {
+            let mut raw2 = egui::RawInput::default();
+            raw2.screen_rect = Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1500.0, 930.0)));
+            let mut out2 = ctx.run_ui(raw2, |_| {
+                let _ = render_all_dialogs(
+                    &ctx,
+                    &mut dialogs,
+                    &mut project,
+                    &mut browser,
+                    &audio_host,
+                    true,
+                );
+            });
+            texts2.clear();
+            for cs in &out2.shapes {
+                collect_text_shapes(&cs.shape, &mut texts2);
+            }
+            out2.textures_delta.clear();
+        }
+
+        let exp_src = text_y(&texts2, "Source & Range");
+        let exp_dst = text_y(&texts2, "Destination");
+        assert!(
+            exp_dst.y > exp_src.y + 40.0,
+            "Export Audio Destination must stack below Source & Range: src={exp_src:?}, dst={exp_dst:?}"
+        );
+
+        let abt_title = text_y(&texts2, "Combine:Forage v");
+        let abt_sub = text_y(&texts2, "Clean-room Rust groovebox");
+        assert!(
+            abt_sub.y > abt_title.y + 8.0,
+            "About subtitle must stack below title: title={abt_title:?}, sub={abt_sub:?}"
+        );
     }
 }

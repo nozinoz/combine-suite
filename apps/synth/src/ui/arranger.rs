@@ -1652,8 +1652,8 @@ pub fn render_slot_strip(
     painter.rect_filled(slot_col, 0.0, SURFACE_05);
     painter.vline(slot_col.right(), rect.y_range(), Stroke::new(1.0, BLACK));
 
-    // 22px Tab bar (`MASTER | GROUP | SOUND`)
-    let tab_h = if compact { 18.0 } else { 22.0 };
+    // 19px Tab bar (`MASTER | GROUP | SOUND`)
+    let tab_h = if compact { 16.0 } else { 19.0 };
     let tab_r = Rect::from_min_size(slot_col.min, Vec2::new(slot_col.width(), tab_h));
     painter.hline(tab_r.x_range(), tab_r.bottom(), Stroke::new(1.0, BORDER_SUB));
 
@@ -1689,8 +1689,8 @@ pub fn render_slot_strip(
         tx += w + 6.0;
     }
 
-    // 32px Title bar (`Sound 5` / `Group A1` / `Master` + `QuickBrowse`)
-    let title_h = if compact { 22.0 } else { 30.0 };
+    // 24px Title bar (`Sound 5` / `Group A1` / `Master` + `QuickBrowse`)
+    let title_h = if compact { 20.0 } else { 24.0 };
     let title_r = Rect::from_min_size(
         Pos2::new(slot_col.left(), tab_r.bottom() + 1.0),
         Vec2::new(slot_col.width(), title_h),
@@ -1711,11 +1711,7 @@ pub fn render_slot_strip(
         egui::Align2::LEFT_CENTER,
         entity_name,
         FontId::proportional(if compact { 12.5 } else { 14.0 }),
-        if project.data.slot_scope == SlotScope::Master {
-            CONTENT_HIGH
-        } else {
-            g_col
-        },
+        CONTENT_HIGH,
     );
 
     let qb_col_r = Rect::from_center_size(
@@ -1893,7 +1889,7 @@ fn render_slot_stack(
     let mut move_slot: Option<(usize, isize)> = None;
     let mut add_plugin: Option<SlotPlugin> = None;
 
-    let scroll_rect = rect.shrink2(Vec2::new(6.0, if compact { 1.0 } else { 3.0 }));
+    let scroll_rect = rect.shrink2(Vec2::new(6.0, if compact { 1.0 } else { 2.0 }));
     let mut child_ui = ui.new_child(
         egui::UiBuilder::new()
             .max_rect(scroll_rect)
@@ -1905,9 +1901,9 @@ fn render_slot_stack(
         .id_salt("pa_slot_stack_scroll")
         .auto_shrink([false, false])
         .show(&mut child_ui, |ui| {
-            ui.spacing_mut().item_spacing.y = 2.0;
+            ui.spacing_mut().item_spacing.y = 1.5;
             let row_w = ui.available_width().max(60.0);
-            let row_h = if compact { 20.0 } else { 24.0 };
+            let row_h = if compact { 18.0 } else { 20.0 };
 
             for idx in 0..slot_count {
                 let (row_r, _) = ui.allocate_exact_size(Vec2::new(row_w, row_h), Sense::hover());
@@ -2047,7 +2043,7 @@ fn render_slot_stack(
             }
 
             // '+' Add slot button at bottom (`ParameterArea.txt:413`)
-            let add_h = if compact { 18.0 } else { 22.0 };
+            let add_h = if compact { 16.0 } else { 18.0 };
             let (add_r, add_resp) = ui.allocate_exact_size(Vec2::new(row_w, add_h), Sense::click());
             let ap = ui.painter_at(add_r);
             ap.rect_filled(add_r, 2.0, if add_resp.hovered() { SURFACE_02 } else { SURFACE_01 });
@@ -3184,6 +3180,113 @@ fn render_param_columns_grid_with_menu(
         if x0 + col_w * 0.5 > body_r.right() {
             break;
         }
+
+        if p.is_toggle {
+            let total_h = knob_size.outer_diameter() + 20.0;
+            let cell_r = Rect::from_min_size(Pos2::new(x0, knob_top), Vec2::new(col_w, total_h));
+            let resp = ui
+                .interact(
+                    cell_r,
+                    ui.make_persistent_id((id_salt, col_i, p.index)),
+                    Sense::click(),
+                )
+                .on_hover_text(format!("{}: {}", p.name, p.value_text));
+            let active = p.value_norm >= 0.5;
+            if resp.clicked() {
+                on_change(p.index, if active { 0.0 } else { 1.0 });
+            }
+
+            let btn_size = if compact {
+                Vec2::new(34.0, 22.0)
+            } else {
+                Vec2::new(42.0, 26.0)
+            };
+            let btn_center = Pos2::new(
+                x0 + col_w * 0.5,
+                knob_top + knob_size.outer_diameter() * 0.5 + 2.0,
+            );
+            let btn_r = Rect::from_center_size(btn_center, btn_size);
+            painter.rect_filled(
+                btn_r,
+                4.0,
+                if active || resp.hovered() {
+                    SURFACE_02
+                } else {
+                    SURFACE_01
+                },
+            );
+            painter.rect_stroke(
+                btn_r,
+                4.0,
+                Stroke::new(
+                    1.0,
+                    if active {
+                        accent
+                    } else if resp.hovered() {
+                        BORDER_MED
+                    } else {
+                        BORDER_LOW
+                    },
+                ),
+                StrokeKind::Inside,
+            );
+
+            let name_lower = p.name.to_ascii_lowercase();
+            let icon_col = if active { accent } else { CONTENT_SUB };
+            if name_lower.contains("invert") || name_lower.contains("phase") {
+                paint_icon(
+                    &painter,
+                    btn_r.center(),
+                    if compact { 12.0 } else { 14.0 },
+                    IconKind::InvertCircle,
+                    icon_col,
+                );
+            } else {
+                let dot_r = if compact { 4.0 } else { 4.5 };
+                painter.circle_filled(btn_r.center(), dot_r, icon_col);
+                painter.circle_stroke(
+                    btn_r.center(),
+                    dot_r + 2.5,
+                    Stroke::new(1.0, if active { accent } else { BORDER_MED }),
+                );
+            }
+
+            painter.text(
+                Pos2::new(x0 + col_w * 0.5, knob_top + knob_size.outer_diameter() + 6.0),
+                egui::Align2::CENTER_TOP,
+                p.name,
+                FontId::proportional(10.5),
+                if resp.hovered() { CONTENT_HIGH } else { CONTENT_MED },
+            );
+
+            if !compact {
+                let readout_y = knob_top + knob_size.outer_diameter() + 20.0;
+                if readout_y + 10.0 <= body_r.bottom() {
+                    let state_txt = if p.value_text.is_empty() {
+                        if active { "On" } else { "Off" }
+                    } else {
+                        &p.value_text
+                    };
+                    painter.text(
+                        Pos2::new(x0 + col_w * 0.5, readout_y),
+                        egui::Align2::CENTER_TOP,
+                        state_txt,
+                        FontId::proportional(9.5),
+                        if resp.hovered() {
+                            accent
+                        } else if active {
+                            CONTENT_MED
+                        } else {
+                            CONTENT_LOW
+                        },
+                    );
+                }
+            }
+
+            on_resp(col_i, &resp);
+            continue;
+        }
+
         let mut val_norm = p.value_norm;
         let (resp, changed) = maschine_knob_at(
             ui,
@@ -3199,10 +3302,7 @@ fn render_param_columns_grid_with_menu(
             accent,
         );
 
-        if p.is_toggle && resp.clicked() && !resp.dragged() {
-            val_norm = if p.value_norm >= 0.5 { 0.0 } else { 1.0 };
-            on_change(p.index, val_norm);
-        } else if changed {
+        if changed {
             on_change(p.index, val_norm);
         }
 
@@ -3228,6 +3328,21 @@ fn render_param_columns_grid_with_menu(
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PaAssignSubTab {
+    Macro,
+    MidiCc,
+    HostAuto,
+}
+
+impl PaAssignSubTab {
+    const ALL: [(Self, &'static str); 3] = [
+        (Self::Macro, "Macro"),
+        (Self::MidiCc, "MIDI CC"),
+        (Self::HostAuto, "Host Auto"),
+    ];
+}
+
 fn render_expanded_assignment_strip(
     ui: &mut egui::Ui,
     project: &mut ForageProject,
@@ -3238,15 +3353,29 @@ fn render_expanded_assignment_strip(
     painter.rect_filled(rect, 0.0, SURFACE_00);
     painter.hline(rect.x_range(), rect.top(), Stroke::new(1.0, BLACK));
 
+    let tab_mem_id = egui::Id::NULL.with("pa_assign_subtab");
+    let mut selected_tab = ui
+        .ctx()
+        .data(|d| d.get_temp::<PaAssignSubTab>(tab_mem_id))
+        .unwrap_or(PaAssignSubTab::Macro);
+
     let cy = rect.center().y;
     let mut x = rect.left() + 20.0;
-    for lbl in ["Macro", "MIDI CC", "Host Auto"] {
+    for (tab, lbl) in PaAssignSubTab::ALL {
         let br = Rect::from_center_size(Pos2::new(x + 34.0, cy), Vec2::new(68.0, 22.0));
         let resp = ui.interact(br, ui.make_persistent_id(("pa_assign_tab", lbl)), Sense::click());
-        let active = (lbl == "Macro" && project.data.chain_area_mode == ChainAreaMode::Channel)
-            || (lbl == "MIDI CC" && project.data.chain_area_mode == ChainAreaMode::Plugin);
+        if resp.clicked() {
+            selected_tab = tab;
+        }
+        let active = selected_tab == tab;
         painter.rect_filled(br, 2.0, if active { SURFACE_02 } else { SURFACE_01 });
-        if resp.hovered() {
+        painter.rect_stroke(
+            br,
+            2.0,
+            Stroke::new(1.0, if active { accent } else { BORDER_LOW }),
+            StrokeKind::Inside,
+        );
+        if resp.hovered() && !active {
             painter.rect_filled(br, 2.0, STATE_HOVERED);
         }
         painter.text(
@@ -3256,20 +3385,144 @@ fn render_expanded_assignment_strip(
             FontId::proportional(10.5),
             if active { accent } else { CONTENT_MED },
         );
-        if resp.clicked() && lbl == "Macro" {
-            project.data.chain_area_mode = ChainAreaMode::Channel;
-            project.data.channel_sub_page = ChannelSubPage::Macro;
-        }
         x += 76.0;
     }
+    ui.ctx()
+        .data_mut(|d| d.insert_temp(tab_mem_id, selected_tab));
 
-    painter.text(
-        Pos2::new(rect.right() - 16.0, cy),
-        egui::Align2::RIGHT_CENTER,
-        "192px Expanded Assignment View",
-        FontId::proportional(10.0),
-        CONTENT_SUB,
+    let target_name = match project.data.slot_scope {
+        SlotScope::Master => "Master".to_string(),
+        SlotScope::Group => project.active_group().name.clone(),
+        SlotScope::Sound => project.active_sound().name.clone(),
+    };
+    let slot_summary = if project.data.chain_area_mode == ChainAreaMode::Channel {
+        let sub_name = match project.data.channel_sub_page {
+            ChannelSubPage::Input => "Input",
+            ChannelSubPage::Output => "Output",
+            ChannelSubPage::Groove => "Groove",
+            ChannelSubPage::Macro => "Macro",
+        };
+        format!("Channel: {sub_name}  |  Page 1/1")
+    } else {
+        let slots = project.active_slots();
+        if slots.is_empty() {
+            "No Plug-in  |  Page 0/0".to_string()
+        } else {
+            let slot_idx = project.data.active_slot_idx.min(slots.len() - 1);
+            let slot_name = slots[slot_idx].plugin.short_name();
+            let pages = slots[slot_idx].plugin.param_page_count(8).max(1);
+            let page = (project.data.active_param_page.min(pages - 1)) + 1;
+            format!("{slot_name}  |  Page {page}/{pages}")
+        }
+    };
+
+    let learn_id = egui::Id::NULL.with("pa_assign_midi_learn");
+    let auto_id = egui::Id::NULL.with("pa_assign_host_auto");
+    let cc_learn = ui.ctx().data(|d| d.get_temp::<bool>(learn_id)).unwrap_or(false);
+    let auto_armed = ui.ctx().data(|d| d.get_temp::<bool>(auto_id)).unwrap_or(false);
+
+    let (detail_text, action_label, action_active) = match selected_tab {
+        PaAssignSubTab::Macro => {
+            let macro_count = match project.data.slot_scope {
+                SlotScope::Master => project.data.master_macros.len(),
+                SlotScope::Group => project.active_group().macros.len(),
+                SlotScope::Sound => project.active_sound().macros.len(),
+            };
+            (
+                format!("{target_name}  >  {slot_summary}  ({macro_count}/8 Macros)"),
+                "Macro Pages",
+                project.data.chain_area_mode == ChainAreaMode::Channel
+                    && project.data.channel_sub_page == ChannelSubPage::Macro,
+            )
+        }
+        PaAssignSubTab::MidiCc => {
+            let cc_base =
+                (project.data.active_slot_idx * 8 + project.data.active_param_page * 8 + 16).min(119);
+            (
+                format!(
+                    "{target_name}  >  {slot_summary}  |  Assign: CC #{cc_base}-#{}",
+                    (cc_base + 7).min(127)
+                ),
+                if cc_learn { "Learning CC" } else { "MIDI Learn" },
+                cc_learn,
+            )
+        }
+        PaAssignSubTab::HostAuto => (
+            format!(
+                "{target_name}  >  {slot_summary}  |  Auto ID: S{}:P{}",
+                project.data.active_sound_idx + 1,
+                project.data.active_slot_idx + 1
+            ),
+            if auto_armed { "Auto Armed" } else { "Host Auto" },
+            auto_armed,
+        ),
+    };
+
+    let btn_w = 88.0;
+    let btn_r = Rect::from_center_size(
+        Pos2::new(rect.right() - 16.0 - btn_w * 0.5, cy),
+        Vec2::new(btn_w, 22.0),
     );
+    if btn_r.left() > x + 8.0 {
+        let act_resp = ui.interact(
+            btn_r,
+            ui.make_persistent_id(("pa_assign_action", selected_tab as u8)),
+            Sense::click(),
+        );
+        painter.rect_filled(
+            btn_r,
+            2.0,
+            if action_active || act_resp.hovered() {
+                SURFACE_02
+            } else {
+                SURFACE_01
+            },
+        );
+        painter.rect_stroke(
+            btn_r,
+            2.0,
+            Stroke::new(1.0, if action_active { accent } else { BORDER_LOW }),
+            StrokeKind::Inside,
+        );
+        painter.text(
+            btn_r.center(),
+            egui::Align2::CENTER_CENTER,
+            action_label,
+            FontId::proportional(10.0),
+            if action_active {
+                accent
+            } else if act_resp.hovered() {
+                CONTENT_HIGH
+            } else {
+                CONTENT_MED
+            },
+        );
+        if act_resp.clicked() {
+            match selected_tab {
+                PaAssignSubTab::Macro => {
+                    project.data.chain_area_mode = ChainAreaMode::Channel;
+                    project.data.channel_sub_page = ChannelSubPage::Macro;
+                }
+                PaAssignSubTab::MidiCc => {
+                    ui.ctx().data_mut(|d| d.insert_temp(learn_id, !cc_learn));
+                }
+                PaAssignSubTab::HostAuto => {
+                    ui.ctx().data_mut(|d| d.insert_temp(auto_id, !auto_armed));
+                }
+            }
+        }
+
+        let info_right = btn_r.left() - 12.0;
+        if info_right > x + 40.0 {
+            painter.text(
+                Pos2::new(info_right, cy),
+                egui::Align2::RIGHT_CENTER,
+                detail_text,
+                FontId::proportional(10.0),
+                CONTENT_MED,
+            );
+        }
+    }
 }
 
 #[cfg(test)]
@@ -3337,5 +3590,258 @@ mod tests {
                 }
             }
         }
+    }
+
+    fn collect_text_shapes_with_clip(
+        shape: &egui::Shape,
+        clip_rect: Rect,
+        out: &mut Vec<(String, Pos2, Color32, Rect)>,
+    ) {
+        match shape {
+            egui::Shape::Text(ts) => {
+                out.push((
+                    ts.galley.text().to_string(),
+                    ts.pos,
+                    ts.fallback_color,
+                    clip_rect,
+                ));
+            }
+            egui::Shape::Vec(items) => {
+                for item in items {
+                    collect_text_shapes_with_clip(item, clip_rect, out);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn has_circle_shape(shape: &egui::Shape) -> bool {
+        match shape {
+            egui::Shape::Circle(_) => true,
+            egui::Shape::Vec(items) => items.iter().any(has_circle_shape),
+            _ => false,
+        }
+    }
+
+    #[test]
+    fn parameter_area_slot_stack_shows_plus_button_and_white_title_at_140() {
+        let mut project = ForageProject::default();
+        project.data.chain_area_mode = ChainAreaMode::Plugin;
+        project.data.slot_scope = SlotScope::Sound;
+        project.data.active_sound_idx = 4; // Sound 5: Freq Shifter, Reflex, EQ
+
+        let rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(1100.0, PARAM_AREA_H_NORMAL));
+        let ctx = egui::Context::default();
+        let mut raw = egui::RawInput::default();
+        raw.screen_rect = Some(rect);
+        let mut out = ctx.run_ui(raw, |ui| {
+            let _ = render_slot_strip(ui, &mut project, rect);
+        });
+
+        let mut texts = Vec::new();
+        for cs in &out.shapes {
+            collect_text_shapes_with_clip(&cs.shape, cs.clip_rect, &mut texts);
+        }
+        out.textures_delta.clear();
+
+        // Entity title ('Sound 5') must use CONTENT_HIGH (white)
+        let title_col = texts
+            .iter()
+            .find(|(s, _, _, _)| s == "Sound 5")
+            .map(|(_, _, c, _)| *c)
+            .expect("Sound 5 header must be painted");
+        assert_eq!(title_col, CONTENT_HIGH);
+
+        // Also check Group title uses CONTENT_HIGH
+        project.data.slot_scope = SlotScope::Group;
+        let mut raw_g = egui::RawInput::default();
+        raw_g.screen_rect = Some(rect);
+        let mut out_g = ctx.run_ui(raw_g, |ui| {
+            let _ = render_slot_strip(ui, &mut project, rect);
+        });
+        let mut texts_g = Vec::new();
+        for cs in &out_g.shapes {
+            collect_text_shapes_with_clip(&cs.shape, cs.clip_rect, &mut texts_g);
+        }
+        out_g.textures_delta.clear();
+        let g_title_col = texts_g
+            .iter()
+            .find(|(s, _, _, _)| s == &project.active_group().name)
+            .map(|(_, _, c, _)| *c)
+            .expect("Group header must be painted");
+        assert_eq!(g_title_col, CONTENT_HIGH);
+
+        // Verify all 3 slot rows AND the '+' button rect fit inside 140px slot stack without clipping
+        let eq_row_clip = out
+            .shapes
+            .iter()
+            .find_map(|cs| match &cs.shape {
+                egui::Shape::Text(ts) if ts.galley.text() == "EQ" => Some(cs.clip_rect),
+                _ => None,
+            })
+            .expect("EQ slot must be rendered");
+
+        // Locate the '+' button rect painted directly below EQ row (`row_h=20`, `add_h=18`)
+        let add_btn_clip = out
+            .shapes
+            .iter()
+            .find_map(|cs| {
+                let r = cs.clip_rect;
+                if r.top() >= eq_row_clip.bottom()
+                    && (r.height() - 18.0).abs() < 0.5
+                    && r.width() > 80.0
+                    && r.right() <= SOUND_COL_WIDTH + 34.0
+                {
+                    Some(r)
+                } else {
+                    None
+                }
+            })
+            .expect("'+' add slot button must be painted below EQ row");
+        assert!(
+            add_btn_clip.bottom() <= rect.bottom() - 2.0,
+            "'+' button bottom ({}) must fit within 140px parameter area ({})",
+            add_btn_clip.bottom(),
+            rect.bottom() - 2.0
+        );
+    }
+
+    #[test]
+    fn parameter_area_toggle_param_renders_toggle_not_knob_and_toggles() {
+        let params = vec![SlotParamDesc {
+            index: 0,
+            name: "Invert",
+            section: "SHIFT",
+            value_norm: 0.0,
+            default_norm: 1.0,
+            value_text: "Off".into(),
+            bipolar: false,
+            is_toggle: true,
+        }];
+        let body_r = Rect::from_min_size(Pos2::ZERO, Vec2::new(200.0, 109.0));
+        let ctx = egui::Context::default();
+        let mut raw = egui::RawInput::default();
+        raw.screen_rect = Some(body_r);
+
+        let mut toggled_to: Option<f32> = None;
+        let mut out = ctx.run_ui(raw, |ui| {
+            render_param_columns_grid(ui, body_r, "test_tgl", &params, KNOB_ORANGE, false, |_, v| {
+                toggled_to = Some(v);
+            });
+        });
+
+        // Verify no rotary knob circle shapes are emitted for Invert toggle
+        let any_circle = out
+            .shapes
+            .iter()
+            .any(|cs| cs.clip_rect.intersects(body_r) && has_circle_shape(&cs.shape));
+        assert!(!any_circle, "is_toggle must not draw a rotary knob circle");
+
+        let mut texts = Vec::new();
+        for cs in &out.shapes {
+            collect_text_shapes_with_clip(&cs.shape, cs.clip_rect, &mut texts);
+        }
+        out.textures_delta.clear();
+        assert!(texts.iter().any(|(s, _, _, _)| s == "Invert"));
+        assert!(texts.iter().any(|(s, _, _, _)| s == "Off"));
+        assert!(toggled_to.is_none());
+
+        // Simulate click inside the toggle cell to verify 0.0 -> 1.0 toggle callback
+        let click_pos = Pos2::new(55.0, 45.0);
+        let mut click_raw = egui::RawInput::default();
+        click_raw.screen_rect = Some(body_r);
+        click_raw.events = vec![
+            egui::Event::PointerMoved(click_pos),
+            egui::Event::PointerButton {
+                pos: click_pos,
+                button: egui::PointerButton::Primary,
+                pressed: true,
+                modifiers: egui::Modifiers::NONE,
+            },
+            egui::Event::PointerButton {
+                pos: click_pos,
+                button: egui::PointerButton::Primary,
+                pressed: false,
+                modifiers: egui::Modifiers::NONE,
+            },
+        ];
+        let mut out2 = ctx.run_ui(click_raw, |ui| {
+            render_param_columns_grid(ui, body_r, "test_tgl", &params, KNOB_ORANGE, false, |_, v| {
+                toggled_to = Some(v);
+            });
+        });
+        out2.textures_delta.clear();
+        assert_eq!(toggled_to, Some(1.0));
+    }
+
+    #[test]
+    fn expanded_assignment_strip_has_no_placeholder_and_persists_subtab() {
+        let mut project = ForageProject::default();
+        project.data.chain_area_mode = ChainAreaMode::Plugin;
+        project.data.slot_scope = SlotScope::Sound;
+        project.data.active_sound_idx = 4; // Sound 5 -> Freq Shifter
+
+        let rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(1100.0, PARAM_AREA_H_MAX));
+        let ctx = egui::Context::default();
+        let mut raw = egui::RawInput::default();
+        raw.screen_rect = Some(rect);
+        let mut out = ctx.run_ui(raw, |ui| {
+            let _ = render_slot_strip(ui, &mut project, rect);
+        });
+
+        let mut texts = Vec::new();
+        for cs in &out.shapes {
+            collect_text_shapes_with_clip(&cs.shape, cs.clip_rect, &mut texts);
+        }
+        out.textures_delta.clear();
+
+        assert!(
+            !texts
+                .iter()
+                .any(|(s, _, _, _)| s.contains("192px Expanded Assignment View")),
+            "placeholder text must be removed"
+        );
+        assert!(texts.iter().any(|(s, _, _, _)| s == "Macro"));
+        assert!(texts.iter().any(|(s, _, _, _)| s == "MIDI CC"));
+        assert!(texts.iter().any(|(s, _, _, _)| s == "Host Auto"));
+        assert!(texts
+            .iter()
+            .any(|(s, _, _, _)| s.contains("Sound 5") && s.contains("Page 1/1")));
+
+        // Click 'MIDI CC' tab and verify pa_assign_subtab persists in ctx memory
+        let midi_pos = texts
+            .iter()
+            .find(|(s, _, _, _)| s == "MIDI CC")
+            .map(|(_, p, _, _)| *p)
+            .unwrap();
+        let mut click_raw = egui::RawInput::default();
+        click_raw.screen_rect = Some(rect);
+        click_raw.events = vec![
+            egui::Event::PointerMoved(midi_pos),
+            egui::Event::PointerButton {
+                pos: midi_pos,
+                button: egui::PointerButton::Primary,
+                pressed: true,
+                modifiers: egui::Modifiers::NONE,
+            },
+            egui::Event::PointerButton {
+                pos: midi_pos,
+                button: egui::PointerButton::Primary,
+                pressed: false,
+                modifiers: egui::Modifiers::NONE,
+            },
+        ];
+        let mut out2 = ctx.run_ui(click_raw, |ui| {
+            let _ = render_slot_strip(ui, &mut project, rect);
+        });
+        let mut texts2 = Vec::new();
+        for cs in &out2.shapes {
+            collect_text_shapes_with_clip(&cs.shape, cs.clip_rect, &mut texts2);
+        }
+        out2.textures_delta.clear();
+
+        let persisted = ctx.data(|d| d.get_temp::<PaAssignSubTab>(egui::Id::NULL.with("pa_assign_subtab")));
+        assert_eq!(persisted, Some(PaAssignSubTab::MidiCc));
+        assert!(texts2.iter().any(|(s, _, _, _)| s.contains("Assign: CC #")));
     }
 }
