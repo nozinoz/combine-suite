@@ -7,8 +7,9 @@ use combine_engine::audiolink::AudioLinkClock;
 use combine_engine::link_clock::{LinkClock, LinkDiscovery};
 use combine_api::audiolink::AudioLinkRole;
 use serde::{Deserialize, Serialize};
-use std::net::UdpSocket;
-use std::path::Path;
+use socket2::{Domain, Protocol, Socket, Type};
+use std::net::{SocketAddr, UdpSocket};
+use std::path::{Path, PathBuf};
 
 pub const DEFAULT_STAGE_CLOCK_PORT: u16 = 20808;
 pub const CLOCK_BEACON_MAGIC: [u8; 4] = *b"CLNK";
@@ -180,6 +181,20 @@ pub fn encode_clnk_beacon(snap: &MasterClockSnapshot) -> [u8; CLOCK_BEACON_SIZE]
     out
 }
 
+/// Resolves the local `combine-link-status.json` path (`COMBINE_LINK_STATUS_PATH` or `%LOCALAPPDATA%\Combine\combine-link-status.json`).
+pub fn default_combine_link_status_path() -> PathBuf {
+    if let Some(p) = std::env::var_os("COMBINE_LINK_STATUS_PATH") {
+        let pb = PathBuf::from(p);
+        if !pb.as_os_str().is_empty() {
+            return pb;
+        }
+    }
+    let base = std::env::var_os("LOCALAPPDATA")
+        .map(PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir);
+    base.join("Combine").join("combine-link-status.json")
+}
+
 /// Master-clock beat/phase sync receiver supporting `CLNK` beacons, `LinkDiscovery`, and `combine-link-status.json`.
 ///
 /// Opens zero sockets when disabled (`udp_enabled == false`).
@@ -191,7 +206,11 @@ pub struct MasterClockReceiver {
     pub link_discovery: LinkDiscovery,
     pub last_snapshot: MasterClockSnapshot,
     pub packets_received: u64,
+    pub udp_bound: bool,
+    pub status_file_path: Option<PathBuf>,
+    pub link_note: Option<String>,
     udp_socket: Option<UdpSocket>,
+    last_status_seq: u64,
 }
 
 impl Default for MasterClockReceiver {
@@ -213,22 +232,97 @@ impl MasterClockReceiver {
                 ..Default::default()
             },
             packets_received: 0,
+            udp_bound: false,
+            status_file_path: None,
+            link_note: None,
             udp_socket: None,
+            last_status_seq: 0,
         }
     }
 
     /// Enables or disables non-blocking UDP master-clock reception (zero sockets when `false`).
+    /// Uses `SO_REUSEADDR` and gracefully falls back to `combine-link-status.json` polling
+    /// when `bind_addr` is already held exclusively by `combine-link.exe`.
     pub fn set_udp_enabled(&mut self, enabled: bool, bind_addr: &str) -> std::io::Result<()> {
         self.enabled = enabled;
         self.link_clock.set_enabled(enabled);
         if enabled {
-            let sock = UdpSocket::bind(bind_addr)?;
+            self.status_file_path = Some(default_combine_link_status_path());
+            let sa: SocketAddr = bind_addr.parse().map_err(|e| {
+                std::io::Error::new(std::io::ErrorKind::InvalidInput, format!("{e}"))
+            })?;
+            let sock = Socket::new(Domain::for_address(sa), Type::DGRAM, Some(Protocol::UDP))?;
+            let _ = sock.set_reuse_address(true);
             sock.set_nonblocking(true)?;
-            self.udp_socket = Some(sock);
+            match sock.bind(&sa.into()) {
+                Ok(()) => {
+                    self.udp_socket = Some(sock.into());
+                    self.udp_bound = true;
+                    self.link_note = None;
+                }
+                Err(e)
+                    if matches!(
+                        e.kind(),
+                        std::io::ErrorKind::AddrInUse | std::io::ErrorKind::PermissionDenied
+                    ) =>
+                {
+                    self.udp_socket = None;
+                    self.udp_bound = false;
+                    self.link_note = Some(format!(
+                        "UDP {bind_addr} in use/restricted ({e}); using combine-link-status.json"
+                    ));
+                }
+                Err(e) => return Err(e),
+            }
         } else {
             self.udp_socket = None;
+            self.udp_bound = false;
+            self.status_file_path = None;
+            self.link_note = None;
         }
         Ok(())
+    }
+
+    pub fn set_status_file_path(&mut self, path: Option<PathBuf>) {
+        self.status_file_path = path;
+    }
+
+    /// Polls UDP beacons first, falling back to `combine-link-status.json` when present.
+    pub fn poll_sync(&mut self) -> Option<MasterClockSnapshot> {
+        if let Some(snap) = self.poll_udp() {
+            return Some(snap);
+        }
+        let path = self.status_file_path.clone()?;
+        if !path.is_file() {
+            return None;
+        }
+        let snap = self.poll_status_file(&path).ok()?;
+        if snap.seq != self.last_status_seq {
+            self.last_status_seq = snap.seq;
+            Some(snap)
+        } else {
+            Some(snap)
+        }
+    }
+
+    pub fn status_tooltip(&self) -> String {
+        if !self.enabled {
+            return "LINK: Off (click to sync with Stage Clock / combine-link)".into();
+        }
+        if self.packets_received > 0 {
+            format!(
+                "LINK: Synced @ {:.2} BPM [{}] ({})",
+                self.last_snapshot.bpm,
+                self.last_snapshot.source,
+                if self.last_snapshot.playing { "Playing" } else { "Stopped" }
+            )
+        } else if let Some(ref note) = self.link_note {
+            format!("LINK: {note}")
+        } else if self.udp_bound {
+            "LINK: Listening on UDP 20808 + combine-link-status.json".into()
+        } else {
+            "LINK: Polling combine-link-status.json".into()
+        }
     }
 
     pub fn local_addr(&self) -> std::io::Result<std::net::SocketAddr> {
@@ -507,6 +601,34 @@ impl AudioLinkPresetBank {
     }
 }
 
+/// Exports a portable `AudioLinkPresetBank` JSON + companion `.cscript` deck macro for `DECKS` E-H.
+pub fn export_forage_audiolink_bundle(
+    out_dir: &Path,
+    bpm: f32,
+    target_deck: EhDeckTarget,
+    stem: StemChopKind,
+    sample_rate: u32,
+) -> Result<(PathBuf, PathBuf), String> {
+    std::fs::create_dir_all(out_dir)
+        .map_err(|e| format!("Create export directory failed: {e}"))?;
+    let mut pattern = GrooveboxPattern::warehouse_techno();
+    pattern.bpm = bpm.clamp(40.0, 240.0);
+    let bank = AudioLinkPresetBank::build(
+        "Combine:Forage Stage E-H Bank",
+        target_deck,
+        stem,
+        sample_rate,
+        SynthPresetBank::default_bank(),
+        pattern,
+    );
+    let json_path = out_dir.join("combine-forage-audiolink-bank.json");
+    let cscript_path = out_dir.join(format!("combine-forage-deck-{}.cscript", target_deck.letter()));
+    bank.save_json(&json_path)?;
+    std::fs::write(&cscript_path, &bank.cscript_macro)
+        .map_err(|e| format!("Write .cscript failed: {e}"))?;
+    Ok((json_path, cscript_path))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -573,5 +695,45 @@ mod tests {
         let json = bank.to_json_pretty().unwrap();
         let parsed = AudioLinkPresetBank::from_json(&json).unwrap();
         assert_eq!(parsed, bank);
+    }
+
+    #[test]
+    fn link_sync_falls_back_gracefully_on_addr_in_use_and_exports_audiolink_bundle() {
+        // Hold a UDP port without SO_REUSEADDR so bind returns AddrInUse or shares cleanly.
+        let holder = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let port = holder.local_addr().unwrap().port();
+        let mut rx = MasterClockReceiver::new(120.0);
+        rx.set_udp_enabled(true, &format!("127.0.0.1:{port}"))
+            .expect("set_udp_enabled must fall back cleanly instead of failing on contention");
+
+        let tmp = std::env::temp_dir().join("combine-forage-sync-test");
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(&tmp).unwrap();
+        let status_file = tmp.join("combine-link-status.json");
+        std::fs::write(
+            &status_file,
+            r#"{"bpm": 134.5, "beat": 4.5, "phase": 0.5, "quantum": 4.0, "playing": true, "seq": 7}"#,
+        )
+        .unwrap();
+        rx.set_status_file_path(Some(status_file));
+
+        let snap = rx.poll_sync().expect("poll_sync should fall back to status file");
+        assert!((snap.bpm - 134.5).abs() < 1e-4);
+        assert!(snap.playing);
+        assert!(rx.status_tooltip().contains("134.50 BPM"));
+
+        let (json_path, cscript_path) = export_forage_audiolink_bundle(
+            &tmp,
+            134.5,
+            EhDeckTarget::F,
+            StemChopKind::Drums,
+            48_000,
+        )
+        .unwrap();
+        assert!(json_path.is_file());
+        assert!(cscript_path.is_file());
+        let loaded = AudioLinkPresetBank::load_json(&json_path).unwrap();
+        assert_eq!(loaded.target_deck, EhDeckTarget::F);
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 }

@@ -1164,11 +1164,15 @@ version = "0.5.0"
 dependencies = [
  "combine-api",
  "combine-engine",
+ "combine-sync",
  "cpal",
  "eframe",
  "image",
+ "rfd",
  "serde",
  "serde_json",
+ "socket2",
+ "symphonia",
 ]
 
 [[package]]
